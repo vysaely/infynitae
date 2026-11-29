@@ -447,7 +447,7 @@ pub struct Core {
     /// specified behaviour keeps a lock through a Super+middle pan).
     free_cursor_on_super: bool,
     /// The focused window holds a keyboard-shortcuts inhibitor (`set_shortcuts_inhibited`):
-    /// its keys go to it, except Super+Shift+L.
+    /// its keys go to it, except every chord with Super.
     shortcuts_inhibited: bool,
     /// OBJ-09: read only by `output_connected`.
     persisted: navigation::PersistedCameras,
@@ -1302,10 +1302,11 @@ impl Core {
     }
 
     /// The focused window took over the compositor's shortcuts (`keyboard-shortcuts-inhibit`), or
-    /// gave them back. While it holds them, every key goes to it except Super+Shift+L, Super+Tab, Super+W,
-    /// Super+L, Super+A and Super+Shift+Delete, so an app can never keep you from locking (owner,
-    /// 2026-10-25), leaving it, reaching the edge (2026-11-01) or ending it (2026-11-22). Quitting the session and switching
-    /// terminals are the console backend's and never reach Core.
+    /// gave them back. While it holds them, every key goes to it except the chords with Super, the
+    /// user's own included: an app can never keep you from locking, leaving it, reaching the edge
+    /// or ending it (owner, 2026-10-25, 2026-11-01, 2026-11-22; every Super chord since 2026-11-29,
+    /// when a fullscreen game took them). Quitting the session and switching terminals are the
+    /// console backend's and never reach Core.
     pub fn set_shortcuts_inhibited(&mut self, inhibited: bool) {
         self.shortcuts_inhibited = inhibited;
     }
