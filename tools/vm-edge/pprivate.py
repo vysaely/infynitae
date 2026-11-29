@@ -18,7 +18,8 @@ restart_edge(); at(300, 600); wait(1.0)
 def grab(name, x, y, w, h):
     # the region's RGB rows from a capture (PPM: a text header, then the pixels)
     path = f"{D}/{name}.ppm"
-    sh(f"su tester -c 'grim -t ppm -g \"{x},{y} {w}x{h}\" {path}'", 10)
+    # sh() already runs as the session user with its display; a nested `su tester` waits for a password
+    sh(f"grim -t ppm -g \"{x},{y} {w}x{h}\" {path}", 10)
     data = open(path, "rb").read()
     return [data[len(data) - w * h * 3 + r * w * 3:][:w * 3] for r in range(h)]
 
