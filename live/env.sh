@@ -134,7 +134,7 @@ export XWAYLAND="${XWAYLAND:-true}"
 export SCREENCOPY_CURSOR="${SCREENCOPY_CURSOR:-false}"
 export SCALING_FILTER="${SCALING_FILTER:-sharp}"
 export OUTPUT_SCALE="${OUTPUT_SCALE:-1.0}"
-export FILE_PICKER="${FILE_PICKER:-gtk}"
+export FILE_PICKER="${FILE_PICKER:-infynitae}"
 
 if [ "${INFYNITAE_SETTINGS_APPLIED:-0}" != "1" ] && [ -f "$INFYNITAE_DIR/live/settings.sh" ]; then
     export INFYNITAE_SETTINGS_APPLIED="1"
@@ -188,7 +188,7 @@ fi
 # FileChooser (Open and Save dialogs) from infynitae-portal when FILE_PICKER requests it and both
 # the portal binary and infynitae-files are installed. Cache the probe so Super+key never greps.
 FILECHOOSER_IFACE="" FILECHOOSER_BACKEND="gtk"
-case "${FILE_PICKER:-gtk}" in
+case "${FILE_PICKER:-infynitae}" in
     infynitae|auto)
         if [ -z "${INFYNITAE_PORTAL_HAS_FILECHOOSER:-}" ]; then
             if [ -x "$HOME/.local/bin/infynitae-files" ] \

@@ -474,9 +474,9 @@ FILE_MANAGER="auto"
     # default: auto
     # options: auto  · any command
 
-FILE_PICKER="gtk"
+FILE_PICKER="infynitae"
     # Open and Save file dialogs through xdg-desktop-portal [reload]
-    # default: gtk
+    # default: infynitae
     #   infynitae   Infynitae's own picker (falls back to gtk on error)
     #   gtk         xdg-desktop-portal-gtk
     #   auto        Infynitae's picker when installed, else gtk

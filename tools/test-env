@@ -181,7 +181,7 @@ route="own screen sharing, REMOTE_DESKTOP" check_route 'default=gtk' 'org.freede
 rm -f "$TMP/home4/.local/bin/infynitae-portal"
 echo "ok portal routing: ScreenCast and Screenshot by our portal once it has them, wlr before"
 
-# ---- 6. FILE_PICKER routing: default gtk; infynitae/auto routes FileChooser to infynitae;gtk
+# ---- 6. FILE_PICKER routing: default infynitae; infynitae/auto routes FileChooser to infynitae;gtk
 # only when both infynitae-portal advertises FileChooser and infynitae-files is executable.
 fc_env() {
     (

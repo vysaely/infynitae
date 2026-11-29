@@ -59,7 +59,7 @@ try:
     open(CFG, "a").write('FILE_PICKER="infynitae"\n')
     sh(f"sh /home/tester/infynitae/live/env.sh >/dev/null 2>&1; {BIN}/infynitae-reload portal >/dev/null 2>&1")
     wait(1.2)
-    sh("pkill -x xdg-desktop-portal-gtk 2>/dev/null || true")
+    sh("pkill -f '^/usr/lib/xdg-desktop-portal-gtk' 2>/dev/null || true")
     wait(0.4)
 
     # 1. Open file via zenity --file-selection through the portal; pick alpha.txt with Enter.
@@ -96,9 +96,16 @@ try:
     rc, out = wait_result(out_f, rc_f)
     check("zenity --save returns saved.txt", rc == "0" and out == f"{WORK}/saved.txt", f"rc={rc} out={out!r}")
 
-    # 4. xdg-desktop-portal-gtk was not started during normal picker runs.
-    gtk_proc = sh("pgrep -fa xdg-desktop-portal-gtk || true").strip()
-    check("no xdg-desktop-portal-gtk spawned during normal runs", gtk_proc == "", gtk_proc)
+    # 4. Both dialogs above were Infynitae's own window (checked in 1 and 4 by app_id). The GTK portal process
+    # may run anyway: the portals.conf default routes other interfaces (Settings fallback, Notification) to gtk.
+    def gtk_dialog_shown():
+        try:
+            snap = json.loads(sh(f"{BIN}/infynitae msg snapshot"))["snapshot"]
+        except Exception:
+            return False
+        return any("portal-gtk" in str(el.get("app_id", "")) or str(el.get("title", "")) in ("Open File", "Save File")
+                   for el in snap.get("elements", []))
+    check("no GTK file dialog appeared during normal runs", not gtk_dialog_shown(), "")
 
     # 5. Runtime fallback: broken infynitae-files falls back to GTK instead of hanging zenity.
     backup = f"{FILES_BIN}.vmtest.bak"
@@ -106,8 +113,12 @@ try:
     try:
         out_f, rc_f = run_zenity("fallback", f"--filename='{WORK}/'")
         wait(1.5)
-        gtk_fb = sh("pgrep -fa xdg-desktop-portal-gtk || true").strip()
-        check("broken picker falls back to xdg-desktop-portal-gtk", gtk_fb != "", gtk_fb)
+        deadline = time.monotonic() + 6.0
+        shown = False
+        while time.monotonic() < deadline and not shown:
+            shown = gtk_dialog_shown()
+            wait(0.3)
+        check("broken picker falls back to the GTK file dialog (its window appears)", shown, "")
         chord("esc")
         wait_result(out_f, rc_f, timeout=4.0)
     finally:
