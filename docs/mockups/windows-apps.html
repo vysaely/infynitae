@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infynitae Windows apps</title>
+<style>
+:root {
+  /* Default theme tokens from config/config and live/edge-apps/src/theme.rs, as in file-manager.html */
+  --canvas: #0b0f14;                    /* CANVAS_COLOR */
+  --card: #111317;                      /* LOOK_CARD (SURFACE_COLOR) */
+  --edge: rgba(51, 59, 84, 0.9);        /* LOOK_EDGE (BORDER_INACTIVE #333b54) */
+  --text: #eef2f8;                      /* LOOK_TEXT (TEXT_COLOR) */
+  --muted: #a7abb0;                     /* LOOK_MUTED */
+  --accent: #7aa2f7;                    /* LOOK_ACCENT (ACCENT) */
+  --on-accent: #111317;                 /* LOOK_ON_ACCENT */
+  --alert: #ed6a6f;                     /* LOOK_ALERT */
+  --light: rgba(238, 242, 248, 0.08);   /* ui.rs LIGHT_ALPHA */
+  --chosen: rgba(122, 162, 247, 0.16);  /* ui.rs CHOSEN_ALPHA */
+  --box: rgba(238, 242, 248, 0.055);    /* ui.rs BOX_ALPHA */
+  --alert-bg: rgba(237, 106, 111, 0.14);
+  --r: 8px;                             /* LOOK_CORNERS */
+  --rs: 4px;                            /* LOOK_SMALL_RADIUS */
+  --font: system-ui, "Segoe UI", "Noto Sans", sans-serif;
+  --mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font: 13px/1.4 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.page { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+.lead, .fine { color: var(--muted); max-width: 88ch; }
+.lead { margin: 0 0 14px; }
+.fine { font-size: 12px; margin-top: 22px; }
+code { font: 12px/1.4 var(--mono); color: var(--text); }
+
+.win {
+  background: var(--card);
+  border: 1px solid var(--accent);
+  border-radius: var(--r);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 520px;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--edge);
+  flex-wrap: wrap;
+}
+.top .where { flex: 1; min-width: 200px; }
+.top .where div:first-child { font-weight: 600; }
+.top .where div:last-child { color: var(--muted); font-size: 12px; }
+.btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--rs);
+  border: 1px solid var(--edge);
+  background: var(--card);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+}
+.btn:hover { background: var(--light); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.danger { background: var(--alert); border-color: var(--alert); color: var(--on-accent); font-weight: 600; }
+
+.body { display: flex; flex: 1; min-height: 0; }
+.list { width: 300px; border-right: 1px solid var(--edge); display: flex; flex-direction: column; }
+.filter {
+  margin: 10px;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--box);
+  border: 1px solid var(--edge);
+  border-radius: var(--rs);
+}
+.rows { overflow: auto; flex: 1; padding: 0 6px 8px; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--rs);
+}
+.row:hover { background: var(--light); }
+.row.on { background: var(--chosen); }
+.row .name { font-weight: 500; }
+.row .path { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .text { min-width: 0; }
+/* the real list shows each program's own icon (part 1 extracts it to PNG) */
+.icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--rs);
+  background: var(--box);
+  border: 1px solid var(--edge);
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  color: var(--muted);
+}
+.icon.big { width: 48px; height: 48px; font-size: 18px; }
+.empty { color: var(--muted); padding: 12px 8px; }
+
+.detail { flex: 1; padding: 16px 18px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head .title { flex: 1; min-width: 160px; }
+.head .title div:first-child { font-size: 16px; font-weight: 600; }
+.head .title div:last-child { color: var(--muted); font-size: 12px; word-break: break-all; }
+.field { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; align-items: center; }
+.field label { color: var(--muted); }
+.field input, .field select, .field textarea {
+  height: 28px;
+  padding: 0 8px;
+  background: var(--box);
+  border: 1px solid var(--edge);
+  border-radius: var(--rs);
+  width: 100%;
+  font-size: 12px;
+  color: var(--text);
+}
+.field textarea { height: 56px; padding: 6px 8px; font: 12px/1.4 var(--mono); resize: vertical; }
+.seg { justify-self: start; display: inline-flex; border: 1px solid var(--edge); border-radius: var(--rs); overflow: hidden; }
+.seg button { padding: 4px 12px; font-size: 12px; }
+.seg button.on { background: var(--chosen); color: var(--accent); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.bar {
+  padding: 8px 14px;
+  border-top: 1px solid var(--edge);
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bar.ask { background: var(--alert-bg); color: var(--alert); border-top-color: var(--alert); }
+.bar.ask span { flex: 1; min-width: 200px; }
+
+.picker { border-top: 1px solid var(--edge); background: var(--box); padding: 10px 14px; display: none; }
+.picker.open { display: block; }
+.picker .row { cursor: pointer; }
+
+@media (max-width: 720px) {
+  .body { flex-direction: column; }
+  .list { width: auto; border-right: 0; border-bottom: 1px solid var(--edge); max-height: 240px; }
+  .field { grid-template-columns: 1fr; gap: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Infynitae Windows apps</h1>
+  <p class="lead">Mock-up for part 2 of <code>docs/WINDOWS_APPS.md</code> (not built), in the shipped default theme colours like <code>file-manager.html</code>. Every control works here: pick a program, filter the list, change its Proton or settings, Start it, open its folder, Remove it (with the question first), or Add an installer.</p>
+
+  <div class="win">
+    <div class="top">
+      <div class="where">
+        <div>Windows apps</div>
+        <div>In <code>~/Games/Windows</code>, with the newest Proton unless a program has its own (<span id="newest"></span>)</div>
+      </div>
+      <button class="btn" id="add">Add</button>
+      <button class="btn" id="openPrefix">Open folder</button>
+    </div>
+    <div class="picker" id="picker">
+      <div style="margin-bottom:6px;color:var(--muted);font-size:12px">The file picker, at ~/Downloads: choose an installer</div>
+      <div id="pickRows"></div>
+      <div class="actions" style="margin-top:8px"><button class="btn" id="pickCancel">Cancel</button></div>
+    </div>
+    <div class="body">
+      <div class="list">
+        <input class="filter" id="filter" placeholder="Filter" aria-label="Filter programs">
+        <div class="rows" id="rows"></div>
+      </div>
+      <div class="detail" id="detail"></div>
+    </div>
+    <div class="bar" id="bar"></div>
+  </div>
+
+  <p class="fine">Example data: the programs, paths, Proton names and Downloads files are sample entries so the controls can be tried. The window itself would list the entries <code>infynitae-winapp</code> made from the prefix's Start menus, the Protons found in Steam's folders, and keep each program's choices in <code>~/.config/infynitae/winapps</code>. The grey squares stand in for each program's own icon.</p>
+</div>
+
+<script>
+const protons = ["Proton-CachyOS Latest", "GE-Proton10-25", "Proton - Experimental"];
+const apps = [
+  { name: "Minecraft Launcher", path: "C:\\Program Files (x86)\\Minecraft Launcher\\MinecraftLauncher.exe", uninstaller: true },
+  { name: "Battle.net", path: "C:\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe", uninstaller: true },
+  { name: "Notepad++", path: "C:\\Program Files\\Notepad++\\notepad++.exe", uninstaller: true },
+  { name: "osu! (portable)", path: "C:\\Programs\\osu\\osu!.exe", uninstaller: false },
+].map(a => ({ ...a, proton: "", args: "", wayland: true, env: "" }));
+const downloads = ["SetupStalcraft.exe", "Rufus-4.6.exe", "7z2408-x64.msi"];
+let chosen = 0;
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const initial = name => name.replace(/[^\p{L}\p{N}]/gu, "").charAt(0).toUpperCase() || "?";
+const folderOf = p => p.slice(0, p.lastIndexOf("\\"));
+
+$("newest").textContent = protons[0];
+
+function say(text) {
+  const bar = $("bar");
+  bar.className = "bar";
+  bar.textContent = text;
+}
+
+function drawList() {
+  const q = $("filter").value.trim().toLowerCase();
+  const rows = $("rows");
+  rows.textContent = "";
+  const shown = apps.map((a, i) => [a, i]).filter(([a]) => a.name.toLowerCase().includes(q));
+  if (!apps.length) rows.append(el("div", "empty", "Nothing installed in this folder yet. Add runs an installer here."));
+  else if (!shown.length) rows.append(el("div", "empty", "No program matches."));
+  for (const [a, i] of shown) {
+    const b = el("button", "row" + (i === chosen ? " on" : ""));
+    const t = el("div", "text");
+    t.append(el("div", "name", a.name), el("div", "path", a.path));
+    b.append(el("div", "icon", initial(a.name)), t);
+    b.onclick = () => { chosen = i; say(""); draw(); };
+    rows.append(b);
+  }
+}
+
+function field(label, control) {
+  const f = el("div", "field");
+  const l = el("label", "", label);
+  f.append(l, control);
+  return f;
+}
+
+function drawDetail() {
+  const d = $("detail");
+  d.textContent = "";
+  const a = apps[chosen];
+  if (!a) { d.append(el("div", "empty", "Choose a program on the left.")); return; }
+
+  const head = el("div", "head");
+  const title = el("div", "title");
+  title.append(el("div", "", a.name), el("div", "", a.path));
+  const start = el("button", "btn primary", "Start");
+  start.onclick = () => say("Started " + a.name + " with " + (a.proton || protons[0]) + (a.args ? ", arguments " + a.args : ""));
+  head.append(el("div", "icon big", initial(a.name)), title, start);
+  d.append(head);
+
+  const sel = el("select");
+  sel.append(new Option("Default (newest: " + protons[0] + ")", ""));
+  for (const p of protons) sel.append(new Option(p, p));
+  sel.value = a.proton;
+  sel.onchange = () => { a.proton = sel.value; say("Proton for " + a.name + ": " + (sel.value || "default")); };
+  d.append(field("Proton", sel));
+
+  const args = el("input");
+  args.value = a.args;
+  args.placeholder = "none";
+  args.oninput = () => { a.args = args.value; };
+  d.append(field("Arguments", args));
+
+  const seg = el("div", "seg");
+  for (const [label, on] of [["Wayland", true], ["X11", false]]) {
+    const b = el("button", a.wayland === on ? "on" : "", label);
+    b.onclick = () => { a.wayland = on; say(a.name + " opens through " + label); drawDetail(); };
+    seg.append(b);
+  }
+  d.append(field("Windows through", seg));
+
+  const env = el("textarea");
+  env.value = a.env;
+  env.placeholder = "NAME=value, one per line";
+  env.oninput = () => { a.env = env.value; };
+  d.append(field("Environment", env));
+
+  const acts = el("div", "actions");
+  const open = el("button", "btn", "Open folder");
+  open.onclick = () => say("Opens " + folderOf(a.path) + " in the file manager");
+  const rm = el("button", "btn", "Remove");
+  rm.onclick = () => askRemove(a);
+  acts.append(open, rm);
+  d.append(acts);
+}
+
+function askRemove(a) {
+  const bar = $("bar");
+  bar.className = "bar ask";
+  bar.textContent = "";
+  const how = a.uninstaller
+    ? "Run the uninstaller of " + a.name + "?"
+    : "Remove " + a.name + " from the list? Its folder " + folderOf(a.path) + " stays.";
+  const yes = el("button", "btn danger", "Remove");
+  const no = el("button", "btn", "Cancel");
+  yes.onclick = () => {
+    apps.splice(apps.indexOf(a), 1);
+    chosen = Math.min(chosen, apps.length - 1);
+    say(a.uninstaller ? "The uninstaller of " + a.name + " ran; its entry is gone" : a.name + " removed from the list");
+    draw();
+  };
+  no.onclick = () => say("");
+  bar.append(el("span", "", how), yes, no);
+}
+
+$("add").onclick = () => {
+  const rows = $("pickRows");
+  rows.textContent = "";
+  for (const f of downloads) {
+    const b = el("button", "row");
+    b.append(el("div", "icon", initial(f)), el("div", "name", f));
+    b.onclick = () => install(f);
+    rows.append(b);
+  }
+  $("picker").classList.add("open");
+};
+$("pickCancel").onclick = () => $("picker").classList.remove("open");
+
+function install(file) {
+  $("picker").classList.remove("open");
+  downloads.splice(downloads.indexOf(file), 1);
+  say("Running " + file + " in ~/Games/Windows ...");
+  setTimeout(() => {
+    const name = file.replace(/^Setup/, "").replace(/[-_ ]?[\d.]+(-x64)?\.(exe|msi)$/i, "").replace(/\.(exe|msi)$/i, "");
+    apps.push({ name, path: "C:\\Program Files\\" + name + "\\" + name + ".exe", uninstaller: true, proton: "", args: "", wayland: true, env: "" });
+    chosen = apps.length - 1;
+    say(file + " finished; its shortcut " + name + " is in the list");
+    draw();
+  }, 900);
+}
+
+$("openPrefix").onclick = () => say("Opens ~/Games/Windows/drive_c in the file manager");
+$("filter").oninput = drawList;
+
+function draw() { drawList(); drawDetail(); }
+draw();
+say("");
+</script>
+</body>
+</html>
