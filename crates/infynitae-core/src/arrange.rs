@@ -4,17 +4,14 @@
 //! (docs/DECISIONS.md, 2026-11-06 and 2026-11-21). Nothing arranges by itself: a window that
 //! closes or is minimized leaves its gap (owner, 2026-11-28).
 //!
-//! - grid (owner, 2026-11-28, in place of spiral, tiles and line): k windows n to a row,
-//!   n = ceil(sqrt(k)) (1, 2x2, 3x3, ...), filled row by row, the focused window first and the
-//!   others in reading order. Packed (owner, 2026-11-28: a small
-//!   window sat far from its neighbours in a slot sized by the big ones): in a row each window
-//!   at its own width, the gap between; rows the gap apart, as high as their tallest window,
-//!   each window at its row's top.
-//! - by app (Super+Shift+G): one row per app.
+//! - magnet (owner, 2026-11-29, in place of the grid: "magnetizing the closest windows to each
+//!   other as close as possible", "fill in places around the free space in the cluster"): the
+//!   window nearest the middle of the cluster's bounding box stays, the others packed around it
+//!   nearest first, the free space between them filled.
+//! - by app (Super+Shift+G): one row per app from the cluster's top-left corner.
 //!
-//! Both keep every window's size (no configure is sent) and start at the cluster's top-left
-//! corner. Fullscreen, minimized, kept-on-top and notification windows and children (dialogs)
-//! are left out; a child moves with its parent.
+//! Both keep every window's size (no configure is sent). Fullscreen, minimized, kept-on-top and
+//! notification windows and children (dialogs) are left out; a child moves with its parent.
 
 use crate::Core;
 use crate::protocol::Effect;
@@ -25,8 +22,8 @@ pub(crate) const GAP: i64 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClusterLayout {
-    /// The layout key (`BIND_CLUSTER_LAYOUT`) and `infynitae msg arrange grid`.
-    Grid,
+    /// The layout key (`BIND_CLUSTER_LAYOUT`) and `infynitae msg arrange magnet`.
+    Magnet,
     /// Super+Shift+G (owner, 2026-11-22): every window at its own size, one row per app, rows as
     /// wide as they need (not squeezed into one view: an app with a minimum size such as Discord
     /// keeps it).
@@ -37,7 +34,7 @@ impl ClusterLayout {
     /// The layout's name as `infynitae msg arrange` takes it.
     pub fn parse(name: &str) -> Option<ClusterLayout> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "grid" => Some(ClusterLayout::Grid),
+            "magnet" => Some(ClusterLayout::Magnet),
             "app" | "by-app" => Some(ClusterLayout::ByApp),
             _ => None,
         }
@@ -92,31 +89,102 @@ pub(crate) fn reading_order(rects: &[Cell]) -> Vec<usize> {
     order
 }
 
-/// Grid: the places of `sizes` in order, n to a row from `origin` with n = ceil(sqrt(len)),
-/// packed as `rows` packs them.
-pub(crate) fn grid(sizes: &[(i64, i64)], origin: (i64, i64)) -> Vec<Cell> {
-    let mut n = 1;
-    while n * n < sizes.len() {
-        n += 1;
+/// Whether `a` and `b` are `GAP` apart at least, on one axis or the other.
+pub(crate) fn apart(a: Cell, b: Cell) -> bool {
+    a.x + a.w + GAP <= b.x
+        || b.x + b.w + GAP <= a.x
+        || a.y + a.h + GAP <= b.y
+        || b.y + b.h + GAP <= a.y
+}
+
+/// Where a span `[start, start + len)` lies against the line at `line2 / 2`: wholly before it
+/// (`Less`), across it (`Equal`) or wholly after it (`Greater`). A span ending on the line is
+/// before it, one starting on it after it.
+fn against(start: i64, len: i64, line2: i64) -> std::cmp::Ordering {
+    if 2 * (start + len) <= line2 {
+        std::cmp::Ordering::Less
+    } else if 2 * start >= line2 {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
     }
-    rows(sizes, origin, |i| i % n == 0)
 }
 
-/// By app: `sizes` in order, a new row where `apps` changes; rows as wide as they need.
+/// Magnet: `rects` at their own sizes gathered tight. The rect whose centre is nearest the
+/// middle of their bounding box stays; the others, nearest the middle first (reading order
+/// between equals), each take the spot `GAP` apart from every rect placed before it whose centre
+/// is nearest the staying rect's centre. A spot that keeps the rect where it was against that
+/// centre's lines (left, across or right; above, across or below) is taken before any other, so
+/// a row stays a row and a window above stays above; between equal spots, the one nearest its
+/// old place. A pocket left inside the group is then one no later rect fits. The new places,
+/// index for index; `None` for no rects.
+///
+/// Measured from the staying rect, not from the middle itself: with the windows at the corners
+/// of a square, the middle is the empty centre, and the others would crowd onto its lines away
+/// from the one that stays.
+pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
+    // doubled coordinates, so that the middle and every centre are whole pixels
+    let centre = |c: &Cell| (2 * c.x + c.w, 2 * c.y + c.h);
+    let mid = (
+        rects.iter().map(|r| r.x).min()? + rects.iter().map(|r| r.x + r.w).max()?,
+        rects.iter().map(|r| r.y).min()? + rects.iter().map(|r| r.y + r.h).max()?,
+    );
+    let dist = |(ax, ay): (i64, i64), (bx, by): (i64, i64)| (ax - bx).pow(2) + (ay - by).pow(2);
+    let mut order = reading_order(rects);
+    order.sort_by_key(|&i| dist(centre(&rects[i]), mid));
+    let (&lead, rest) = order.split_first()?;
+    let (lx, ly) = centre(&rects[lead]);
+    let mut cells = rects.to_vec();
+    let mut placed = vec![rects[lead]];
+    for &i in rest {
+        let old = rects[i];
+        let side = (against(old.x, old.w, lx), against(old.y, old.h, ly));
+        // The nearest spot lies at the staying centre or on an edge of the space the placed
+        // rects and the side lines leave free, so these coordinates hold it: centred on that
+        // centre (rounded down and up), against its line on either side, `GAP` beside each
+        // placed rect.
+        let along = |line2: i64, size: i64, axis: fn(&Cell) -> (i64, i64)| {
+            let mut at = vec![
+                (line2 - size).div_euclid(2),
+                (line2 - size + 1).div_euclid(2),
+                line2.div_euclid(2) - size,
+                (line2 + 1).div_euclid(2),
+            ];
+            at.extend(
+                placed
+                    .iter()
+                    .map(axis)
+                    .flat_map(|(p, len)| [p + len + GAP, p - GAP - size]),
+            );
+            at
+        };
+        let xs = along(lx, old.w, |p| (p.x, p.w));
+        let ys = along(ly, old.h, |p| (p.y, p.h));
+        // a spot always exists: beyond every placed rect
+        cells[i] = xs
+            .iter()
+            .flat_map(|&x| ys.iter().map(move |&y| Cell { x, y, ..old }))
+            .filter(|&c| placed.iter().all(|&p| apart(c, p)))
+            .min_by_key(|c| {
+                let kept = (against(c.x, c.w, lx), against(c.y, c.h, ly)) == side;
+                let near = dist(centre(c), (lx, ly));
+                (!kept, near, dist((c.x, c.y), (old.x, old.y)), c.y, c.x)
+            })?;
+        placed.push(cells[i]);
+    }
+    Some(cells)
+}
+
+/// By app: `sizes` in order at their own sizes, left to right from `origin` with `GAP` between,
+/// a new row where `apps` changes; rows `GAP` apart, as wide as they need, as high as their
+/// tallest window, each window at its row's top.
 pub(crate) fn by_app(sizes: &[(i64, i64)], apps: &[&str], origin: (i64, i64)) -> Vec<Cell> {
-    rows(sizes, origin, |i| apps[i - 1] != apps[i])
-}
-
-/// `sizes` in order at their own sizes, left to right from `origin` with `GAP` between, a new
-/// row at each index after the first for which `new_row` holds; rows `GAP` apart, as high as
-/// their tallest window, each window at its row's top.
-fn rows(sizes: &[(i64, i64)], origin: (i64, i64), new_row: impl Fn(usize) -> bool) -> Vec<Cell> {
     let (mut x, mut y, mut row_h) = (origin.0, origin.1, 0);
     sizes
         .iter()
         .enumerate()
         .map(|(i, &(w, h))| {
-            if i > 0 && new_row(i) {
+            if i > 0 && apps[i - 1] != apps[i] {
                 (x, y, row_h) = (origin.0, y + row_h + GAP, 0);
             }
             let cell = Cell { x, y, w, h };
@@ -167,32 +235,26 @@ impl Core {
             .collect()
     }
 
-    /// Arranges `members` by `layout`, `first` first in the grid. Each window keeps its
-    /// size; its children move with it. Returns the windows' bounding box `(x, y, w, h)`, or
-    /// `None` when no window is arranged.
+    /// Arranges `members` by `layout`. Each window keeps its size; its children move with it.
+    /// Returns the windows' bounding box `(x, y, w, h)`, or `None` when no window is arranged.
     pub(crate) fn arrange(
         &mut self,
         members: &[ElementId],
         layout: ClusterLayout,
-        first: ElementId,
         out: &mut Vec<Effect>,
     ) -> Option<(i64, i64, i64, i64)> {
         let (ids, rects): (Vec<ElementId>, Vec<Cell>) = self.arranged(members).into_iter().unzip();
-        let mut order = reading_order(&rects);
-        let app_of = |i: usize| -> String {
-            self.stage
-                .meta(ids[i])
-                .and_then(|m| m.app_id.clone())
-                .unwrap_or_default()
-        };
-        match layout {
-            ClusterLayout::Grid => {
-                let lead = ids.iter().position(|&e| e == first)?;
-                order.retain(|&i| i != lead);
-                order.insert(0, lead);
-            }
+        let (order, cells): (Vec<usize>, Vec<Cell>) = match layout {
+            ClusterLayout::Magnet => ((0..rects.len()).collect(), magnet(&rects)?),
             // each app's windows together, the apps in the order their first window reads
             ClusterLayout::ByApp => {
+                let app_of = |i: usize| -> String {
+                    self.stage
+                        .meta(ids[i])
+                        .and_then(|m| m.app_id.clone())
+                        .unwrap_or_default()
+                };
+                let mut order = reading_order(&rects);
                 let mut firsts: Vec<String> = Vec::new();
                 for &i in &order {
                     let a = app_of(i);
@@ -201,19 +263,15 @@ impl Core {
                     }
                 }
                 order.sort_by_key(|&i| firsts.iter().position(|a| *a == app_of(i)));
-            }
-        }
-        let origin = (
-            rects.iter().map(|r| r.x).min()?,
-            rects.iter().map(|r| r.y).min()?,
-        );
-        let sizes: Vec<_> = order.iter().map(|&i| (rects[i].w, rects[i].h)).collect();
-        let cells = match layout {
-            ClusterLayout::Grid => grid(&sizes, origin),
-            ClusterLayout::ByApp => {
+                let origin = (
+                    rects.iter().map(|r| r.x).min()?,
+                    rects.iter().map(|r| r.y).min()?,
+                );
+                let sizes: Vec<_> = order.iter().map(|&i| (rects[i].w, rects[i].h)).collect();
                 let apps: Vec<String> = order.iter().map(|&i| app_of(i)).collect();
                 let apps: Vec<&str> = apps.iter().map(String::as_str).collect();
-                by_app(&sizes, &apps, origin)
+                let cells = by_app(&sizes, &apps, origin);
+                (order, cells)
             }
         };
         let children: Vec<(ElementId, ElementId)> = self
@@ -269,7 +327,7 @@ impl Core {
             return false;
         }
         let cluster = self.cluster_for_element(around);
-        let Some(bounds) = self.arrange(&cluster, layout, around, out) else {
+        let Some(bounds) = self.arrange(&cluster, layout, out) else {
             return false;
         };
         if let Some(p) = proof {
@@ -407,13 +465,6 @@ mod tests {
         Cell { x, y, w, h }
     }
 
-    fn apart(a: Cell, b: Cell) -> bool {
-        a.x + a.w + GAP <= b.x
-            || b.x + b.w + GAP <= a.x
-            || a.y + a.h + GAP <= b.y
-            || b.y + b.h + GAP <= a.y
-    }
-
     fn all_apart(cells: &[Cell]) -> bool {
         cells
             .iter()
@@ -433,30 +484,70 @@ mod tests {
         assert_eq!(reading_order(&rects), vec![1, 3, 0, 2]);
     }
 
-    /// Five windows: three to a row, two rows used; in a row each window at its own width with
-    /// the gap between, the next row the gap below the tallest, every window at its row's top.
-    /// n to a row for n = 1..=4.
+    /// A row with gaps: the middle window stays, the others close up 12 px from it and stay
+    /// beside it, though the spots above and below it are nearer its centre.
     #[test]
-    fn grid_packs_n_windows_to_a_row() {
-        let sizes = [(400, 300), (200, 100), (300, 500), (100, 100), (250, 200)];
+    fn magnet_closes_a_row_and_keeps_its_sides() {
+        let rects = [
+            cell(0, 0, 400, 300),
+            cell(600, 0, 400, 300),
+            cell(1300, 0, 400, 300),
+        ];
         assert_eq!(
-            grid(&sizes, (10, 20)),
+            magnet(&rects).unwrap(),
             vec![
-                cell(10, 20, 400, 300),
-                cell(10 + 412, 20, 200, 100),
-                cell(10 + 412 + 212, 20, 300, 500),
-                cell(10, 20 + 512, 100, 100),
-                cell(10 + 112, 20 + 512, 250, 200),
+                cell(188, 0, 400, 300),
+                cell(600, 0, 400, 300),
+                cell(1012, 0, 400, 300),
             ]
         );
-        for (k, n) in [(1, 1), (2, 2), (4, 2), (5, 3), (9, 3), (10, 4), (16, 4)] {
-            let cells = grid(&vec![(100, 100); k], (0, 0));
-            let cols = cells.iter().filter(|c| c.y == 0).count();
-            assert_eq!(cols, n, "{k} windows: {n} columns");
-            assert!(cells.iter().all(|c| c.x <= (n as i64 - 1) * 112));
-            assert!(all_apart(&cells));
-        }
-        assert!(grid(&[], (0, 0)).is_empty());
+    }
+
+    /// Four windows at the corners of a square with the middle empty: the first in reading order
+    /// stays, the others gather 2 x 2 around it.
+    #[test]
+    fn magnet_gathers_corners_into_a_square() {
+        let rects = [
+            cell(0, 0, 400, 300),
+            cell(1000, 0, 400, 300),
+            cell(0, 1000, 400, 300),
+            cell(1000, 1000, 400, 300),
+        ];
+        assert_eq!(
+            magnet(&rects).unwrap(),
+            vec![
+                cell(0, 0, 400, 300),
+                cell(412, 0, 400, 300),
+                cell(0, 312, 400, 300),
+                cell(412, 312, 400, 300),
+            ]
+        );
+    }
+
+    /// A tall window (nearest the middle) stays; the short one at its top right slides down to
+    /// its centre line, and the small window from far right fills the pocket under it, beside
+    /// the tall one.
+    #[test]
+    fn magnet_fills_a_pocket_a_small_window_fits() {
+        let rects = [
+            cell(0, 0, 400, 800),
+            cell(412, 0, 300, 380),
+            cell(-312, 0, 300, 800),
+            cell(900, 450, 250, 300),
+        ];
+        let cells = magnet(&rects).unwrap();
+        assert_eq!(
+            cells,
+            vec![
+                cell(0, 0, 400, 800),
+                cell(412, 20, 300, 380),
+                cell(-312, 0, 300, 800),
+                cell(412, 412, 250, 300),
+            ]
+        );
+        assert!(all_apart(&cells));
+        assert_eq!(magnet(&rects[..1]).unwrap(), rects[..1]);
+        assert_eq!(magnet(&[]), None);
     }
 
     #[test]
@@ -479,6 +570,8 @@ mod tests {
         assert!(ten.iter().all(|c| c.y == 0));
         assert_eq!(ten[9].x, 9 * 912);
         assert_eq!(ClusterLayout::parse("app"), Some(ClusterLayout::ByApp));
+        assert_eq!(ClusterLayout::parse("magnet"), Some(ClusterLayout::Magnet));
+        assert_eq!(ClusterLayout::parse("grid"), None, "replaced on 2026-11-29");
     }
 
     /// "tidy" was removed (owner, 2026-11-28): read as nothing, beside "app" too.
@@ -497,9 +590,9 @@ mod tests {
     #[test]
     fn a_layout_leaves_out_what_is_not_on_the_canvas_and_dialogs_follow() {
         let mut d = desk();
-        let q = open(&mut d, 1, "q", (400, 300), (-500, 0));
-        let p = open(&mut d, 2, "p", (600, 400), (0, 0));
-        let dialog = open(&mut d, 3, "p", (200, 100), (200, 150));
+        let q = open(&mut d, 1, "q", (800, 600), (-500, 0));
+        let p = open(&mut d, 2, "p", (600, 400), (400, 0));
+        let dialog = open(&mut d, 3, "p", (200, 100), (600, 150));
         d.c.set_toplevel_parent(dialog, Some(p));
         let top = open(&mut d, 4, "top", (300, 200), (100, 450));
         d.c.set_on_top(top, true);
@@ -525,13 +618,13 @@ mod tests {
         assert!(d.c.fullscreen_of(full).is_some());
         let before: Vec<_> = [top, mini, full].map(|e| anchor(&d.c, e)).to_vec();
         let mut fx = Vec::new();
-        assert!(d.c.arrange_cluster(q, ClusterLayout::Grid, None, &mut fx));
-        // Q and P in one row, both at its top
+        assert!(d.c.arrange_cluster(q, ClusterLayout::Magnet, None, &mut fx));
+        // Q, nearest the middle, stays; P 12 px right of it, level with its centre
         assert_eq!(anchor(&d.c, q), (-500, 0));
-        assert_eq!(anchor(&d.c, p), (-500 + 412, 0));
+        assert_eq!(anchor(&d.c, p), (-500 + 812, 100));
         assert_eq!(
             anchor(&d.c, dialog),
-            (200 - 88, 150),
+            (600 - 88, 150 + 100),
             "the dialog moved with P"
         );
         let after: Vec<_> = [top, mini, full].map(|e| anchor(&d.c, e)).to_vec();
@@ -539,14 +632,18 @@ mod tests {
         // pressed on the fullscreen window or the one kept on top: nothing is arranged
         let (q_at, p_at) = (anchor(&d.c, q), anchor(&d.c, p));
         for e in [full, top] {
-            assert!(!d.c.arrange_cluster(e, ClusterLayout::Grid, None, &mut fx));
+            assert!(!d.c.arrange_cluster(e, ClusterLayout::Magnet, None, &mut fx));
         }
         assert_eq!((anchor(&d.c, q), anchor(&d.c, p)), (q_at, p_at));
-        // pressed on the dialog, its parent's cluster is arranged, the parent first
-        assert!(d.c.arrange_cluster(dialog, ClusterLayout::Grid, None, &mut fx));
-        assert_eq!(anchor(&d.c, p), (-500, 0));
-        assert_eq!(anchor(&d.c, q), (-500 + 612, 0));
-        assert_eq!(anchor(&d.c, dialog), (200 - 500, 150));
+        // pressed on the dialog, its parent's cluster is arranged: P moved away comes back
+        d.c.place_by_shell(p, CanvasPoint { x: 500, y: -50 }, &mut fx)
+            .unwrap();
+        d.c.place_by_shell(dialog, CanvasPoint { x: 700, y: 100 }, &mut fx)
+            .unwrap();
+        assert!(d.c.arrange_cluster(dialog, ClusterLayout::Magnet, None, &mut fx));
+        assert_eq!(anchor(&d.c, q), (-500, 0));
+        assert_eq!(anchor(&d.c, p), (312, 100));
+        assert_eq!(anchor(&d.c, dialog), (700 - 188, 100 + 150));
         for e in [p, q, dialog] {
             assert_eq!(asked(&fx, e), None, "no window is asked for another size");
         }
@@ -562,15 +659,15 @@ mod tests {
         d.c.set_focus(&mut d.i, None).unwrap();
         let cmd = ShellCommand::ArrangeCluster {
             element: None,
-            layout: ClusterLayout::Grid,
+            layout: ClusterLayout::Magnet,
         };
         assert_eq!(d.c.shell_command(&mut d.s, cmd), Err(ShellError::Refused));
         assert_eq!(anchor(&d.c, b), (-700, -450));
         d.c.set_focus(&mut d.i, Some(b)).unwrap();
         d.c.shell_command(&mut d.s, cmd).unwrap();
-        // B, focused, first; A beside it, at the row's top
-        assert_eq!(anchor(&d.c, b), (-900, -500));
-        assert_eq!(anchor(&d.c, a), (-900 + 512, -500));
+        // B, nearer the middle, stays; A 12 px left of it, level with its centre
+        assert_eq!(anchor(&d.c, b), (-700, -450));
+        assert_eq!(anchor(&d.c, a), (-700 - 412, -400));
     }
 
     /// Super+Shift+G (owner, 2026-11-22): sizes kept, nothing asked to resize, one row per app.

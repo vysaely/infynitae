@@ -1124,9 +1124,10 @@ fn show_window_menu_emits_ipc_event_and_window_menu_commands_apply() {
 }
 
 /// `arrange` (2026-11-21): a layout by name for the cluster of the window named; an unknown
-/// layout (spiral was removed on 2026-11-28) is an invalid request and moves nothing.
+/// layout (spiral was removed on 2026-11-28, grid on 2026-11-29) is an invalid request and moves
+/// nothing.
 #[test]
-fn arrange_grids_the_named_windows_cluster() {
+fn arrange_packs_the_named_windows_cluster() {
     let (mut core, mut server, _o) = setup();
     // both open centred in the view, one over the other
     let a = map_win(&mut core, 1, 400, 300);
@@ -1135,27 +1136,33 @@ fn arrange_grids_the_named_windows_cluster() {
     assert_eq!(at(&core, a), at(&core, b));
     let mut cmd = connect(&mut server);
     let a_ref = eref(&core, a);
-    let bad = cmd.reply(
-        &mut server,
-        &mut core,
-        &format!(r#"{{"id":1,"cmd":"arrange","layout":"spiral","element":{a_ref}}}"#),
-    );
-    assert_eq!(
-        bad.get("error").and_then(Value::as_str),
-        Some("invalid_request")
-    );
-    assert_eq!(at(&core, a), at(&core, b));
+    for (id, layout) in [(1, "spiral"), (2, "grid")] {
+        let bad = cmd.reply(
+            &mut server,
+            &mut core,
+            &format!(r#"{{"id":{id},"cmd":"arrange","layout":"{layout}","element":{a_ref}}}"#),
+        );
+        assert_eq!(
+            bad.get("error").and_then(Value::as_str),
+            Some("invalid_request"),
+            "{layout}"
+        );
+        assert_eq!(at(&core, a), at(&core, b));
+    }
+    let a_at = at(&core, a).unwrap();
     let ok = cmd.reply(
         &mut server,
         &mut core,
-        &format!(r#"{{"id":2,"cmd":"arrange","layout":"grid","element":{a_ref}}}"#),
+        &format!(r#"{{"id":3,"cmd":"arrange","layout":"magnet","element":{a_ref}}}"#),
     );
     assert_eq!(ok.get("ok"), Some(&Value::Bool(true)));
-    let (ax, ay) = at(&core, a).unwrap();
+    // both over the middle, so neither has a side to keep: A, first in the cluster, stays and
+    // B goes to the nearest free spot, 12 px above it
+    assert_eq!(at(&core, a), Some(a_at));
     assert_eq!(
         at(&core, b),
-        Some((ax + 412, ay)),
-        "2 x 2 slots, the named window first, 12 px apart"
+        Some((a_at.0, a_at.1 - 312)),
+        "B above A, 12 px apart"
     );
 }
 
