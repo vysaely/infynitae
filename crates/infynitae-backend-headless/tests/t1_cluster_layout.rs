@@ -15,6 +15,8 @@ use infynitae_core::input::keys::{KEY_G, KEY_LEFTMETA, KeyAction, UserBindings, 
 use infynitae_core::stage::{ElementId, ElementRef};
 
 type Rect = (i64, i64, i64, i64);
+/// A window to open: its size and where it is put.
+type Win = ((i32, i32), (i64, i64));
 
 /// Maps a `size` window labelled `label`, a child of the probe's window `parent` when given.
 fn open(
@@ -77,7 +79,7 @@ fn place(r: &mut Rig, id: ElementId, (x, y): (i64, i64)) {
 }
 
 /// Opens one window per `(size, at)`, places it at `at` and focuses the last one.
-fn scatter(r: &mut Rig, wins: &[((i32, i32), (i64, i64))]) -> Vec<(ElementId, usize)> {
+fn scatter(r: &mut Rig, wins: &[Win]) -> Vec<(ElementId, usize)> {
     const LABELS: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     let ids: Vec<_> = wins
         .iter()
@@ -140,7 +142,7 @@ fn beside(a: Rect, b: Rect) -> bool {
 /// Runs the layout by `arrange` over the windows `wins` opened at their places and checks what
 /// holds for every magnet layout: each window kept its size and was asked for no other, no two
 /// are closer than 12 px. Returns the places after.
-fn magnet_of(wins: &[((i32, i32), (i64, i64))], arrange: fn(&mut Rig)) -> Vec<Rect> {
+fn magnet_of(wins: &[Win], arrange: fn(&mut Rig)) -> Vec<Rect> {
     let mut r = Rig::new(Lockstep::new(Some(a_1080())));
     let ids = scatter(&mut r, wins);
     let cluster = r.ls.state.core().cluster_for_element(ids[0].0);
