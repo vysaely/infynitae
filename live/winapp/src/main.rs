@@ -44,7 +44,9 @@ fn runner_path(home: &Path) -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("infynitae-winapp"))
 }
 
-fn sync(home: &Path, prefix: &Path) {
+/// `skips`: also name each shortcut left out and why (`sync` and `run`; the watcher would repeat
+/// them at every change)
+fn sync(home: &Path, prefix: &Path, skips: bool) {
     let data = data_home(home);
     match entries::sync(
         prefix,
@@ -59,7 +61,7 @@ fn sync(home: &Path, prefix: &Path) {
             for id in &r.removed {
                 eprintln!("infynitae-winapp: removed {id}");
             }
-            for (lnk, why) in &r.skipped {
+            for (lnk, why) in r.skipped.iter().filter(|_| skips) {
                 eprintln!("infynitae-winapp: left out {}: {why}", lnk.display());
             }
         }
@@ -138,7 +140,7 @@ fn run_file(home: &Path, args: Vec<OsString>) -> ExitCode {
         }
     };
     // an installer just ran: its shortcuts become entries even when no watcher runs
-    sync(home, &settings.prefix);
+    sync(home, &settings.prefix, true);
     ExitCode::from(status.code().map_or(1, |c| c.clamp(0, 255) as u8))
 }
 
@@ -152,7 +154,7 @@ fn main() -> ExitCode {
     match cmd.as_ref().and_then(|c| c.to_str()) {
         Some("run") => run_file(&home, args.collect()),
         Some("sync") => {
-            sync(&home, &config::Settings::load(&home).prefix);
+            sync(&home, &config::Settings::load(&home).prefix, true);
             ExitCode::SUCCESS
         }
         Some("watch") => {
@@ -167,7 +169,7 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::SUCCESS;
             }
-            match watch::run(&prefix, || sync(&home, &prefix)) {
+            match watch::run(&prefix, || sync(&home, &prefix, false)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!(
