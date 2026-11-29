@@ -67,7 +67,7 @@ itself: a window that closes or is minimized leaves its gap (owner, 2026-11-28).
 
 | Asked by | What |
 | :--- | :--- |
-| `BIND_CLUSTER_LAYOUT` (no default key since 2026-11-23), `infynitae msg arrange grid [inst elem]` | The focused window's cluster (a dialog's: its parent's; nothing when the focused window is fullscreen or kept on top) sorted into a square grid (owner, 2026-11-28, in place of spiral, tiles and line): k windows n to a row, n = ceil(sqrt(k)) (1, 2x2, 3x3, 4x4, ...), filled row by row, the focused window first and the others in reading order (5 windows: a row of three and a row of two). Every window keeps its size: no configure is sent. Packed (owner, 2026-11-28): in a row each window at its own width, 12 px after the one before (no columns); rows 12 px apart, as high as their tallest window, each window at its row's top. The grid starts at the cluster's top-left corner; the camera frames it on the pointer's screen, at zoom 1 at most. |
+| `BIND_CLUSTER_LAYOUT` (no default key since 2026-11-23), `infynitae msg arrange magnet [inst elem]` | The focused window's cluster (a dialog's: its parent's; nothing when the focused window is fullscreen or kept on top) pulled together (owner, 2026-11-29, in place of the grid: "magnetizing the closest windows to each other as close as possible", "fill in places around the free space in the cluster"). The window whose centre is nearest the middle of the cluster's bounding box stays. The others, nearest the middle first, each take the free spot 12 px from the windows already placed whose centre is nearest the staying window's centre; a spot that keeps the window on its side of that centre (left, across or right; above, across or below) comes before any nearer one, so a row stays a row. A gap between placed windows is filled by a later window that fits it when it is that window's nearest spot on its side. Every window keeps its size: no configure is sent. The camera frames the result on the pointer's screen, at zoom 1 at most. |
 | Super+Shift+G (`BIND_CLUSTER_BY_APP`), `infynitae msg arrange app` | The focused window's cluster sorted by app: every window at its own size (nothing asked to resize), one row per app in the order the apps' first windows read, left to right, rows 12 px apart and as wide as they need (not squeezed into one view); the camera frames the result. |
 
 Fullscreen, minimized, kept-on-top and notification windows and dialogs are left out; a dialog
@@ -104,6 +104,6 @@ reopens at every login, `false` saves nothing.
 fullscreen windows across 1920x1080, 1366x768, 2560x1440 at 1/1.5/2, 3840x2160 at 2, portrait,
 and every change between them; unplug; Super+Shift+Enter moves nothing), `t1_protocol_bounds`
 (room, oversize fit), `t1_fit_constraints`, `t1_fit_bindings`, `t1_window_slots`,
-`t1_window_drag`, `t1_fullscreen`, `t1_transform`, `t1_outputs`, `t1_cluster_layout` (the grid,
+`t1_window_drag`, `t1_fullscreen`, `t1_transform`, `t1_outputs`, `t1_cluster_layout` (the magnet,
 1 to 10 windows); the layouts and `CLUSTER_SORT` also in `crates/infynitae-core/src/arrange.rs`. Free space (new windows near
 the cursor, self-resize, back from fullscreen in every way): `t1_window_states` too.
