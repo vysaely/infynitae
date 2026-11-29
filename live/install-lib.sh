@@ -260,7 +260,7 @@ infynitae_binary_names() {
         infynitae-portal infynitae-polkit infynitae-lock \
         infynitae-wallpaper infynitae-record-stream infynitae-xres-pid \
         infynitae-edge-apps infynitae-shot infynitae-files infynitae-sandbox-socket \
-        infynitae-health
+        infynitae-health infynitae-winapp
 }
 
 # Scripts from the source into ~/.local/bin ($1 source, $2 bin dir).
@@ -829,6 +829,35 @@ install_foreign_apps() {
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database -q "$apps" || warn "Could not update $apps/mimeinfo.cache"
     fi
+}
+
+# Windows apps in one folder (infynitae-winapp, docs/WINDOWS_APPS.md), on a PC with umu-run (on
+# PATH, or Faugus Launcher's copy): its handler for .exe and .msi files, made their default the
+# first time (owner 2026-11-29: double-clicking one installs it there); a default chosen after that
+# is kept. GLib ignores an entry whose program is not on PATH, and the install runs before
+# ~/.local/bin is on it.
+install_winapp() {
+    local src="$1" apps="$HOME/.local/share/applications" id=infynitae-winapp.desktop t ok=true
+    local done_mark="$INFY_STATE/winapp-default"
+    local PATH="$HOME/.local/bin:$PATH"
+    if ! command -v umu-run >/dev/null 2>&1 && [ ! -x "$HOME/.local/share/faugus-launcher/umu-run" ]; then
+        return 0
+    fi
+    mkdir -p "$apps"
+    install -m 644 "$src/live/winapp/$id" "$apps/$id" || { warn "Could not install $apps/$id"; return 0; }
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q "$apps" || warn "Could not update $apps/mimeinfo.cache"
+    fi
+    [ -f "$done_mark" ] && return 0
+    if ! command -v gio >/dev/null 2>&1; then
+        warn "gio is missing (glib2): .exe and .msi files do not open in the Windows apps folder"
+        return 0
+    fi
+    for t in $(sed -n 's/^MimeType=//p' "$src/live/winapp/$id" | tr ';' ' '); do
+        gio mime "$t" "$id" >/dev/null || { warn "Could not make $id open $t"; ok=false; }
+    done
+    [ "$ok" = true ] && mkdir -p "$INFY_STATE" && : > "$done_mark"
+    return 0
 }
 
 # The config: created when missing, with the parts left out switched off too, so it says what the

@@ -248,6 +248,7 @@ fi
 install_config "$REPO_DIR"
 install_default_apps
 want_foreign_apps && install_foreign_apps "$REPO_DIR"
+install_winapp "$REPO_DIR"
 
 # 8. a running session: restart the helpers in place (windows stay open)
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"

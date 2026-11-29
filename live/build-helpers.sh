@@ -102,6 +102,8 @@ build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
 build_rust infynitae-sandbox-socket "$LIVE/sandbox-socket"
 # PC health collector and condensed event log (docs/HEALTH.md)
 build_rust infynitae-health "$LIVE/health"
+# Windows apps in one folder: runner and Start menu watcher (docs/WINDOWS_APPS.md)
+build_rust infynitae-winapp "$LIVE/winapp"
 
 if [ -n "$FAILED" ]; then
     echo "[build-helpers] Not built:$FAILED" >&2
