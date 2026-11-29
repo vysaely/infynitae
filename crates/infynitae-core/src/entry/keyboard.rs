@@ -38,23 +38,11 @@ impl Core {
         }
 
         let interaction_active = self.input.interaction.active();
-        let matched = (!self.is_capturing_key())
+        // a window holding the shortcuts gets every chord without Super; every Super chord, the
+        // user's own included, stays ours (owner, 2026-11-29: a fullscreen game took them all)
+        let matched = (!self.is_capturing_key() && (!self.shortcuts_inhibited || modifiers.logo))
             .then(|| self.resolve_key_binding(key, modifiers, interaction_active))
-            .flatten()
-            .filter(|a| {
-                !self.shortcuts_inhibited
-                    || matches!(
-                        a,
-                        KeyAction::SpawnLockScreen
-                            | KeyAction::ForceCloseFocused
-                            | KeyAction::FocusNext
-                            | KeyAction::ToggleWindowList
-                            | KeyAction::ToggleLauncher
-                            | KeyAction::ControlMenu
-                            | KeyAction::ToggleOverview
-                            | KeyAction::SpawnSystemMonitor
-                    )
-            });
+            .flatten();
 
         // K3: keys that change XKB modifier or lock state are never compositor-owned (observe mode)
         if mods_changed {
@@ -294,117 +282,123 @@ mod tests {
     use crate::pointer::PointerState;
     use crate::protocol::Effect;
 
-    /// While the focused window holds a shortcuts inhibitor, a bound chord goes to it as a key;
-    /// Super+Shift+L still locks and Super+Shift+Delete still ends it; given back, the chord is the
-    /// compositor's again.
+    /// While the focused window holds a shortcuts inhibitor, every Super chord stays the
+    /// compositor's, the user's own included, and every chord without Super goes to the window as
+    /// keys (owner, 2026-11-29); given back, a chord without Super is the compositor's again.
     #[test]
-    fn inhibited_shortcuts_go_to_the_window_except_lock() {
+    fn inhibited_shortcuts_keep_every_super_chord() {
+        use crate::input::keys::{
+            KEY_A, KEY_B, KEY_DELETE, KEY_ESC, KEY_L, KEY_LEFTALT, KEY_LEFTMETA, KEY_LEFTSHIFT,
+            KEY_Q, KEY_SLASH, KEY_SYSRQ, KEY_TAB, KEY_VOLUMEUP, KEY_W, KeyAction, UserBindings,
+            parse_chord,
+        };
         let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
         let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
         let w = map_windows(&mut c, a, 1)[0];
         c.set_focus(&mut i, Some(w)).unwrap();
-        let logo = Modifiers {
-            logo: true,
-            shift: false,
-            ctrl: false,
-            alt: false,
-        };
-        let held = std::cell::Cell::new(logo);
+        let alt_f4 = parse_chord("ALT+F4").unwrap();
+        c.set_key_bindings(UserBindings {
+            chords: vec![
+                (parse_chord("SUPER+B").unwrap(), Some(KeyAction::Exec(0))),
+                (parse_chord("CTRL+ALT+B").unwrap(), Some(KeyAction::Exec(1))),
+                (alt_f4, Some(KeyAction::CloseFocused)),
+            ],
+            moved: Vec::new(),
+        });
         let mut time = 1000;
-        let mut press = |c: &mut Core, key, mods_changed| {
-            time += 1000;
-            let fx = c
-                .physical_input_vec(
+        // `key` pressed and released with the modifier keys `held` down around it
+        let mut chord = |c: &mut Core, held: &[u32], key: u32| {
+            let mut mods = Modifiers::default();
+            let mut ev = |c: &mut Core, key, pressed, mods, mods_changed| {
+                time += 1000;
+                c.physical_input_vec(
                     &mut i,
                     crate::PhysicalEvent::KeyboardKey {
                         key,
-                        pressed: true,
-                        modifiers: held.get(),
+                        pressed,
+                        modifiers: mods,
                         mods_changed,
                         time_us: time,
                     },
                 )
-                .unwrap();
-            time += 1000;
-            let _ = c.physical_input_vec(
-                &mut i,
-                crate::PhysicalEvent::KeyboardKey {
-                    key,
-                    pressed: false,
-                    modifiers: held.get(),
-                    mods_changed: false,
-                    time_us: time,
-                },
-            );
+                .unwrap()
+            };
+            for &m in held {
+                match m {
+                    KEY_LEFTMETA => mods.logo = true,
+                    KEY_LEFTSHIFT => mods.shift = true,
+                    KEY_LEFTALT => mods.alt = true,
+                    _ => mods.ctrl = true,
+                }
+                ev(c, m, true, mods, true);
+            }
+            let fx = ev(c, key, true, mods, false);
+            ev(c, key, false, mods, false);
+            for &m in held.iter().rev() {
+                ev(c, m, false, Modifiers::default(), true);
+            }
             fx
         };
-        use crate::input::keys::{KEY_ESC, KEY_L, KEY_LEFTMETA, KEY_Q};
-        let _ = press(&mut c, KEY_LEFTMETA, true);
         let forwarded = |fx: &[Effect], key| {
             fx.iter().any(
                 |e| matches!(e, Effect::KeyboardForward { key: k, pressed: true, .. } if *k == key),
             )
         };
+        let ctrl = crate::input::keys::KEY_LEFTCTRL;
+        let sup = KEY_LEFTMETA;
 
-        assert!(
-            !forwarded(&press(&mut c, KEY_Q, false), KEY_Q),
-            "Super+Q is a shortcut"
-        );
+        let fx = chord(&mut c, &[ctrl, KEY_LEFTALT], KEY_B);
+        assert!(fx.contains(&Effect::Exec(1)), "not inhibited: {fx:?}");
         c.set_shortcuts_inhibited(true);
-        let fx = press(&mut c, KEY_Q, false);
-        assert!(
-            forwarded(&fx, KEY_Q),
-            "inhibited: Super+Q reaches the window: {fx:?}"
-        );
-        assert!(
-            !fx.contains(&Effect::SpawnTerminal),
-            "and starts nothing: {fx:?}"
-        );
-        held.set(Modifiers {
-            shift: true,
-            ..logo
-        });
-        let fx = press(&mut c, KEY_ESC, false);
-        assert!(
-            fx.contains(&Effect::SpawnSystemMonitor),
-            "a stuck fullscreen game can't hide the system monitor: {fx:?}"
-        );
-        let fx = press(&mut c, KEY_L, false);
-        held.set(logo);
-        assert!(
-            fx.contains(&Effect::SpawnLockScreen),
-            "Super+Shift+L still locks: {fx:?}"
-        );
-        assert!(!forwarded(&fx, KEY_L), "and the window does not get it");
-        let fx = press(&mut c, crate::input::keys::KEY_TAB, false);
-        assert!(
-            !forwarded(&fx, crate::input::keys::KEY_TAB),
-            "Super+Tab always leaves the window: {fx:?}"
-        );
-        for key in [
-            crate::input::keys::KEY_W,
-            crate::input::keys::KEY_L,
-            crate::input::keys::KEY_A,
+
+        for (held, key, effect) in [
+            (&[sup][..], KEY_Q, Effect::SpawnTerminal),
+            (&[sup], KEY_W, Effect::ToggleLauncher),
+            (&[sup], KEY_A, Effect::SpawnControlMenu),
+            (&[sup], KEY_L, Effect::ToggleWindowList),
+            (&[sup], KEY_SLASH, Effect::ToggleShortcuts),
+            (&[sup], KEY_B, Effect::Exec(0)),
+            (&[sup, KEY_LEFTSHIFT], KEY_L, Effect::SpawnLockScreen),
+            (&[sup, KEY_LEFTSHIFT], KEY_ESC, Effect::SpawnSystemMonitor),
+            (&[sup, KEY_LEFTSHIFT], KEY_DELETE, Effect::ForceClose(w)),
         ] {
-            let fx = press(&mut c, key, false);
-            assert!(!forwarded(&fx, key), "the edge stays reachable: {fx:?}");
+            let fx = chord(&mut c, held, key);
+            assert!(
+                fx.contains(&effect),
+                "inhibited: {held:?}+{key} stays ours: {fx:?}"
+            );
+            assert!(!forwarded(&fx, key), "and the window does not get it");
         }
-        held.set(Modifiers {
-            shift: true,
-            ..logo
-        });
-        let fx = press(&mut c, crate::input::keys::KEY_DELETE, false);
-        held.set(logo);
+        let fx = chord(&mut c, &[sup], KEY_TAB);
         assert!(
-            fx.contains(&Effect::ForceClose(w)),
-            "Super+Shift+Delete ends the window that holds the shortcuts: {fx:?}"
+            !forwarded(&fx, KEY_TAB),
+            "Super+Tab leaves the window: {fx:?}"
         );
-        assert!(!forwarded(&fx, crate::input::keys::KEY_DELETE));
+
+        for (held, key) in [
+            (&[][..], KEY_TAB),
+            (&[KEY_LEFTALT], alt_f4.key),
+            (&[ctrl, KEY_LEFTALT], KEY_B),
+            (&[], KEY_VOLUMEUP),
+            (&[], KEY_SYSRQ),
+        ] {
+            let fx = chord(&mut c, held, key);
+            assert!(
+                forwarded(&fx, key),
+                "inhibited: {held:?}+{key} without Super reaches the window: {fx:?}"
+            );
+            assert!(
+                !fx.iter().any(|e| matches!(
+                    e,
+                    Effect::Exec(_) | Effect::CloseRequest(_) | Effect::VolumeUp
+                )),
+                "and does nothing else: {fx:?}"
+            );
+        }
+
         c.set_shortcuts_inhibited(false);
-        assert!(
-            !forwarded(&press(&mut c, KEY_Q, false), KEY_Q),
-            "given back"
-        );
+        let fx = chord(&mut c, &[ctrl, KEY_LEFTALT], KEY_B);
+        assert!(fx.contains(&Effect::Exec(1)), "given back: {fx:?}");
     }
 
     /// Super+arrow with the pointer left over empty canvas: Super+Shift+C and Super+Shift+Delete
@@ -627,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn super_slash_and_f1_emit_toggle_shortcuts_unless_inhibited() {
+    fn super_slash_and_f1_emit_toggle_shortcuts() {
         use crate::input::keys::{KEY_F1, KEY_LEFTMETA, KEY_SLASH};
         let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
         let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
@@ -679,20 +673,5 @@ mod tests {
                 "key {key} is intercepted: {fx:?}"
             );
         }
-
-        c.set_shortcuts_inhibited(true);
-        let fx = press_key(&mut c, KEY_SLASH, logo, false);
-        assert!(
-            !fx.contains(&Effect::ToggleShortcuts),
-            "inhibited app receives Super+/: {fx:?}"
-        );
-        assert!(fx.iter().any(|e| matches!(
-            e,
-            Effect::KeyboardForward {
-                key: KEY_SLASH,
-                pressed: true,
-                ..
-            }
-        )));
     }
 }
