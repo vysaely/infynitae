@@ -105,9 +105,11 @@ these by date, e.g. "(owner, 2026-10-24)".
   frame in 11 at full FPS): until then its window shows the previous frame. Every fullscreen window
   gets game mode, however it is shown. LATENCY_STATS also logs why frames are not shown directly.
 - **An app can take the shortcuts while it has focus** (2026-10-25, `keyboard-shortcuts-inhibit`:
-  a VM, a remote desktop, a game): its keys go to it, Super-chords included, until it lets go
-  or loses focus. Super+Shift+L (lock), and since 2026-11-01 Super+Tab, Super+W, Super+L and Super+A (a fullscreen game
-  took them, "what if I need it"), since 2026-11-22 Super+Shift+Delete (force close), Ctrl+Alt+Backspace (quit) and Ctrl+Alt+F1… (terminals) always stay yours.
+  a VM, a remote desktop, a game): its keys go to it until it lets go or loses focus. Every chord
+  with Super stays yours, your own `BIND_`/`EXEC_` ones included (2026-11-29: Stalcraft in
+  fullscreen "is taking all my hotkeys"; before, only Super+Shift+L, Super+Tab, Super+W, Super+L,
+  Super+A and Super+Shift+Delete did), and so do Ctrl+Alt+Backspace (quit) and Ctrl+Alt+F1…
+  (terminals); chords without Super (Print, media keys, your Ctrl+Alt+… ones) go to the app.
 - **Holding Super frees a cursor a game captured** (2026-10-25, "feel free in my desktop";
   `SUPER_FREES_CURSOR`).
 
