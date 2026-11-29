@@ -116,8 +116,8 @@ fn against(start: i64, len: i64, line2: i64) -> std::cmp::Ordering {
 /// is nearest the staying rect's centre. A spot that keeps the rect where it was against that
 /// centre's lines (left, across or right; above, across or below) is taken before any other, so
 /// a row stays a row and a window above stays above; between equal spots, the one nearest its
-/// old place. A pocket left inside the group is then one no later rect fits. The new places,
-/// index for index; `None` for no rects.
+/// old place. Free space between placed rects is taken by a later rect that fits it when it is
+/// that rect's nearest spot on its side. The new places, index for index; `None` for no rects.
 ///
 /// Measured from the staying rect, not from the middle itself: with the windows at the corners
 /// of a square, the middle is the empty centre, and the others would crowd onto its lines away
