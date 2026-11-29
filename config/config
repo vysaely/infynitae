@@ -132,8 +132,8 @@ PLACEMENT_POLICY="cluster"
 
 CLUSTER_SORT="off"
     # Where a new window of an app opens; nothing moves the windows already open. Windows near
-    # each other (a cluster) are sorted only by hand: BIND_CLUSTER_LAYOUT (a grid, the focused
-    # window first, no default key) or Super+Shift+G (by app)
+    # each other (a cluster) are sorted only by hand: BIND_CLUSTER_LAYOUT (pulled together around
+    # the window nearest the cluster's middle, no default key) or Super+Shift+G (by app)
     # default: off   (beside the windows nearest the pointer, by PLACEMENT_POLICY)
     #   app         a new window opens beside its app's window in view instead of at the pointer
 

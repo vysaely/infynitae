@@ -256,6 +256,13 @@ these by date, e.g. "(owner, 2026-10-24)".
   opens a new window beside its app's window in view. Later the same day (owner: "make it
   dynamic so windows go close to where the others are"): the grid is packed, each window at its
   own width in its row and at the row's top, 12 px apart, no column or slot sizes.
+  2026-11-29 (owner: "i want to make cluster sort by just magnetizing the closest windows to each
+  other as close as possible", "like fill in places around the free space in the cluster";
+  replace the grid, pull toward the cluster's middle): the magnet in place of the grid. The
+  window nearest the middle stays and the others close up around it, nearest first, each on its
+  side where it can; `infynitae msg arrange grid` is no longer accepted. Measured from the
+  staying window's centre: from the middle itself, windows at the corners of a square crowd onto
+  the empty centre's lines away from the one that stays.
   docs/WINDOWS.md "Cluster layouts".
 - **Drag-and-drop is offered** (2026-11-23, owner: Discord's server list "doesnt hold the mouse";
   refused since 2026-10-16). An app drags only while you hold a press on it; the drag goes to the
