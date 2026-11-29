@@ -187,7 +187,7 @@ impl Core {
             }
             KeyAction::ArrangeCluster => {
                 if let Some(id) = self.focus.target() {
-                    self.arrange_cluster(id, crate::arrange::ClusterLayout::Grid, proof, out);
+                    self.arrange_cluster(id, crate::arrange::ClusterLayout::Magnet, proof, out);
                 }
                 return;
             }
