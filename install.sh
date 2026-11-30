@@ -248,6 +248,7 @@ install_system_files "$INSTALL_DIR"
 install_config "$INSTALL_DIR"
 install_default_apps
 [ "$FOREIGN_APPS" = true ] && install_foreign_apps "$INSTALL_DIR"
+install_winapp "$INSTALL_DIR"
 if [ "$SNAP_PAC" = true ] && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ] \
     && [ ! -f /etc/snapper/configs/root ]; then
     echo "==> snap-pac needs a snapper config for /: sudo snapper -c root create-config /"

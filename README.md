@@ -141,6 +141,7 @@ within 5 s it stops restarting. `infynitae-session stop` ends the session.
 | [ROADMAP](docs/ROADMAP.md) | What comes next, and ideas such as desktops on the canvas |
 | [COMPONENTS](docs/COMPONENTS.md) | Every piece of the desktop and what to use instead |
 | [WINDOWS](docs/WINDOWS.md) | Where windows open, move and grow, and why |
+| [WINDOWS_APPS](docs/WINDOWS_APPS.md) | Windows programs in one folder, and in the launcher |
 | [DRIVES](docs/DRIVES.md) | Drives named by Roman numeral (`/mnt/V`) |
 | [RECOVERY](docs/RECOVERY.md) | Rolling back Infynitae updates and Arch snapshots |
 | [SECURITY](docs/SECURITY.md) | Who may capture the screen, read the clipboard, send input |

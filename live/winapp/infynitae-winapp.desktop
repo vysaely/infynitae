@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Windows app
+Comment=Runs a Windows program (.exe, .msi) with Proton in the Windows apps folder
+Exec=infynitae-winapp run %f
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msi;
+NoDisplay=true
+Terminal=false

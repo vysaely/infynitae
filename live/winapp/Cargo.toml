@@ -1,0 +1,28 @@
+# Windows apps in one folder (`infynitae-winapp`, docs/WINDOWS_APPS.md): runs .exe and .msi files
+# in one Wine prefix through umu-run, and turns the prefix's Start menu shortcuts into launcher
+# entries. Its own crate and lockfile, outside the compositor workspace, like live/health.
+[package]
+name = "infynitae-winapp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Windows apps in one Wine prefix: runner and Start menu watcher"
+
+[[bin]]
+name = "infynitae-winapp"
+path = "src/main.rs"
+
+[dependencies]
+# inotify, poll
+libc = "0.2"
+# the icons the launcher shows, from the pictures inside .exe files
+png = "0.18"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# not a member of the compositor's workspace
+[workspace]

@@ -577,6 +577,19 @@ UPDATE_CHECK="true"
     # default: true
     # options: true  · false
 
+WINDOWS_APPS_PREFIX="~/Games/Windows"
+    # The one folder (Wine prefix) Windows programs opened from a file manager install and run in
+    # (infynitae-winapp, docs/WINDOWS_APPS.md); their Start menu shortcuts show in the launcher
+    # [reload]
+    # default: ~/Games/Windows
+
+WINDOWS_APPS_PROTON="auto"
+    # The Proton those programs run with [use]
+    # default: auto
+    #   auto    the newest in Steam's compatibilitytools.d or steamapps/common (umu fetches its
+    #           own when there is none)
+    #    a folder name there, e.g. "GE-Proton10-25"  · a full path
+
 ENABLE_EDGE="true"
     # The edge: panels that open from the screen's edges (below) [reload] (ENABLE_ISLAND, its old
     # name, still works)

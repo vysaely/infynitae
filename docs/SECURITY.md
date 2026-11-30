@@ -142,6 +142,11 @@ security-context-v1 listener, so they are sandboxed apps (above): no capture, cl
 focus, typing for you, window list, display, layers or lock unless you list their app id,
 `infynitae.windows.NAME` (NAME is the program's C: drive) or `infynitae.android`.
 
+Windows programs opened by double-click on a PC with umu-run go to `infynitae-winapp` instead
+([WINDOWS_APPS.md](WINDOWS_APPS.md)): one shared Wine prefix, no sandbox, the program runs as you
+with all your files, like one started from Faugus or Lutris. `infynitae-windows-run` (Open with
+"Windows program, in a sandbox") is the way to run one you do not trust.
+
 What a Windows program sees, and nothing else of the machine:
 
 - `/usr`, `/etc` and `/sys`, read-only (the system's programs and settings, as any user sees them)

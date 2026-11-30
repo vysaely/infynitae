@@ -61,7 +61,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/audit.tgz" --strip-components=1 -C "$RUNNER_TEMP/audit"
       - run: |
           status=0
-          for lock in Cargo.lock live/edge-apps/Cargo.lock live/shot-rs/Cargo.lock live/files/Cargo.lock live/sandbox-socket/Cargo.lock live/health/Cargo.lock; do
+          for lock in Cargo.lock live/edge-apps/Cargo.lock live/shot-rs/Cargo.lock live/files/Cargo.lock live/sandbox-socket/Cargo.lock live/health/Cargo.lock live/winapp/Cargo.lock; do
             "$RUNNER_TEMP/audit/cargo-audit" audit --file "$lock" || status=1
           done
           exit $status
@@ -187,6 +187,31 @@ jobs:
           name: infynitae-health
           path: live/health/target/debug/infynitae-health
 
+
+  # Windows apps in one folder (live/winapp): its own crate, built and tested like health.
+  winapp:
+    name: Windows apps (Rust)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain pinned by rust-toolchain.toml
+        run: |
+          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2.7.8
+        with:
+          workspaces: live/winapp
+      - run: cd live/winapp && cargo fmt -- --check
+      - run: cd live/winapp && cargo clippy --locked --all-targets -- -D warnings
+      - name: Unused dependencies (cargo-machete)
+        run: |
+          mkdir -p "$RUNNER_TEMP/machete"
+          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
+          PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/winapp
+      - run: cd live/winapp && cargo test --locked
+      - run: cd live/winapp && cargo build --locked
 
   # File picker and manager (live/files): its own crate, built and tested like shot-rs and edge-apps.
   files:

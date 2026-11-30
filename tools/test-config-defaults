@@ -127,4 +127,12 @@ rm -rf "$HOME/.local/share/icons"
 got=$(sh -c 'unset FILE_PICKER; . live/env.sh >/dev/null 2>&1; echo "$FILE_PICKER"')
 check "FILE_PICKER in env.sh defaults to infynitae" "$got" "infynitae"
 
+# 12. WINDOWS_APPS_PREFIX and WINDOWS_APPS_PROTON: infynitae-winapp reads the config itself, with
+# its own copies of the defaults
+for key in PREFIX PROTON; do
+    want=$(sed -n "s/^WINDOWS_APPS_$key=\"\(.*\)\"$/\1/p" config/config)
+    got=$(sed -n "s/^pub const DEFAULT_$key: &str = \"\(.*\)\";$/\1/p" live/winapp/src/config.rs)
+    check "WINDOWS_APPS_$key in infynitae-winapp is the config's default" "$got" "$want"
+done
+
 [ "$fails" = 0 ] && echo "test-config-defaults: passed" || { echo "test-config-defaults: $fails failed"; exit 1; }
