@@ -11,6 +11,7 @@ updates:
       - "/live/files"
       - "/live/sandbox-socket"
       - "/live/health"
+      - "/live/winapp"
     schedule:
       interval: weekly
     groups:

@@ -299,6 +299,60 @@ check "the choice is saved and read back" "$(XDG_STATE_HOME="$TMP/state" bash -c
     load_install_choices
     echo "$FOREIGN_APPS"')" true
 
+# 9b. Windows apps in one folder (install_winapp), with GLib's own gio in a fake home: nothing
+# without umu-run; with Faugus's umu-run, .exe and .msi open with infynitae-winapp, taken over from
+# another launcher the first time only.
+winapp() {
+    home="$TMP/winapp-$1"
+    [ "${2:-}" = again ] || {
+        rm -rf "$home"
+        mkdir -p "$home/sys/applications" "$home/home/.config" "$home/home/.local/bin" "$home/bin"
+        for p in home/.local/bin/infynitae-winapp bin/other; do
+            printf '#!/bin/sh\n' > "$home/$p"
+            chmod +x "$home/$p"
+        done
+        printf '[Desktop Entry]\nType=Application\nName=Other launcher\nExec=other %%f\nMimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msi;\n' \
+            > "$home/sys/applications/other-launcher.desktop"
+        printf '[MIME Cache]\napplication/x-ms-dos-executable=other-launcher.desktop;\napplication/x-msdownload=other-launcher.desktop;\napplication/x-msi=other-launcher.desktop;\n' \
+            > "$home/sys/applications/mimeinfo.cache"
+        printf '[Default Applications]\napplication/x-ms-dos-executable=other-launcher.desktop\n' \
+            > "$home/home/.config/mimeapps.list"
+        if [ "$1" != no-umu ]; then
+            mkdir -p "$home/home/.local/share/faugus-launcher"
+            printf '#!/bin/sh\n' > "$home/home/.local/share/faugus-launcher/umu-run"
+            chmod +x "$home/home/.local/share/faugus-launcher/umu-run"
+        fi
+    }
+    # the person picks the other launcher again for .exe
+    if [ "${2:-}" = again ]; then
+        env -i PATH="$home/bin:$PATH" HOME="$home/home" XDG_DATA_DIRS="$home/sys" \
+            gio mime application/x-ms-dos-executable other-launcher.desktop >/dev/null
+    fi
+    env -i PATH="$home/bin:$PATH" HOME="$home/home" XDG_DATA_DIRS="$home/sys" bash -c '
+        . "'"$REPO_DIR"'/live/install-lib.sh"
+        install_winapp "'"$REPO_DIR"'"
+        PATH="$HOME/.local/bin:$PATH"
+        for t in application/x-ms-dos-executable application/x-msdownload application/x-msi; do
+            printf "%s " "$(default_app "$t")"
+        done
+    ' 2>&1
+}
+check "infynitae_binary_names lists infynitae-winapp" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-winapp' || true)" "1"
+if command -v gio >/dev/null 2>&1; then
+    check "no umu-run: the other launcher keeps .exe and .msi" "$(winapp no-umu)" \
+        "other-launcher.desktop other-launcher.desktop other-launcher.desktop "
+    check "no umu-run: no handler installed" \
+        "$([ -e "$TMP/winapp-no-umu/home/.local/share/applications/infynitae-winapp.desktop" ] && echo yes || echo no)" no
+    check "Faugus's umu-run: .exe and .msi open with infynitae-winapp" "$(winapp faugus)" \
+        "infynitae-winapp.desktop infynitae-winapp.desktop infynitae-winapp.desktop "
+    check "a default chosen afterwards is kept at the next update" "$(winapp faugus again)" \
+        "other-launcher.desktop infynitae-winapp.desktop infynitae-winapp.desktop "
+else
+    echo "FAIL gio (glib2) is needed for the Windows apps handler checks"
+    fail=1
+fi
+
 # 10. Disk guard install (install_disk_guard / install_btrfs_guard): non-btrfs no-op vs btrfs
 DG_BIN="$TMP/dg-bin"
 mkdir -p "$DG_BIN"

@@ -371,6 +371,14 @@ case "${AUTO_ROTATE:-auto}" in
         ;;
 esac
 
+# 6f2. Windows apps in one folder: shortcuts their installers put in the prefix's Start menu show
+# in the launcher (infynitae-winapp watch, docs/WINDOWS_APPS.md; it ends at once on a PC with
+# neither umu-run nor the folder)
+WINAPP_BIN=$(infy_bin infynitae-winapp || true)
+if [ -n "$WINAPP_BIN" ]; then
+    "$WINAPP_BIN" watch >/dev/null 2>&1 &
+fi
+
 # 6g. RustDesk's service decides X11 or Wayland once per login, while this session is still a
 # text console, and then guesses X11: no Wayland display for its windows (the "someone is
 # connected" window never opens). Restarted now that the session is Wayland, it looks again.

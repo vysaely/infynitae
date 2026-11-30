@@ -212,6 +212,8 @@ pub const FILE_ONLY: &[&str] = &[
     "ENABLE_REPLAY_BUFFER",
     "REPLAY_DIR",
     "GLOBAL_SHORTCUTS",
+    "WINDOWS_APPS_PREFIX",
+    "WINDOWS_APPS_PROTON",
 ];
 
 /// One card of Settings drawn from its table.
