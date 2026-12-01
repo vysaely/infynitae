@@ -164,6 +164,7 @@ typedef struct {
     uint32_t name;
     struct wl_output *output;
     struct zxdg_output_v1 *xdg;
+    char *connector;
     int32_t x, y, w, h;
 } Output;
 
@@ -197,10 +198,16 @@ static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t w, int
     o->w = w;
     o->h = h;
 }
+static void xdg_output_name(void *data, struct zxdg_output_v1 *x, const char *name) {
+    (void)x;
+    Output *o = data;
+    g_free(o->connector);
+    o->connector = g_strdup(name);
+}
 static void xdg_output_noop(void *data, struct zxdg_output_v1 *x) {}
 static void xdg_output_str(void *data, struct zxdg_output_v1 *x, const char *s) {}
 static const struct zxdg_output_v1_listener xdg_output_listener = {
-    xdg_output_position, xdg_output_size, xdg_output_noop, xdg_output_str, xdg_output_str,
+    xdg_output_position, xdg_output_size, xdg_output_noop, xdg_output_name, xdg_output_str,
 };
 
 static void output_watch(Output *o) {
@@ -308,7 +315,7 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
         vp_manager = wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, 2);
     } else if (strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
         vk_manager = wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
-    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0 && version >= 2) {
         xdg_output_manager = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, 2);
         for (GList *l = outputs; l; l = l->next)
             output_watch(l->data);
@@ -323,6 +330,7 @@ static void registry_global_remove(void *data, struct wl_registry *r, uint32_t n
                 zxdg_output_v1_destroy(o->xdg);
             wl_output_destroy(o->output);
             outputs = g_list_delete_link(outputs, l);
+            g_free(o->connector);
             g_free(o);
             return;
         }
@@ -373,8 +381,14 @@ typedef struct {
     guint32 source_type; /* CAST_MONITOR or CAST_WINDOW */
     gboolean has_position;
     int32_t x, y, w, h; /* where the stream's screen is, logical px */
+    char *connector;    /* xdg_output name from screencast.c, for wl_output identity matching */
     struct zwlr_virtual_pointer_v1 *pointer; /* bound to that screen, for absolute motion */
 } Stream;
+
+static void stream_clear(gpointer data) {
+    Stream *st = data;
+    g_clear_pointer(&st->connector, g_free);
+}
 
 #define KEY_LEFTSHIFT 42
 #define KEY_RIGHTSHIFT 54
@@ -506,6 +520,7 @@ static Session *session_new(const char *handle, const char *app_id, gboolean rem
     s->app_id = g_strdup(app_id);
     s->remote = remote;
     s->streams = g_array_new(FALSE, TRUE, sizeof(Stream));
+    g_array_set_clear_func(s->streams, stream_clear);
     s->reg_id = g_dbus_connection_register_object(
         conn, handle, g_dbus_node_info_lookup_interface(node, SESSION_IFACE), &vtable, NULL, NULL, NULL);
     rd_sessions = g_list_append(rd_sessions, s);
@@ -605,10 +620,25 @@ static Session *session_find_by_request(const char *handle) {
     return NULL;
 }
 
-/* Only positioned monitor streams map to a wl_output; window streams omit position (so their
- * default (0, 0) must not collide with an output at (0, 0)). */
+/* Only monitor streams map to a wl_output: match by xdg_output connector identity first so
+ * overlapping or moved outputs stay distinct, falling back to (x, y) when names are absent. */
 static Output *output_for_stream(const Stream *st) {
-    if (st->source_type != CAST_MONITOR || !st->has_position)
+    if (st->source_type != CAST_MONITOR)
+        return NULL;
+    if (st->connector && *st->connector) {
+        gboolean any_named = FALSE;
+        for (GList *l = outputs; l; l = l->next) {
+            Output *o = l->data;
+            if (o->connector && *o->connector) {
+                any_named = TRUE;
+                if (g_strcmp0(o->connector, st->connector) == 0)
+                    return o;
+            }
+        }
+        if (any_named)
+            return NULL;
+    }
+    if (!st->has_position)
         return NULL;
     for (GList *l = outputs; l; l = l->next) {
         Output *o = l->data;
@@ -659,6 +689,11 @@ static void keep_streams(Session *s, GVariant *streams, GVariantBuilder *out) {
         g_variant_lookup(props, "source_type", "u", &st.source_type);
         st.has_position = g_variant_lookup(props, "position", "(ii)", &st.x, &st.y);
         g_variant_lookup(props, "size", "(ii)", &st.w, &st.h);
+        if (s->cast && st.source_type == CAST_MONITOR) {
+            const char *connector = cast_stream_connector(s->cast, node_id);
+            if (connector)
+                st.connector = g_strdup(connector);
+        }
         g_array_append_val(s->streams, st);
         g_variant_unref(props);
     }

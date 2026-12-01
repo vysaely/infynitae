@@ -40,6 +40,7 @@
 #define DRM_FORMAT_XRGB8888 0x34325258
 #define MOD_LINEAR UINT64_C(0)
 #define DEFAULT_FPS 60
+#define MAX_STREAMS 16
 
 /* ---- the compositor: screens, windows, capture -------------------------------------------- */
 
@@ -288,6 +289,9 @@ typedef struct {
 typedef struct {
     Cast *cast;
     guint32 kind; /* CAST_MONITOR or CAST_WINDOW */
+    struct wl_output *output; /* for CAST_MONITOR deduplication */
+    struct ext_foreign_toplevel_handle_v1 *toplevel; /* for CAST_WINDOW deduplication */
+    char *connector; /* for CAST_MONITOR output matching */
     int32_t x, y, lw, lh; /* a screen's place and logical size */
     struct ext_image_capture_source_v1 *source;
     struct ext_image_copy_capture_session_v1 *session;
@@ -318,6 +322,7 @@ typedef struct {
 
 struct Cast {
     guint32 types, cursor;
+    gboolean multiple;
     GPtrArray *streams; /* Stream* */
     CastStarted started;
     CastEnded ended;
@@ -452,6 +457,9 @@ static const struct pw_stream_events stream_events = {
     .process = stream_process,
 };
 
+static void cast_report(Cast *c);
+static void stream_fail(Stream *s);
+
 static void stream_connect(Stream *s) {
     uint8_t pod[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
@@ -459,14 +467,15 @@ static void stream_connect(Stream *s) {
     uint32_t n = formats(s, &b, params);
     s->stream = pw_stream_new(pw_core, "infynitae-screencast",
                               pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", NULL));
+    if (!s->stream) {
+        stream_fail(s);
+        return;
+    }
     pw_stream_add_listener(s->stream, &s->listener, &stream_events, s);
     s->node = SPA_ID_INVALID;
     pw_stream_connect(s->stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
                       PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_ALLOC_BUFFERS, params, n);
 }
-
-static void cast_report(Cast *c);
-static void stream_fail(Stream *s);
 
 static void stream_state(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *error) {
     Stream *s = data;
@@ -673,10 +682,23 @@ Cast *cast_new(void) {
 
 void cast_select(Cast *c, GVariant *options) {
     guint32 v;
+    gboolean multiple = FALSE;
     if (g_variant_lookup(options, "types", "u", &v) && (v & (CAST_MONITOR | CAST_WINDOW)))
         c->types = v & (CAST_MONITOR | CAST_WINDOW);
     if (g_variant_lookup(options, "cursor_mode", "u", &v) && (v & (CURSOR_HIDDEN | CURSOR_EMBEDDED)))
         c->cursor = v;
+    c->multiple = g_variant_lookup(options, "multiple", "b", &multiple) && multiple;
+}
+
+const char *cast_stream_connector(const Cast *c, guint32 node) {
+    if (!c || !c->streams)
+        return NULL;
+    for (guint i = 0; i < c->streams->len; i++) {
+        Stream *s = g_ptr_array_index(c->streams, i);
+        if (s->kind == CAST_MONITOR && s->node == node)
+            return s->connector;
+    }
+    return NULL;
 }
 
 static void stream_free(Stream *s) {
@@ -687,29 +709,48 @@ static void stream_free(Stream *s) {
     s->frame = NULL;
     if (s->stream)
         pw_stream_destroy(s->stream); /* its buffers go (remove_buffer) */
-    ext_image_copy_capture_session_v1_destroy(s->session);
-    ext_image_capture_source_v1_destroy(s->source);
-    wl_display_flush(wl);
+    if (s->session)
+        ext_image_copy_capture_session_v1_destroy(s->session);
+    if (s->source)
+        ext_image_capture_source_v1_destroy(s->source);
+    if (wl)
+        wl_display_flush(wl);
+    g_free(s->connector);
     g_free(s);
 }
 
-/* Start's answer once every stream has its PipeWire node (or failed: node 0). */
+/* Tears down half-started streams from the main loop after a startup failure, so pw_stream_destroy
+ * is not called synchronously inside a PipeWire state_changed callback. */
+static gboolean cast_cleanup_streams(gpointer data) {
+    Cast *c = data;
+    c->ending = 0;
+    for (guint i = 0; i < c->streams->len; i++)
+        stream_free(g_ptr_array_index(c->streams, i));
+    g_ptr_array_set_size(c->streams, 0);
+    return G_SOURCE_REMOVE;
+}
+
+/* Start's answer once every stream has its PipeWire node (or any failed: node 0). */
 static void cast_report(Cast *c) {
-    if (!c->started)
+    if (!c->started || c->streams->len == 0)
         return;
+    for (guint i = 0; i < c->streams->len; i++) {
+        Stream *s = g_ptr_array_index(c->streams, i);
+        if (s->node == 0) {
+            CastStarted started = c->started;
+            c->started = NULL;
+            if (!c->ending && c->streams->len > 0)
+                c->ending = g_idle_add(cast_cleanup_streams, c);
+            started(NULL, c->data);
+            return;
+        }
+    }
     GVariantBuilder streams;
     g_variant_builder_init(&streams, G_VARIANT_TYPE("a(ua{sv})"));
     for (guint i = 0; i < c->streams->len; i++) {
         Stream *s = g_ptr_array_index(c->streams, i);
         if (s->node == SPA_ID_INVALID) {
             g_variant_builder_clear(&streams);
-            return;
-        }
-        if (s->node == 0) {
-            g_variant_builder_clear(&streams);
-            CastStarted started = c->started;
-            c->started = NULL;
-            started(NULL, c->data);
             return;
         }
         GVariantBuilder props;
@@ -729,17 +770,26 @@ static void cast_report(Cast *c) {
 }
 
 static Stream *stream_add(Cast *c, guint32 kind, struct ext_image_capture_source_v1 *source) {
+    if (!source)
+        return NULL;
+    struct ext_image_copy_capture_session_v1 *session = ext_image_copy_capture_manager_v1_create_session(
+        copy_manager, source,
+        c->cursor == CURSOR_EMBEDDED ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
+    if (!session) {
+        ext_image_capture_source_v1_destroy(source);
+        return NULL;
+    }
     Stream *s = g_new0(Stream, 1);
     s->cast = c;
     s->kind = kind;
     s->fps = DEFAULT_FPS;
     s->node = SPA_ID_INVALID;
     s->source = source;
-    s->session = ext_image_copy_capture_manager_v1_create_session(
-        copy_manager, source, c->cursor == CURSOR_EMBEDDED ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
+    s->session = session;
     ext_image_copy_capture_session_v1_add_listener(s->session, &session_listener, s);
     g_ptr_array_add(c->streams, s);
-    wl_display_flush(wl);
+    if (wl)
+        wl_display_flush(wl);
     return s;
 }
 
@@ -748,6 +798,78 @@ static char *window_line(Window *w) {
     char *line = g_strdup_printf("Window: %s (%s)", w->title ? w->title : "", w->app_id ? w->app_id : "");
     g_strdelimit(line, "\n\r", ' ');
     return line;
+}
+
+static gboolean cast_has_output(const Cast *c, struct wl_output *output) {
+    for (guint i = 0; i < c->streams->len; i++) {
+        Stream *s = g_ptr_array_index(c->streams, i);
+        if (s->kind == CAST_MONITOR && s->output == output)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean cast_has_toplevel(const Cast *c, struct ext_foreign_toplevel_handle_v1 *handle) {
+    for (guint i = 0; i < c->streams->len; i++) {
+        Stream *s = g_ptr_array_index(c->streams, i);
+        if (s->kind == CAST_WINDOW && s->toplevel == handle)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Parses chooser stdout lines ("Monitor: <name>" or "Window: <title> (<app>)") and opens one
+ * capture stream per unique selection, capped at 1 (single-select) or MAX_STREAMS (multiple). */
+static void cast_apply_choices(Cast *c, const char *out) {
+    if (!out || !*out)
+        return;
+    guint limit = c->multiple ? MAX_STREAMS : 1;
+    char **lines = g_strsplit(out, "\n", -1);
+    for (char **it = lines; *it && c->streams->len < limit; it++) {
+        char *line = g_strstrip(*it);
+        if (!*line)
+            continue;
+        if (g_str_has_prefix(line, "Monitor: ") && (c->types & CAST_MONITOR) && screen_sources) {
+            const char *connector = line + 9;
+            for (GList *l = screens; l; l = l->next) {
+                Screen *sc = l->data;
+                if (g_strcmp0(sc->connector, connector) == 0) {
+                    if (cast_has_output(c, sc->output))
+                        break;
+                    Stream *s = stream_add(c, CAST_MONITOR,
+                                           ext_output_image_capture_source_manager_v1_create_source(
+                                               screen_sources, sc->output));
+                    if (s) {
+                        s->output = sc->output;
+                        s->connector = g_strdup(sc->connector);
+                        s->x = sc->x;
+                        s->y = sc->y;
+                        s->lw = sc->w;
+                        s->lh = sc->h;
+                    }
+                    break;
+                }
+            }
+        } else if (g_str_has_prefix(line, "Window: ") && (c->types & CAST_WINDOW) && window_sources) {
+            for (GList *l = windows; l; l = l->next) {
+                Window *w = l->data;
+                char *wline = window_line(w);
+                gboolean match = g_strcmp0(wline, line) == 0;
+                g_free(wline);
+                if (match) {
+                    if (cast_has_toplevel(c, w->handle))
+                        break;
+                    Stream *s = stream_add(c, CAST_WINDOW,
+                                           ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
+                                               window_sources, w->handle));
+                    if (s)
+                        s->toplevel = w->handle;
+                    break;
+                }
+            }
+        }
+    }
+    g_strfreev(lines);
 }
 
 static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
@@ -771,33 +893,8 @@ static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
             g_printerr("[infynitae-portal] screen sharing: the chooser failed: %s\n", error->message);
         g_error_free(error);
     }
-    char *answer = g_strstrip(out ? out : g_strdup(""));
-    if (g_str_has_prefix(answer, "Monitor: ")) {
-        for (GList *l = screens; l; l = l->next) {
-            Screen *sc = l->data;
-            if (g_strcmp0(sc->connector, answer + 9) == 0) {
-                Stream *s = stream_add(c, CAST_MONITOR, ext_output_image_capture_source_manager_v1_create_source(
-                                                            screen_sources, sc->output));
-                s->x = sc->x;
-                s->y = sc->y;
-                s->lw = sc->w;
-                s->lh = sc->h;
-                break;
-            }
-        }
-    } else if (g_str_has_prefix(answer, "Window: ") && window_sources) {
-        for (GList *l = windows; l; l = l->next) {
-            char *line = window_line(l->data);
-            gboolean match = g_strcmp0(line, answer) == 0;
-            g_free(line);
-            if (match) {
-                stream_add(c, CAST_WINDOW, ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
-                                               window_sources, ((Window *)l->data)->handle));
-                break;
-            }
-        }
-    }
-    g_free(answer);
+    cast_apply_choices(c, out);
+    g_free(out);
     if (c->streams->len == 0 && c->started) {
         CastStarted started = c->started;
         c->started = NULL;
@@ -806,6 +903,7 @@ static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
 }
 
 void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
+    cast_cancel(c);
     c->started = started;
     c->ended = ended;
     c->data = data;
@@ -825,8 +923,14 @@ void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
     char *chooser = g_build_filename(checkout, "live", "screenshare-chooser", NULL);
     g_free(checkout);
     GError *error = NULL;
-    GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE, &error,
-                                      chooser, NULL);
+    GSubprocessLauncher *launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+    if (c->multiple)
+        g_subprocess_launcher_setenv(launcher, "INFYNITAE_CHOOSER_MULTIPLE", "1", TRUE);
+    else
+        g_subprocess_launcher_unsetenv(launcher, "INFYNITAE_CHOOSER_MULTIPLE");
+    GSubprocess *p = g_subprocess_launcher_spawn(launcher, &error, chooser, NULL);
+    g_object_unref(launcher);
     g_free(chooser);
     if (!p) {
         g_printerr("[infynitae-portal] screen sharing: no chooser: %s\n", error->message);
