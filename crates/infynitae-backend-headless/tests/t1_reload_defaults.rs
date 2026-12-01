@@ -216,13 +216,13 @@ fn zoom_feel_parses_all_modes_and_resets_to_smooth_when_removed() {
         assert_eq!(ls.state.core().zoom_feel(), expected, "value {val}");
     }
 
-    reload(&mut ls, temp.path(), "ZOOM_FEEL=\"instant\"\n");
-    assert_eq!(ls.state.core().zoom_feel(), ZoomFeel::Instant);
+    reload(&mut ls, temp.path(), "ZOOM_FEEL=\"smooth\"\n");
+    assert_eq!(ls.state.core().zoom_feel(), ZoomFeel::Smooth);
 
     reload(&mut ls, temp.path(), "");
     assert_eq!(
         ls.state.core().zoom_feel(),
-        ZoomFeel::Smooth,
-        "removed ZOOM_FEEL resets to Smooth"
+        ZoomFeel::Instant,
+        "removed ZOOM_FEEL resets to Instant"
     );
 }
