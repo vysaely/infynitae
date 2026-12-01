@@ -19,8 +19,10 @@ typedef void (*CastEnded)(gpointer data);
 void learn_wayland_display(void);
 /* A cast, or NULL when the compositor offers no capture or PipeWire is not there. */
 Cast *cast_new(void);
-/* The sources an app asked for (SelectSources' options: types, cursor_mode). */
+/* The sources an app asked for (SelectSources' options: types, cursor_mode, multiple). */
 void cast_select(Cast *cast, GVariant *options);
+/* The output connector name of a monitor stream in `cast`, or NULL if not a monitor stream. */
+const char *cast_stream_connector(const Cast *cast, guint32 node);
 /* Asks which source (live/screenshare-chooser), then starts its stream. */
 void cast_start(Cast *cast, CastStarted started, CastEnded ended, gpointer data);
 /* Cancels a pending chooser or active streams without freeing the cast configuration. */

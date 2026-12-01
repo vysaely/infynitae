@@ -1,13 +1,16 @@
 #!/bin/sh
 # The screen-sharing portal's chooser: it gets one "Monitor: DP-1" or "Window: title (app)" line
-# per source the app asked for and prints the one to share. infynitae-portal runs it with no
-# arguments: MODE from SCREENSHARE_ASK ("true": ask, else first) and PICKER from MENU_PICKER. A
-# portal from before 2026-11-25 passes screen sharing to xdg-desktop-portal-wlr, whose config
-# (infynitae-reload) names both.
+# per source the app asked for and prints the one(s) to share. infynitae-portal runs it with no
+# arguments: MODE from SCREENSHARE_ASK ("true": ask, else first), PICKER from MENU_PICKER, and
+# INFYNITAE_CHOOSER_MULTIPLE=1 when SelectSources asked for multiple sources. A portal from before
+# 2026-11-25 passes screen sharing to xdg-desktop-portal-wlr, whose config (infynitae-reload) names
+# both.
 #
-#   screenshare-chooser first PICKER   an app sharing a screen gets the first one at once; an app
-#                                      asking for a window (Discord's window tab) gets the menu
-#   screenshare-chooser ask PICKER     always the menu
+#   screenshare-chooser first PICKER   an app sharing a screen gets the first one at once (or all
+#                                      screens when INFYNITAE_CHOOSER_MULTIPLE=1); an app asking
+#                                      for a window (Discord's window tab) gets the menu
+#   screenshare-chooser ask PICKER     always the menu (with "All monitors" first when
+#                                      INFYNITAE_CHOOSER_MULTIPLE=1 and more than one monitor exists)
 #
 # PICKER is a dmenu-style command (MENU_PICKER). Empty: the edge's own card (infynitae-edge ask,
 # in the system's look) when the edge runs and the list fits it (12 lines), else fuzzel --dmenu.
@@ -25,14 +28,48 @@ if [ $# -eq 0 ]; then
 fi
 mode="$1"
 picker="${2:-}"
+case "${INFYNITAE_CHOOSER_MULTIPLE:-0}" in
+    1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) multiple=1 ;;
+    *) multiple=0 ;;
+esac
 sources=$(cat)
 log="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/screenshare.log"
 note() { { printf '%s %s\n' "$(date '+%F %T')" "$1" >> "$log"; } 2>/dev/null; }
 # the log names screens only: a window's title can be private (a document, a chat)
-what() { case "$1" in Monitor:*) printf '%s' "$1" ;; '') printf 'nothing (cancelled)' ;; *) printf 'a window' ;; esac; }
-note "offered: $(printf '%s\n' "$sources" | grep -c '^Monitor: ') screen(s), $(printf '%s\n' "$sources" | grep -vc '^Monitor: ') window(s)"
+what() {
+    case "$1" in
+        '') printf 'nothing (cancelled)' ;;
+        *)
+            _m=$(printf '%s\n' "$1" | grep '^Monitor: ' | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+            _w=$(printf '%s\n' "$1" | grep -vc '^Monitor: ')
+            if [ -n "$_m" ] && [ "$_w" -eq 0 ]; then
+                printf '%s' "$_m"
+            elif [ -n "$_m" ]; then
+                printf '%s, a window' "$_m"
+            else
+                printf 'a window'
+            fi
+            ;;
+    esac
+}
+monitors=$(printf '%s\n' "$sources" | grep '^Monitor: ' || true)
+monitor_count=$(printf '%s\n' "$sources" | grep -c '^Monitor: ' || true)
+note "offered: $monitor_count screen(s), $(printf '%s\n' "$sources" | grep -vc '^Monitor: ') window(s)"
+
+all_label="All monitors"
+allow_all=0
+menu="$sources"
+if [ "$multiple" -eq 1 ] && [ "$monitor_count" -gt 1 ]; then
+    allow_all=1
+    menu=$(printf '%s\n%s' "$all_label" "$sources")
+fi
 
 if [ "$mode" = "first" ]; then
+    if [ "$allow_all" -eq 1 ]; then
+        note "shared at once: $(what "$monitors")"
+        printf '%s\n' "$monitors"
+        exit 0
+    fi
     monitor=$(printf '%s\n' "$sources" | grep -m1 '^Monitor: ')
     if [ -n "$monitor" ]; then
         note "shared at once: $(what "$monitor")"
@@ -43,20 +80,21 @@ fi
 
 edge="$HOME/.local/bin/infynitae-edge"
 [ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
-if [ -z "$picker" ] && [ -n "$edge" ] && [ -x "$edge" ] && [ "$(printf '%s\n' "$sources" | grep -c .)" -le 12 ]; then
+if [ -z "$picker" ] && [ -n "$edge" ] && [ -x "$edge" ] && [ "$(printf '%s\n' "$menu" | grep -c .)" -le 12 ]; then
     # the edge's card; it answers with the line as it showed it (a long one cut at 159 bytes), so
     # the answer is matched back to the whole line the portal gave
-    answer=$(printf '%s\n' "$sources" | "$edge" ask "Share which screen or window?")
+    answer=$(printf '%s\n' "$menu" | "$edge" ask "Share which screen or window?")
     status=$?
     if [ "$status" -eq 0 ] && [ -n "$answer" ]; then
         # each line as the card shows it (control characters as spaces, at most 159 bytes, as
         # ask_copy in live/edge-apps/src/ask.rs), compared as bytes; the answer comes
         # through the environment (awk -v would read backslashes in a title as escapes)
-        choice=$(printf '%s\n' "$sources" | ANSWER="$answer" LC_ALL=C awk '
+        choice=$(printf '%s\n' "$menu" | ANSWER="$answer" LC_ALL=C awk '
             { s = $0; gsub(/[\001-\037\177]/, " ", s); s = substr(s, 1, 159) }
             s == ENVIRON["ANSWER"] { exact = $0; exit }
             prefix == "" && index(s, ENVIRON["ANSWER"]) == 1 { prefix = $0 }
             END { print (exact != "" ? exact : prefix) }')
+        [ "$allow_all" -eq 1 ] && [ "$choice" = "$all_label" ] && choice="$monitors"
     elif [ "$status" -eq 3 ]; then
         # the edge is not running: the menu below
         picker="fuzzel --dmenu"
@@ -70,6 +108,7 @@ if [ -z "$picker" ] && [ -n "$edge" ] && [ -x "$edge" ] && [ "$(printf '%s\n' "$
     fi
 fi
 [ -z "$picker" ] && picker="fuzzel --dmenu"
-choice=$(printf '%s\n' "$sources" | $picker)
+choice=$(printf '%s\n' "$menu" | $picker)
+[ "$allow_all" -eq 1 ] && [ "$choice" = "$all_label" ] && choice="$monitors"
 note "picked: $(what "$choice")"
 [ -n "$choice" ] && printf '%s\n' "$choice"
