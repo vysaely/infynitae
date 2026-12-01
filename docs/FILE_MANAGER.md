@@ -5,10 +5,10 @@
 - **Stage 1 (portal picker):** `infynitae-files --portal` answers `OpenFile`,
   `SaveFile`, and `SaveFiles` requests from apps through `infynitae-portal`
   ([FILE_PICKER.md](FILE_PICKER.md)).
-- **Stage 2 (file manager):** `infynitae-files [PATH]` (or `--new-window`)
-  opens a standalone Wayland file manager window sharing the picker's listing,
-  Places sidebar, breadcrumbs, preview pane, and live `~/.cache/infynitae/look`
-  theme sync.
+- **Stage 2 (file manager):** `infynitae-files [PATH]` (plus `--tab PATH`,
+  `--select PATH`, and `--new-window`) opens a standalone Wayland file manager
+  window sharing the picker's listing, Places sidebar, breadcrumbs, preview
+  pane, and live `~/.cache/infynitae/look` theme sync.
 
 An HTML mock-up using the default theme colours is in
 [file-manager.html](mockups/file-manager.html).
@@ -28,12 +28,14 @@ from the accent colour to the alert colour at 90% full or higher.
   `Ctrl+Shift+T` reopen last closed tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle,
   `Alt+1`–`9` jump to tab, middle-click folder or Place to open in a new tab).
 - **Toolbar:** Back, Forward, Up, clickable breadcrumbs (`Ctrl+L` to type a
-  path with `Tab` completion), folder filter (`Ctrl+F`), Split view (`F3` or
-  `Ctrl+\`), Preview pane (`Alt+P`), hidden files (`Ctrl+H`), and New folder
-  (`Ctrl+Shift+N`).
+  path with `Tab` completion), folder filter (`Ctrl+F`) with an **All** global
+  `plocate` search toggle, Split view (`F3` or `Ctrl+\`), Preview pane
+  (`Alt+P`), hidden files (`Ctrl+H`), and New folder (`Ctrl+Shift+N`).
 - **Left column (Places):** Recent (`~/.local/share/recently-used.xbel`), Home
-  and XDG folders plus GTK bookmarks, **Trash**, and **Drives** (Roman-numeral
-  mounts from `/etc/fstab` and `/proc/self/mountinfo`, plus `/run/media/<user>`).
+  and XDG folders plus writable GTK bookmarks (`~/.config/gtk-3.0/bookmarks`),
+  **Trash**, and **Drives** (Roman-numeral mounts from `/etc/fstab` and
+  `/proc/self/mountinfo`, plus `/mnt/*` and `/run/media/*`, refreshed live via
+  `poll(POLLPRI)`).
 - **Main file area & Split view:** Folders first, natural number sort
   (`track 2.flac` before `track 10.flac`), sortable Name / Modified / Size
   columns, live non-recursive `inotify` refresh for open directories. Pressing
@@ -56,6 +58,11 @@ inline conflict prompts.
   - Scans source trees without following symlinks (`symlink_metadata`), skips
     FIFOs/sockets/devices cleanly, and checks cluster-aligned free space via
     `statvfs` before writing a byte.
+  - Detects destination filesystem type via `statfs` (`MSDOS_SUPER_MAGIC` for
+    FAT32, `EXFAT_SUPER_MAGIC` for exFAT): rejects copying or moving files
+    `>= 4 GiB` onto FAT32 before writing a byte, and rejects filenames with
+    FAT32/exFAT-forbidden characters (`<>:"|?*`, `\`, control chars, or
+    trailing spaces/dots) with a sanitised rename suggestion.
 - **Same-filesystem move:** Uses `renameat2(..., RENAME_NOREPLACE)` for O(1)
   moves with zero extra disk space; falls back to the cross-filesystem pipeline
   on `EXDEV`.
@@ -121,6 +128,31 @@ inline conflict prompts.
   `x-special/gnome-copied-files`, `text/uri-list`, and plain text paths over
   Wayland `wl_data_device`.
 
+### Single-instance IPC, live mounts, global search, and bookmarks (Stage 2b)
+
+- **Single-instance IPC (`live/files/src/manager/ipc.rs`):** Standalone mode
+  listens on `$XDG_RUNTIME_DIR/infynitae/files.sock`. Invoking
+  `infynitae-files --tab <path>`, `--select <path>`, or a default path forwards
+  the request to a live window (opening a new tab, or opening the parent folder
+  and selecting the item) and exits 0. Dead sockets are removed automatically;
+  `--new-window` always starts a separate window without taking over the socket.
+- **Live mount watcher and drive actions (`live/files/src/manager/drives.rs`):**
+  Watches `/proc/self/mountinfo` with `poll(POLLPRI)` on a sleeping thread (no
+  busy-polling) so plugging or ejecting drives updates Places automatically.
+  Right-clicking a drive in Places offers **Open**, **Open in new tab**,
+  **Eject** / **Unmount** (`infynitae-automount eject`, falling back to
+  `udisksctl` or `umount`), and **Format...** (`infynitae-format-drive` for
+  removable drives).
+- **Global `plocate` search (`live/files/src/manager/search.rs`):** Toggling
+  **All** in the search bar runs bounded NUL-delimited `plocate` queries (capped
+  at 200 matches), kills in-flight search processes on newer keystrokes, shows
+  parent paths beneath results, and reports plainly when `plocate` is missing.
+- **GTK bookmark write-back (`live/files/src/places.rs`):** `Ctrl+D` or
+  right-click **Bookmark folder** / **Remove bookmark** updates
+  `~/.config/gtk-3.0/bookmarks` via atomic temp-file + `fsync` + `rename` with
+  percent-encoded `file://` URIs, preserving comments, blank lines, and
+  non-`file://` entries.
+
 ### Keyboard shortcuts
 
 | Key | Action |
@@ -134,6 +166,7 @@ inline conflict prompts.
 | `Delete` / `Shift+Delete` | Move to Trash / delete permanently (confirms) |
 | `Ctrl+Z` | Undo last rename, move, trash, or empty new folder/file |
 | `Ctrl+Shift+N` | Create new folder |
+| `Ctrl+D` | Bookmark current folder in Places |
 | `Alt+Enter` | Open Properties card |
 | `Ctrl+L` / `Ctrl+F` | Edit path bar (`Tab` completes) / filter current folder |
 | `Ctrl+H` / `Alt+P` | Toggle hidden files / toggle preview pane |
@@ -147,12 +180,12 @@ inline conflict prompts.
 
 ```
 live/files/src/
-  main.rs              CLI dispatch: --portal vs standalone manager
+  main.rs              CLI dispatch: --portal vs standalone manager (--tab, --select, --new-window)
   look.rs              LOOK_* theme loader + inotify live reload
   draw.rs              Cairo/Pango primitives and 16 px line icons
   ui.rs                Portal picker renderer + shared button/input/preview widgets
   text_input.rs        Single-line editor + Tab path completion
-  places.rs            Home, XDG dirs, GTK bookmarks, Roman-numeral and USB drives
+  places.rs            Home, XDG dirs, GTK bookmarks read/write, drive place types
   recent.rs            recently-used.xbel read and atomic write
   mime.rs              shared-mime-info loader and plain type labels
   fs_list.rs           Async directory worker, .hidden, natural sort
@@ -161,40 +194,40 @@ live/files/src/
   portal/              Stage 1 FileChooser protocol, filters, state machine
   manager/
     mod.rs             Stage 2 module root
-    ops.rs             Safe copy/move/rename/create/delete/properties + SHA-256
+    ipc.rs             Single-instance Unix socket server/client ($XDG_RUNTIME_DIR/infynitae/files.sock)
+    drives.rs          /proc/self/mountinfo parser, POLLPRI watcher, eject/format helpers
+    search.rs          Bounded, cancellable global plocate search worker
+    ops.rs             Safe copy/move/rename/create/delete/properties + SHA-256 + FAT32/exFAT checks
     trash.rs           Freedesktop Trash 1.0 (trash, list, restore, empty)
     undo.rs            Bounded 50-entry undo stack
     launch.rs          xdg-open / infynitae-open-with / infynitae-winapp / TERMINAL + URI clipboard
-    state.rs           Pure manager state machine (tabs, split view, shortcuts, jobs)
+    state.rs           Pure manager state machine (tabs, split view, shortcuts, jobs, bookmarks, search)
     ui.rs              Cairo/Pango manager renderer and hit-testing
-    wayland.rs         Standalone Wayland client, inotify dir watcher, clipboard
+    wayland.rs         Standalone Wayland client, inotify dir watcher, IPC, mount watcher, clipboard
 ```
 
 ---
 
-## Not yet built (deferred to Stage 2b / 2c)
+## Not yet built (deferred to Stage 2c)
 
 The items below are part of the full design and are intentionally left for
-follow-up stages so Stage 2 stays focused and does not disturb PCManFM-Qt or
-other workers' files:
+Stage 2c so PCManFM-Qt and other workers' files remain untouched:
 
 - **Wayland drag and drop (`manager/dnd.rs`):** `wl_data_device` outgoing drag
   source, drag icon surface, incoming drop target, and 700 ms hover spring-load.
 - **Grid view and Freedesktop Thumbnail Spec 0.8.0 (`thumbs.rs`):**
   `~/.cache/thumbnails/` disk cache, MD5 URI keys, bounded RAM LRU, and Grid
   tile layout.
-- **Single-instance IPC socket:** `$XDG_RUNTIME_DIR/infynitae/files.sock` for
-  routing `--tab` / `--select` calls into an already running window.
-- **Drive actions and live mount watcher (`manager/drives.rs`):**
-  `/proc/self/mountinfo` `POLLPRI` watch, UDisks2 mount/unmount,
-  `infynitae-automount eject`, and `infynitae-format-drive` menu integration.
-- **Global `plocate` search and bookmark write-back:** "All" search scope via
-  `plocate` and adding/removing bookmarks in `~/.config/gtk-3.0/bookmarks`.
-- **Disk-queue scheduler and FAT32/exFAT filename prompts:** per-physical-disk
-  queueing for > 64 MiB transfers, FAT32 4 GiB pre-flight check, and
-  case/character sanitisation prompts.
+- **Mounting unmounted drives via UDisks2:** listing and mounting unmounted
+  block devices from UDisks2 in Places (currently mounted `/mnt/*`,
+  `/run/media/*`, and fstab drives are detected live and can be unmounted,
+  ejected, or formatted).
+- **Disk-queue scheduler and interactive FAT32/exFAT rename prompts:**
+  per-physical-disk queueing for > 64 MiB transfers and interactive inline
+  rename prompts on FAT32/exFAT collisions (pre-flight rejection with a
+  sanitised name suggestion is built).
 - **Desktop integration switchover:** `live/applications/infynitae-files.desktop`,
   `Settings -> Apps -> Files` updating `inode/directory`, `org.freedesktop.FileManager1`
   D-Bus activation, and VM tests (`tools/vm-edge/pfilemanager.py`).
-  PCManFM-Qt remains the default `FILE_MANAGER` until Stage 2b/2c and VM checks
+  PCManFM-Qt remains the default `FILE_MANAGER` until Stage 2c and VM checks
   are complete.
