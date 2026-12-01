@@ -1,6 +1,7 @@
 #!/bin/sh
 # Asked by infynitae-portal before an app takes the keyboard and mouse (remote desktop): prints
-# "once", "always" or nothing (deny). The picker is MENU_PICKER (empty: fuzzel --dmenu).
+# "once", "always" or nothing (deny). Uses the edge's question card (infynitae-edge ask), or
+# MENU_PICKER when set.
 #   remote-desktop-ask -- <app id>   (empty: an app outside a sandbox, which is asked each time)
 
 # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
@@ -8,17 +9,35 @@ INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout
 INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
 [ -f "$INFYNITAE_DIR/live/config.sh" ] && . "$INFYNITAE_DIR/live/config.sh"
 [ "${1:-}" = "--" ] && shift
-PICKER="${MENU_PICKER:-fuzzel --dmenu}"
-# the id is shown as text only, on one line
-app=$(printf '%s' "${1:-}" | tr -d '\n\r' | cut -c1-80)
+
+# the id is shown as text only, on one line, without control characters
+app=$(printf '%s' "${1:-}" | tr '\000-\037\177' ' ' | sed 's/^ *//; s/ *$//' | LC_ALL=C cut -c1-80)
+
+ask_choice() {
+    title="$1"
+    shift
+    if [ -n "${MENU_PICKER:-}" ]; then
+        printf '%s\n' "$@" | $MENU_PICKER
+        return
+    fi
+    edge="$HOME/.local/bin/infynitae-edge"
+    [ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
+    [ -n "$edge" ] && [ -x "$edge" ] || return 1
+    printf '%s\n' "$@" | "$edge" ask "$title"
+}
+
 if [ -n "$app" ]; then
-    once="Allow $app to control the keyboard and mouse"
+    title="Allow $app to control the keyboard and mouse?"
+    once="Allow this time"
     always="Always allow $app"
-    case "$(printf '%s\n' "Deny" "$once" "$always" | $PICKER)" in
+    case "$(ask_choice "$title" "Deny" "$once" "$always")" in
         "$once") echo once ;;
         "$always") echo always ;;
     esac
 else
-    once="Allow an app outside a sandbox to control the keyboard and mouse"
-    [ "$(printf '%s\n' "Deny" "$once" | $PICKER)" = "$once" ] && echo once
+    title="Allow an app outside a sandbox to control the keyboard and mouse?"
+    once="Allow this time"
+    if [ "$(ask_choice "$title" "Deny" "$once")" = "$once" ]; then
+        echo once
+    fi
 fi
