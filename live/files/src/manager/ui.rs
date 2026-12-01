@@ -1,0 +1,2267 @@
+//! Cairo/Pango renderer and hit-test layout for standalone file manager mode.
+//! Every colour, corner radius, and font comes from `Look` (reusing shared widgets from `crate::ui`).
+
+use crate::draw::{self, Icon, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
+use crate::fs_list::{format_modified, format_size, SortColumn, SortOrder};
+use crate::look::Look;
+use crate::manager::launch::ClipboardMode;
+use crate::manager::ops::{ConflictChoice, JobKind, PropertiesInfo};
+use crate::manager::state::{
+    ActiveJobState, ContextMenuAction, ContextMenuState, InlineBar, ManagerFocus,
+    ManagerPlaceTarget, ManagerState, PaneId, PaneLocation, PaneState,
+};
+use crate::ui::{
+    draw_button, draw_icon_button, draw_place_heading, draw_place_row_bg, draw_preview_content,
+    draw_text_input_inner, entry_icon, ButtonStyle, CursorKind, Rect,
+};
+use cairo::Context;
+use std::path::PathBuf;
+
+pub const DEFAULT_MGR_W: u32 = 1040;
+pub const DEFAULT_MGR_H: u32 = 640;
+pub const MIN_MGR_W: u32 = 560;
+pub const MIN_MGR_H: u32 = 420;
+
+const TAB_BAR_H: f64 = 38.0;
+const TOOLBAR_H: f64 = 44.0;
+const PANE_HEAD_H: f64 = 30.0;
+const TRASH_BAR_H: f64 = 36.0;
+const INLINE_BAR_H: f64 = 42.0;
+const CONFLICT_BAR_H: f64 = 52.0;
+const COL_HEAD_H: f64 = 28.0;
+const ROW_H: f64 = 34.0;
+const SUBTITLE_ROW_H: f64 = 44.0;
+const PROGRESS_H: f64 = 54.0;
+const STATUS_H: f64 = 28.0;
+const PREVIEW_W: f64 = 224.0;
+const DRIVE_ALERT_THRESHOLD: f64 = 0.90;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManagerHit {
+    WindowDrag,
+    CloseWindow,
+    SelectTab(usize),
+    CloseTab(usize),
+    NewTabBtn,
+    BackBtn,
+    ForwardBtn,
+    UpBtn,
+    Breadcrumb(PaneId, PathBuf),
+    PathBarEdit(PaneId),
+    PathInput,
+    SearchInput,
+    SearchClear,
+    ToggleSplit,
+    TogglePreview,
+    ToggleHidden,
+    NewFolderBtn,
+    Place(ManagerPlaceTarget),
+    FocusPane(PaneId),
+    SortCol(PaneId, SortColumn),
+    PaneBackground(PaneId),
+    FileRow(PaneId, usize),
+    TrashRestoreBtn,
+    TrashEmptyBtn,
+    InlineInput,
+    InlineConfirm,
+    InlineCancel,
+    ConflictChoice(ConflictChoice),
+    ConflictApplyAll,
+    JobTogglePause,
+    JobCancel,
+    UndoBtn,
+    ContextItem(ContextMenuAction),
+    PropertiesClose,
+    ModalBackdrop,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManagerHitTarget {
+    pub rect: Rect,
+    pub action: ManagerHit,
+    pub cursor: CursorKind,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ManagerLayoutHits {
+    pub targets: Vec<ManagerHitTarget>,
+    pub places_rect: Option<Rect>,
+    pub places_max_scroll: f64,
+    pub left_list_rect: Option<Rect>,
+    pub left_max_scroll: f64,
+    pub left_row_h: f64,
+    pub right_list_rect: Option<Rect>,
+    pub right_max_scroll: f64,
+    pub right_row_h: f64,
+    pub text_boxes: Vec<(ManagerFocus, Rect, f64, bool)>,
+}
+
+impl ManagerLayoutHits {
+    fn push(&mut self, rect: Rect, action: ManagerHit, cursor: CursorKind) {
+        self.targets.push(ManagerHitTarget {
+            rect,
+            action,
+            cursor,
+        });
+    }
+
+    pub fn hit_test(&self, px: f64, py: f64) -> Option<&ManagerHitTarget> {
+        self.targets.iter().rev().find(|t| t.rect.contains(px, py))
+    }
+}
+
+pub fn render(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    w: f64,
+    h: f64,
+    hover_pos: Option<(f64, f64)>,
+) -> ManagerLayoutHits {
+    let mut hits = ManagerLayoutHits::default();
+
+    draw::with_font(&look.font, || {
+        // Opaque window background from theme.
+        draw::set(cr, look.window_bg());
+        cr.rectangle(0.0, 0.0, w, h);
+        let _ = cr.fill();
+
+        // 1. Tab strip / header
+        draw_tab_bar(cr, look, state, w, hover_pos, &mut hits);
+        draw::hline(cr, 0.0, TAB_BAR_H - 1.0, w, look.edge);
+
+        // 2. Toolbar
+        let tb_y = TAB_BAR_H;
+        draw_toolbar(cr, look, state, w, tb_y, hover_pos, &mut hits);
+        draw::hline(cr, 0.0, tb_y + TOOLBAR_H - 1.0, w, look.edge);
+
+        // 3. Reserve bottom sections (status bar + optional progress panel)
+        let mut bottom_y = h - STATUS_H;
+        let status_r = Rect::new(0.0, bottom_y, w, STATUS_H);
+
+        let progress_r = if state.active_job.is_some() {
+            bottom_y -= PROGRESS_H;
+            Some(Rect::new(0.0, bottom_y, w, PROGRESS_H))
+        } else {
+            None
+        };
+
+        // 4. Body: Places | Main (1 or 2 panes) | Optional Preview
+        let body_y = tb_y + TOOLBAR_H;
+        let body_h = (bottom_y - body_y).max(60.0);
+        let places_w = if w < 720.0 { 148.0 } else { 184.0 };
+        let preview_min_w = if state.is_split() { 940.0 } else { 700.0 };
+        let show_preview = state.preview_open && w >= preview_min_w;
+        let preview_w = if show_preview { PREVIEW_W } else { 0.0 };
+        let main_w = (w - places_w - preview_w).max(200.0);
+
+        let places_r = Rect::new(0.0, body_y, places_w, body_h);
+        draw_places(cr, look, state, places_r, hover_pos, &mut hits);
+        draw::vline(cr, places_w - 1.0, body_y, body_h, look.edge);
+
+        let main_r = Rect::new(places_w, body_y, main_w, body_h);
+        draw_main_area(cr, look, state, main_r, hover_pos, &mut hits);
+
+        if show_preview {
+            let prev_r = Rect::new(places_w + main_w, body_y, preview_w, body_h);
+            draw::vline(cr, prev_r.x, body_y, body_h, look.edge);
+            draw_preview_content(cr, look, &state.preview, prev_r);
+        }
+
+        // 5. Bottom progress panel and status bar
+        if let (Some(r), Some(ref job)) = (progress_r, &state.active_job) {
+            draw::hline(cr, 0.0, r.y, w, look.edge);
+            draw_progress_panel(cr, look, job, r, hover_pos, &mut hits);
+        }
+        draw::hline(cr, 0.0, status_r.y, w, look.edge);
+        draw_status_bar(cr, look, state, status_r, hover_pos, &mut hits);
+
+        // 6. Overlays (Properties card, Right-click Context Menu)
+        if let Some(ref props) = state.properties {
+            draw_properties_card(cr, look, props, w, h, hover_pos, &mut hits);
+        }
+        if let Some(ref menu) = state.context_menu {
+            draw_context_menu(cr, look, menu, w, h, hover_pos, &mut hits);
+        }
+    });
+
+    hits
+}
+
+fn draw_tab_bar(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    w: f64,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    let head_r = Rect::new(0.0, 0.0, w, TAB_BAR_H);
+    hits.push(head_r, ManagerHit::WindowDrag, CursorKind::Default);
+
+    // Window close button on the right
+    let close_r = Rect::new(w - 10.0 - 26.0, (TAB_BAR_H - 26.0) * 0.5, 26.0, 26.0);
+    let close_hov = hover_pos.is_some_and(|(px, py)| close_r.contains(px, py));
+    if close_hov {
+        draw::fill_round_rect(
+            cr,
+            close_r.x,
+            close_r.y,
+            close_r.w,
+            close_r.h,
+            look.small_radius,
+            look.hover_fill(),
+        );
+    }
+    draw::icon(
+        cr,
+        Icon::Close,
+        close_r.x + 5.0,
+        close_r.y + 5.0,
+        if close_hov { look.text } else { look.muted },
+    );
+    hits.push(close_r, ManagerHit::CloseWindow, CursorKind::Pointer);
+
+    // Tabs + New Tab button on the left
+    let avail_w = (close_r.x - 44.0).max(80.0);
+    let tab_count = state.tabs.len().max(1);
+    let tab_w = (avail_w / tab_count as f64).clamp(76.0, 176.0);
+    let mut x = 8.0;
+    let tab_y = 5.0;
+    let tab_h = TAB_BAR_H - 9.0;
+
+    for (i, tab) in state.tabs.iter().enumerate() {
+        if x + 40.0 > close_r.x - 32.0 {
+            break;
+        }
+        let tw = tab_w.min(close_r.x - 32.0 - x);
+        let tr = Rect::new(x, tab_y, tw, tab_h);
+        let active = i == state.active_tab;
+        let hov = hover_pos.is_some_and(|(px, py)| tr.contains(px, py));
+
+        if active {
+            draw::fill_round_rect(
+                cr,
+                tr.x,
+                tr.y,
+                tr.w,
+                tr.h,
+                look.small_radius,
+                look.chosen_fill(),
+            );
+            // Accent underline marking active tab
+            draw::set(cr, look.accent);
+            cr.rectangle(tr.x + 6.0, TAB_BAR_H - 3.0, (tr.w - 12.0).max(4.0), 2.0);
+            let _ = cr.fill();
+        } else if hov {
+            draw::fill_round_rect(
+                cr,
+                tr.x,
+                tr.y,
+                tr.w,
+                tr.h,
+                look.small_radius,
+                look.hover_fill(),
+            );
+        }
+
+        let show_close = state.tabs.len() > 1;
+        let title = tab.title(state.home.as_deref());
+        let text_max_w = (tr.w - 16.0 - if show_close { 20.0 } else { 0.0 }).max(16.0);
+        draw::text_max(
+            cr,
+            tr.x + 10.0,
+            tr.y + (tr.h - 15.0) * 0.5,
+            text_max_w,
+            &Text {
+                size: SIZE_SMALL,
+                bold: active,
+                color: if active { look.accent_text } else { look.text },
+                text: &title,
+            },
+        );
+        hits.push(tr, ManagerHit::SelectTab(i), CursorKind::Pointer);
+
+        if show_close {
+            let cx = Rect::new(tr.x + tr.w - 22.0, tr.y + (tr.h - 20.0) * 0.5, 20.0, 20.0);
+            let chov = hover_pos.is_some_and(|(px, py)| cx.contains(px, py));
+            if chov {
+                draw::fill_round_rect(
+                    cr,
+                    cx.x,
+                    cx.y,
+                    cx.w,
+                    cx.h,
+                    look.small_radius,
+                    look.hover_fill(),
+                );
+            }
+            draw::icon(
+                cr,
+                Icon::Close,
+                cx.x + 2.0,
+                cx.y + 2.0,
+                if chov { look.text } else { look.muted },
+            );
+            hits.push(cx, ManagerHit::CloseTab(i), CursorKind::Pointer);
+        }
+
+        x += tw + 4.0;
+    }
+
+    let plus_r = Rect::new(x, (TAB_BAR_H - 26.0) * 0.5, 26.0, 26.0);
+    if plus_r.x + plus_r.w < close_r.x - 4.0 {
+        let phov = hover_pos.is_some_and(|(px, py)| plus_r.contains(px, py));
+        if phov {
+            draw::fill_round_rect(
+                cr,
+                plus_r.x,
+                plus_r.y,
+                plus_r.w,
+                plus_r.h,
+                look.small_radius,
+                look.hover_fill(),
+            );
+        }
+        draw::icon(
+            cr,
+            Icon::Plus,
+            plus_r.x + 5.0,
+            plus_r.y + 5.0,
+            if phov { look.text } else { look.muted },
+        );
+        hits.push(plus_r, ManagerHit::NewTabBtn, CursorKind::Pointer);
+    }
+}
+
+fn draw_toolbar(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    w: f64,
+    y: f64,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    let active_pane = state.active_pane();
+    let active_id = state.current_tab().active_pane;
+    let btn_y = y + (TOOLBAR_H - 28.0) * 0.5;
+    let field_y = y + (TOOLBAR_H - 30.0) * 0.5;
+    let mut x = 12.0;
+
+    let nav_items = [
+        (Icon::Back, active_pane.can_go_back(), ManagerHit::BackBtn),
+        (
+            Icon::Forward,
+            active_pane.can_go_forward(),
+            ManagerHit::ForwardBtn,
+        ),
+        (Icon::Up, active_pane.can_go_up(), ManagerHit::UpBtn),
+    ];
+    for (ic, enabled, action) in nav_items {
+        let r = Rect::new(x, btn_y, 28.0, 28.0);
+        draw_icon_button(cr, look, r, ic, enabled, false, hover_pos);
+        if enabled {
+            hits.push(r, action, CursorKind::Pointer);
+        }
+        x += 30.0;
+    }
+    x += 6.0;
+
+    // Right-side tools: Split View, Preview, Hidden, New folder
+    let tools_w = 4.0 * 30.0;
+    let tools_x = w - 12.0 - tools_w + 2.0;
+    let in_dir = matches!(active_pane.location, PaneLocation::Dir(_));
+    let tool_items = [
+        (
+            Icon::SplitView,
+            true,
+            state.is_split(),
+            ManagerHit::ToggleSplit,
+        ),
+        (
+            Icon::Preview,
+            true,
+            state.preview_open,
+            ManagerHit::TogglePreview,
+        ),
+        (
+            Icon::Hidden,
+            !active_pane.in_trash(),
+            active_pane.show_hidden,
+            ManagerHit::ToggleHidden,
+        ),
+        (
+            Icon::NewFolder,
+            in_dir,
+            matches!(state.inline_bar, Some(InlineBar::NewFolder(_))),
+            ManagerHit::NewFolderBtn,
+        ),
+    ];
+    for (i, (ic, enabled, pressed, action)) in tool_items.into_iter().enumerate() {
+        let r = Rect::new(tools_x + i as f64 * 30.0, btn_y, 28.0, 28.0);
+        draw_icon_button(cr, look, r, ic, enabled, pressed, hover_pos);
+        if enabled {
+            hits.push(r, action, CursorKind::Pointer);
+        }
+    }
+
+    // Search field
+    let search_w = if w < 720.0 { 136.0 } else { 196.0 };
+    let search_x = tools_x - 8.0 - search_w;
+    let search_r = Rect::new(search_x, field_y, search_w, 30.0);
+    let search_focused = state.focus == ManagerFocus::Search;
+    draw::fill_round_rect(
+        cr,
+        search_r.x,
+        search_r.y,
+        search_r.w,
+        search_r.h,
+        look.small_radius,
+        look.box_fill(),
+    );
+    draw::stroke_round_rect(
+        cr,
+        search_r.x,
+        search_r.y,
+        search_r.w,
+        search_r.h,
+        look.small_radius,
+        if search_focused {
+            look.accent
+        } else {
+            look.edge
+        },
+    );
+    draw::icon(
+        cr,
+        Icon::Search,
+        search_r.x + 7.0,
+        search_r.y + 7.0,
+        look.muted,
+    );
+    let clear_space = if active_pane.search_input.is_empty() {
+        6.0
+    } else {
+        26.0
+    };
+    let search_text_r = Rect::new(
+        search_r.x + 26.0,
+        search_r.y,
+        (search_r.w - 26.0 - clear_space).max(20.0),
+        search_r.h,
+    );
+    draw_text_input_inner(
+        cr,
+        look,
+        &active_pane.search_input,
+        search_text_r,
+        SIZE_SMALL,
+        search_focused,
+        "Filter folder",
+        false,
+    );
+    hits.push(search_r, ManagerHit::SearchInput, CursorKind::Text);
+    hits.text_boxes
+        .push((ManagerFocus::Search, search_text_r, SIZE_SMALL, false));
+
+    if !active_pane.search_input.is_empty() {
+        let cr_btn = Rect::new(search_r.x + search_r.w - 24.0, search_r.y + 3.0, 22.0, 24.0);
+        if hover_pos.is_some_and(|(px, py)| cr_btn.contains(px, py)) {
+            draw::fill_round_rect(
+                cr,
+                cr_btn.x,
+                cr_btn.y,
+                cr_btn.w,
+                cr_btn.h,
+                look.small_radius,
+                look.hover_fill(),
+            );
+        }
+        draw::icon(cr, Icon::Close, cr_btn.x + 3.0, cr_btn.y + 4.0, look.muted);
+        hits.push(cr_btn, ManagerHit::SearchClear, CursorKind::Pointer);
+    }
+
+    // Path bar (breadcrumbs or Ctrl+L edit)
+    let path_w = (search_x - 8.0 - x).max(120.0);
+    let path_r = Rect::new(x, field_y, path_w, 30.0);
+    draw_path_bar(
+        cr,
+        look,
+        state,
+        active_id,
+        active_pane,
+        path_r,
+        true,
+        hover_pos,
+        hits,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_path_bar(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    pane_id: PaneId,
+    pane: &PaneState,
+    path_r: Rect,
+    allow_edit: bool,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    let is_editing = allow_edit && pane.path_editing;
+    let is_active_pane = state.current_tab().active_pane == pane_id;
+    let border = if is_editing || (!allow_edit && is_active_pane) {
+        look.accent
+    } else {
+        look.edge
+    };
+    draw::fill_round_rect(
+        cr,
+        path_r.x,
+        path_r.y,
+        path_r.w,
+        path_r.h,
+        look.small_radius,
+        look.box_fill(),
+    );
+    draw::stroke_round_rect(
+        cr,
+        path_r.x,
+        path_r.y,
+        path_r.w,
+        path_r.h,
+        look.small_radius,
+        border,
+    );
+
+    if is_editing {
+        let inner = Rect::new(path_r.x + 8.0, path_r.y, path_r.w - 16.0, path_r.h);
+        draw_text_input_inner(
+            cr,
+            look,
+            &pane.path_input,
+            inner,
+            SIZE_SMALL,
+            state.focus == ManagerFocus::PathEdit,
+            "/path/to/folder",
+            true,
+        );
+        hits.push(path_r, ManagerHit::PathInput, CursorKind::Text);
+        hits.text_boxes
+            .push((ManagerFocus::PathEdit, inner, SIZE_SMALL, true));
+        return;
+    }
+
+    hits.push(
+        path_r,
+        if allow_edit {
+            ManagerHit::PathBarEdit(pane_id)
+        } else {
+            ManagerHit::FocusPane(pane_id)
+        },
+        if allow_edit {
+            CursorKind::Text
+        } else {
+            CursorKind::Pointer
+        },
+    );
+
+    let crumbs = pane.breadcrumbs(state.home.as_deref(), &state.places);
+    let _ = cr.save();
+    cr.rectangle(
+        path_r.x + 4.0,
+        path_r.y + 1.0,
+        (path_r.w - 8.0).max(0.0),
+        (path_r.h - 2.0).max(0.0),
+    );
+    cr.clip();
+
+    let mut widths = Vec::with_capacity(crumbs.len());
+    for (i, (label, _)) in crumbs.iter().enumerate() {
+        let t = Text {
+            size: SIZE_SMALL,
+            bold: i + 1 == crumbs.len(),
+            color: look.text,
+            text: label,
+        };
+        widths.push(draw::measure(cr, &t).0 + 12.0);
+    }
+    let sep_w = 12.0;
+    let max_inner = path_r.w - 16.0;
+    let mut start = 0usize;
+    let total_w = |s: usize| -> f64 {
+        let count = crumbs.len() - s;
+        widths[s..].iter().sum::<f64>() + count.saturating_sub(1) as f64 * sep_w
+    };
+    while start + 1 < crumbs.len() && total_w(start) > max_inner {
+        start += 1;
+    }
+
+    let mut cx = path_r.x + 6.0;
+    let btn_h = (path_r.h - 6.0).max(18.0);
+    let btn_y = path_r.y + (path_r.h - btn_h) * 0.5;
+    for i in start..crumbs.len() {
+        let (ref label, ref path) = crumbs[i];
+        let is_last = i + 1 == crumbs.len();
+        if i > start {
+            draw::text(
+                cr,
+                cx + 3.0,
+                path_r.y + (path_r.h - 14.0) * 0.5,
+                &Text {
+                    size: SIZE_NOTE,
+                    bold: false,
+                    color: look.muted,
+                    text: "/",
+                },
+            );
+            cx += sep_w;
+        }
+        let bw = widths[i].min((path_r.x + path_r.w - 6.0 - cx).max(24.0));
+        let br = Rect::new(cx, btn_y, bw, btn_h);
+        let hov = hover_pos.is_some_and(|(px, py)| br.contains(px, py));
+        if hov && !path.as_os_str().is_empty() {
+            draw::fill_round_rect(
+                cr,
+                br.x,
+                br.y,
+                br.w,
+                br.h,
+                look.small_radius,
+                look.hover_fill(),
+            );
+        }
+        draw::text_max(
+            cr,
+            br.x + 6.0,
+            br.y + (br.h - 15.0) * 0.5,
+            (br.w - 12.0).max(8.0),
+            &Text {
+                size: SIZE_SMALL,
+                bold: is_last,
+                color: if is_last || hov {
+                    look.text
+                } else {
+                    look.muted
+                },
+                text: label,
+            },
+        );
+        if !path.as_os_str().is_empty() {
+            hits.push(
+                br,
+                ManagerHit::Breadcrumb(pane_id, path.clone()),
+                CursorKind::Pointer,
+            );
+        }
+        cx += bw;
+    }
+    let _ = cr.restore();
+}
+
+fn draw_places(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    r: Rect,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    hits.places_rect = Some(r);
+    let _ = cr.save();
+    cr.rectangle(r.x, r.y, r.w - 1.0, r.h);
+    cr.clip();
+
+    let active_pane = state.active_pane();
+    let pad = 8.0;
+    let item_w = r.w - pad * 2.0 - 1.0;
+    let mut y = r.y + 8.0 - state.places_scroll;
+    let start_y = y;
+    let mut item_idx = 0usize;
+
+    // 1. Recent
+    draw_place_heading(cr, look, r.x + pad + 8.0, y, "Recent");
+    y += 22.0;
+    {
+        let row_r = Rect::new(r.x + pad, y, item_w, 30.0);
+        let active = active_pane.in_recent();
+        let kbd = state.focus == ManagerFocus::Places && state.place_cursor == item_idx;
+        let hov = hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && r.contains(px, py));
+        draw_place_row_bg(cr, look, row_r, active, hov, kbd);
+        draw::icon(
+            cr,
+            Icon::Clock,
+            row_r.x + 8.0,
+            row_r.y + 7.0,
+            if active { look.accent_text } else { look.muted },
+        );
+        draw::text_max(
+            cr,
+            row_r.x + 30.0,
+            row_r.y + 6.0,
+            item_w - 36.0,
+            &Text {
+                size: SIZE_BODY,
+                bold: active,
+                color: if active { look.accent_text } else { look.text },
+                text: "Recent",
+            },
+        );
+        if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+            hits.push(
+                row_r,
+                ManagerHit::Place(ManagerPlaceTarget::Recent),
+                CursorKind::Pointer,
+            );
+        }
+        y += 32.0;
+        item_idx += 1;
+    }
+
+    // 2. Folders
+    if !state.places.folders.is_empty() {
+        y += 6.0;
+        draw_place_heading(cr, look, r.x + pad + 8.0, y, "Folders");
+        y += 22.0;
+        for (fi, folder) in state.places.folders.iter().enumerate() {
+            let row_r = Rect::new(r.x + pad, y, item_w, 30.0);
+            let active = active_pane.location == PaneLocation::Dir(folder.path.clone());
+            let kbd = state.focus == ManagerFocus::Places && state.place_cursor == item_idx;
+            let hov =
+                hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && r.contains(px, py));
+            draw_place_row_bg(cr, look, row_r, active, hov, kbd);
+            let ic = if folder.is_home {
+                Icon::Home
+            } else {
+                Icon::Folder
+            };
+            draw::icon(
+                cr,
+                ic,
+                row_r.x + 8.0,
+                row_r.y + 7.0,
+                if active { look.accent_text } else { look.muted },
+            );
+            draw::text_max(
+                cr,
+                row_r.x + 30.0,
+                row_r.y + 6.0,
+                item_w - 36.0,
+                &Text {
+                    size: SIZE_BODY,
+                    bold: active,
+                    color: if active { look.accent_text } else { look.text },
+                    text: &folder.name,
+                },
+            );
+            if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+                hits.push(
+                    row_r,
+                    ManagerHit::Place(ManagerPlaceTarget::Folder(fi)),
+                    CursorKind::Pointer,
+                );
+            }
+            y += 32.0;
+            item_idx += 1;
+        }
+    }
+
+    // 3. Trash
+    y += 4.0;
+    {
+        let row_r = Rect::new(r.x + pad, y, item_w, 30.0);
+        let active = active_pane.in_trash();
+        let kbd = state.focus == ManagerFocus::Places && state.place_cursor == item_idx;
+        let hov = hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && r.contains(px, py));
+        draw_place_row_bg(cr, look, row_r, active, hov, kbd);
+        draw::icon(
+            cr,
+            Icon::Trash,
+            row_r.x + 8.0,
+            row_r.y + 7.0,
+            if active { look.accent_text } else { look.muted },
+        );
+        draw::text_max(
+            cr,
+            row_r.x + 30.0,
+            row_r.y + 6.0,
+            item_w - 36.0,
+            &Text {
+                size: SIZE_BODY,
+                bold: active,
+                color: if active { look.accent_text } else { look.text },
+                text: "Trash",
+            },
+        );
+        if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+            hits.push(
+                row_r,
+                ManagerHit::Place(ManagerPlaceTarget::Trash),
+                CursorKind::Pointer,
+            );
+        }
+        y += 32.0;
+        item_idx += 1;
+    }
+
+    // 4. Drives
+    if !state.places.drives.is_empty() {
+        y += 6.0;
+        draw_place_heading(cr, look, r.x + pad + 8.0, y, "Drives");
+        y += 22.0;
+        for (di, drive) in state.places.drives.iter().enumerate() {
+            let row_h = if drive.total_bytes > 0 { 40.0 } else { 30.0 };
+            let row_r = Rect::new(r.x + pad, y, item_w, row_h);
+            let active = active_pane.location == PaneLocation::Dir(drive.mount_point.clone());
+            let kbd = state.focus == ManagerFocus::Places && state.place_cursor == item_idx;
+            let hov =
+                hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && r.contains(px, py));
+            draw_place_row_bg(cr, look, row_r, active, hov, kbd);
+
+            let ic = if drive.removable {
+                Icon::Usb
+            } else {
+                Icon::Drive
+            };
+            draw::icon(
+                cr,
+                ic,
+                row_r.x + 8.0,
+                row_r.y + 7.0,
+                if active { look.accent_text } else { look.muted },
+            );
+
+            let free = drive.free_short();
+            let free_w = if !free.is_empty() {
+                draw::text_right(
+                    cr,
+                    row_r.x + row_r.w - 8.0,
+                    row_r.y + 8.0,
+                    &Text {
+                        size: SIZE_NOTE,
+                        bold: false,
+                        color: look.muted,
+                        text: &free,
+                    },
+                ) + 6.0
+            } else {
+                0.0
+            };
+
+            draw::text_max(
+                cr,
+                row_r.x + 30.0,
+                row_r.y + 6.0,
+                (item_w - 38.0 - free_w).max(20.0),
+                &Text {
+                    size: SIZE_BODY,
+                    bold: active,
+                    color: if active { look.accent_text } else { look.text },
+                    text: &drive.name,
+                },
+            );
+
+            if drive.total_bytes > 0 {
+                let used = drive.used_fraction();
+                let bar_col = if used >= DRIVE_ALERT_THRESHOLD {
+                    look.alert
+                } else {
+                    look.accent
+                };
+                draw::bar(
+                    cr,
+                    look,
+                    row_r.x + 30.0,
+                    row_r.y + 29.0,
+                    (item_w - 38.0).max(20.0),
+                    used,
+                    bar_col,
+                );
+            }
+
+            if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+                hits.push(
+                    row_r,
+                    ManagerHit::Place(ManagerPlaceTarget::Drive(di)),
+                    CursorKind::Pointer,
+                );
+            }
+            y += row_h + 2.0;
+            item_idx += 1;
+        }
+    }
+
+    let content_h = (y - start_y) + 16.0;
+    hits.places_max_scroll = (content_h - r.h).max(0.0);
+    let _ = cr.restore();
+}
+
+fn draw_main_area(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    r: Rect,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    let mut y = r.y;
+
+    // Inline action / confirmation bar (New Folder, New File, Rename, Permanent Delete, Empty Trash)
+    if let Some(ref bar) = state.inline_bar {
+        let bar_r = Rect::new(r.x, y, r.w, INLINE_BAR_H);
+        draw_inline_bar(cr, look, state, bar, bar_r, hover_pos, hits);
+        y += INLINE_BAR_H;
+        draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
+    }
+
+    // Inline conflict resolution bar when a background transfer pauses on a name collision
+    if let Some(ref job) = state.active_job {
+        if let Some(ref conflict) = job.conflict {
+            let c_r = Rect::new(r.x, y, r.w, CONFLICT_BAR_H);
+            draw_conflict_bar(
+                cr,
+                look,
+                &conflict.info,
+                conflict.apply_to_all,
+                c_r,
+                hover_pos,
+                hits,
+            );
+            y += CONFLICT_BAR_H;
+            draw::hline(cr, r.x, y - 1.0, r.w, look.alert);
+        }
+    }
+
+    let panes_r = Rect::new(r.x, y, r.w, (r.y + r.h - y).max(40.0));
+    let tab = state.current_tab();
+    if let Some(ref right) = tab.right {
+        let left_w = (panes_r.w * 0.5).floor();
+        let right_w = (panes_r.w - left_w - 1.0).max(80.0);
+        let left_r = Rect::new(panes_r.x, panes_r.y, left_w, panes_r.h);
+        let right_r = Rect::new(panes_r.x + left_w + 1.0, panes_r.y, right_w, panes_r.h);
+
+        draw_pane(
+            cr,
+            look,
+            state,
+            PaneId::Left,
+            &tab.left,
+            left_r,
+            true,
+            hover_pos,
+            hits,
+        );
+        draw::vline(cr, panes_r.x + left_w, panes_r.y, panes_r.h, look.edge);
+        draw_pane(
+            cr,
+            look,
+            state,
+            PaneId::Right,
+            right,
+            right_r,
+            true,
+            hover_pos,
+            hits,
+        );
+    } else {
+        draw_pane(
+            cr,
+            look,
+            state,
+            PaneId::Left,
+            &tab.left,
+            panes_r,
+            false,
+            hover_pos,
+            hits,
+        );
+    }
+}
+
+fn draw_inline_bar(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    bar: &InlineBar,
+    r: Rect,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    match bar {
+        InlineBar::NewFolder(ti) | InlineBar::NewFile(ti) | InlineBar::Rename { input: ti, .. } => {
+            let (label, placeholder, confirm_label) = match bar {
+                InlineBar::NewFolder(_) => ("New folder", "Folder name", "Create"),
+                InlineBar::NewFile(_) => ("New file", "File name", "Create"),
+                InlineBar::Rename { .. } => ("Rename", "New name", "Rename"),
+                _ => unreachable!(),
+            };
+            draw::set(cr, look.box_fill());
+            cr.rectangle(r.x, r.y, r.w, r.h);
+            let _ = cr.fill();
+
+            let lbl_w = draw::text(
+                cr,
+                r.x + 12.0,
+                r.y + 13.0,
+                &Text {
+                    size: SIZE_SMALL,
+                    bold: false,
+                    color: look.muted,
+                    text: label,
+                },
+            );
+            let cancel_r = Rect::new(r.x + r.w - 12.0 - 64.0, r.y + 7.0, 64.0, 28.0);
+            let ok_r = Rect::new(cancel_r.x - 8.0 - 72.0, r.y + 7.0, 72.0, 28.0);
+            let inp_x = r.x + 12.0 + lbl_w + 10.0;
+            let inp_r = Rect::new(inp_x, r.y + 7.0, (ok_r.x - 10.0 - inp_x).max(60.0), 28.0);
+
+            draw::fill_round_rect(
+                cr,
+                inp_r.x,
+                inp_r.y,
+                inp_r.w,
+                inp_r.h,
+                look.small_radius,
+                look.window_bg(),
+            );
+            draw::stroke_round_rect(
+                cr,
+                inp_r.x,
+                inp_r.y,
+                inp_r.w,
+                inp_r.h,
+                look.small_radius,
+                look.accent,
+            );
+            let inner = Rect::new(inp_r.x + 8.0, inp_r.y, inp_r.w - 16.0, inp_r.h);
+            draw_text_input_inner(
+                cr,
+                look,
+                ti,
+                inner,
+                SIZE_SMALL,
+                state.focus == ManagerFocus::InlineInput,
+                placeholder,
+                false,
+            );
+            hits.push(inp_r, ManagerHit::InlineInput, CursorKind::Text);
+            hits.text_boxes
+                .push((ManagerFocus::InlineInput, inner, SIZE_SMALL, false));
+
+            draw_button(
+                cr,
+                look,
+                ok_r,
+                confirm_label,
+                ButtonStyle::Primary,
+                !ti.as_str().trim().is_empty(),
+                false,
+                hover_pos,
+            );
+            hits.push(ok_r, ManagerHit::InlineConfirm, CursorKind::Pointer);
+            draw_button(
+                cr,
+                look,
+                cancel_r,
+                "Cancel",
+                ButtonStyle::Secondary,
+                true,
+                false,
+                hover_pos,
+            );
+            hits.push(cancel_r, ManagerHit::InlineCancel, CursorKind::Pointer);
+        }
+        InlineBar::ConfirmPermanentDelete { paths } => {
+            let msg = if paths.len() == 1 {
+                let name = paths[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                format!("Delete \"{name}\" permanently? This cannot be undone.")
+            } else {
+                format!(
+                    "Delete {} items permanently? This cannot be undone.",
+                    paths.len()
+                )
+            };
+            draw_danger_confirm_bar(cr, look, r, &msg, "Delete", hover_pos, hits);
+        }
+        InlineBar::ConfirmPermanentDeleteTrash { entries } => {
+            let msg = if entries.len() == 1 {
+                format!(
+                    "Remove \"{}\" permanently from Trash?",
+                    entries[0].entry_name
+                )
+            } else {
+                format!("Remove {} items permanently from Trash?", entries.len())
+            };
+            draw_danger_confirm_bar(cr, look, r, &msg, "Delete", hover_pos, hits);
+        }
+        InlineBar::ConfirmEmptyTrash { count, total_bytes } => {
+            let msg = format!(
+                "Empty Trash ({count} {}, {})? This cannot be undone.",
+                if *count == 1 { "item" } else { "items" },
+                format_size(*total_bytes)
+            );
+            draw_danger_confirm_bar(cr, look, r, &msg, "Empty trash", hover_pos, hits);
+        }
+    }
+}
+
+fn draw_danger_confirm_bar(
+    cr: &Context,
+    look: &Look,
+    r: Rect,
+    msg: &str,
+    confirm_label: &str,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    draw::set(cr, look.alert_fill());
+    cr.rectangle(r.x, r.y, r.w, r.h);
+    let _ = cr.fill();
+
+    let btn_y = r.y + (r.h - 28.0) * 0.5;
+    let ok_w = if confirm_label.len() > 7 { 94.0 } else { 72.0 };
+    let ok_r = Rect::new(r.x + r.w - 12.0 - ok_w, btn_y, ok_w, 28.0);
+    let cancel_r = Rect::new(ok_r.x - 8.0 - 68.0, btn_y, 68.0, 28.0);
+
+    draw_button(
+        cr,
+        look,
+        cancel_r,
+        "Cancel",
+        ButtonStyle::Secondary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(cancel_r, ManagerHit::InlineCancel, CursorKind::Pointer);
+    draw_button(
+        cr,
+        look,
+        ok_r,
+        confirm_label,
+        ButtonStyle::Danger,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(ok_r, ManagerHit::InlineConfirm, CursorKind::Pointer);
+
+    draw::text_max(
+        cr,
+        r.x + 12.0,
+        r.y + (r.h - 15.0) * 0.5,
+        (cancel_r.x - 12.0 - (r.x + 12.0)).max(40.0),
+        &Text {
+            size: SIZE_SMALL,
+            bold: false,
+            color: look.alert,
+            text: msg,
+        },
+    );
+}
+
+fn draw_conflict_bar(
+    cr: &Context,
+    look: &Look,
+    info: &crate::manager::ops::ConflictInfo,
+    apply_to_all: bool,
+    r: Rect,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    draw::set(cr, look.alert_fill());
+    cr.rectangle(r.x, r.y, r.w, r.h);
+    let _ = cr.fill();
+
+    let name = info
+        .destination
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let title = if info.source_is_dir && info.dest_is_dir {
+        format!("Folder \"{name}\" already exists")
+    } else {
+        format!(
+            "\"{name}\" exists ({} existing, {} incoming)",
+            format_size(info.dest_size),
+            format_size(info.source_size)
+        )
+    };
+
+    let btn_y = r.y + (r.h - 26.0) * 0.5;
+    let mut rx = r.x + r.w - 10.0;
+
+    let cancel_r = Rect::new(rx - 58.0, btn_y, 58.0, 26.0);
+    draw_button(
+        cr,
+        look,
+        cancel_r,
+        "Cancel",
+        ButtonStyle::Secondary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(
+        cancel_r,
+        ManagerHit::ConflictChoice(ConflictChoice::Cancel),
+        CursorKind::Pointer,
+    );
+    rx = cancel_r.x - 6.0;
+
+    let skip_r = Rect::new(rx - 52.0, btn_y, 52.0, 26.0);
+    draw_button(
+        cr,
+        look,
+        skip_r,
+        "Skip",
+        ButtonStyle::Secondary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(
+        skip_r,
+        ManagerHit::ConflictChoice(ConflictChoice::Skip),
+        CursorKind::Pointer,
+    );
+    rx = skip_r.x - 6.0;
+
+    let both_r = Rect::new(rx - 78.0, btn_y, 78.0, 26.0);
+    draw_button(
+        cr,
+        look,
+        both_r,
+        "Keep both",
+        ButtonStyle::Secondary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(
+        both_r,
+        ManagerHit::ConflictChoice(ConflictChoice::KeepBoth),
+        CursorKind::Pointer,
+    );
+    rx = both_r.x - 6.0;
+
+    let over_label = if info.source_is_dir && info.dest_is_dir {
+        "Merge"
+    } else {
+        "Replace"
+    };
+    let over_r = Rect::new(rx - 68.0, btn_y, 68.0, 26.0);
+    draw_button(
+        cr,
+        look,
+        over_r,
+        over_label,
+        ButtonStyle::Danger,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(
+        over_r,
+        ManagerHit::ConflictChoice(ConflictChoice::Overwrite),
+        CursorKind::Pointer,
+    );
+    rx = over_r.x - 10.0;
+
+    // Apply to all toggle
+    let all_r = Rect::new(rx - 76.0, btn_y, 76.0, 26.0);
+    if apply_to_all {
+        draw::fill_round_rect(
+            cr,
+            all_r.x,
+            all_r.y,
+            all_r.w,
+            all_r.h,
+            look.small_radius,
+            look.chosen_fill(),
+        );
+    }
+    draw::stroke_round_rect(
+        cr,
+        all_r.x,
+        all_r.y,
+        all_r.w,
+        all_r.h,
+        look.small_radius,
+        if apply_to_all { look.accent } else { look.edge },
+    );
+    draw::text_center(
+        cr,
+        all_r.x + all_r.w * 0.5,
+        all_r.y + 5.0,
+        &Text {
+            size: SIZE_NOTE,
+            bold: apply_to_all,
+            color: if apply_to_all {
+                look.accent_text
+            } else {
+                look.text
+            },
+            text: "Apply all",
+        },
+    );
+    hits.push(all_r, ManagerHit::ConflictApplyAll, CursorKind::Pointer);
+
+    draw::text_max(
+        cr,
+        r.x + 12.0,
+        r.y + (r.h - 15.0) * 0.5,
+        (all_r.x - 10.0 - (r.x + 12.0)).max(36.0),
+        &Text {
+            size: SIZE_SMALL,
+            bold: false,
+            color: look.alert,
+            text: &title,
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_pane(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    pane_id: PaneId,
+    pane: &PaneState,
+    r: Rect,
+    in_split: bool,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    let mut y = r.y;
+    let is_active_pane = state.current_tab().active_pane == pane_id;
+
+    // In split view, each pane shows its own path strip with accent border on the active pane.
+    if in_split {
+        let strip_r = Rect::new(
+            r.x + 6.0,
+            y + 3.0,
+            (r.w - 12.0).max(40.0),
+            PANE_HEAD_H - 6.0,
+        );
+        draw_path_bar(
+            cr, look, state, pane_id, pane, strip_r, false, hover_pos, hits,
+        );
+        y += PANE_HEAD_H;
+        draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
+    }
+
+    // Trash action header bar
+    if pane.in_trash() {
+        let tr = Rect::new(r.x, y, r.w, TRASH_BAR_H);
+        draw::set(cr, look.box_fill());
+        cr.rectangle(tr.x, tr.y, tr.w, tr.h);
+        let _ = cr.fill();
+
+        let btn_y = tr.y + (tr.h - 26.0) * 0.5;
+        let empty_r = Rect::new(tr.x + tr.w - 12.0 - 88.0, btn_y, 88.0, 26.0);
+        let has_items = !pane.trash_entries.is_empty();
+        draw_button(
+            cr,
+            look,
+            empty_r,
+            "Empty trash",
+            if has_items {
+                ButtonStyle::Danger
+            } else {
+                ButtonStyle::Secondary
+            },
+            has_items,
+            false,
+            hover_pos,
+        );
+        if has_items {
+            hits.push(empty_r, ManagerHit::TrashEmptyBtn, CursorKind::Pointer);
+        }
+
+        let restore_r = Rect::new(empty_r.x - 8.0 - 72.0, btn_y, 72.0, 26.0);
+        let can_restore = !pane.selected_trash_entries().is_empty();
+        draw_button(
+            cr,
+            look,
+            restore_r,
+            "Restore",
+            ButtonStyle::Primary,
+            can_restore,
+            false,
+            hover_pos,
+        );
+        if can_restore {
+            hits.push(restore_r, ManagerHit::TrashRestoreBtn, CursorKind::Pointer);
+        }
+
+        let summary = if pane.trash_entries.is_empty() {
+            "Trash is empty".to_string()
+        } else if pane.trash_entries.len() == 1 {
+            "1 item in Trash".to_string()
+        } else {
+            format!("{} items in Trash", pane.trash_entries.len())
+        };
+        draw::text_max(
+            cr,
+            tr.x + 12.0,
+            tr.y + (tr.h - 15.0) * 0.5,
+            (restore_r.x - 10.0 - (tr.x + 12.0)).max(30.0),
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.muted,
+                text: &summary,
+            },
+        );
+        y += TRASH_BAR_H;
+        draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
+    }
+
+    // Pane error notice (e.g., unreadable directory)
+    if let Some(ref err) = pane.error_msg {
+        let er = Rect::new(r.x, y, r.w, 32.0);
+        draw::set(cr, look.alert_fill());
+        cr.rectangle(er.x, er.y, er.w, er.h);
+        let _ = cr.fill();
+        draw::text_max(
+            cr,
+            er.x + 12.0,
+            er.y + 8.0,
+            (er.w - 24.0).max(20.0),
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.alert,
+                text: err,
+            },
+        );
+        y += 32.0;
+        draw::hline(cr, r.x, y - 1.0, r.w, look.alert);
+    }
+
+    // Column headers
+    let show_mod = r.w >= 340.0;
+    let size_w = 72.0;
+    let mod_w = if show_mod { 112.0 } else { 0.0 };
+    let head_r = Rect::new(r.x, y, r.w, COL_HEAD_H);
+    let name_w = (r.w - 28.0 - size_w - mod_w - if show_mod { 16.0 } else { 8.0 }).max(70.0);
+    let col_name_x = r.x + 14.0;
+    let col_mod_x = col_name_x + name_w + 8.0;
+    let col_size_right = r.x + r.w - 14.0;
+
+    let sort_arrow = |col: SortColumn| -> &'static str {
+        if pane.sort_col != col {
+            ""
+        } else if pane.sort_order == SortOrder::Asc {
+            " ↑"
+        } else {
+            " ↓"
+        }
+    };
+
+    let name_hdr = format!("Name{}", sort_arrow(SortColumn::Name));
+    draw::text(
+        cr,
+        col_name_x,
+        head_r.y + 7.0,
+        &Text {
+            size: SIZE_NOTE,
+            bold: false,
+            color: if pane.sort_col == SortColumn::Name {
+                look.accent_text
+            } else {
+                look.muted
+            },
+            text: &name_hdr,
+        },
+    );
+    hits.push(
+        Rect::new(col_name_x, head_r.y, name_w, COL_HEAD_H),
+        ManagerHit::SortCol(pane_id, SortColumn::Name),
+        CursorKind::Pointer,
+    );
+
+    if show_mod {
+        let mod_hdr = format!("Modified{}", sort_arrow(SortColumn::Modified));
+        draw::text(
+            cr,
+            col_mod_x,
+            head_r.y + 7.0,
+            &Text {
+                size: SIZE_NOTE,
+                bold: false,
+                color: if pane.sort_col == SortColumn::Modified {
+                    look.accent_text
+                } else {
+                    look.muted
+                },
+                text: &mod_hdr,
+            },
+        );
+        hits.push(
+            Rect::new(col_mod_x, head_r.y, mod_w, COL_HEAD_H),
+            ManagerHit::SortCol(pane_id, SortColumn::Modified),
+            CursorKind::Pointer,
+        );
+    }
+
+    let size_hdr = format!("Size{}", sort_arrow(SortColumn::Size));
+    draw::text_right(
+        cr,
+        col_size_right,
+        head_r.y + 7.0,
+        &Text {
+            size: SIZE_NOTE,
+            bold: false,
+            color: if pane.sort_col == SortColumn::Size {
+                look.accent_text
+            } else {
+                look.muted
+            },
+            text: &size_hdr,
+        },
+    );
+    hits.push(
+        Rect::new(col_size_right - size_w, head_r.y, size_w, COL_HEAD_H),
+        ManagerHit::SortCol(pane_id, SortColumn::Size),
+        CursorKind::Pointer,
+    );
+
+    y += COL_HEAD_H;
+    draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
+
+    // Scrollable file list
+    let list_r = Rect::new(r.x, y, r.w, (r.y + r.h - y).max(20.0));
+    let row_h = if pane.in_recent() || pane.in_trash() {
+        SUBTITLE_ROW_H
+    } else {
+        ROW_H
+    };
+    hits.push(
+        list_r,
+        ManagerHit::PaneBackground(pane_id),
+        CursorKind::Default,
+    );
+
+    let _ = cr.save();
+    cr.rectangle(list_r.x, list_r.y, list_r.w, list_r.h);
+    cr.clip();
+
+    let mut max_scroll = 0.0;
+    if pane.loading {
+        draw::text_center(
+            cr,
+            list_r.x + list_r.w * 0.5,
+            list_r.y + 36.0,
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.muted,
+                text: "Loading",
+            },
+        );
+    } else if pane.visible.is_empty() {
+        let msg = if pane.in_trash() {
+            "Trash is empty"
+        } else if pane.in_recent() {
+            "No recent files"
+        } else if !pane.search_input.is_empty() && !pane.raw_entries.is_empty() {
+            "No files match this filter"
+        } else {
+            "Empty folder"
+        };
+        draw::text_center(
+            cr,
+            list_r.x + list_r.w * 0.5,
+            list_r.y + 36.0,
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.muted,
+                text: msg,
+            },
+        );
+    } else {
+        let pad_top = 4.0;
+        let total_h = pad_top * 2.0 + pane.visible.len() as f64 * row_h;
+        max_scroll = (total_h - list_r.h).max(0.0);
+
+        let first_idx = ((pane.list_scroll - pad_top).max(0.0) / row_h).floor() as usize;
+        let max_vis = (list_r.h / row_h).ceil() as usize + 2;
+        let end_idx = (first_idx + max_vis).min(pane.visible.len());
+
+        for vi in first_idx..end_idx {
+            let entry = &pane.raw_entries[pane.visible[vi]];
+            let ry = list_r.y + pad_top + vi as f64 * row_h - pane.list_scroll;
+            let row_r = Rect::new(list_r.x + 6.0, ry, list_r.w - 12.0, row_h);
+            let is_sel = pane.selected.contains(&vi);
+            let is_cur =
+                is_active_pane && pane.cursor == Some(vi) && state.focus == ManagerFocus::FileList;
+            let hov =
+                hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && list_r.contains(px, py));
+            let dimmed = state.is_cut_path(&entry.path);
+            let row_alpha = if dimmed { 0.48 } else { 1.0 };
+
+            if is_sel {
+                draw::fill_round_rect(
+                    cr,
+                    row_r.x,
+                    row_r.y,
+                    row_r.w,
+                    row_r.h,
+                    look.small_radius,
+                    look.chosen_fill(),
+                );
+            } else if hov {
+                draw::fill_round_rect(
+                    cr,
+                    row_r.x,
+                    row_r.y,
+                    row_r.w,
+                    row_r.h,
+                    look.small_radius,
+                    look.hover_fill(),
+                );
+            }
+            if is_cur {
+                draw::stroke_round_rect(
+                    cr,
+                    row_r.x,
+                    row_r.y,
+                    row_r.w,
+                    row_r.h,
+                    look.small_radius,
+                    look.accent,
+                );
+            }
+
+            let ic = entry_icon(entry, &state.mime_db);
+            let ic_col =
+                (if is_sel { look.accent_text } else { look.muted }).alpha(look.text.3 * row_alpha);
+            draw::icon(cr, ic, col_name_x, row_r.y + (row_h - 16.0) * 0.5, ic_col);
+
+            let text_x = col_name_x + 25.0;
+            let text_w = (name_w - 25.0).max(30.0);
+            let name_col =
+                (if is_sel { look.accent_text } else { look.text }).alpha(look.text.3 * row_alpha);
+            let muted_col = look.muted.alpha(look.muted.3 * row_alpha);
+
+            if let Some(ref sub) = entry.subtitle {
+                draw::text_max(
+                    cr,
+                    text_x,
+                    row_r.y + 5.0,
+                    text_w,
+                    &Text {
+                        size: SIZE_BODY,
+                        bold: is_sel,
+                        color: name_col,
+                        text: &entry.display_name,
+                    },
+                );
+                draw::text_max(
+                    cr,
+                    text_x,
+                    row_r.y + 23.0,
+                    text_w,
+                    &Text {
+                        size: SIZE_NOTE,
+                        bold: false,
+                        color: muted_col,
+                        text: sub,
+                    },
+                );
+            } else {
+                draw::text_max(
+                    cr,
+                    text_x,
+                    row_r.y + (row_h - 17.0) * 0.5,
+                    text_w,
+                    &Text {
+                        size: SIZE_BODY,
+                        bold: is_sel,
+                        color: name_col,
+                        text: &entry.display_name,
+                    },
+                );
+            }
+
+            if show_mod {
+                let m = format_modified(entry.modified_secs);
+                draw::text_max(
+                    cr,
+                    col_mod_x,
+                    row_r.y + (row_h - 15.0) * 0.5,
+                    mod_w,
+                    &Text {
+                        size: SIZE_SMALL,
+                        bold: false,
+                        color: muted_col,
+                        text: &m,
+                    },
+                );
+            }
+
+            if !entry.is_dir {
+                let sz = format_size(entry.size);
+                draw::text_right(
+                    cr,
+                    col_size_right,
+                    row_r.y + (row_h - 15.0) * 0.5,
+                    &Text {
+                        size: SIZE_SMALL,
+                        bold: false,
+                        color: muted_col,
+                        text: &sz,
+                    },
+                );
+            }
+
+            hits.push(row_r, ManagerHit::FileRow(pane_id, vi), CursorKind::Pointer);
+        }
+    }
+
+    let _ = cr.restore();
+
+    match pane_id {
+        PaneId::Left => {
+            hits.left_list_rect = Some(list_r);
+            hits.left_max_scroll = max_scroll;
+            hits.left_row_h = row_h;
+        }
+        PaneId::Right => {
+            hits.right_list_rect = Some(list_r);
+            hits.right_max_scroll = max_scroll;
+            hits.right_row_h = row_h;
+        }
+    }
+}
+
+fn draw_progress_panel(
+    cr: &Context,
+    look: &Look,
+    job: &ActiveJobState,
+    r: Rect,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    draw::set(cr, look.box_fill());
+    cr.rectangle(r.x, r.y + 1.0, r.w, r.h - 1.0);
+    let _ = cr.fill();
+
+    let btn_y = r.y + (r.h - 28.0) * 0.5;
+    let cancel_r = Rect::new(r.x + r.w - 14.0 - 68.0, btn_y, 68.0, 28.0);
+    let pause_r = Rect::new(cancel_r.x - 8.0 - 72.0, btn_y, 72.0, 28.0);
+
+    draw_button(
+        cr,
+        look,
+        pause_r,
+        if job.paused { "Resume" } else { "Pause" },
+        ButtonStyle::Secondary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(pause_r, ManagerHit::JobTogglePause, CursorKind::Pointer);
+    draw_button(
+        cr,
+        look,
+        cancel_r,
+        "Cancel",
+        ButtonStyle::Secondary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(cancel_r, ManagerHit::JobCancel, CursorKind::Pointer);
+
+    let bar_w = (pause_r.x - 16.0 - (r.x + 14.0)).max(80.0);
+    let verb = match job.kind {
+        JobKind::Copy => "Copying",
+        JobKind::Move => "Moving",
+    };
+    let dest_name = job
+        .dest_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| job.dest_dir.display().to_string());
+    let title = if job.progress.current_item.is_empty() {
+        format!("{verb} to {dest_name}")
+    } else {
+        format!("{verb} {} to {dest_name}", job.progress.current_item)
+    };
+    draw::text_max(
+        cr,
+        r.x + 14.0,
+        r.y + 8.0,
+        bar_w - 140.0,
+        &Text {
+            size: SIZE_SMALL,
+            bold: false,
+            color: look.text,
+            text: &title,
+        },
+    );
+
+    let counts = if job.progress.bytes_total > 0 {
+        format!(
+            "{} / {} ({}/{})",
+            format_size(job.progress.bytes_done),
+            format_size(job.progress.bytes_total),
+            job.progress.files_done,
+            job.progress.files_total
+        )
+    } else {
+        format!(
+            "{}/{} items",
+            job.progress.files_done, job.progress.files_total
+        )
+    };
+    draw::text_right(
+        cr,
+        r.x + 14.0 + bar_w,
+        r.y + 8.0,
+        &Text {
+            size: SIZE_NOTE,
+            bold: false,
+            color: look.muted,
+            text: &counts,
+        },
+    );
+
+    let frac = if job.progress.bytes_total > 0 {
+        (job.progress.bytes_done as f64 / job.progress.bytes_total as f64).clamp(0.0, 1.0)
+    } else if job.progress.files_total > 0 {
+        (job.progress.files_done as f64 / job.progress.files_total as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    draw::bar(cr, look, r.x + 14.0, r.y + 34.0, bar_w, frac, look.accent);
+}
+
+fn draw_status_bar(
+    cr: &Context,
+    look: &Look,
+    state: &ManagerState,
+    r: Rect,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    let mut right_edge = r.x + r.w - 14.0;
+    if let Some(ref cb) = state.clipboard {
+        let mode_str = match cb.mode {
+            ClipboardMode::Copy => "copied",
+            ClipboardMode::Cut => "cut",
+        };
+        let txt = if cb.paths.len() == 1 {
+            format!("1 item {mode_str}")
+        } else {
+            format!("{} items {mode_str}", cb.paths.len())
+        };
+        let tw = draw::text_right(
+            cr,
+            right_edge,
+            r.y + 7.0,
+            &Text {
+                size: SIZE_NOTE,
+                bold: false,
+                color: look.muted,
+                text: &txt,
+            },
+        );
+        right_edge -= tw + 14.0;
+    }
+
+    if let Some(ref notice) = state.notice {
+        let col = if notice.is_error {
+            look.alert
+        } else {
+            look.text
+        };
+        let undo_reserve = if notice.can_undo { 64.0 } else { 0.0 };
+        let max_w = (right_edge - (r.x + 14.0) - undo_reserve).max(40.0);
+        let tw = draw::text_max(
+            cr,
+            r.x + 14.0,
+            r.y + 7.0,
+            max_w,
+            &Text {
+                size: SIZE_NOTE,
+                bold: false,
+                color: col,
+                text: &notice.message,
+            },
+        );
+        if notice.can_undo {
+            let ur = Rect::new(r.x + 14.0 + tw + 10.0, r.y + 3.0, 50.0, 22.0);
+            let hov = hover_pos.is_some_and(|(px, py)| ur.contains(px, py));
+            if hov {
+                draw::fill_round_rect(
+                    cr,
+                    ur.x,
+                    ur.y,
+                    ur.w,
+                    ur.h,
+                    look.small_radius,
+                    look.hover_fill(),
+                );
+            }
+            draw::text_center(
+                cr,
+                ur.x + ur.w * 0.5,
+                ur.y + 4.0,
+                &Text {
+                    size: SIZE_NOTE,
+                    bold: true,
+                    color: look.accent_text,
+                    text: "Undo",
+                },
+            );
+            hits.push(ur, ManagerHit::UndoBtn, CursorKind::Pointer);
+        }
+    } else {
+        let summary = state.status_summary();
+        draw::text_max(
+            cr,
+            r.x + 14.0,
+            r.y + 7.0,
+            (right_edge - (r.x + 14.0)).max(40.0),
+            &Text {
+                size: SIZE_NOTE,
+                bold: false,
+                color: look.muted,
+                text: &summary,
+            },
+        );
+    }
+}
+
+fn draw_context_menu(
+    cr: &Context,
+    look: &Look,
+    menu: &ContextMenuState,
+    win_w: f64,
+    win_h: f64,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    if menu.items.is_empty() {
+        return;
+    }
+    let item_h = 28.0;
+    let pad = 4.0;
+    let menu_h = menu.items.len() as f64 * item_h + pad * 2.0;
+    let mut menu_w: f64 = 188.0;
+    for item in &menu.items {
+        let tw = draw::measure(
+            cr,
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.text,
+                text: &item.label,
+            },
+        )
+        .0;
+        menu_w = menu_w.max((tw + 32.0).min(280.0));
+    }
+    let mx = menu.pos.0.min(win_w - menu_w - 8.0).max(8.0);
+    let my = menu.pos.1.min(win_h - menu_h - 8.0).max(8.0);
+    let mr = Rect::new(mx, my, menu_w, menu_h);
+
+    draw::fill_round_rect(
+        cr,
+        mr.x,
+        mr.y,
+        mr.w,
+        mr.h,
+        look.small_radius,
+        look.window_bg(),
+    );
+    draw::stroke_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.small_radius, look.edge);
+
+    for (i, item) in menu.items.iter().enumerate() {
+        let ir = Rect::new(
+            mr.x + pad,
+            mr.y + pad + i as f64 * item_h,
+            mr.w - pad * 2.0,
+            item_h,
+        );
+        let hov = item.enabled && hover_pos.is_some_and(|(px, py)| ir.contains(px, py));
+        if hov {
+            draw::fill_round_rect(
+                cr,
+                ir.x,
+                ir.y,
+                ir.w,
+                ir.h,
+                look.small_radius,
+                look.hover_fill(),
+            );
+        }
+        let col = if !item.enabled {
+            look.muted.alpha(look.muted.3 * 0.45)
+        } else if item.danger {
+            look.alert
+        } else {
+            look.text
+        };
+        draw::text_max(
+            cr,
+            ir.x + 10.0,
+            ir.y + 6.0,
+            ir.w - 20.0,
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: col,
+                text: &item.label,
+            },
+        );
+        if item.enabled {
+            hits.push(
+                ir,
+                ManagerHit::ContextItem(item.action),
+                CursorKind::Pointer,
+            );
+        }
+    }
+}
+
+fn draw_properties_card(
+    cr: &Context,
+    look: &Look,
+    info: &PropertiesInfo,
+    win_w: f64,
+    win_h: f64,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    // Clicking outside closes the modal card.
+    hits.push(
+        Rect::new(0.0, 0.0, win_w, win_h),
+        ManagerHit::ModalBackdrop,
+        CursorKind::Default,
+    );
+
+    let card_w = (win_w - 48.0).clamp(280.0, 400.0);
+    let rows_extra = if info.symlink_target.is_some() { 1 } else { 0 }
+        + if info.item_count.is_some() { 1 } else { 0 };
+    let card_h = 216.0 + rows_extra as f64 * 24.0;
+    let cx = ((win_w - card_w) * 0.5).round();
+    let cy = ((win_h - card_h) * 0.5).round();
+    let card_r = Rect::new(cx, cy, card_w, card_h);
+
+    draw::fill_round_rect(
+        cr,
+        card_r.x,
+        card_r.y,
+        card_r.w,
+        card_r.h,
+        look.corners,
+        look.window_bg(),
+    );
+    draw::stroke_round_rect(
+        cr,
+        card_r.x,
+        card_r.y,
+        card_r.w,
+        card_r.h,
+        look.corners,
+        look.edge,
+    );
+    // Swallow clicks inside the card body so they don't dismiss it.
+    hits.push(card_r, ManagerHit::WindowDrag, CursorKind::Default);
+
+    draw::text_max(
+        cr,
+        card_r.x + 16.0,
+        card_r.y + 14.0,
+        card_r.w - 32.0,
+        &Text {
+            size: SIZE_TITLE,
+            bold: true,
+            color: look.text,
+            text: &info.name,
+        },
+    );
+    draw::hline(cr, card_r.x, card_r.y + 42.0, card_r.w, look.edge);
+
+    let mut y = card_r.y + 54.0;
+    let sz_str = format_size(info.size_bytes);
+    let mod_str = format_modified(info.modified_secs);
+    let mut kv: Vec<(&str, String)> = vec![
+        ("Type", info.type_label.clone()),
+        ("Location", info.parent.clone()),
+        ("Size", sz_str),
+    ];
+    if let Some((count, capped)) = info.item_count {
+        kv.push((
+            "Contents",
+            if capped {
+                format!("{count}+ items")
+            } else if count == 1 {
+                "1 item".to_string()
+            } else {
+                format!("{count} items")
+            },
+        ));
+    }
+    if !mod_str.is_empty() {
+        kv.push(("Modified", mod_str));
+    }
+    kv.push(("Permissions", info.permissions_text.clone()));
+    if let Some(ref target) = info.symlink_target {
+        kv.push(("Target", target.display().to_string()));
+    }
+
+    for (k, v) in kv {
+        draw::text(
+            cr,
+            card_r.x + 16.0,
+            y,
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.muted,
+                text: k,
+            },
+        );
+        draw::text_max(
+            cr,
+            card_r.x + 112.0,
+            y,
+            card_r.w - 128.0,
+            &Text {
+                size: SIZE_SMALL,
+                bold: false,
+                color: look.text,
+                text: &v,
+            },
+        );
+        y += 24.0;
+    }
+
+    let close_r = Rect::new(
+        card_r.x + card_r.w - 16.0 - 72.0,
+        card_r.y + card_r.h - 14.0 - 28.0,
+        72.0,
+        28.0,
+    );
+    draw_button(
+        cr,
+        look,
+        close_r,
+        "Close",
+        ButtonStyle::Primary,
+        true,
+        false,
+        hover_pos,
+    );
+    hits.push(close_r, ManagerHit::PropertiesClose, CursorKind::Pointer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::{LookWatcher, Rgba};
+    use crate::mime::MimeDb;
+    use crate::places::Places;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    static TEST_ID: AtomicUsize = AtomicUsize::new(1);
+
+    #[test]
+    fn renders_tabs_split_view_trash_and_live_theme_reload() {
+        let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("infynitae-files-mgrui-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let data_home = root.join("data");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&data_home).unwrap();
+        fs::write(home.join("readme.md"), b"hello").unwrap();
+
+        let look_file = root.join("look");
+        fs::write(&look_file, "LOOK_ACCENT=\"#336699\"\nLOOK_CORNERS=\"8\"\n").unwrap();
+        let mut look = Look::load_from(&look_file);
+        assert_eq!(look.accent, Rgba::rgb8(0x33, 0x66, 0x99));
+        let watcher = LookWatcher::watch(look_file.clone()).expect("inotify watcher");
+
+        let (mut state, _) = ManagerState::new(
+            home.clone(),
+            Places::default(),
+            Arc::new(MimeDb::default()),
+            Some(home.clone()),
+            Vec::new(),
+            Some(data_home),
+        );
+        let entries = crate::fs_list::list_directory_sync(&home, &state.mime_db);
+        let _ = state.apply_dir_loaded(0, PaneId::Left, home.clone(), entries);
+        let _ = state.new_tab(None);
+        let _ = state.toggle_split_view();
+
+        let surf = cairo::ImageSurface::create(
+            cairo::Format::ARgb32,
+            DEFAULT_MGR_W as i32,
+            DEFAULT_MGR_H as i32,
+        )
+        .unwrap();
+        let cr = cairo::Context::new(&surf).unwrap();
+
+        let hits = render(
+            &cr,
+            &look,
+            &state,
+            DEFAULT_MGR_W as f64,
+            DEFAULT_MGR_H as f64,
+            None,
+        );
+        assert!(hits.left_list_rect.is_some());
+        assert!(hits.right_list_rect.is_some());
+        assert!(hits
+            .targets
+            .iter()
+            .any(|t| t.action == ManagerHit::ToggleSplit));
+        assert!(hits
+            .targets
+            .iter()
+            .any(|t| t.action == ManagerHit::Place(ManagerPlaceTarget::Trash)));
+
+        // Simulate live theme file replacement and verify LookWatcher reloads immediately.
+        let tmp = root.join("look.tmp");
+        fs::write(&tmp, "LOOK_ACCENT=\"#dd4488\"\nLOOK_CORNERS=\"12\"\n").unwrap();
+        fs::rename(&tmp, &look_file).unwrap();
+        look = watcher.poll_changed().expect("live theme reload");
+        assert_eq!(look.accent, Rgba::rgb8(0xdd, 0x44, 0x88));
+        assert_eq!(look.corners, 12.0);
+
+        // Render Trash view and Properties card with reloaded theme.
+        let _ = state.open_place(ManagerPlaceTarget::Trash);
+        state.open_properties(Some(home.join("readme.md")));
+        let hits2 = render(
+            &cr,
+            &look,
+            &state,
+            DEFAULT_MGR_W as f64,
+            DEFAULT_MGR_H as f64,
+            None,
+        );
+        assert!(hits2
+            .targets
+            .iter()
+            .any(|t| t.action == ManagerHit::PropertiesClose));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

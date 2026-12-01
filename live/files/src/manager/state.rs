@@ -1,0 +1,3066 @@
+//! Pure state machine for Infynitae's standalone file manager mode: multi-tab browsing,
+//! toggleable dual-pane split view, Trash browsing/restore/empty, clipboard copy/cut/paste,
+//! inline rename / new folder / new file / permanent delete confirmation, bounded undo stack,
+//! right-click context menu, Properties card, and background job progress/conflict handling.
+//! Carries no Wayland or Cairo types so every workflow is unit-tested without a display.
+
+use crate::fs_list::{
+    entry_from_recent, format_size, shorten_home, sort_entries, FileEntry, SortColumn, SortOrder,
+};
+use crate::manager::launch::ClipboardMode;
+use crate::manager::ops::{
+    create_dir, create_empty_file, delete_permanently, inspect_properties, rename_entry,
+    ConflictAnswer, ConflictChoice, ConflictInfo, JobKind, JobOutcome, JobProgress, JobSpec,
+    PropertiesInfo,
+};
+use crate::manager::trash::{
+    delete_trash_entry_permanently, empty_trash, list_trash, restore_trash_entry, trash_items,
+    TrashEntry,
+};
+use crate::manager::undo::{UndoEntry, UndoStack};
+use crate::mime::MimeDb;
+use crate::places::{home_dir, Places};
+use crate::portal::mode::KeyMods;
+use crate::preview::PreviewContent;
+use crate::recent::{load_recent_files, record_recent_files, xbel_path, RecentItem};
+use crate::text_input::{complete_path, normalize_lexical, resolve_typed_path, TextInput};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaneLocation {
+    Dir(PathBuf),
+    Recent,
+    Trash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneId {
+    Left,
+    Right,
+}
+
+impl PaneId {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManagerPlaceTarget {
+    Recent,
+    Folder(usize),
+    Trash,
+    Drive(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManagerFocus {
+    Places,
+    PathEdit,
+    Search,
+    InlineInput,
+    FileList,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManagerKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Space,
+    F2,
+    F3,
+    F5,
+    F10,
+    Menu,
+    Char(char),
+}
+
+#[derive(Clone, Debug)]
+pub struct FileClipboard {
+    pub mode: ClipboardMode,
+    pub paths: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub enum InlineBar {
+    NewFolder(TextInput),
+    NewFile(TextInput),
+    Rename {
+        target: PathBuf,
+        original_name: String,
+        input: TextInput,
+    },
+    ConfirmPermanentDelete {
+        paths: Vec<PathBuf>,
+    },
+    ConfirmPermanentDeleteTrash {
+        entries: Vec<TrashEntry>,
+    },
+    ConfirmEmptyTrash {
+        count: usize,
+        total_bytes: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextMenuAction {
+    Open,
+    OpenWith,
+    OpenInNewTab,
+    Copy,
+    Cut,
+    Paste,
+    Rename,
+    MoveToTrash,
+    DeletePermanently,
+    RestoreFromTrash,
+    EmptyTrash,
+    NewFolder,
+    NewFile,
+    Properties,
+    OpenTerminalHere,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextMenuItem {
+    pub label: String,
+    pub action: ContextMenuAction,
+    pub danger: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ContextMenuState {
+    pub pos: (f64, f64),
+    pub target_paths: Vec<PathBuf>,
+    pub items: Vec<ContextMenuItem>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StatusNotice {
+    pub message: String,
+    pub can_undo: bool,
+    pub is_error: bool,
+}
+
+#[derive(Debug)]
+pub struct ConflictPromptState {
+    pub info: ConflictInfo,
+    pub reply: mpsc::Sender<ConflictAnswer>,
+    pub apply_to_all: bool,
+}
+
+#[derive(Debug)]
+pub struct ActiveJobState {
+    pub id: u64,
+    pub kind: JobKind,
+    pub dest_dir: PathBuf,
+    pub progress: JobProgress,
+    pub paused: bool,
+    pub conflict: Option<ConflictPromptState>,
+}
+
+/// Side effects emitted by `ManagerState` for the Wayland runner (or asserted in tests).
+#[derive(Clone, Debug)]
+pub enum ManagerEffect {
+    LoadDir {
+        pane: PaneId,
+        tab_idx: usize,
+        dir: PathBuf,
+    },
+    LoadPreview(PathBuf),
+    ClearPreview,
+    SetTextClipboard(String),
+    SetFileClipboard {
+        mode: ClipboardMode,
+        paths: Vec<PathBuf>,
+    },
+    StartJob(JobSpec),
+    CancelActiveJob,
+    SetActiveJobPaused(bool),
+    OpenFile(PathBuf),
+    OpenWith(PathBuf),
+    OpenTerminal(PathBuf),
+    UpdateTitle(String),
+    WatchDirs(Vec<PathBuf>),
+    Quit,
+}
+
+/// State for one directory pane (left pane, or right pane when split view is active).
+pub struct PaneState {
+    pub location: PaneLocation,
+    pub current_dir: PathBuf,
+    pub back_stack: Vec<PaneLocation>,
+    pub forward_stack: Vec<PaneLocation>,
+    pub loading: bool,
+    pub raw_entries: Vec<FileEntry>,
+    pub trash_entries: Vec<TrashEntry>,
+    pub visible: Vec<usize>,
+    pub cursor: Option<usize>,
+    pub selection_anchor: Option<usize>,
+    pub selected: BTreeSet<usize>,
+    pub sort_col: SortColumn,
+    pub sort_order: SortOrder,
+    pub show_hidden: bool,
+    pub list_scroll: f64,
+    pub path_editing: bool,
+    pub path_input: TextInput,
+    pub search_input: TextInput,
+    pub pending_select_name: Option<String>,
+    pub error_msg: Option<String>,
+}
+
+impl PaneState {
+    pub fn new(initial_dir: PathBuf, home: Option<&Path>) -> Self {
+        let mut pane = Self {
+            location: PaneLocation::Dir(initial_dir.clone()),
+            current_dir: initial_dir,
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
+            loading: true,
+            raw_entries: Vec::new(),
+            trash_entries: Vec::new(),
+            visible: Vec::new(),
+            cursor: None,
+            selection_anchor: None,
+            selected: BTreeSet::new(),
+            sort_col: SortColumn::Name,
+            sort_order: SortOrder::Asc,
+            show_hidden: false,
+            list_scroll: 0.0,
+            path_editing: false,
+            path_input: TextInput::new(""),
+            search_input: TextInput::new(""),
+            pending_select_name: None,
+            error_msg: None,
+        };
+        pane.sync_path_input(home);
+        pane
+    }
+
+    pub fn in_recent(&self) -> bool {
+        matches!(self.location, PaneLocation::Recent)
+    }
+
+    pub fn in_trash(&self) -> bool {
+        matches!(self.location, PaneLocation::Trash)
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back_stack.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward_stack.is_empty()
+    }
+
+    pub fn can_go_up(&self) -> bool {
+        matches!(self.location, PaneLocation::Dir(ref d) if d.parent().is_some())
+    }
+
+    pub fn sync_path_input(&mut self, home: Option<&Path>) {
+        let text = shorten_home(&self.current_dir, home);
+        self.path_input.set_text(text);
+    }
+
+    pub fn title(&self, home: Option<&Path>) -> String {
+        match &self.location {
+            PaneLocation::Recent => "Recent".to_string(),
+            PaneLocation::Trash => "Trash".to_string(),
+            PaneLocation::Dir(d) => {
+                if home == Some(d.as_path()) {
+                    "Home".to_string()
+                } else {
+                    d.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "/".to_string())
+                }
+            }
+        }
+    }
+
+    pub fn breadcrumbs(&self, home: Option<&Path>, places: &Places) -> Vec<(String, PathBuf)> {
+        match &self.location {
+            PaneLocation::Recent => return vec![("Recent".to_string(), PathBuf::new())],
+            PaneLocation::Trash => return vec![("Trash".to_string(), PathBuf::new())],
+            PaneLocation::Dir(_) => {}
+        }
+        let mut out = Vec::new();
+        if let Some(h) = home {
+            if self.current_dir == h {
+                return vec![("Home".to_string(), h.to_path_buf())];
+            }
+            if let Ok(rel) = self.current_dir.strip_prefix(h) {
+                out.push(("Home".to_string(), h.to_path_buf()));
+                let mut acc = h.to_path_buf();
+                for comp in rel.components() {
+                    acc.push(comp);
+                    out.push((comp.as_os_str().to_string_lossy().into_owned(), acc.clone()));
+                }
+                return out;
+            }
+        }
+        for d in &places.drives {
+            if d.mount_point != Path::new("/") {
+                if self.current_dir == d.mount_point {
+                    return vec![(d.name.clone(), d.mount_point.clone())];
+                }
+                if let Ok(rel) = self.current_dir.strip_prefix(&d.mount_point) {
+                    out.push((d.name.clone(), d.mount_point.clone()));
+                    let mut acc = d.mount_point.clone();
+                    for comp in rel.components() {
+                        acc.push(comp);
+                        out.push((comp.as_os_str().to_string_lossy().into_owned(), acc.clone()));
+                    }
+                    return out;
+                }
+            }
+        }
+        out.push(("/".to_string(), PathBuf::from("/")));
+        let mut acc = PathBuf::from("/");
+        for comp in self.current_dir.components().skip(1) {
+            acc.push(comp);
+            out.push((comp.as_os_str().to_string_lossy().into_owned(), acc.clone()));
+        }
+        out
+    }
+
+    pub fn visible_entry(&self, vis_idx: usize) -> Option<&FileEntry> {
+        let raw_idx = *self.visible.get(vis_idx)?;
+        self.raw_entries.get(raw_idx)
+    }
+
+    pub fn selected_entries(&self) -> Vec<&FileEntry> {
+        let mut out = Vec::new();
+        for &vi in &self.selected {
+            if let Some(e) = self.visible_entry(vi) {
+                out.push(e);
+            }
+        }
+        if out.is_empty() {
+            if let Some(c) = self.cursor {
+                if let Some(e) = self.visible_entry(c) {
+                    out.push(e);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn selected_trash_entries(&self) -> Vec<TrashEntry> {
+        if !self.in_trash() {
+            return Vec::new();
+        }
+        let mut idxs: Vec<usize> = self
+            .selected
+            .iter()
+            .filter_map(|&vi| self.visible.get(vi).copied())
+            .collect();
+        if idxs.is_empty() {
+            if let Some(c) = self.cursor {
+                if let Some(&ri) = self.visible.get(c) {
+                    idxs.push(ri);
+                }
+            }
+        }
+        idxs.into_iter()
+            .filter_map(|ri| self.trash_entries.get(ri).cloned())
+            .collect()
+    }
+
+    pub fn rebuild_visible(&mut self) {
+        let q = self.search_input.as_str().trim().to_ascii_lowercase();
+        let prev_selected_paths: Vec<PathBuf> = self
+            .selected
+            .iter()
+            .filter_map(|&vi| self.visible_entry(vi))
+            .map(|e| e.path.clone())
+            .collect();
+
+        self.visible.clear();
+        for (i, e) in self.raw_entries.iter().enumerate() {
+            if !self.in_trash() && !self.show_hidden && e.is_hidden {
+                continue;
+            }
+            if !q.is_empty() && !e.display_name.to_ascii_lowercase().contains(&q) {
+                continue;
+            }
+            self.visible.push(i);
+        }
+
+        self.selected.clear();
+        for (vi, &ri) in self.visible.iter().enumerate() {
+            if prev_selected_paths.contains(&self.raw_entries[ri].path) {
+                self.selected.insert(vi);
+            }
+        }
+        if let Some(c) = self.cursor {
+            if c >= self.visible.len() {
+                self.cursor = self.visible.len().checked_sub(1);
+            }
+        }
+        if self.cursor.is_none() && !self.visible.is_empty() {
+            self.cursor = Some(0);
+        }
+        self.list_scroll = 0.0;
+    }
+
+    fn apply_dir_loaded(&mut self, dir: PathBuf, result: Result<Vec<FileEntry>, String>) {
+        if self.location != PaneLocation::Dir(dir) {
+            return;
+        }
+        self.loading = false;
+        match result {
+            Ok(mut entries) => {
+                sort_entries(&mut entries, self.sort_col, self.sort_order);
+                self.raw_entries = entries;
+                self.error_msg = None;
+            }
+            Err(msg) => {
+                self.raw_entries.clear();
+                self.error_msg = Some(msg);
+            }
+        }
+        self.rebuild_visible();
+        if let Some(target_name) = self.pending_select_name.take() {
+            if let Some(vis_idx) = self
+                .visible
+                .iter()
+                .position(|&ri| self.raw_entries[ri].display_name == target_name)
+            {
+                self.cursor = Some(vis_idx);
+                self.selected.clear();
+                self.selected.insert(vis_idx);
+                self.selection_anchor = Some(vis_idx);
+            }
+        }
+    }
+}
+
+pub struct TabState {
+    pub left: PaneState,
+    pub right: Option<PaneState>,
+    pub active_pane: PaneId,
+}
+
+impl TabState {
+    pub fn new(initial_dir: PathBuf, home: Option<&Path>) -> Self {
+        Self {
+            left: PaneState::new(initial_dir, home),
+            right: None,
+            active_pane: PaneId::Left,
+        }
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.right.is_some()
+    }
+
+    pub fn active(&self) -> &PaneState {
+        match self.active_pane {
+            PaneId::Left => &self.left,
+            PaneId::Right => self.right.as_ref().unwrap_or(&self.left),
+        }
+    }
+
+    pub fn active_mut(&mut self) -> &mut PaneState {
+        match self.active_pane {
+            PaneId::Left => &mut self.left,
+            PaneId::Right => self.right.as_mut().unwrap_or(&mut self.left),
+        }
+    }
+
+    pub fn pane(&self, id: PaneId) -> Option<&PaneState> {
+        match id {
+            PaneId::Left => Some(&self.left),
+            PaneId::Right => self.right.as_ref(),
+        }
+    }
+
+    pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut PaneState> {
+        match id {
+            PaneId::Left => Some(&mut self.left),
+            PaneId::Right => self.right.as_mut(),
+        }
+    }
+
+    pub fn title(&self, home: Option<&Path>) -> String {
+        self.active().title(home)
+    }
+}
+
+pub struct ManagerState {
+    pub home: Option<PathBuf>,
+    pub data_home_override: Option<PathBuf>,
+    pub xbel_override: Option<PathBuf>,
+    pub places: Places,
+    pub mime_db: Arc<MimeDb>,
+    pub recent_items: Vec<RecentItem>,
+
+    pub tabs: Vec<TabState>,
+    pub active_tab: usize,
+    pub closed_tabs: Vec<PaneLocation>,
+
+    pub places_scroll: f64,
+    pub place_cursor: usize,
+    pub focus: ManagerFocus,
+    pub preview_open: bool,
+    pub preview: PreviewContent,
+
+    pub clipboard: Option<FileClipboard>,
+    pub undo: UndoStack,
+    pub inline_bar: Option<InlineBar>,
+    pub context_menu: Option<ContextMenuState>,
+    pub properties: Option<PropertiesInfo>,
+    pub active_job: Option<ActiveJobState>,
+    pub notice: Option<StatusNotice>,
+    pub next_job_id: u64,
+    pub should_quit: bool,
+}
+
+impl ManagerState {
+    pub fn from_system(initial_dir: Option<PathBuf>) -> (Self, Vec<ManagerEffect>) {
+        let home = home_dir();
+        let places = Places::load_system();
+        let mime_db = Arc::new(MimeDb::load_system());
+        let recent = load_recent_files();
+        let start = initial_dir
+            .filter(|p| p.is_dir())
+            .or_else(|| home.clone().filter(|p| p.is_dir()))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        Self::new(start, places, mime_db, home, recent, None)
+    }
+
+    pub fn new(
+        initial_dir: PathBuf,
+        places: Places,
+        mime_db: Arc<MimeDb>,
+        home: Option<PathBuf>,
+        recent_items: Vec<RecentItem>,
+        data_home_override: Option<PathBuf>,
+    ) -> (Self, Vec<ManagerEffect>) {
+        let dir = normalize_lexical(&initial_dir);
+        let tab = TabState::new(dir.clone(), home.as_deref());
+        let win_title = format!("{} - Files", tab.title(home.as_deref()));
+
+        let state = Self {
+            home,
+            data_home_override,
+            xbel_override: None,
+            places,
+            mime_db,
+            recent_items,
+            tabs: vec![tab],
+            active_tab: 0,
+            closed_tabs: Vec::new(),
+            places_scroll: 0.0,
+            place_cursor: 0,
+            focus: ManagerFocus::FileList,
+            preview_open: true,
+            preview: PreviewContent::Empty,
+            clipboard: None,
+            undo: UndoStack::new(),
+            inline_bar: None,
+            context_menu: None,
+            properties: None,
+            active_job: None,
+            notice: None,
+            next_job_id: 1,
+            should_quit: false,
+        };
+        let effects = vec![
+            ManagerEffect::UpdateTitle(win_title),
+            ManagerEffect::WatchDirs(vec![dir.clone()]),
+            ManagerEffect::LoadDir {
+                pane: PaneId::Left,
+                tab_idx: 0,
+                dir,
+            },
+        ];
+        (state, effects)
+    }
+
+    pub fn current_tab(&self) -> &TabState {
+        &self.tabs[self.active_tab]
+    }
+
+    pub fn current_tab_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.active_tab]
+    }
+
+    pub fn active_pane(&self) -> &PaneState {
+        self.current_tab().active()
+    }
+
+    pub fn active_pane_mut(&mut self) -> &mut PaneState {
+        self.current_tab_mut().active_mut()
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.current_tab().is_split()
+    }
+
+    pub fn is_cut_path(&self, path: &Path) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|c| c.mode == ClipboardMode::Cut && c.paths.iter().any(|p| p == path))
+    }
+
+    fn watched_dirs_effect(&self) -> ManagerEffect {
+        let mut dirs = Vec::new();
+        let tab = self.current_tab();
+        if let PaneLocation::Dir(ref d) = tab.left.location {
+            dirs.push(d.clone());
+        }
+        if let Some(ref right) = tab.right {
+            if let PaneLocation::Dir(ref d) = right.location {
+                if !dirs.contains(d) {
+                    dirs.push(d.clone());
+                }
+            }
+        }
+        ManagerEffect::WatchDirs(dirs)
+    }
+
+    fn window_title_effect(&self) -> ManagerEffect {
+        let name = self.current_tab().title(self.home.as_deref());
+        ManagerEffect::UpdateTitle(format!("{name} - Files"))
+    }
+
+    /* ---- Tab and Split View controls ---- */
+
+    pub fn new_tab(&mut self, location: Option<PaneLocation>) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        let target_loc =
+            location.unwrap_or_else(|| PaneLocation::Dir(self.active_pane().current_dir.clone()));
+        let base_dir = match &target_loc {
+            PaneLocation::Dir(d) => d.clone(),
+            _ => self.home.clone().unwrap_or_else(|| PathBuf::from("/")),
+        };
+        let tab = TabState::new(base_dir, self.home.as_deref());
+        self.tabs.push(tab);
+        self.active_tab = self.tabs.len() - 1;
+        self.focus = ManagerFocus::FileList;
+        let mut fx = self.enter_location_in_pane(self.active_tab, PaneId::Left, target_loc);
+        fx.push(self.window_title_effect());
+        fx.push(self.watched_dirs_effect());
+        fx
+    }
+
+    pub fn close_tab(&mut self, idx: usize) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        if self.tabs.len() <= 1 {
+            return self.request_quit();
+        }
+        if idx >= self.tabs.len() {
+            return Vec::new();
+        }
+        let removed = self.tabs.remove(idx);
+        self.closed_tabs.push(removed.active().location.clone());
+        if self.closed_tabs.len() > 20 {
+            self.closed_tabs.remove(0);
+        }
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+        let mut fx = self.refresh_preview_effect();
+        fx.push(self.window_title_effect());
+        fx.push(self.watched_dirs_effect());
+        fx
+    }
+
+    pub fn reopen_closed_tab(&mut self) -> Vec<ManagerEffect> {
+        let Some(loc) = self.closed_tabs.pop() else {
+            return Vec::new();
+        };
+        self.new_tab(Some(loc))
+    }
+
+    pub fn select_tab(&mut self, idx: usize) -> Vec<ManagerEffect> {
+        if idx >= self.tabs.len() || idx == self.active_tab {
+            return Vec::new();
+        }
+        self.dismiss_popups();
+        self.active_tab = idx;
+        self.focus = ManagerFocus::FileList;
+        let mut fx = self.refresh_active_tab_panes();
+        fx.push(self.window_title_effect());
+        fx.push(self.watched_dirs_effect());
+        fx
+    }
+
+    pub fn cycle_tab(&mut self, forward: bool) -> Vec<ManagerEffect> {
+        if self.tabs.len() <= 1 {
+            return Vec::new();
+        }
+        let next = if forward {
+            (self.active_tab + 1) % self.tabs.len()
+        } else {
+            (self.active_tab + self.tabs.len() - 1) % self.tabs.len()
+        };
+        self.select_tab(next)
+    }
+
+    pub fn toggle_split_view(&mut self) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        let tab_idx = self.active_tab;
+        if self.tabs[tab_idx].right.is_some() {
+            self.tabs[tab_idx].right = None;
+            self.tabs[tab_idx].active_pane = PaneId::Left;
+            let mut fx = self.refresh_preview_effect();
+            fx.push(self.window_title_effect());
+            fx.push(self.watched_dirs_effect());
+            return fx;
+        }
+
+        let start_dir = self.tabs[tab_idx].left.current_dir.clone();
+        let right = PaneState::new(start_dir.clone(), self.home.as_deref());
+        self.tabs[tab_idx].right = Some(right);
+        self.tabs[tab_idx].active_pane = PaneId::Right;
+        self.focus = ManagerFocus::FileList;
+
+        vec![
+            ManagerEffect::LoadDir {
+                pane: PaneId::Right,
+                tab_idx,
+                dir: start_dir,
+            },
+            self.window_title_effect(),
+            self.watched_dirs_effect(),
+        ]
+    }
+
+    pub fn focus_pane(&mut self, pane: PaneId) -> Vec<ManagerEffect> {
+        let tab = self.current_tab_mut();
+        if pane == PaneId::Right && tab.right.is_none() {
+            return Vec::new();
+        }
+        if tab.active_pane == pane {
+            return Vec::new();
+        }
+        tab.active_pane = pane;
+        let mut fx = self.refresh_preview_effect();
+        fx.push(self.window_title_effect());
+        fx
+    }
+
+    pub fn switch_active_pane(&mut self) -> Vec<ManagerEffect> {
+        if !self.is_split() {
+            return Vec::new();
+        }
+        let other = self.current_tab().active_pane.other();
+        self.focus_pane(other)
+    }
+
+    /* ---- Navigation ---- */
+
+    pub fn navigate_to(&mut self, dir: PathBuf) -> Vec<ManagerEffect> {
+        let tab_idx = self.active_tab;
+        let pane_id = self.current_tab().active_pane;
+        self.navigate_pane_to(tab_idx, pane_id, dir)
+    }
+
+    pub fn navigate_pane_to(
+        &mut self,
+        tab_idx: usize,
+        pane_id: PaneId,
+        dir: PathBuf,
+    ) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        let norm = normalize_lexical(&dir);
+        let Some(pane) = self.tabs[tab_idx].pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        if pane.location == PaneLocation::Dir(norm.clone()) && !pane.loading {
+            return Vec::new();
+        }
+        let prev = pane.location.clone();
+        pane.back_stack.push(prev);
+        pane.forward_stack.clear();
+        let mut fx = self.enter_location_in_pane(tab_idx, pane_id, PaneLocation::Dir(norm));
+        if tab_idx == self.active_tab {
+            fx.push(self.window_title_effect());
+            fx.push(self.watched_dirs_effect());
+        }
+        fx
+    }
+
+    pub fn open_place(&mut self, target: ManagerPlaceTarget) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        let tab_idx = self.active_tab;
+        let pane_id = self.current_tab().active_pane;
+        match target {
+            ManagerPlaceTarget::Recent => {
+                self.navigate_special(tab_idx, pane_id, PaneLocation::Recent)
+            }
+            ManagerPlaceTarget::Trash => {
+                self.navigate_special(tab_idx, pane_id, PaneLocation::Trash)
+            }
+            ManagerPlaceTarget::Folder(i) => {
+                if let Some(f) = self.places.folders.get(i) {
+                    self.navigate_pane_to(tab_idx, pane_id, f.path.clone())
+                } else {
+                    Vec::new()
+                }
+            }
+            ManagerPlaceTarget::Drive(i) => {
+                if let Some(d) = self.places.drives.get(i) {
+                    self.navigate_pane_to(tab_idx, pane_id, d.mount_point.clone())
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+    }
+
+    pub fn open_place_in_new_tab(&mut self, target: ManagerPlaceTarget) -> Vec<ManagerEffect> {
+        let loc = match target {
+            ManagerPlaceTarget::Recent => PaneLocation::Recent,
+            ManagerPlaceTarget::Trash => PaneLocation::Trash,
+            ManagerPlaceTarget::Folder(i) => {
+                let Some(f) = self.places.folders.get(i) else {
+                    return Vec::new();
+                };
+                PaneLocation::Dir(f.path.clone())
+            }
+            ManagerPlaceTarget::Drive(i) => {
+                let Some(d) = self.places.drives.get(i) else {
+                    return Vec::new();
+                };
+                PaneLocation::Dir(d.mount_point.clone())
+            }
+        };
+        self.new_tab(Some(loc))
+    }
+
+    fn navigate_special(
+        &mut self,
+        tab_idx: usize,
+        pane_id: PaneId,
+        loc: PaneLocation,
+    ) -> Vec<ManagerEffect> {
+        let Some(pane) = self.tabs[tab_idx].pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        if pane.location == loc {
+            return Vec::new();
+        }
+        let prev = pane.location.clone();
+        pane.back_stack.push(prev);
+        pane.forward_stack.clear();
+        let mut fx = self.enter_location_in_pane(tab_idx, pane_id, loc);
+        if tab_idx == self.active_tab {
+            fx.push(self.window_title_effect());
+            fx.push(self.watched_dirs_effect());
+        }
+        fx
+    }
+
+    pub fn go_back(&mut self) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        let tab_idx = self.active_tab;
+        let pane_id = self.current_tab().active_pane;
+        let Some(pane) = self.tabs[tab_idx].pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        let Some(prev) = pane.back_stack.pop() else {
+            return Vec::new();
+        };
+        let cur = pane.location.clone();
+        pane.forward_stack.push(cur);
+        let mut fx = self.enter_location_in_pane(tab_idx, pane_id, prev);
+        fx.push(self.window_title_effect());
+        fx.push(self.watched_dirs_effect());
+        fx
+    }
+
+    pub fn go_forward(&mut self) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        let tab_idx = self.active_tab;
+        let pane_id = self.current_tab().active_pane;
+        let Some(pane) = self.tabs[tab_idx].pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        let Some(next) = pane.forward_stack.pop() else {
+            return Vec::new();
+        };
+        let cur = pane.location.clone();
+        pane.back_stack.push(cur);
+        let mut fx = self.enter_location_in_pane(tab_idx, pane_id, next);
+        fx.push(self.window_title_effect());
+        fx.push(self.watched_dirs_effect());
+        fx
+    }
+
+    pub fn go_up(&mut self) -> Vec<ManagerEffect> {
+        let parent = match &self.active_pane().location {
+            PaneLocation::Dir(d) => d.parent().map(Path::to_path_buf),
+            _ => None,
+        };
+        match parent {
+            Some(p) => self.navigate_to(p),
+            None => Vec::new(),
+        }
+    }
+
+    fn enter_location_in_pane(
+        &mut self,
+        tab_idx: usize,
+        pane_id: PaneId,
+        loc: PaneLocation,
+    ) -> Vec<ManagerEffect> {
+        let home = self.home.clone();
+        let mime_db = Arc::clone(&self.mime_db);
+        let data_home = self.data_home_override.clone();
+        let recent_items = self.recent_items.clone();
+
+        let Some(pane) = self.tabs[tab_idx].pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        pane.error_msg = None;
+        pane.path_editing = false;
+        pane.search_input.clear();
+        pane.selected.clear();
+        pane.cursor = None;
+        pane.selection_anchor = None;
+        pane.list_scroll = 0.0;
+        pane.trash_entries.clear();
+
+        match loc {
+            PaneLocation::Recent => {
+                pane.location = PaneLocation::Recent;
+                pane.loading = false;
+                pane.raw_entries = recent_items
+                    .iter()
+                    .filter_map(|item| {
+                        entry_from_recent(
+                            item.path.clone(),
+                            home.as_deref(),
+                            &mime_db,
+                            item.modified_secs,
+                        )
+                    })
+                    .collect();
+                pane.rebuild_visible();
+                self.refresh_preview_effect()
+            }
+            PaneLocation::Trash => {
+                pane.location = PaneLocation::Trash;
+                pane.loading = false;
+                let trashed = list_trash(data_home.as_deref());
+                pane.raw_entries = trashed
+                    .iter()
+                    .map(|t| trash_entry_to_file_entry(t, home.as_deref(), &mime_db))
+                    .collect();
+                pane.trash_entries = trashed;
+                pane.rebuild_visible();
+                self.refresh_preview_effect()
+            }
+            PaneLocation::Dir(dir) => {
+                pane.location = PaneLocation::Dir(dir.clone());
+                pane.current_dir = dir.clone();
+                pane.loading = true;
+                pane.raw_entries.clear();
+                pane.visible.clear();
+                pane.sync_path_input(home.as_deref());
+                if tab_idx == self.active_tab && pane_id == self.tabs[tab_idx].active_pane {
+                    self.preview = PreviewContent::Empty;
+                }
+                vec![
+                    ManagerEffect::ClearPreview,
+                    ManagerEffect::LoadDir {
+                        pane: pane_id,
+                        tab_idx,
+                        dir,
+                    },
+                ]
+            }
+        }
+    }
+
+    pub fn apply_dir_loaded(
+        &mut self,
+        tab_idx: usize,
+        pane_id: PaneId,
+        dir: PathBuf,
+        result: Result<Vec<FileEntry>, String>,
+    ) -> Vec<ManagerEffect> {
+        let Some(tab) = self.tabs.get_mut(tab_idx) else {
+            return Vec::new();
+        };
+        let Some(pane) = tab.pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        pane.apply_dir_loaded(dir, result);
+        if tab_idx == self.active_tab && pane_id == self.tabs[tab_idx].active_pane {
+            self.refresh_preview_effect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn apply_preview_loaded(&mut self, content: PreviewContent) {
+        self.preview = content;
+    }
+
+    pub fn refresh_active_tab_panes(&mut self) -> Vec<ManagerEffect> {
+        let tab_idx = self.active_tab;
+        let mut fx = Vec::new();
+        for pane_id in [PaneId::Left, PaneId::Right] {
+            let loc = self.tabs[tab_idx].pane(pane_id).map(|p| p.location.clone());
+            match loc {
+                Some(PaneLocation::Dir(dir)) => {
+                    if let Some(p) = self.tabs[tab_idx].pane_mut(pane_id) {
+                        p.loading = true;
+                    }
+                    fx.push(ManagerEffect::LoadDir {
+                        pane: pane_id,
+                        tab_idx,
+                        dir,
+                    });
+                }
+                Some(PaneLocation::Trash) => {
+                    let trashed = list_trash(self.data_home_override.as_deref());
+                    let home = self.home.clone();
+                    let mime_db = Arc::clone(&self.mime_db);
+                    if let Some(p) = self.tabs[tab_idx].pane_mut(pane_id) {
+                        p.raw_entries = trashed
+                            .iter()
+                            .map(|t| trash_entry_to_file_entry(t, home.as_deref(), &mime_db))
+                            .collect();
+                        p.trash_entries = trashed;
+                        p.rebuild_visible();
+                    }
+                }
+                Some(PaneLocation::Recent) => {
+                    let home = self.home.clone();
+                    let mime_db = Arc::clone(&self.mime_db);
+                    let recent = self.recent_items.clone();
+                    if let Some(p) = self.tabs[tab_idx].pane_mut(pane_id) {
+                        p.raw_entries = recent
+                            .iter()
+                            .filter_map(|item| {
+                                entry_from_recent(
+                                    item.path.clone(),
+                                    home.as_deref(),
+                                    &mime_db,
+                                    item.modified_secs,
+                                )
+                            })
+                            .collect();
+                        p.rebuild_visible();
+                    }
+                }
+                None => {}
+            }
+        }
+        fx.extend(self.refresh_preview_effect());
+        fx
+    }
+
+    pub fn refresh_dirs(&mut self, dirs: &[PathBuf]) -> Vec<ManagerEffect> {
+        let mut fx = Vec::new();
+        let tab_idx = self.active_tab;
+        for pane_id in [PaneId::Left, PaneId::Right] {
+            let loc = self.tabs[tab_idx].pane(pane_id).map(|p| p.location.clone());
+            match loc {
+                Some(PaneLocation::Dir(d)) if dirs.is_empty() || dirs.contains(&d) => {
+                    fx.push(ManagerEffect::LoadDir {
+                        pane: pane_id,
+                        tab_idx,
+                        dir: d,
+                    });
+                }
+                Some(PaneLocation::Trash) => {
+                    let trashed = list_trash(self.data_home_override.as_deref());
+                    let home = self.home.clone();
+                    let mime_db = Arc::clone(&self.mime_db);
+                    if let Some(p) = self.tabs[tab_idx].pane_mut(pane_id) {
+                        p.raw_entries = trashed
+                            .iter()
+                            .map(|t| trash_entry_to_file_entry(t, home.as_deref(), &mime_db))
+                            .collect();
+                        p.trash_entries = trashed;
+                        p.rebuild_visible();
+                    }
+                }
+                _ => {}
+            }
+        }
+        fx
+    }
+
+    /* ---- Selection, sorting, search, preview, hidden ---- */
+
+    pub fn click_row(
+        &mut self,
+        pane_id: PaneId,
+        vis_idx: usize,
+        mods: KeyMods,
+    ) -> Vec<ManagerEffect> {
+        self.context_menu = None;
+        let mut fx = self.focus_pane(pane_id);
+        self.focus = ManagerFocus::FileList;
+        let pane = self.active_pane_mut();
+        if vis_idx >= pane.visible.len() {
+            return fx;
+        }
+        if mods.shift {
+            let anchor = pane.selection_anchor.unwrap_or(vis_idx);
+            let (lo, hi) = if anchor <= vis_idx {
+                (anchor, vis_idx)
+            } else {
+                (vis_idx, anchor)
+            };
+            pane.selected.clear();
+            for i in lo..=hi {
+                pane.selected.insert(i);
+            }
+            pane.cursor = Some(vis_idx);
+        } else if mods.ctrl {
+            if !pane.selected.remove(&vis_idx) {
+                pane.selected.insert(vis_idx);
+            }
+            pane.cursor = Some(vis_idx);
+            pane.selection_anchor = Some(vis_idx);
+        } else {
+            pane.selected.clear();
+            pane.selected.insert(vis_idx);
+            pane.cursor = Some(vis_idx);
+            pane.selection_anchor = Some(vis_idx);
+        }
+        fx.extend(self.refresh_preview_effect());
+        fx
+    }
+
+    pub fn activate_row(&mut self, pane_id: PaneId, vis_idx: usize) -> Vec<ManagerEffect> {
+        let mut fx = self.focus_pane(pane_id);
+        let in_trash = self.active_pane().in_trash();
+        let Some(entry) = self.active_pane().visible_entry(vis_idx).cloned() else {
+            return fx;
+        };
+        if in_trash {
+            // Never execute trashed files directly; show properties or hint to Restore.
+            self.notice = Some(StatusNotice {
+                message: "Restore items from Trash before opening them".to_string(),
+                can_undo: false,
+                is_error: false,
+            });
+            return fx;
+        }
+        if entry.is_dir {
+            fx.extend(self.navigate_to(entry.path));
+            return fx;
+        }
+        // Record opened file in recently-used.xbel (isolated in tests when override set).
+        if let Some(xbel) = self
+            .xbel_override
+            .clone()
+            .or_else(|| self.data_home_override.is_none().then(xbel_path).flatten())
+        {
+            let _ = record_recent_files(
+                &xbel,
+                std::slice::from_ref(&entry.path),
+                &self.mime_db,
+                "infynitae-files",
+            );
+        }
+        fx.push(ManagerEffect::OpenFile(entry.path));
+        fx
+    }
+
+    pub fn set_sort(&mut self, pane_id: PaneId, col: SortColumn) -> Vec<ManagerEffect> {
+        let mut fx = self.focus_pane(pane_id);
+        let pane = self.active_pane_mut();
+        if pane.sort_col == col {
+            pane.sort_order = pane.sort_order.flip();
+        } else {
+            pane.sort_col = col;
+            pane.sort_order = match col {
+                SortColumn::Name => SortOrder::Asc,
+                SortColumn::Modified | SortColumn::Size => SortOrder::Desc,
+            };
+        }
+        if !pane.in_recent() && !pane.in_trash() {
+            sort_entries(&mut pane.raw_entries, pane.sort_col, pane.sort_order);
+        }
+        pane.rebuild_visible();
+        fx.extend(self.refresh_preview_effect());
+        fx
+    }
+
+    pub fn toggle_hidden(&mut self) -> Vec<ManagerEffect> {
+        let pane = self.active_pane_mut();
+        pane.show_hidden = !pane.show_hidden;
+        pane.rebuild_visible();
+        self.refresh_preview_effect()
+    }
+
+    pub fn toggle_preview(&mut self) -> Vec<ManagerEffect> {
+        self.preview_open = !self.preview_open;
+        if self.preview_open {
+            self.refresh_preview_effect()
+        } else {
+            vec![ManagerEffect::ClearPreview]
+        }
+    }
+
+    pub fn start_path_edit(&mut self) {
+        self.dismiss_popups();
+        let home = self.home.clone();
+        let pane = self.active_pane_mut();
+        pane.sync_path_input(home.as_deref());
+        pane.path_input.select_all();
+        pane.path_editing = true;
+        self.focus = ManagerFocus::PathEdit;
+    }
+
+    /* ---- File operations: copy, cut, paste, rename, new folder/file, trash, delete, undo ---- */
+
+    pub fn copy_or_cut_selected(&mut self, mode: ClipboardMode) -> Vec<ManagerEffect> {
+        self.context_menu = None;
+        if self.active_pane().in_trash() {
+            self.notice = Some(StatusNotice {
+                message: "Restore items from Trash first".to_string(),
+                can_undo: false,
+                is_error: false,
+            });
+            return Vec::new();
+        }
+        let paths: Vec<PathBuf> = self
+            .active_pane()
+            .selected_entries()
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let verb = match mode {
+            ClipboardMode::Copy => "Copied",
+            ClipboardMode::Cut => "Cut",
+        };
+        let label = if paths.len() == 1 {
+            format!(
+                "{verb} {}",
+                paths[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            )
+        } else {
+            format!("{verb} {} items", paths.len())
+        };
+        self.clipboard = Some(FileClipboard {
+            mode,
+            paths: paths.clone(),
+        });
+        self.notice = Some(StatusNotice {
+            message: label,
+            can_undo: false,
+            is_error: false,
+        });
+        vec![ManagerEffect::SetFileClipboard { mode, paths }]
+    }
+
+    pub fn paste_into_active(&mut self) -> Vec<ManagerEffect> {
+        let Some(cb) = self.clipboard.clone() else {
+            return Vec::new();
+        };
+        self.start_paste_job(cb.mode, cb.paths)
+    }
+
+    pub fn start_paste_job(
+        &mut self,
+        mode: ClipboardMode,
+        sources: Vec<PathBuf>,
+    ) -> Vec<ManagerEffect> {
+        self.context_menu = None;
+        if sources.is_empty() {
+            return Vec::new();
+        }
+        let dest_dir = match &self.active_pane().location {
+            PaneLocation::Dir(d) => d.clone(),
+            _ => {
+                self.notice = Some(StatusNotice {
+                    message: "Open a folder to paste files".to_string(),
+                    can_undo: false,
+                    is_error: true,
+                });
+                return Vec::new();
+            }
+        };
+        if self.active_job.is_some() {
+            self.notice = Some(StatusNotice {
+                message: "Wait for the current transfer to finish".to_string(),
+                can_undo: false,
+                is_error: true,
+            });
+            return Vec::new();
+        }
+
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let kind = match mode {
+            ClipboardMode::Copy => JobKind::Copy,
+            ClipboardMode::Cut => JobKind::Move,
+        };
+        let spec = JobSpec {
+            id,
+            kind,
+            sources,
+            dest_dir: dest_dir.clone(),
+            force_cross_fs: false,
+        };
+        self.active_job = Some(ActiveJobState {
+            id,
+            kind,
+            dest_dir,
+            progress: JobProgress::default(),
+            paused: false,
+            conflict: None,
+        });
+        vec![ManagerEffect::StartJob(spec)]
+    }
+
+    pub fn apply_job_progress(&mut self, id: u64, progress: JobProgress) {
+        if let Some(ref mut job) = self.active_job {
+            if job.id == id {
+                job.progress = progress;
+            }
+        }
+    }
+
+    pub fn apply_job_conflict(
+        &mut self,
+        id: u64,
+        info: ConflictInfo,
+        reply: mpsc::Sender<ConflictAnswer>,
+    ) {
+        if let Some(ref mut job) = self.active_job {
+            if job.id == id {
+                job.conflict = Some(ConflictPromptState {
+                    info,
+                    reply,
+                    apply_to_all: false,
+                });
+            }
+        }
+    }
+
+    pub fn toggle_conflict_apply_to_all(&mut self) {
+        if let Some(ref mut job) = self.active_job {
+            if let Some(ref mut c) = job.conflict {
+                c.apply_to_all = !c.apply_to_all;
+            }
+        }
+    }
+
+    pub fn answer_conflict(&mut self, choice: ConflictChoice) {
+        if let Some(ref mut job) = self.active_job {
+            if let Some(c) = job.conflict.take() {
+                let _ = c.reply.send(ConflictAnswer {
+                    choice,
+                    apply_to_all: c.apply_to_all,
+                });
+            }
+        }
+    }
+
+    pub fn toggle_pause_active_job(&mut self) -> Vec<ManagerEffect> {
+        let Some(ref mut job) = self.active_job else {
+            return Vec::new();
+        };
+        job.paused = !job.paused;
+        vec![ManagerEffect::SetActiveJobPaused(job.paused)]
+    }
+
+    pub fn cancel_active_job(&mut self) -> Vec<ManagerEffect> {
+        if let Some(ref mut job) = self.active_job {
+            if let Some(c) = job.conflict.take() {
+                let _ = c.reply.send(ConflictAnswer {
+                    choice: ConflictChoice::Cancel,
+                    apply_to_all: false,
+                });
+            }
+        }
+        vec![ManagerEffect::CancelActiveJob]
+    }
+
+    pub fn apply_job_finished(&mut self, outcome: JobOutcome) -> Vec<ManagerEffect> {
+        if self.active_job.as_ref().is_some_and(|j| j.id == outcome.id) {
+            self.active_job = None;
+        }
+        let mut refresh_dirs = vec![outcome.dest_dir.clone()];
+        for rec in &outcome.items {
+            if let Some(p) = rec.original.parent() {
+                let pb = p.to_path_buf();
+                if !refresh_dirs.contains(&pb) {
+                    refresh_dirs.push(pb);
+                }
+            }
+        }
+
+        if outcome.kind == JobKind::Move && !outcome.items.is_empty() {
+            // Clear Cut clipboard once files have moved.
+            if self
+                .clipboard
+                .as_ref()
+                .is_some_and(|c| c.mode == ClipboardMode::Cut)
+            {
+                self.clipboard = None;
+            }
+            self.undo.push(UndoEntry::MoveBatch {
+                items: outcome.items.clone(),
+            });
+        }
+
+        if let Some(err) = outcome.error {
+            self.notice = Some(StatusNotice {
+                message: err,
+                can_undo: false,
+                is_error: true,
+            });
+        } else if outcome.cancelled {
+            self.notice = Some(StatusNotice {
+                message: "Transfer cancelled".to_string(),
+                can_undo: false,
+                is_error: false,
+            });
+        } else {
+            let verb = match outcome.kind {
+                JobKind::Copy => "Copied",
+                JobKind::Move => "Moved",
+            };
+            let count = outcome.files_done.max(outcome.items.len());
+            let mut msg = if count == 1 {
+                format!("{verb} 1 item")
+            } else {
+                format!("{verb} {count} items")
+            };
+            if outcome.skipped > 0 {
+                msg.push_str(&format!(" ({} skipped)", outcome.skipped));
+            }
+            self.notice = Some(StatusNotice {
+                message: msg,
+                can_undo: outcome.kind == JobKind::Move && !outcome.items.is_empty(),
+                is_error: false,
+            });
+        }
+
+        self.refresh_dirs(&refresh_dirs)
+    }
+
+    pub fn start_new_folder(&mut self) {
+        self.dismiss_popups();
+        if !matches!(self.active_pane().location, PaneLocation::Dir(_)) {
+            self.notice = Some(StatusNotice {
+                message: "Open a folder first to create a new folder".to_string(),
+                can_undo: false,
+                is_error: true,
+            });
+            return;
+        }
+        self.inline_bar = Some(InlineBar::NewFolder(TextInput::new("")));
+        self.focus = ManagerFocus::InlineInput;
+    }
+
+    pub fn start_new_file(&mut self) {
+        self.dismiss_popups();
+        if !matches!(self.active_pane().location, PaneLocation::Dir(_)) {
+            self.notice = Some(StatusNotice {
+                message: "Open a folder first to create a file".to_string(),
+                can_undo: false,
+                is_error: true,
+            });
+            return;
+        }
+        self.inline_bar = Some(InlineBar::NewFile(TextInput::new("")));
+        self.focus = ManagerFocus::InlineInput;
+    }
+
+    pub fn start_rename(&mut self) {
+        self.dismiss_popups();
+        if self.active_pane().in_trash() {
+            return;
+        }
+        let Some(entry) = self
+            .active_pane()
+            .selected_entries()
+            .into_iter()
+            .next()
+            .cloned()
+        else {
+            return;
+        };
+        let mut input = TextInput::new(entry.display_name.clone());
+        if entry.is_dir {
+            input.select_all();
+        } else {
+            input.select_stem_before_dot();
+        }
+        self.inline_bar = Some(InlineBar::Rename {
+            target: entry.path,
+            original_name: entry.display_name,
+            input,
+        });
+        self.focus = ManagerFocus::InlineInput;
+    }
+
+    pub fn confirm_inline_bar(&mut self) -> Vec<ManagerEffect> {
+        let Some(bar) = self.inline_bar.clone() else {
+            return Vec::new();
+        };
+        match bar {
+            InlineBar::NewFolder(input) => {
+                let dir = self.active_pane().current_dir.clone();
+                match create_dir(&dir, input.as_str()) {
+                    Ok(created) => {
+                        let name = created
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        self.inline_bar = None;
+                        self.focus = ManagerFocus::FileList;
+                        self.active_pane_mut().pending_select_name = Some(name.clone());
+                        self.undo.push(UndoEntry::CreateDir { path: created });
+                        self.notice = Some(StatusNotice {
+                            message: format!("Created folder \"{name}\""),
+                            can_undo: true,
+                            is_error: false,
+                        });
+                        self.refresh_dirs(&[dir])
+                    }
+                    Err(e) => {
+                        self.notice = Some(StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        Vec::new()
+                    }
+                }
+            }
+            InlineBar::NewFile(input) => {
+                let dir = self.active_pane().current_dir.clone();
+                match create_empty_file(&dir, input.as_str()) {
+                    Ok(created) => {
+                        let name = created
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        self.inline_bar = None;
+                        self.focus = ManagerFocus::FileList;
+                        self.active_pane_mut().pending_select_name = Some(name.clone());
+                        self.undo.push(UndoEntry::CreateFile { path: created });
+                        self.notice = Some(StatusNotice {
+                            message: format!("Created file \"{name}\""),
+                            can_undo: true,
+                            is_error: false,
+                        });
+                        self.refresh_dirs(&[dir])
+                    }
+                    Err(e) => {
+                        self.notice = Some(StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        Vec::new()
+                    }
+                }
+            }
+            InlineBar::Rename {
+                target,
+                original_name,
+                input,
+            } => {
+                let new_name = input.as_str().trim().to_string();
+                if new_name == original_name {
+                    self.inline_bar = None;
+                    self.focus = ManagerFocus::FileList;
+                    return Vec::new();
+                }
+                match rename_entry(&target, &new_name) {
+                    Ok(res) => {
+                        let parent = res.to.parent().map(Path::to_path_buf);
+                        let final_name = res
+                            .to
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        self.inline_bar = None;
+                        self.focus = ManagerFocus::FileList;
+                        self.active_pane_mut().pending_select_name = Some(final_name.clone());
+                        self.undo.push(UndoEntry::Rename {
+                            from: res.from,
+                            to: res.to,
+                            dev: res.dev,
+                            ino: res.ino,
+                        });
+                        self.notice = Some(StatusNotice {
+                            message: format!("Renamed to \"{final_name}\""),
+                            can_undo: true,
+                            is_error: false,
+                        });
+                        if let Some(p) = parent {
+                            self.refresh_dirs(&[p])
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    Err(e) => {
+                        self.notice = Some(StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        Vec::new()
+                    }
+                }
+            }
+            InlineBar::ConfirmPermanentDelete { paths } => {
+                self.inline_bar = None;
+                self.focus = ManagerFocus::FileList;
+                let mut affected = Vec::new();
+                for p in &paths {
+                    if let Some(parent) = p.parent() {
+                        let pb = parent.to_path_buf();
+                        if !affected.contains(&pb) {
+                            affected.push(pb);
+                        }
+                    }
+                }
+                match delete_permanently(&paths) {
+                    Ok(n) => {
+                        self.notice = Some(StatusNotice {
+                            message: if n == 1 {
+                                "Deleted 1 item permanently".to_string()
+                            } else {
+                                format!("Deleted {n} items permanently")
+                            },
+                            can_undo: false,
+                            is_error: false,
+                        });
+                        self.refresh_dirs(&affected)
+                    }
+                    Err(e) => {
+                        self.notice = Some(StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        self.refresh_dirs(&affected)
+                    }
+                }
+            }
+            InlineBar::ConfirmPermanentDeleteTrash { entries } => {
+                self.inline_bar = None;
+                self.focus = ManagerFocus::FileList;
+                let mut removed = 0usize;
+                for entry in &entries {
+                    if let Err(e) = delete_trash_entry_permanently(entry) {
+                        self.notice = Some(StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        return self.refresh_active_tab_panes();
+                    }
+                    removed += 1;
+                }
+                self.notice = Some(StatusNotice {
+                    message: if removed == 1 {
+                        "Removed 1 item from Trash".to_string()
+                    } else {
+                        format!("Removed {removed} items from Trash")
+                    },
+                    can_undo: false,
+                    is_error: false,
+                });
+                self.refresh_active_tab_panes()
+            }
+            InlineBar::ConfirmEmptyTrash { .. } => {
+                self.inline_bar = None;
+                self.focus = ManagerFocus::FileList;
+                match empty_trash(self.data_home_override.as_deref()) {
+                    Ok(n) => {
+                        self.notice = Some(StatusNotice {
+                            message: if n == 0 {
+                                "Trash is already empty".to_string()
+                            } else if n == 1 {
+                                "Emptied 1 item from Trash".to_string()
+                            } else {
+                                format!("Emptied {n} items from Trash")
+                            },
+                            can_undo: false,
+                            is_error: false,
+                        });
+                        self.refresh_active_tab_panes()
+                    }
+                    Err(e) => {
+                        self.notice = Some(StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        self.refresh_active_tab_panes()
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn dismiss_inline_bar(&mut self) {
+        self.inline_bar = None;
+        self.focus = ManagerFocus::FileList;
+    }
+
+    pub fn move_selected_to_trash(&mut self) -> Vec<ManagerEffect> {
+        self.context_menu = None;
+        if self.active_pane().in_trash() {
+            let entries = self.active_pane().selected_trash_entries();
+            if !entries.is_empty() {
+                self.inline_bar = Some(InlineBar::ConfirmPermanentDeleteTrash { entries });
+                self.focus = ManagerFocus::FileList;
+            }
+            return Vec::new();
+        }
+        let paths: Vec<PathBuf> = self
+            .active_pane()
+            .selected_entries()
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let mut affected = Vec::new();
+        for p in &paths {
+            if let Some(parent) = p.parent() {
+                let pb = parent.to_path_buf();
+                if !affected.contains(&pb) {
+                    affected.push(pb);
+                }
+            }
+        }
+        match trash_items(&paths, self.data_home_override.as_deref()) {
+            Ok(trashed) => {
+                let count = trashed.len();
+                self.undo.push(UndoEntry::TrashBatch { items: trashed });
+                self.notice = Some(StatusNotice {
+                    message: if count == 1 {
+                        "Moved 1 item to Trash".to_string()
+                    } else {
+                        format!("Moved {count} items to Trash")
+                    },
+                    can_undo: true,
+                    is_error: false,
+                });
+                self.refresh_dirs(&affected)
+            }
+            Err(e) => {
+                self.notice = Some(StatusNotice {
+                    message: e,
+                    can_undo: false,
+                    is_error: true,
+                });
+                Vec::new()
+            }
+        }
+    }
+
+    pub fn prompt_permanent_delete(&mut self) {
+        self.context_menu = None;
+        if self.active_pane().in_trash() {
+            let entries = self.active_pane().selected_trash_entries();
+            if !entries.is_empty() {
+                self.inline_bar = Some(InlineBar::ConfirmPermanentDeleteTrash { entries });
+            }
+            return;
+        }
+        let paths: Vec<PathBuf> = self
+            .active_pane()
+            .selected_entries()
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect();
+        if !paths.is_empty() {
+            self.inline_bar = Some(InlineBar::ConfirmPermanentDelete { paths });
+        }
+    }
+
+    pub fn restore_selected_from_trash(&mut self) -> Vec<ManagerEffect> {
+        self.context_menu = None;
+        let entries = self.active_pane().selected_trash_entries();
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        let mut restored_dirs = Vec::new();
+        let mut count = 0usize;
+        for entry in &entries {
+            match restore_trash_entry(entry, ConflictChoice::KeepBoth) {
+                Ok(dest) => {
+                    if let Some(parent) = dest.parent() {
+                        let pb = parent.to_path_buf();
+                        if !restored_dirs.contains(&pb) {
+                            restored_dirs.push(pb);
+                        }
+                    }
+                    count += 1;
+                }
+                Err(e) => {
+                    self.notice = Some(StatusNotice {
+                        message: e,
+                        can_undo: false,
+                        is_error: true,
+                    });
+                    return self.refresh_active_tab_panes();
+                }
+            }
+        }
+        self.notice = Some(StatusNotice {
+            message: if count == 1 {
+                "Restored 1 item".to_string()
+            } else {
+                format!("Restored {count} items")
+            },
+            can_undo: false,
+            is_error: false,
+        });
+        let mut fx = self.refresh_dirs(&restored_dirs);
+        fx.extend(self.refresh_active_tab_panes());
+        fx
+    }
+
+    pub fn prompt_empty_trash(&mut self) {
+        self.context_menu = None;
+        let entries = list_trash(self.data_home_override.as_deref());
+        if entries.is_empty() {
+            self.notice = Some(StatusNotice {
+                message: "Trash is already empty".to_string(),
+                can_undo: false,
+                is_error: false,
+            });
+            return;
+        }
+        let count = entries.len();
+        let total_bytes: u64 = entries.iter().map(|e| e.size).sum();
+        self.inline_bar = Some(InlineBar::ConfirmEmptyTrash { count, total_bytes });
+    }
+
+    pub fn undo_last(&mut self) -> Vec<ManagerEffect> {
+        self.dismiss_popups();
+        match self.undo.undo_last() {
+            Ok(outcome) => {
+                if let Some(ref sel) = outcome.select_path {
+                    if let Some(name) = sel.file_name() {
+                        self.active_pane_mut().pending_select_name =
+                            Some(name.to_string_lossy().into_owned());
+                    }
+                }
+                self.notice = Some(StatusNotice {
+                    message: outcome.description,
+                    can_undo: false,
+                    is_error: false,
+                });
+                let mut fx = self.refresh_dirs(&outcome.affected_dirs);
+                if fx.is_empty() {
+                    fx = self.refresh_active_tab_panes();
+                }
+                fx
+            }
+            Err(e) => {
+                self.notice = Some(StatusNotice {
+                    message: e,
+                    can_undo: false,
+                    is_error: true,
+                });
+                Vec::new()
+            }
+        }
+    }
+
+    pub fn open_properties(&mut self, explicit_path: Option<PathBuf>) {
+        self.context_menu = None;
+        let target = explicit_path
+            .or_else(|| {
+                self.active_pane()
+                    .selected_entries()
+                    .into_iter()
+                    .next()
+                    .map(|e| e.path.clone())
+            })
+            .or_else(|| match &self.active_pane().location {
+                PaneLocation::Dir(d) => Some(d.clone()),
+                _ => None,
+            });
+        let Some(path) = target else {
+            return;
+        };
+        match inspect_properties(&path, &self.mime_db) {
+            Ok(info) => self.properties = Some(info),
+            Err(e) => {
+                self.notice = Some(StatusNotice {
+                    message: e,
+                    can_undo: false,
+                    is_error: true,
+                });
+            }
+        }
+    }
+
+    /* ---- Context menu ---- */
+
+    pub fn open_context_menu(
+        &mut self,
+        pane_id: PaneId,
+        row: Option<usize>,
+        pos: (f64, f64),
+    ) -> Vec<ManagerEffect> {
+        let mut fx = self.focus_pane(pane_id);
+        self.properties = None;
+
+        if let Some(vi) = row {
+            let pane = self.active_pane_mut();
+            if vi < pane.visible.len() && !pane.selected.contains(&vi) {
+                pane.selected.clear();
+                pane.selected.insert(vi);
+                pane.cursor = Some(vi);
+                pane.selection_anchor = Some(vi);
+            }
+            fx.extend(self.refresh_preview_effect());
+        }
+
+        let pane = self.active_pane();
+        let in_trash = pane.in_trash();
+        let in_dir = matches!(pane.location, PaneLocation::Dir(_));
+        let has_paste = self.clipboard.as_ref().is_some_and(|c| !c.paths.is_empty()) && in_dir;
+
+        let mut items = Vec::new();
+        let mut target_paths = Vec::new();
+
+        if in_trash {
+            if row.is_some() && !pane.selected_trash_entries().is_empty() {
+                items.push(ContextMenuItem {
+                    label: "Restore".to_string(),
+                    action: ContextMenuAction::RestoreFromTrash,
+                    danger: false,
+                    enabled: true,
+                });
+                items.push(ContextMenuItem {
+                    label: "Delete permanently".to_string(),
+                    action: ContextMenuAction::DeletePermanently,
+                    danger: true,
+                    enabled: true,
+                });
+            }
+            items.push(ContextMenuItem {
+                label: "Empty trash".to_string(),
+                action: ContextMenuAction::EmptyTrash,
+                danger: true,
+                enabled: !pane.trash_entries.is_empty(),
+            });
+        } else if row.is_some() {
+            let selected = pane.selected_entries();
+            target_paths = selected.iter().map(|e| e.path.clone()).collect();
+            let single = selected.len() == 1;
+            let single_is_dir = single && selected[0].is_dir;
+
+            items.push(ContextMenuItem {
+                label: "Open".to_string(),
+                action: ContextMenuAction::Open,
+                danger: false,
+                enabled: !selected.is_empty(),
+            });
+            if single && !single_is_dir {
+                items.push(ContextMenuItem {
+                    label: "Open with...".to_string(),
+                    action: ContextMenuAction::OpenWith,
+                    danger: false,
+                    enabled: true,
+                });
+            }
+            if single_is_dir {
+                items.push(ContextMenuItem {
+                    label: "Open in new tab".to_string(),
+                    action: ContextMenuAction::OpenInNewTab,
+                    danger: false,
+                    enabled: true,
+                });
+            }
+            items.push(ContextMenuItem {
+                label: "Copy".to_string(),
+                action: ContextMenuAction::Copy,
+                danger: false,
+                enabled: !selected.is_empty(),
+            });
+            items.push(ContextMenuItem {
+                label: "Cut".to_string(),
+                action: ContextMenuAction::Cut,
+                danger: false,
+                enabled: !selected.is_empty(),
+            });
+            if in_dir {
+                items.push(ContextMenuItem {
+                    label: "Paste".to_string(),
+                    action: ContextMenuAction::Paste,
+                    danger: false,
+                    enabled: has_paste,
+                });
+            }
+            if single {
+                items.push(ContextMenuItem {
+                    label: "Rename".to_string(),
+                    action: ContextMenuAction::Rename,
+                    danger: false,
+                    enabled: true,
+                });
+            }
+            items.push(ContextMenuItem {
+                label: "Move to trash".to_string(),
+                action: ContextMenuAction::MoveToTrash,
+                danger: false,
+                enabled: !selected.is_empty(),
+            });
+            items.push(ContextMenuItem {
+                label: "Properties".to_string(),
+                action: ContextMenuAction::Properties,
+                danger: false,
+                enabled: single,
+            });
+            if in_dir {
+                items.push(ContextMenuItem {
+                    label: "Open terminal here".to_string(),
+                    action: ContextMenuAction::OpenTerminalHere,
+                    danger: false,
+                    enabled: true,
+                });
+            }
+        } else if in_dir {
+            items.push(ContextMenuItem {
+                label: "New folder".to_string(),
+                action: ContextMenuAction::NewFolder,
+                danger: false,
+                enabled: true,
+            });
+            items.push(ContextMenuItem {
+                label: "New file".to_string(),
+                action: ContextMenuAction::NewFile,
+                danger: false,
+                enabled: true,
+            });
+            items.push(ContextMenuItem {
+                label: "Paste".to_string(),
+                action: ContextMenuAction::Paste,
+                danger: false,
+                enabled: has_paste,
+            });
+            items.push(ContextMenuItem {
+                label: "Properties".to_string(),
+                action: ContextMenuAction::Properties,
+                danger: false,
+                enabled: true,
+            });
+            items.push(ContextMenuItem {
+                label: "Open terminal here".to_string(),
+                action: ContextMenuAction::OpenTerminalHere,
+                danger: false,
+                enabled: true,
+            });
+        }
+
+        if !items.is_empty() {
+            self.context_menu = Some(ContextMenuState {
+                pos,
+                target_paths,
+                items,
+            });
+        }
+        fx
+    }
+
+    pub fn trigger_context_action(&mut self, action: ContextMenuAction) -> Vec<ManagerEffect> {
+        let menu = self.context_menu.take();
+        match action {
+            ContextMenuAction::Open => {
+                if let Some(vi) = self.active_pane().cursor {
+                    self.activate_row(self.current_tab().active_pane, vi)
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::OpenWith => {
+                if let Some(path) = menu.and_then(|m| m.target_paths.into_iter().next()) {
+                    vec![ManagerEffect::OpenWith(path)]
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::OpenInNewTab => {
+                if let Some(path) = menu.and_then(|m| m.target_paths.into_iter().next()) {
+                    self.new_tab(Some(PaneLocation::Dir(path)))
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::Copy => self.copy_or_cut_selected(ClipboardMode::Copy),
+            ContextMenuAction::Cut => self.copy_or_cut_selected(ClipboardMode::Cut),
+            ContextMenuAction::Paste => self.paste_into_active(),
+            ContextMenuAction::Rename => {
+                self.start_rename();
+                Vec::new()
+            }
+            ContextMenuAction::MoveToTrash => self.move_selected_to_trash(),
+            ContextMenuAction::DeletePermanently => {
+                self.prompt_permanent_delete();
+                Vec::new()
+            }
+            ContextMenuAction::RestoreFromTrash => self.restore_selected_from_trash(),
+            ContextMenuAction::EmptyTrash => {
+                self.prompt_empty_trash();
+                Vec::new()
+            }
+            ContextMenuAction::NewFolder => {
+                self.start_new_folder();
+                Vec::new()
+            }
+            ContextMenuAction::NewFile => {
+                self.start_new_file();
+                Vec::new()
+            }
+            ContextMenuAction::Properties => {
+                let target = menu.and_then(|m| m.target_paths.into_iter().next());
+                self.open_properties(target);
+                Vec::new()
+            }
+            ContextMenuAction::OpenTerminalHere => {
+                let dir = menu
+                    .and_then(|m| m.target_paths.into_iter().next())
+                    .filter(|p| p.is_dir())
+                    .unwrap_or_else(|| self.active_pane().current_dir.clone());
+                vec![ManagerEffect::OpenTerminal(dir)]
+            }
+        }
+    }
+
+    pub fn request_quit(&mut self) -> Vec<ManagerEffect> {
+        if self.active_job.is_some() {
+            self.notice = Some(StatusNotice {
+                message: "A transfer is running; cancel it or wait before closing".to_string(),
+                can_undo: false,
+                is_error: true,
+            });
+            return Vec::new();
+        }
+        self.should_quit = true;
+        vec![ManagerEffect::Quit]
+    }
+
+    fn dismiss_popups(&mut self) {
+        self.context_menu = None;
+        self.properties = None;
+    }
+
+    /* ---- Text paste into focused text input ---- */
+
+    pub fn handle_text_paste(&mut self, text: &str) -> Vec<ManagerEffect> {
+        match self.focus {
+            ManagerFocus::PathEdit => {
+                self.active_pane_mut().path_input.insert(text);
+                Vec::new()
+            }
+            ManagerFocus::Search => {
+                let pane = self.active_pane_mut();
+                pane.search_input.insert(text);
+                pane.rebuild_visible();
+                self.refresh_preview_effect()
+            }
+            ManagerFocus::InlineInput => {
+                if let Some(ti) = self.inline_input_mut() {
+                    ti.insert(text);
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn inline_input_mut(&mut self) -> Option<&mut TextInput> {
+        match self.inline_bar.as_mut()? {
+            InlineBar::NewFolder(ti)
+            | InlineBar::NewFile(ti)
+            | InlineBar::Rename { input: ti, .. } => Some(ti),
+            _ => None,
+        }
+    }
+
+    /* ---- Keyboard handling ---- */
+
+    pub fn handle_key(&mut self, key: ManagerKey, mods: KeyMods) -> Vec<ManagerEffect> {
+        // Escape priority: ContextMenu -> Properties -> InlineBar -> PathEdit -> Search -> FileList
+        if key == ManagerKey::Escape {
+            if self.context_menu.is_some() {
+                self.context_menu = None;
+                return Vec::new();
+            }
+            if self.properties.is_some() {
+                self.properties = None;
+                return Vec::new();
+            }
+            if self.inline_bar.is_some() {
+                self.dismiss_inline_bar();
+                return Vec::new();
+            }
+            if self.active_pane().path_editing {
+                let home = self.home.clone();
+                let pane = self.active_pane_mut();
+                pane.path_editing = false;
+                pane.sync_path_input(home.as_deref());
+                self.focus = ManagerFocus::FileList;
+                return Vec::new();
+            }
+            if !self.active_pane().search_input.is_empty() || self.focus == ManagerFocus::Search {
+                let pane = self.active_pane_mut();
+                pane.search_input.clear();
+                pane.rebuild_visible();
+                self.focus = ManagerFocus::FileList;
+                return self.refresh_preview_effect();
+            }
+            self.notice = None;
+            return Vec::new();
+        }
+
+        // Global manager shortcuts (work even when text boxes aren't intercepting them).
+        if mods.ctrl && !mods.alt {
+            match &key {
+                ManagerKey::Char('t') | ManagerKey::Char('T') if mods.shift => {
+                    return self.reopen_closed_tab();
+                }
+                ManagerKey::Char('t') | ManagerKey::Char('T') => {
+                    return self.new_tab(None);
+                }
+                ManagerKey::Char('w') | ManagerKey::Char('W') => {
+                    return self.close_tab(self.active_tab);
+                }
+                ManagerKey::Tab => {
+                    return self.cycle_tab(!mods.shift);
+                }
+                ManagerKey::Char('\\') => {
+                    return self.toggle_split_view();
+                }
+                ManagerKey::Char('l') | ManagerKey::Char('L') => {
+                    self.start_path_edit();
+                    return Vec::new();
+                }
+                ManagerKey::Char('f') | ManagerKey::Char('F') => {
+                    self.dismiss_popups();
+                    self.active_pane_mut().search_input.select_all();
+                    self.focus = ManagerFocus::Search;
+                    return Vec::new();
+                }
+                ManagerKey::Char('h') | ManagerKey::Char('H') => {
+                    return self.toggle_hidden();
+                }
+                ManagerKey::Char('n') | ManagerKey::Char('N') if mods.shift => {
+                    self.start_new_folder();
+                    return Vec::new();
+                }
+                ManagerKey::Char('r') | ManagerKey::Char('R') => {
+                    return self.refresh_active_tab_panes();
+                }
+                ManagerKey::Char('z') | ManagerKey::Char('Z')
+                    if !matches!(
+                        self.focus,
+                        ManagerFocus::PathEdit | ManagerFocus::Search | ManagerFocus::InlineInput
+                    ) =>
+                {
+                    return self.undo_last();
+                }
+                _ => {}
+            }
+        }
+
+        if mods.alt && !mods.ctrl {
+            match &key {
+                ManagerKey::Left => return self.go_back(),
+                ManagerKey::Right => return self.go_forward(),
+                ManagerKey::Up => return self.go_up(),
+                ManagerKey::Char('p') | ManagerKey::Char('P') => return self.toggle_preview(),
+                ManagerKey::Enter => {
+                    self.open_properties(None);
+                    return Vec::new();
+                }
+                ManagerKey::Char(c) if ('1'..='9').contains(c) => {
+                    let idx = (*c as usize) - ('1' as usize);
+                    return self.select_tab(idx);
+                }
+                _ => {}
+            }
+        }
+
+        match key {
+            ManagerKey::F3 => return self.toggle_split_view(),
+            ManagerKey::F5 => return self.refresh_active_tab_panes(),
+            ManagerKey::F2 if self.focus == ManagerFocus::FileList => {
+                self.start_rename();
+                return Vec::new();
+            }
+            ManagerKey::F10 if mods.shift => {
+                let cur = self.active_pane().cursor;
+                return self.open_context_menu(self.current_tab().active_pane, cur, (260.0, 140.0));
+            }
+            ManagerKey::Menu => {
+                let cur = self.active_pane().cursor;
+                return self.open_context_menu(self.current_tab().active_pane, cur, (260.0, 140.0));
+            }
+            _ => {}
+        }
+
+        // Confirmation bars respond to Enter directly.
+        if matches!(
+            self.inline_bar,
+            Some(
+                InlineBar::ConfirmPermanentDelete { .. }
+                    | InlineBar::ConfirmPermanentDeleteTrash { .. }
+                    | InlineBar::ConfirmEmptyTrash { .. }
+            )
+        ) && key == ManagerKey::Enter
+        {
+            return self.confirm_inline_bar();
+        }
+
+        match self.focus {
+            ManagerFocus::PathEdit => self.handle_path_edit_key(key, mods),
+            ManagerFocus::Search => self.handle_search_key(key, mods),
+            ManagerFocus::InlineInput => self.handle_inline_input_key(key, mods),
+            ManagerFocus::Places => self.handle_places_key(key),
+            ManagerFocus::FileList => self.handle_file_list_key(key, mods),
+        }
+    }
+
+    fn handle_path_edit_key(&mut self, key: ManagerKey, mods: KeyMods) -> Vec<ManagerEffect> {
+        match key {
+            ManagerKey::Enter => {
+                let raw = self.active_pane().path_input.as_str().to_string();
+                let cur = self.active_pane().current_dir.clone();
+                let target = resolve_typed_path(&raw, &cur, self.home.as_deref());
+                if target.is_dir() {
+                    self.active_pane_mut().path_editing = false;
+                    self.focus = ManagerFocus::FileList;
+                    self.navigate_to(target)
+                } else if target.is_file() {
+                    if let Some(parent) = target.parent().map(Path::to_path_buf) {
+                        if let Some(name) = target.file_name() {
+                            self.active_pane_mut().pending_select_name =
+                                Some(name.to_string_lossy().into_owned());
+                        }
+                        self.active_pane_mut().path_editing = false;
+                        self.focus = ManagerFocus::FileList;
+                        self.navigate_to(parent)
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    self.notice = Some(StatusNotice {
+                        message: format!("Folder not found: {}", target.display()),
+                        can_undo: false,
+                        is_error: true,
+                    });
+                    Vec::new()
+                }
+            }
+            ManagerKey::Tab => {
+                let raw = self.active_pane().path_input.as_str().to_string();
+                let cur = self.active_pane().current_dir.clone();
+                if let Some(completed) = complete_path(&raw, &cur, self.home.as_deref()) {
+                    self.active_pane_mut().path_input.set_text(completed);
+                }
+                Vec::new()
+            }
+            other => {
+                let mut fx = Vec::new();
+                edit_text_input(&mut self.active_pane_mut().path_input, other, mods, &mut fx);
+                fx
+            }
+        }
+    }
+
+    fn handle_search_key(&mut self, key: ManagerKey, mods: KeyMods) -> Vec<ManagerEffect> {
+        match key {
+            ManagerKey::Enter | ManagerKey::Down => {
+                self.focus = ManagerFocus::FileList;
+                Vec::new()
+            }
+            other => {
+                let mut fx = Vec::new();
+                if edit_text_input(
+                    &mut self.active_pane_mut().search_input,
+                    other,
+                    mods,
+                    &mut fx,
+                ) {
+                    self.active_pane_mut().rebuild_visible();
+                    fx.extend(self.refresh_preview_effect());
+                }
+                fx
+            }
+        }
+    }
+
+    fn handle_inline_input_key(&mut self, key: ManagerKey, mods: KeyMods) -> Vec<ManagerEffect> {
+        if key == ManagerKey::Enter {
+            return self.confirm_inline_bar();
+        }
+        let mut fx = Vec::new();
+        if let Some(ti) = self.inline_input_mut() {
+            edit_text_input(ti, key, mods, &mut fx);
+        }
+        fx
+    }
+
+    fn handle_places_key(&mut self, key: ManagerKey) -> Vec<ManagerEffect> {
+        let total = 2 + self.places.folders.len() + self.places.drives.len();
+        match key {
+            ManagerKey::Up => {
+                self.place_cursor = self.place_cursor.saturating_sub(1);
+                Vec::new()
+            }
+            ManagerKey::Down => {
+                if self.place_cursor + 1 < total {
+                    self.place_cursor += 1;
+                }
+                Vec::new()
+            }
+            ManagerKey::Enter | ManagerKey::Space => {
+                let target = self.place_target_at(self.place_cursor);
+                self.focus = ManagerFocus::FileList;
+                target.map(|t| self.open_place(t)).unwrap_or_default()
+            }
+            ManagerKey::Tab | ManagerKey::Right => {
+                self.focus = ManagerFocus::FileList;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn place_target_at(&self, idx: usize) -> Option<ManagerPlaceTarget> {
+        if idx == 0 {
+            return Some(ManagerPlaceTarget::Recent);
+        }
+        let fi = idx - 1;
+        if fi < self.places.folders.len() {
+            return Some(ManagerPlaceTarget::Folder(fi));
+        }
+        let after_folders = fi - self.places.folders.len();
+        if after_folders == 0 {
+            return Some(ManagerPlaceTarget::Trash);
+        }
+        let di = after_folders - 1;
+        if di < self.places.drives.len() {
+            return Some(ManagerPlaceTarget::Drive(di));
+        }
+        None
+    }
+
+    fn handle_file_list_key(&mut self, key: ManagerKey, mods: KeyMods) -> Vec<ManagerEffect> {
+        if mods.ctrl && !mods.alt {
+            match key {
+                ManagerKey::Char('a') | ManagerKey::Char('A') => {
+                    let pane = self.active_pane_mut();
+                    pane.selected.clear();
+                    for i in 0..pane.visible.len() {
+                        pane.selected.insert(i);
+                    }
+                    return self.refresh_preview_effect();
+                }
+                ManagerKey::Char('c') | ManagerKey::Char('C') => {
+                    return self.copy_or_cut_selected(ClipboardMode::Copy);
+                }
+                ManagerKey::Char('x') | ManagerKey::Char('X') => {
+                    return self.copy_or_cut_selected(ClipboardMode::Cut);
+                }
+                ManagerKey::Char('v') | ManagerKey::Char('V') => {
+                    return self.paste_into_active();
+                }
+                _ => {}
+            }
+        }
+
+        match key {
+            ManagerKey::Tab => {
+                if self.is_split() {
+                    self.switch_active_pane()
+                } else {
+                    self.focus = ManagerFocus::Places;
+                    Vec::new()
+                }
+            }
+            ManagerKey::Delete => {
+                if mods.shift {
+                    self.prompt_permanent_delete();
+                    Vec::new()
+                } else {
+                    self.move_selected_to_trash()
+                }
+            }
+            ManagerKey::Backspace => self.go_up(),
+            ManagerKey::Enter => {
+                if let Some(cur) = self.active_pane().cursor {
+                    self.activate_row(self.current_tab().active_pane, cur)
+                } else {
+                    Vec::new()
+                }
+            }
+            ManagerKey::Space => {
+                let pane = self.active_pane_mut();
+                if let Some(cur) = pane.cursor {
+                    if !pane.selected.remove(&cur) {
+                        pane.selected.insert(cur);
+                    }
+                    pane.selection_anchor = Some(cur);
+                }
+                self.refresh_preview_effect()
+            }
+            ManagerKey::Up => self.move_cursor(-1, mods.shift),
+            ManagerKey::Down => self.move_cursor(1, mods.shift),
+            ManagerKey::PageUp => self.move_cursor(-10, mods.shift),
+            ManagerKey::PageDown => self.move_cursor(10, mods.shift),
+            ManagerKey::Home => self.jump_cursor(0, mods.shift),
+            ManagerKey::End => {
+                let last = self.active_pane().visible.len().saturating_sub(1);
+                self.jump_cursor(last, mods.shift)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn move_cursor(&mut self, delta: isize, extend: bool) -> Vec<ManagerEffect> {
+        let len = self.active_pane().visible.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        let cur = self.active_pane().cursor.unwrap_or(0) as isize;
+        let next = (cur + delta).clamp(0, (len - 1) as isize) as usize;
+        self.jump_cursor(next, extend)
+    }
+
+    fn jump_cursor(&mut self, next: usize, extend: bool) -> Vec<ManagerEffect> {
+        let pane = self.active_pane_mut();
+        if next >= pane.visible.len() {
+            return Vec::new();
+        }
+        if extend {
+            let anchor = pane.selection_anchor.unwrap_or(pane.cursor.unwrap_or(next));
+            pane.selection_anchor = Some(anchor);
+            let (lo, hi) = if anchor <= next {
+                (anchor, next)
+            } else {
+                (next, anchor)
+            };
+            pane.selected.clear();
+            for i in lo..=hi {
+                pane.selected.insert(i);
+            }
+        } else {
+            pane.selected.clear();
+            pane.selected.insert(next);
+            pane.selection_anchor = Some(next);
+        }
+        pane.cursor = Some(next);
+        self.refresh_preview_effect()
+    }
+
+    pub fn refresh_preview_effect(&mut self) -> Vec<ManagerEffect> {
+        if !self.preview_open {
+            self.preview = PreviewContent::Empty;
+            return vec![ManagerEffect::ClearPreview];
+        }
+        let selected: Vec<FileEntry> = self
+            .active_pane()
+            .selected_entries()
+            .into_iter()
+            .cloned()
+            .collect();
+        if selected.is_empty() {
+            self.preview = PreviewContent::Empty;
+            return vec![ManagerEffect::ClearPreview];
+        }
+        if selected.len() > 1 {
+            let total_size: u64 = selected.iter().map(|e| e.size).sum();
+            self.preview = PreviewContent::Multiple {
+                count: selected.len(),
+                total_size,
+            };
+            return vec![ManagerEffect::ClearPreview];
+        }
+        let item = &selected[0];
+        self.preview = PreviewContent::Loading {
+            name: item.display_name.clone(),
+        };
+        vec![ManagerEffect::LoadPreview(item.path.clone())]
+    }
+
+    /// Plain status summary for the bottom bar (item count, selection count/size).
+    pub fn status_summary(&self) -> String {
+        let pane = self.active_pane();
+        let total = pane.visible.len();
+        let sel_count = pane.selected.len();
+        if sel_count > 1 {
+            let sel_bytes: u64 = pane
+                .selected_entries()
+                .iter()
+                .filter(|e| !e.is_dir)
+                .map(|e| e.size)
+                .sum();
+            if sel_bytes > 0 {
+                format!("{sel_count} selected ({})", format_size(sel_bytes))
+            } else {
+                format!("{sel_count} selected")
+            }
+        } else if total == 1 {
+            "1 item".to_string()
+        } else {
+            format!("{total} items")
+        }
+    }
+}
+
+fn trash_entry_to_file_entry(t: &TrashEntry, home: Option<&Path>, mime_db: &MimeDb) -> FileEntry {
+    let display_name = t
+        .original_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| t.entry_name.clone());
+    let orig_parent = t
+        .original_path
+        .parent()
+        .map(|p| shorten_home(p, home))
+        .unwrap_or_else(|| "/".to_string());
+    let subtitle = if t.deletion_date.is_empty() {
+        Some(format!("From {orig_parent}"))
+    } else {
+        Some(format!(
+            "From {orig_parent} ({})",
+            t.deletion_date.replace('T', " ")
+        ))
+    };
+    let mime = if t.is_dir {
+        "inode/directory".to_string()
+    } else {
+        mime_db.guess_mime(&display_name)
+    };
+    FileEntry {
+        name: display_name.clone().into(),
+        display_name,
+        path: t.files_path.clone(),
+        subtitle,
+        is_dir: t.is_dir,
+        is_symlink: false,
+        size: t.size,
+        modified_secs: t.modified_secs,
+        is_hidden: false,
+        mime,
+    }
+}
+
+fn edit_text_input(
+    ti: &mut TextInput,
+    key: ManagerKey,
+    mods: KeyMods,
+    effects: &mut Vec<ManagerEffect>,
+) -> bool {
+    if mods.ctrl && !mods.alt {
+        match key {
+            ManagerKey::Char('a') | ManagerKey::Char('A') => {
+                ti.select_all();
+                return false;
+            }
+            ManagerKey::Char('c') | ManagerKey::Char('C') => {
+                if let Some(sel) = ti.selected_text() {
+                    effects.push(ManagerEffect::SetTextClipboard(sel.to_string()));
+                }
+                return false;
+            }
+            ManagerKey::Char('x') | ManagerKey::Char('X') => {
+                if let Some(sel) = ti.cut() {
+                    effects.push(ManagerEffect::SetTextClipboard(sel));
+                    return true;
+                }
+                return false;
+            }
+            _ => {}
+        }
+    }
+    match key {
+        ManagerKey::Backspace => ti.backspace(mods.ctrl),
+        ManagerKey::Delete => ti.delete(mods.ctrl),
+        ManagerKey::Left => {
+            ti.move_left(mods.ctrl, mods.shift);
+            false
+        }
+        ManagerKey::Right => {
+            ti.move_right(mods.ctrl, mods.shift);
+            false
+        }
+        ManagerKey::Home => {
+            ti.move_home(mods.shift);
+            false
+        }
+        ManagerKey::End => {
+            ti.move_end(mods.shift);
+            false
+        }
+        ManagerKey::Space => ti.insert(" "),
+        ManagerKey::Char(c) if !mods.ctrl && !mods.alt => {
+            let mut buf = [0u8; 4];
+            ti.insert(c.encode_utf8(&mut buf))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs_list::list_directory_sync;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEST_ID: AtomicUsize = AtomicUsize::new(1);
+
+    struct TestEnv {
+        root: PathBuf,
+        home: PathBuf,
+        docs: PathBuf,
+        data_home: PathBuf,
+    }
+
+    impl TestEnv {
+        fn new(label: &str) -> Self {
+            let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "infynitae-files-mgr-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            let home = root.join("home");
+            let docs = home.join("Documents");
+            let data_home = root.join("xdg_data");
+            fs::create_dir_all(&docs).unwrap();
+            fs::create_dir_all(&data_home).unwrap();
+            fs::write(home.join("alpha.txt"), b"alpha").unwrap();
+            fs::write(docs.join("beta.txt"), b"beta").unwrap();
+            Self {
+                root,
+                home,
+                docs,
+                data_home,
+            }
+        }
+
+        fn make_state(&self) -> ManagerState {
+            let places = Places {
+                folders: vec![
+                    crate::places::FolderPlace {
+                        name: "Home".into(),
+                        path: self.home.clone(),
+                        is_home: true,
+                    },
+                    crate::places::FolderPlace {
+                        name: "Documents".into(),
+                        path: self.docs.clone(),
+                        is_home: false,
+                    },
+                ],
+                drives: Vec::new(),
+            };
+            let (mut st, fx) = ManagerState::new(
+                self.home.clone(),
+                places,
+                Arc::new(MimeDb::default()),
+                Some(self.home.clone()),
+                Vec::new(),
+                Some(self.data_home.clone()),
+            );
+            apply_loads_sync(&mut st, fx);
+            st
+        }
+    }
+
+    impl Drop for TestEnv {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn apply_loads_sync(state: &mut ManagerState, effects: Vec<ManagerEffect>) {
+        for eff in effects {
+            if let ManagerEffect::LoadDir { pane, tab_idx, dir } = eff {
+                let res = list_directory_sync(&dir, &state.mime_db);
+                let _ = state.apply_dir_loaded(tab_idx, pane, dir, res);
+            }
+        }
+    }
+
+    #[test]
+    fn tabs_and_split_view_state_transitions() {
+        let env = TestEnv::new("tabs-split");
+        let mut st = env.make_state();
+        assert_eq!(st.tabs.len(), 1);
+        assert_eq!(st.active_tab, 0);
+        assert!(!st.is_split());
+
+        // Ctrl+T opens a second tab.
+        let fx = st.handle_key(
+            ManagerKey::Char('t'),
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.tabs.len(), 2);
+        assert_eq!(st.active_tab, 1);
+
+        // Navigate tab 2 into Documents while tab 1 stays in Home.
+        let fx = st.navigate_to(env.docs.clone());
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.tabs[0].left.current_dir, env.home);
+        assert_eq!(st.tabs[1].left.current_dir, env.docs);
+
+        // Ctrl+Tab cycles back to tab 0.
+        let fx = st.handle_key(
+            ManagerKey::Tab,
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.active_tab, 0);
+
+        // F3 enables split view on tab 0; right pane opens and becomes active.
+        let fx = st.handle_key(ManagerKey::F3, KeyMods::default());
+        apply_loads_sync(&mut st, fx);
+        assert!(st.is_split());
+        assert_eq!(st.current_tab().active_pane, PaneId::Right);
+
+        // Navigate right pane to Documents; left stays on Home.
+        let fx = st.navigate_to(env.docs.clone());
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.current_tab().left.current_dir, env.home);
+        assert_eq!(
+            st.current_tab().right.as_ref().unwrap().current_dir,
+            env.docs
+        );
+
+        // Tab switches active pane back to Left.
+        let _ = st.handle_key(ManagerKey::Tab, KeyMods::default());
+        assert_eq!(st.current_tab().active_pane, PaneId::Left);
+
+        // Ctrl+\ disables split view cleanly.
+        let _ = st.handle_key(
+            ManagerKey::Char('\\'),
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        assert!(!st.is_split());
+        assert_eq!(st.current_tab().active_pane, PaneId::Left);
+
+        // Ctrl+W closes tab 0, leaving 1 tab; Ctrl+Shift+T reopens it.
+        let _ = st.handle_key(
+            ManagerKey::Char('w'),
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(st.tabs.len(), 1);
+        let fx = st.handle_key(
+            ManagerKey::Char('t'),
+            KeyMods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+        );
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.tabs.len(), 2);
+    }
+
+    #[test]
+    fn rename_trash_undo_new_folder_and_permanent_delete_flow() {
+        let env = TestEnv::new("ops-flow");
+        let mut st = env.make_state();
+
+        // Select alpha.txt (index 1 because Documents folder sorts first).
+        let alpha_vi = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].display_name == "alpha.txt")
+            .unwrap();
+        let _ = st.click_row(PaneId::Left, alpha_vi, KeyMods::default());
+
+        // F2 inline rename with stem pre-selected ("alpha" in "alpha.txt").
+        let _ = st.handle_key(ManagerKey::F2, KeyMods::default());
+        assert!(matches!(st.inline_bar, Some(InlineBar::Rename { .. })));
+        let _ = st.handle_text_paste("renamed");
+        let fx = st.handle_key(ManagerKey::Enter, KeyMods::default());
+        apply_loads_sync(&mut st, fx);
+        assert!(env.home.join("renamed.txt").exists());
+        assert!(!env.home.join("alpha.txt").exists());
+
+        // Ctrl+Z undoes rename.
+        let fx = st.handle_key(
+            ManagerKey::Char('z'),
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        apply_loads_sync(&mut st, fx);
+        assert!(env.home.join("alpha.txt").exists());
+        assert!(!env.home.join("renamed.txt").exists());
+
+        // Delete moves alpha.txt to isolated temp Trash; browsing Trash shows it; Ctrl+Z restores it.
+        let fx = st.handle_key(ManagerKey::Delete, KeyMods::default());
+        apply_loads_sync(&mut st, fx);
+        assert!(!env.home.join("alpha.txt").exists());
+        let _ = st.open_place(ManagerPlaceTarget::Trash);
+        assert!(st.active_pane().in_trash());
+        assert_eq!(st.active_pane().trash_entries.len(), 1);
+
+        let fx = st.handle_key(
+            ManagerKey::Char('z'),
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        apply_loads_sync(&mut st, fx);
+        assert!(env.home.join("alpha.txt").exists());
+        assert!(st.active_pane().trash_entries.is_empty());
+
+        // Navigate back to Home, Shift+Delete prompts confirmation, Enter deletes permanently.
+        let fx = st.navigate_to(env.home.clone());
+        apply_loads_sync(&mut st, fx);
+        let alpha_vi = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].display_name == "alpha.txt")
+            .unwrap();
+        let _ = st.click_row(PaneId::Left, alpha_vi, KeyMods::default());
+        let _ = st.handle_key(
+            ManagerKey::Delete,
+            KeyMods {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            st.inline_bar,
+            Some(InlineBar::ConfirmPermanentDelete { .. })
+        ));
+        let fx = st.handle_key(ManagerKey::Enter, KeyMods::default());
+        apply_loads_sync(&mut st, fx);
+        assert!(!env.home.join("alpha.txt").exists());
+    }
+
+    #[test]
+    fn context_menu_new_file_properties_trash_restore_and_empty() {
+        let env = TestEnv::new("ctx-trash");
+        let mut st = env.make_state();
+
+        // Background context menu creates an empty file cleanly.
+        let _ = st.open_context_menu(PaneId::Left, None, (220.0, 220.0));
+        assert!(st.context_menu.is_some());
+        let _ = st.trigger_context_action(ContextMenuAction::NewFile);
+        assert!(matches!(st.inline_bar, Some(InlineBar::NewFile(_))));
+        let _ = st.handle_text_paste("scratch.txt");
+        let fx = st.handle_key(ManagerKey::Enter, KeyMods::default());
+        apply_loads_sync(&mut st, fx);
+        assert!(env.home.join("scratch.txt").exists());
+
+        // Row context menu opens OpenTerminalHere and Properties cleanly.
+        let scratch_vi = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].display_name == "scratch.txt")
+            .unwrap();
+        let _ = st.open_context_menu(PaneId::Left, Some(scratch_vi), (260.0, 180.0));
+        let fx = st.trigger_context_action(ContextMenuAction::OpenTerminalHere);
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, ManagerEffect::OpenTerminal(d) if *d == env.home)));
+
+        let _ = st.open_context_menu(PaneId::Left, Some(scratch_vi), (260.0, 180.0));
+        let _ = st.trigger_context_action(ContextMenuAction::Properties);
+        assert_eq!(
+            st.properties.as_ref().map(|p| p.name.as_str()),
+            Some("scratch.txt")
+        );
+        // Escape closes Properties.
+        let _ = st.handle_key(ManagerKey::Escape, KeyMods::default());
+        assert!(st.properties.is_none());
+
+        // Trash two files, restore one from Trash view, then empty the remaining one.
+        let fx = st.move_selected_to_trash();
+        apply_loads_sync(&mut st, fx);
+        let alpha_vi = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].display_name == "alpha.txt")
+            .unwrap();
+        let _ = st.click_row(PaneId::Left, alpha_vi, KeyMods::default());
+        let fx = st.move_selected_to_trash();
+        apply_loads_sync(&mut st, fx);
+
+        let _ = st.open_place(ManagerPlaceTarget::Trash);
+        assert_eq!(st.active_pane().trash_entries.len(), 2);
+
+        // Restore the first item shown in Trash.
+        let _ = st.click_row(PaneId::Left, 0, KeyMods::default());
+        let restored_orig = st.active_pane().selected_trash_entries()[0]
+            .original_path
+            .clone();
+        let fx = st.restore_selected_from_trash();
+        apply_loads_sync(&mut st, fx);
+        assert!(restored_orig.exists());
+        assert_eq!(st.active_pane().trash_entries.len(), 1);
+
+        // Empty trash asks confirmation first, then clears the remaining item.
+        st.prompt_empty_trash();
+        assert!(matches!(
+            st.inline_bar,
+            Some(InlineBar::ConfirmEmptyTrash { count: 1, .. })
+        ));
+        let fx = st.confirm_inline_bar();
+        apply_loads_sync(&mut st, fx);
+        assert!(st.active_pane().trash_entries.is_empty());
+    }
+}
