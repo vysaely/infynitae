@@ -548,7 +548,7 @@ fn draw_toolbar(
     }
 }
 
-fn draw_icon_button(
+pub(crate) fn draw_icon_button(
     cr: &Context,
     look: &Look,
     r: Rect,
@@ -775,7 +775,7 @@ fn draw_places(
     let _ = cr.restore();
 }
 
-fn draw_place_heading(cr: &Context, look: &Look, x: f64, y: f64, label: &str) {
+pub(crate) fn draw_place_heading(cr: &Context, look: &Look, x: f64, y: f64, label: &str) {
     draw::text(
         cr,
         x,
@@ -789,7 +789,7 @@ fn draw_place_heading(cr: &Context, look: &Look, x: f64, y: f64, label: &str) {
     );
 }
 
-fn draw_place_row_bg(
+pub(crate) fn draw_place_row_bg(
     cr: &Context,
     look: &Look,
     r: Rect,
@@ -1213,7 +1213,7 @@ fn draw_main_area(
     let _ = cr.restore();
 }
 
-fn entry_icon(entry: &FileEntry, mime_db: &crate::mime::MimeDb) -> Icon {
+pub(crate) fn entry_icon(entry: &FileEntry, mime_db: &crate::mime::MimeDb) -> Icon {
     if entry.is_dir {
         Icon::Folder
     } else if mime_db.is_previewable_image(&entry.mime) {
@@ -1226,6 +1226,10 @@ fn entry_icon(entry: &FileEntry, mime_db: &crate::mime::MimeDb) -> Icon {
 }
 
 fn draw_preview_pane(cr: &Context, look: &Look, state: &PickerState, r: Rect) {
+    draw_preview_content(cr, look, &state.preview, r);
+}
+
+pub(crate) fn draw_preview_content(cr: &Context, look: &Look, preview: &PreviewContent, r: Rect) {
     let _ = cr.save();
     cr.rectangle(r.x + 1.0, r.y, r.w - 1.0, r.h);
     cr.clip();
@@ -1235,7 +1239,7 @@ fn draw_preview_pane(cr: &Context, look: &Look, state: &PickerState, r: Rect) {
     let cw = (r.w - pad * 2.0).max(40.0);
     let mut y = r.y + pad;
 
-    match &state.preview {
+    match preview {
         PreviewContent::Empty => {
             draw::text_center(
                 cr,
@@ -2055,14 +2059,14 @@ fn draw_popup_menu(
 }
 
 #[derive(Clone, Copy)]
-enum ButtonStyle {
+pub(crate) enum ButtonStyle {
     Primary,
     Secondary,
     Danger,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_button(
+pub(crate) fn draw_button(
     cr: &Context,
     look: &Look,
     r: Rect,
@@ -2157,7 +2161,7 @@ fn draw_button(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_text_input_inner(
+pub(crate) fn draw_text_input_inner(
     cr: &Context,
     look: &Look,
     ti: &TextInput,
