@@ -117,6 +117,7 @@ jobs:
       - run: sh tools/test-qt-theme
       - run: sh tools/test-portal-settings
       - run: sh tools/test-portal-screencast
+      - run: sh tools/test-portal-remote-desktop
       - run: sh tools/test-env
       - run: sh tools/test-session
       - run: sh tools/test-install-lib
