@@ -5,11 +5,16 @@
 use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
+use crate::manager::drives::{
+    load_system_drives, spawn_eject_drive, spawn_format_drive, DriveActionResult, MountWatcher,
+};
+use crate::manager::ipc::{BindError, IpcServer};
 use crate::manager::launch::{
     encode_gnome_copied_files, encode_plain_paths, encode_uri_list, parse_gnome_copied_files,
     parse_uri_list, spawn_open_file, spawn_open_with, spawn_terminal_in, ClipboardMode,
 };
 use crate::manager::ops::{spawn_job, JobControl, JobEvent};
+use crate::manager::search::{SearchLoaded, SearchWorker};
 use crate::manager::state::{ManagerEffect, ManagerFocus, ManagerKey, ManagerState, PaneId};
 use crate::manager::ui::{
     self, ManagerHit, ManagerLayoutHits, DEFAULT_MGR_H, DEFAULT_MGR_W, MIN_MGR_H, MIN_MGR_W,
@@ -86,10 +91,17 @@ enum WorkerMsg {
         tab_idx: usize,
         loaded: DirLoaded,
     },
+    Search {
+        pane: PaneId,
+        tab_idx: usize,
+        loaded: SearchLoaded,
+    },
     Preview(PreviewLoaded),
     Job(JobEvent),
     PasteText(String),
     PasteFiles(ClipboardMode, Vec<PathBuf>),
+    MountsChanged,
+    DriveActionDone(DriveActionResult),
 }
 
 enum ClipboardPayload {
@@ -261,14 +273,25 @@ struct ManagerApp {
     right_worker: DirWorker,
     right_tab_ref: Arc<AtomicUsize>,
     right_gen: (usize, u64),
+    left_search_worker: SearchWorker,
+    left_search_tab_ref: Arc<AtomicUsize>,
+    left_search_gen: (usize, u64),
+    right_search_worker: SearchWorker,
+    right_search_tab_ref: Arc<AtomicUsize>,
+    right_search_gen: (usize, u64),
     preview_worker: PreviewWorker,
     preview_gen: u64,
     active_job_ctrl: Option<JobControl>,
     worker_tx: Sender<WorkerMsg>,
     dir_watcher: Option<Arc<DirWatcher>>,
+    _mount_watcher: Option<MountWatcher>,
 }
 
-pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
+pub fn run_manager_window(
+    initial_dir: Option<PathBuf>,
+    select_path: Option<PathBuf>,
+    ipc_socket: Option<PathBuf>,
+) -> Result<(), String> {
     let conn =
         Connection::connect_to_env().map_err(|e| format!("Wayland connection failed: {e}"))?;
     let (globals, event_queue) = registry_queue_init::<ManagerApp>(&conn)
@@ -285,7 +308,7 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
     let fractional_mgr: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     let cursor_shape_mgr: Option<WpCursorShapeManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
 
-    let (state, initial_effects) = ManagerState::from_system(initial_dir);
+    let (state, initial_effects) = ManagerState::from_system(initial_dir, select_path);
     let look = Look::load();
 
     let surface = compositor.create_surface(&qh);
@@ -340,6 +363,38 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
         let _ = prev_tx.send(WorkerMsg::Preview(loaded));
     });
 
+    let left_search_tx = worker_tx.clone();
+    let left_search_tab_ref = Arc::new(AtomicUsize::new(0));
+    let left_search_tab_worker = Arc::clone(&left_search_tab_ref);
+    let left_search_worker = SearchWorker::spawn(
+        Arc::clone(&state.mime_db),
+        state.home.clone(),
+        move |loaded| {
+            let tab_idx = left_search_tab_worker.load(Ordering::Relaxed);
+            let _ = left_search_tx.send(WorkerMsg::Search {
+                pane: PaneId::Left,
+                tab_idx,
+                loaded,
+            });
+        },
+    );
+
+    let right_search_tx = worker_tx.clone();
+    let right_search_tab_ref = Arc::new(AtomicUsize::new(0));
+    let right_search_tab_worker = Arc::clone(&right_search_tab_ref);
+    let right_search_worker = SearchWorker::spawn(
+        Arc::clone(&state.mime_db),
+        state.home.clone(),
+        move |loaded| {
+            let tab_idx = right_search_tab_worker.load(Ordering::Relaxed);
+            let _ = right_search_tx.send(WorkerMsg::Search {
+                pane: PaneId::Right,
+                tab_idx,
+                loaded,
+            });
+        },
+    );
+
     WaylandSource::new(conn.clone(), event_queue)
         .insert(loop_handle.clone())
         .map_err(|e| format!("WaylandSource failed: {e}"))?;
@@ -368,6 +423,30 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
         );
     }
 
+    // Single-instance IPC socket listener (skipped cleanly when another window already owns it,
+    // such as a secondary --new-window instance).
+    if let Some(sock_path) = ipc_socket {
+        match IpcServer::bind(sock_path) {
+            Ok(server) => {
+                let _ = loop_handle.insert_source(
+                    Generic::new(server, Interest::READ, Mode::Level),
+                    |_, server, app| {
+                        for req in server.accept_pending() {
+                            let fx = app.state.apply_ipc_request(req);
+                            app.apply_effects(fx);
+                            app.dirty = true;
+                        }
+                        Ok(PostAction::Continue)
+                    },
+                );
+            }
+            Err(BindError::AlreadyRunning) => {}
+            Err(BindError::Io(e)) => {
+                eprintln!("infynitae-files: IPC socket disabled: {e}");
+            }
+        }
+    }
+
     // Watch open pane directories with non-recursive inotify for live listing refresh.
     let dir_watcher = DirWatcher::new().map(Arc::new);
     if let Some(ref dw) = dir_watcher {
@@ -388,6 +467,13 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
             },
         );
     }
+
+    // Watch /proc/self/mountinfo with POLLPRI so plugging/ejecting drives refreshes Places live.
+    let mount_tx = worker_tx.clone();
+    let mount_watcher = MountWatcher::spawn(PathBuf::from("/proc/self/mountinfo"), move || {
+        let _ = mount_tx.send(WorkerMsg::MountsChanged);
+    })
+    .ok();
 
     let mut app = ManagerApp {
         registry_state: RegistryState::new(&globals),
@@ -430,11 +516,18 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
         right_worker,
         right_tab_ref,
         right_gen: (0, 0),
+        left_search_worker,
+        left_search_tab_ref,
+        left_search_gen: (0, 0),
+        right_search_worker,
+        right_search_tab_ref,
+        right_search_gen: (0, 0),
         preview_worker,
         preview_gen: 0,
         active_job_ctrl: None,
         worker_tx,
         dir_watcher,
+        _mount_watcher: mount_watcher,
     };
 
     app.apply_effects(initial_effects);
@@ -471,6 +564,26 @@ impl ManagerApp {
                     self.dirty = true;
                 }
             }
+            WorkerMsg::Search {
+                pane,
+                tab_idx,
+                loaded,
+            } => {
+                let expected = match pane {
+                    PaneId::Left => self.left_search_gen,
+                    PaneId::Right => self.right_search_gen,
+                };
+                if expected == (tab_idx, loaded.generation) {
+                    let fx = self.state.apply_global_search_loaded(
+                        tab_idx,
+                        pane,
+                        loaded.query,
+                        loaded.result,
+                    );
+                    self.apply_effects(fx);
+                    self.dirty = true;
+                }
+            }
             WorkerMsg::Preview(loaded) => {
                 if loaded.generation == self.preview_gen {
                     self.state.apply_preview_loaded(loaded.content);
@@ -503,6 +616,22 @@ impl ManagerApp {
                 self.apply_effects(fx);
                 self.dirty = true;
             }
+            WorkerMsg::MountsChanged => {
+                let drives = load_system_drives();
+                let fx = self.state.update_drives(drives);
+                self.apply_effects(fx);
+                self.dirty = true;
+            }
+            WorkerMsg::DriveActionDone(res) => {
+                let reload = res.reload_places;
+                self.state.apply_drive_action_result(res);
+                if reload {
+                    let drives = load_system_drives();
+                    let fx = self.state.update_drives(drives);
+                    self.apply_effects(fx);
+                }
+                self.dirty = true;
+            }
         }
     }
 
@@ -525,6 +654,34 @@ impl ManagerApp {
                         let g = self.right_worker.request(dir);
                         self.right_gen = (tab_idx, g);
                         self.dirty = true;
+                    }
+                },
+                ManagerEffect::RunGlobalSearch {
+                    pane,
+                    tab_idx,
+                    query,
+                } => match pane {
+                    PaneId::Left => {
+                        self.left_search_tab_ref.store(tab_idx, Ordering::Relaxed);
+                        let g = self.left_search_worker.request(query);
+                        self.left_search_gen = (tab_idx, g);
+                        self.dirty = true;
+                    }
+                    PaneId::Right => {
+                        self.right_search_tab_ref.store(tab_idx, Ordering::Relaxed);
+                        let g = self.right_search_worker.request(query);
+                        self.right_search_gen = (tab_idx, g);
+                        self.dirty = true;
+                    }
+                },
+                ManagerEffect::CancelGlobalSearch { pane } => match pane {
+                    PaneId::Left => {
+                        self.left_search_worker.cancel();
+                        self.left_search_gen.1 = self.left_search_gen.1.wrapping_add(1);
+                    }
+                    PaneId::Right => {
+                        self.right_search_worker.cancel();
+                        self.right_search_gen.1 = self.right_search_gen.1.wrapping_add(1);
                     }
                 },
                 ManagerEffect::LoadPreview(path) => {
@@ -590,6 +747,22 @@ impl ManagerApp {
                         self.dirty = true;
                     }
                 }
+                ManagerEffect::EjectDrive(drive) => {
+                    let tx = self.worker_tx.clone();
+                    spawn_eject_drive(drive, move |res| {
+                        let _ = tx.send(WorkerMsg::DriveActionDone(res));
+                    });
+                }
+                ManagerEffect::FormatDrive(drive) => {
+                    if let Err(e) = spawn_format_drive(&drive) {
+                        self.state.notice = Some(crate::manager::state::StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        self.dirty = true;
+                    }
+                }
                 ManagerEffect::UpdateTitle(title) => {
                     self.window.set_title(&title);
                 }
@@ -601,6 +774,8 @@ impl ManagerApp {
                 ManagerEffect::Quit => {
                     self.left_worker.cancel();
                     self.right_worker.cancel();
+                    self.left_search_worker.cancel();
+                    self.right_search_worker.cancel();
                     self.preview_worker.cancel();
                     self.state.should_quit = true;
                     return;
@@ -892,13 +1067,8 @@ impl ManagerApp {
                 self.place_text_caret(ManagerFocus::Search, pos.0);
                 Vec::new()
             }
-            ManagerHit::SearchClear => {
-                let pane = self.state.active_pane_mut();
-                pane.search_input.clear();
-                pane.rebuild_visible();
-                self.state.focus = ManagerFocus::FileList;
-                self.state.refresh_preview_effect()
-            }
+            ManagerHit::SearchClear => self.state.clear_search(),
+            ManagerHit::SearchScopeToggle => self.state.toggle_search_scope(),
             ManagerHit::ToggleSplit => self.state.toggle_split_view(),
             ManagerHit::TogglePreview => self.state.toggle_preview(),
             ManagerHit::ToggleHidden => self.state.toggle_hidden(),
@@ -985,6 +1155,10 @@ impl ManagerApp {
                 self.state.open_context_menu(pane, Some(vi), pos)
             }
             Some(ManagerHit::PaneBackground(pane)) => self.state.open_context_menu(pane, None, pos),
+            Some(ManagerHit::Place(target)) => {
+                self.state.open_place_context_menu(target, pos);
+                Vec::new()
+            }
             _ => {
                 self.state.context_menu = None;
                 Vec::new()

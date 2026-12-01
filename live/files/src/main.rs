@@ -14,6 +14,7 @@ mod text_input;
 mod ui;
 mod wayland;
 
+use manager::ipc::{absolutize_path, default_socket_path, try_send, IpcRequest, SendOutcome};
 use places::file_uri_to_path;
 use portal::protocol::PortalRequest;
 use std::io::{self, Read, Write};
@@ -21,10 +22,28 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum ManagerTarget {
+    Default,
+    OpenDir(PathBuf),
+    Select(PathBuf),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum CliAction {
     Help,
     Portal,
-    Manager { initial_dir: Option<PathBuf> },
+    Manager {
+        new_window: bool,
+        target: ManagerTarget,
+    },
+}
+
+fn parse_path_arg(raw: &str) -> Result<PathBuf, String> {
+    if raw.starts_with("file://") {
+        file_uri_to_path(raw).ok_or_else(|| format!("invalid file URI: {raw}"))
+    } else {
+        Ok(PathBuf::from(raw))
+    }
 }
 
 fn parse_cli(args: &[String]) -> Result<CliAction, String> {
@@ -35,32 +54,81 @@ fn parse_cli(args: &[String]) -> Result<CliAction, String> {
         return Ok(CliAction::Portal);
     }
 
-    let mut initial_dir: Option<PathBuf> = None;
-    for arg in args {
-        match arg.as_str() {
-            "--new-window" | "--standalone" => {}
+    let mut new_window = false;
+    let mut tab_path: Option<PathBuf> = None;
+    let mut select_path: Option<PathBuf> = None;
+    let mut positional: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--new-window" | "--standalone" => {
+                new_window = true;
+            }
             "--portal" => return Ok(CliAction::Portal),
+            "--tab" => {
+                i += 1;
+                let Some(raw) = args.get(i) else {
+                    return Err("--tab requires a path".to_string());
+                };
+                tab_path = Some(parse_path_arg(raw)?);
+            }
+            "--select" => {
+                i += 1;
+                let Some(raw) = args.get(i) else {
+                    return Err("--select requires a path".to_string());
+                };
+                select_path = Some(parse_path_arg(raw)?);
+            }
+            other if other.starts_with("--tab=") => {
+                let raw = &other["--tab=".len()..];
+                if raw.is_empty() {
+                    return Err("--tab requires a path".to_string());
+                }
+                tab_path = Some(parse_path_arg(raw)?);
+            }
+            other if other.starts_with("--select=") => {
+                let raw = &other["--select=".len()..];
+                if raw.is_empty() {
+                    return Err("--select requires a path".to_string());
+                }
+                select_path = Some(parse_path_arg(raw)?);
+            }
             other if other.starts_with('-') => {
                 return Err(format!("unknown option: {other}"));
             }
             raw => {
-                if initial_dir.is_none() {
-                    let path = if raw.starts_with("file://") {
-                        file_uri_to_path(raw).ok_or_else(|| format!("invalid file URI: {raw}"))?
-                    } else {
-                        PathBuf::from(raw)
-                    };
-                    initial_dir = Some(if path.is_file() {
-                        path.parent().map(PathBuf::from).unwrap_or(path)
-                    } else {
-                        path
-                    });
+                if positional.is_none() {
+                    positional = Some(parse_path_arg(raw)?);
                 }
             }
         }
+        i += 1;
     }
 
-    Ok(CliAction::Manager { initial_dir })
+    if tab_path.is_some() && select_path.is_some() {
+        return Err("cannot combine --tab and --select".to_string());
+    }
+
+    let target = if let Some(p) = select_path {
+        ManagerTarget::Select(p)
+    } else if let Some(p) = tab_path.or(positional) {
+        ManagerTarget::OpenDir(p)
+    } else {
+        ManagerTarget::Default
+    };
+
+    Ok(CliAction::Manager { new_window, target })
+}
+
+fn absolutize_target(target: ManagerTarget) -> ManagerTarget {
+    let cwd = std::env::current_dir().ok();
+    match target {
+        ManagerTarget::Default => ManagerTarget::Default,
+        ManagerTarget::OpenDir(p) => ManagerTarget::OpenDir(absolutize_path(p, cwd.as_deref())),
+        ManagerTarget::Select(p) => ManagerTarget::Select(absolutize_path(p, cwd.as_deref())),
+    }
 }
 
 fn main() -> ExitCode {
@@ -78,13 +146,57 @@ fn main() -> ExitCode {
             println!(
                 "Usage:\n  \
                  infynitae-files [--new-window] [PATH]  Open the file manager (defaults to $HOME)\n  \
+                 infynitae-files --tab PATH             Open PATH in a new tab of a running window (or start one)\n  \
+                 infynitae-files --select PATH          Open parent folder and select PATH\n  \
                  infynitae-files --portal               Read one FileChooser JSON request from stdin and write the reply to stdout"
             );
             ExitCode::SUCCESS
         }
         CliAction::Portal => run_portal_mode(),
-        CliAction::Manager { initial_dir } => {
-            match manager::wayland::run_manager_window(initial_dir) {
+        CliAction::Manager { new_window, target } => {
+            let target = absolutize_target(target);
+            let socket_path = default_socket_path();
+
+            if !new_window {
+                if let Some(ref sock) = socket_path {
+                    let req = match &target {
+                        ManagerTarget::Default => IpcRequest::OpenTab { path: None },
+                        ManagerTarget::OpenDir(p) => IpcRequest::OpenTab {
+                            path: Some(p.clone()),
+                        },
+                        ManagerTarget::Select(p) => IpcRequest::Select { path: p.clone() },
+                    };
+                    match try_send(sock, &req) {
+                        SendOutcome::Delivered => return ExitCode::SUCCESS,
+                        SendOutcome::NoLiveInstance => {}
+                        SendOutcome::Rejected(err) => {
+                            eprintln!("infynitae-files: {err}");
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                }
+            }
+
+            let (initial_dir, select_path) = match target {
+                ManagerTarget::Default => (None, None),
+                ManagerTarget::OpenDir(p) => {
+                    if p.is_file() {
+                        (p.parent().map(PathBuf::from), Some(p))
+                    } else {
+                        (Some(p), None)
+                    }
+                }
+                ManagerTarget::Select(p) => {
+                    let parent = p
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("/"));
+                    (Some(parent), Some(p))
+                }
+            };
+
+            match manager::wayland::run_manager_window(initial_dir, select_path, socket_path) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("infynitae-files: {err}");
@@ -146,20 +258,49 @@ mod tests {
         assert_eq!(parse_cli(&s(&["--portal"])).unwrap(), CliAction::Portal);
         assert_eq!(
             parse_cli(&s(&[])).unwrap(),
-            CliAction::Manager { initial_dir: None }
+            CliAction::Manager {
+                new_window: false,
+                target: ManagerTarget::Default,
+            }
         );
         assert_eq!(
             parse_cli(&s(&["--new-window", "/tmp"])).unwrap(),
             CliAction::Manager {
-                initial_dir: Some(PathBuf::from("/tmp")),
+                new_window: true,
+                target: ManagerTarget::OpenDir(PathBuf::from("/tmp")),
             }
         );
         assert_eq!(
             parse_cli(&s(&["file:///tmp/my%20folder"])).unwrap(),
             CliAction::Manager {
-                initial_dir: Some(PathBuf::from("/tmp/my folder")),
+                new_window: false,
+                target: ManagerTarget::OpenDir(PathBuf::from("/tmp/my folder")),
             }
         );
+        assert_eq!(
+            parse_cli(&s(&["--tab", "/tmp/work"])).unwrap(),
+            CliAction::Manager {
+                new_window: false,
+                target: ManagerTarget::OpenDir(PathBuf::from("/tmp/work")),
+            }
+        );
+        assert_eq!(
+            parse_cli(&s(&["--select", "file:///tmp/my%20dir/note.txt"])).unwrap(),
+            CliAction::Manager {
+                new_window: false,
+                target: ManagerTarget::Select(PathBuf::from("/tmp/my dir/note.txt")),
+            }
+        );
+        assert_eq!(
+            parse_cli(&s(&["--new-window", "--select=/tmp/a.txt"])).unwrap(),
+            CliAction::Manager {
+                new_window: true,
+                target: ManagerTarget::Select(PathBuf::from("/tmp/a.txt")),
+            }
+        );
+        assert!(parse_cli(&s(&["--tab"])).is_err());
+        assert!(parse_cli(&s(&["--select"])).is_err());
+        assert!(parse_cli(&s(&["--tab", "/tmp", "--select", "/tmp/a"])).is_err());
         assert!(parse_cli(&s(&["--bogus"])).is_err());
     }
 }

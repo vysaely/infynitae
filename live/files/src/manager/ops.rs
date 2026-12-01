@@ -25,7 +25,38 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(80);
 const RENAME_NOREPLACE: libc::c_uint = 1;
 const MAX_PROPERTIES_WALK: usize = 50_000;
 
+/// Linux `<linux/magic.h>` filesystem type magic numbers for FAT32 (`vfat`/`msdos`) and `exfat`.
+pub const MSDOS_SUPER_MAGIC: u64 = 0x4d44;
+pub const EXFAT_SUPER_MAGIC: u64 = 0x2011_bab0;
+/// Files at or above 4 GiB (`2^32` bytes) cannot be stored on FAT32 (max file size is `2^32 - 1`).
+pub const FAT32_SIZE_LIMIT_BYTES: u64 = 1u64 << 32;
+
 static PART_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DestFsKind {
+    Fat32,
+    ExFat,
+    Other,
+}
+
+impl DestFsKind {
+    pub fn from_fs_magic(magic: u64) -> Self {
+        match magic & 0xffff_ffff {
+            MSDOS_SUPER_MAGIC => Self::Fat32,
+            EXFAT_SUPER_MAGIC => Self::ExFat,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fat32 => "FAT32",
+            Self::ExFat => "exFAT",
+            Self::Other => "filesystem",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobKind {
@@ -42,6 +73,9 @@ pub struct JobSpec {
     /// Forces the copy-to-temp + fsync + SHA-256 verify + atomic rename + source unlink path
     /// even when source and destination share a filesystem (used to verify cross-FS safety).
     pub force_cross_fs: bool,
+    /// Optional destination filesystem override (used by offline tests to exercise FAT32/exFAT
+    /// pre-flight checks without mounting a loopback image).
+    pub dest_fs_override: Option<DestFsKind>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -350,7 +384,17 @@ pub fn run_job_sync(
         }
     }
 
-    // Pre-flight 2: determine whether this is a pure same-FS move (zero data copied) or requires
+    // Pre-flight 2: FAT32 4 GiB size limit and FAT32/exFAT forbidden filename characters before
+    // writing a byte.
+    let dest_fs = spec
+        .dest_fs_override
+        .unwrap_or_else(|| detect_dest_fs_kind(&spec.dest_dir));
+    if let Err(e) = preflight_dest_fs(&spec.sources, spec.kind, dest_fs) {
+        outcome.error = Some(e);
+        return outcome;
+    }
+
+    // Pre-flight 3: determine whether this is a pure same-FS move (zero data copied) or requires
     // scanning bytes and checking free space.
     let all_same_fs_move = spec.kind == JobKind::Move
         && !spec.force_cross_fs
@@ -1060,6 +1104,153 @@ fn same_inode_path(a: &Path, b: &Path) -> bool {
     ma.dev() == mb.dev() && ma.ino() == mb.ino()
 }
 
+/// Detects whether `path` resides on FAT32 (`MSDOS_SUPER_MAGIC`) or exFAT (`EXFAT_SUPER_MAGIC`)
+/// via Linux `statfs`.
+pub fn detect_dest_fs_kind(path: &Path) -> DestFsKind {
+    let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+        return DestFsKind::Other;
+    };
+    let mut stat = MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::statfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return DestFsKind::Other;
+    }
+    let stat = unsafe { stat.assume_init() };
+    DestFsKind::from_fs_magic(stat.f_type as u64)
+}
+
+pub fn is_fat_forbidden_char(c: char) -> bool {
+    matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\') || (c as u32) < 0x20
+}
+
+/// Returns the deduplicated list of FAT32/exFAT-forbidden characters present in `name`.
+pub fn fat_forbidden_chars(name: &str) -> Vec<char> {
+    let mut found = Vec::new();
+    for c in name.chars() {
+        if is_fat_forbidden_char(c) && !found.contains(&c) {
+            found.push(c);
+        }
+    }
+    found
+}
+
+/// Produces a FAT32/exFAT-safe filename suggestion by replacing forbidden characters with `_`
+/// and stripping trailing spaces/dots.
+pub fn sanitize_fat_filename(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| if is_fat_forbidden_char(c) { '_' } else { c })
+        .collect();
+    while out.ends_with(' ') || out.ends_with('.') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "_".to_string()
+    } else {
+        out
+    }
+}
+
+/// Checks one filename against FAT32/exFAT restrictions and returns an actionable error with a
+/// sanitised suggestion if forbidden characters or trailing dots/spaces are present.
+pub fn check_fat_entry_name(name: &str, fs_kind: DestFsKind) -> Result<(), String> {
+    if fs_kind == DestFsKind::Other {
+        return Ok(());
+    }
+    let bad = fat_forbidden_chars(name);
+    if !bad.is_empty() {
+        let listed = bad
+            .iter()
+            .map(|&c| {
+                if (c as u32) < 0x20 {
+                    format!("0x{:02x}", c as u32)
+                } else {
+                    c.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let noun = if bad.len() == 1 {
+            "character"
+        } else {
+            "characters"
+        };
+        let suggested = sanitize_fat_filename(name);
+        return Err(format!(
+            "Cannot write \"{name}\" to {}: filename contains forbidden {noun} ({listed}). Rename it to \"{suggested}\" first.",
+            fs_kind.label()
+        ));
+    }
+    if name.ends_with(' ') || name.ends_with('.') {
+        let suggested = sanitize_fat_filename(name);
+        return Err(format!(
+            "Cannot write \"{name}\" to {}: filename cannot end with a space or dot. Rename it to \"{suggested}\" first.",
+            fs_kind.label()
+        ));
+    }
+    Ok(())
+}
+
+/// Rejects files `>= 4 GiB` onto FAT32 before writing a byte.
+pub fn check_fat32_file_size(
+    name: &str,
+    size_bytes: u64,
+    kind: JobKind,
+    fs_kind: DestFsKind,
+) -> Result<(), String> {
+    if fs_kind == DestFsKind::Fat32 && size_bytes >= FAT32_SIZE_LIMIT_BYTES {
+        let verb = match kind {
+            JobKind::Copy => "copy",
+            JobKind::Move => "move",
+        };
+        return Err(format!(
+            "Cannot {verb} \"{name}\" ({}) to a FAT32 drive (4 GB file size limit). Format the drive as exFAT or split the file.",
+            crate::fs_list::format_size(size_bytes)
+        ));
+    }
+    Ok(())
+}
+
+/// Walks source trees without following symlinks to validate FAT32 file sizes and FAT32/exFAT
+/// filenames before writing any bytes to the destination.
+pub fn preflight_dest_fs(
+    sources: &[PathBuf],
+    kind: JobKind,
+    fs_kind: DestFsKind,
+) -> Result<(), String> {
+    if fs_kind == DestFsKind::Other {
+        return Ok(());
+    }
+    for src in sources {
+        preflight_dest_fs_node(src, kind, fs_kind)?;
+    }
+    Ok(())
+}
+
+fn preflight_dest_fs_node(path: &Path, kind: JobKind, fs_kind: DestFsKind) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !name.is_empty() {
+        check_fat_entry_name(&name, fs_kind)?;
+    }
+    let ft = meta.file_type();
+    if ft.is_file() {
+        check_fat32_file_size(&name, meta.len(), kind, fs_kind)?;
+        return Ok(());
+    }
+    if ft.is_dir() {
+        let rd = fs::read_dir(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        for entry in rd {
+            let entry = entry.map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+            preflight_dest_fs_node(&entry.path(), kind, fs_kind)?;
+        }
+    }
+    Ok(())
+}
+
 /// Validates a single entry name (non-empty, not `.` or `..`, no `/` or NUL).
 pub fn validate_entry_name(raw: &str) -> Result<&str, String> {
     let name = raw.trim();
@@ -1079,6 +1270,7 @@ pub fn rename_entry(src: &Path, new_name: &str) -> Result<RenameResult, String> 
     let parent = src
         .parent()
         .ok_or_else(|| "Cannot rename root directory".to_string())?;
+    check_fat_entry_name(name, detect_dest_fs_kind(parent))?;
     let dst = parent.join(name);
     if src == dst {
         let meta = fs::symlink_metadata(src)
@@ -1111,6 +1303,7 @@ pub fn rename_entry(src: &Path, new_name: &str) -> Result<RenameResult, String> 
 
 pub fn create_dir(parent: &Path, raw_name: &str) -> Result<PathBuf, String> {
     let name = validate_entry_name(raw_name)?;
+    check_fat_entry_name(name, detect_dest_fs_kind(parent))?;
     let target = parent.join(name);
     fs::create_dir(&target).map_err(|e| {
         if e.kind() == io::ErrorKind::AlreadyExists {
@@ -1125,6 +1318,7 @@ pub fn create_dir(parent: &Path, raw_name: &str) -> Result<PathBuf, String> {
 
 pub fn create_empty_file(parent: &Path, raw_name: &str) -> Result<PathBuf, String> {
     let name = validate_entry_name(raw_name)?;
+    check_fat_entry_name(name, detect_dest_fs_kind(parent))?;
     let target = parent.join(name);
     OpenOptions::new()
         .write(true)
@@ -1635,6 +1829,7 @@ mod tests {
                 sources: vec![single.clone()],
                 dest_dir: dst.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Skip),
@@ -1655,6 +1850,7 @@ mod tests {
                 sources: vec![src.join("nested")],
                 dest_dir: dst.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Skip),
@@ -1698,6 +1894,7 @@ mod tests {
                     sources: vec![a.clone()],
                     dest_dir: dest,
                     force_cross_fs: false,
+                    dest_fs_override: None,
                 },
                 &ctrl,
                 ConflictPolicy::Fixed(ConflictChoice::KeepBoth),
@@ -1736,6 +1933,7 @@ mod tests {
                 sources: vec![src_file.clone()],
                 dest_dir: dst_dir.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Skip),
@@ -1753,6 +1951,7 @@ mod tests {
                 sources: vec![src_file.clone()],
                 dest_dir: dst_dir.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::KeepBoth),
@@ -1770,6 +1969,7 @@ mod tests {
                 sources: vec![src_file.clone()],
                 dest_dir: dst_dir.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Overwrite),
@@ -1800,6 +2000,7 @@ mod tests {
                 sources: vec![big.clone()],
                 dest_dir: dst_dir.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Overwrite),
@@ -1850,6 +2051,7 @@ mod tests {
                 sources: vec![renamed.to.clone()],
                 dest_dir: b.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Skip),
@@ -1881,6 +2083,7 @@ mod tests {
                 sources: vec![src_folder.clone()],
                 dest_dir: dst.clone(),
                 force_cross_fs: true,
+                dest_fs_override: None,
             },
             &ctrl,
             ConflictPolicy::Fixed(ConflictChoice::Overwrite),
@@ -1952,6 +2155,7 @@ mod tests {
                 sources: vec![s1, s2],
                 dest_dir: dst.clone(),
                 force_cross_fs: false,
+                dest_fs_override: None,
             },
             move |ev| {
                 let _ = tx.send(ev);
@@ -1984,5 +2188,147 @@ mod tests {
         assert_eq!(fs::read(dst.join("a (2).txt")).unwrap(), b"new-a");
         assert_eq!(fs::read(dst.join("b.txt")).unwrap(), b"old-b");
         assert_eq!(fs::read(dst.join("b (2).txt")).unwrap(), b"new-b");
+    }
+
+    #[test]
+    fn fat32_preflight_rejects_4gib_files_before_writing_and_allows_exfat() {
+        assert_eq!(
+            DestFsKind::from_fs_magic(MSDOS_SUPER_MAGIC),
+            DestFsKind::Fat32
+        );
+        assert_eq!(
+            DestFsKind::from_fs_magic(EXFAT_SUPER_MAGIC),
+            DestFsKind::ExFat
+        );
+        assert_eq!(DestFsKind::from_fs_magic(0xef53), DestFsKind::Other);
+
+        // Exact boundary: 4 GiB - 1 is valid on FAT32; 4 GiB is rejected on FAT32 and allowed on exFAT.
+        assert!(check_fat32_file_size(
+            "ok.bin",
+            FAT32_SIZE_LIMIT_BYTES - 1,
+            JobKind::Copy,
+            DestFsKind::Fat32
+        )
+        .is_ok());
+        let err = check_fat32_file_size(
+            "huge.iso",
+            FAT32_SIZE_LIMIT_BYTES,
+            JobKind::Copy,
+            DestFsKind::Fat32,
+        )
+        .unwrap_err();
+        assert!(err.contains("FAT32"), "missing FAT32 in: {err}");
+        assert!(err.contains("4 GB"), "missing 4 GB limit in: {err}");
+        assert!(
+            err.contains("exFAT"),
+            "missing actionable exFAT advice in: {err}"
+        );
+        assert!(check_fat32_file_size(
+            "huge.iso",
+            FAT32_SIZE_LIMIT_BYTES,
+            JobKind::Copy,
+            DestFsKind::ExFat
+        )
+        .is_ok());
+
+        // Real sparse 4 GiB file inside a folder with a sibling small file: run_job_sync must fail
+        // before creating any folder or writing a single byte to dst.
+        let root = TestDir::new("fat32-4gib");
+        let src_dir = root.path().join("bundle");
+        let dst_dir = root.path().join("usb_fat32");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+        fs::write(src_dir.join("readme.txt"), b"hello").unwrap();
+        let big = src_dir.join("movie.mkv");
+        let f = File::create(&big).unwrap();
+        f.set_len(FAT32_SIZE_LIMIT_BYTES).unwrap();
+        drop(f);
+
+        let ctrl = JobControl::new();
+        let out = run_job_sync(
+            JobSpec {
+                id: 1,
+                kind: JobKind::Copy,
+                sources: vec![src_dir],
+                dest_dir: dst_dir.clone(),
+                force_cross_fs: false,
+                dest_fs_override: Some(DestFsKind::Fat32),
+            },
+            &ctrl,
+            ConflictPolicy::Fixed(ConflictChoice::Overwrite),
+            |_| {},
+        );
+        let msg = out.error.expect("expected FAT32 4 GiB pre-flight error");
+        assert!(msg.contains("movie.mkv"));
+        assert!(msg.contains("FAT32"));
+        assert_eq!(out.files_done, 0);
+        // Zero bytes or entries created in destination.
+        assert_eq!(fs::read_dir(&dst_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn fat32_and_exfat_preflight_detect_forbidden_chars_and_suggest_sanitized_name() {
+        let all_forbidden = "a<b>c:d\"e|f?g*h.txt";
+        assert_eq!(
+            fat_forbidden_chars(all_forbidden),
+            vec!['<', '>', ':', '"', '|', '?', '*']
+        );
+        assert_eq!(sanitize_fat_filename(all_forbidden), "a_b_c_d_e_f_g_h.txt");
+        assert_eq!(sanitize_fat_filename("trailing. "), "trailing");
+
+        let root = TestDir::new("fat-chars");
+        let src_dir = root.path().join("src");
+        let dst_dir = root.path().join("dst");
+        fs::create_dir_all(src_dir.join("sub")).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+        fs::write(src_dir.join("sub/report:2026?.txt"), b"data").unwrap();
+
+        let ctrl = JobControl::new();
+        for fs_kind in [DestFsKind::Fat32, DestFsKind::ExFat] {
+            let out = run_job_sync(
+                JobSpec {
+                    id: 1,
+                    kind: JobKind::Copy,
+                    sources: vec![src_dir.join("sub")],
+                    dest_dir: dst_dir.clone(),
+                    force_cross_fs: false,
+                    dest_fs_override: Some(fs_kind),
+                },
+                &ctrl,
+                ConflictPolicy::Fixed(ConflictChoice::Overwrite),
+                |_| {},
+            );
+            let msg = out.error.expect("expected forbidden-char error");
+            assert!(msg.contains("report:2026?.txt"), "msg: {msg}");
+            assert!(
+                msg.contains("report_2026_.txt"),
+                "missing suggestion in: {msg}"
+            );
+            assert!(msg.contains(fs_kind.label()), "missing fs label in: {msg}");
+            assert_eq!(out.files_done, 0);
+            assert_eq!(fs::read_dir(&dst_dir).unwrap().count(), 0);
+        }
+
+        // Same file copies cleanly on POSIX filesystems (DestFsKind::Other).
+        let out_ok = run_job_sync(
+            JobSpec {
+                id: 2,
+                kind: JobKind::Copy,
+                sources: vec![src_dir.join("sub")],
+                dest_dir: dst_dir.clone(),
+                force_cross_fs: false,
+                dest_fs_override: Some(DestFsKind::Other),
+            },
+            &ctrl,
+            ConflictPolicy::Fixed(ConflictChoice::Overwrite),
+            |_| {},
+        );
+        assert!(out_ok.error.is_none());
+        assert_eq!(
+            fs::read(dst_dir.join("sub/report:2026?.txt")).unwrap(),
+            b"data"
+        );
+        // Live statfs call on temp dir completes without error.
+        let _ = detect_dest_fs_kind(root.path());
     }
 }

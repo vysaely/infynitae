@@ -194,7 +194,7 @@ pub fn system_search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn find_executable(name: &str, search_dirs: &[PathBuf]) -> Option<PathBuf> {
+pub(crate) fn find_executable(name: &str, search_dirs: &[PathBuf]) -> Option<PathBuf> {
     for dir in search_dirs {
         let candidate = dir.join(name);
         if is_executable_file(&candidate) {

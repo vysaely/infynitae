@@ -6,6 +6,7 @@ use crate::fs_list::{format_modified, format_size, SortColumn, SortOrder};
 use crate::look::Look;
 use crate::manager::launch::ClipboardMode;
 use crate::manager::ops::{ConflictChoice, JobKind, PropertiesInfo};
+use crate::manager::search::SearchScope;
 use crate::manager::state::{
     ActiveJobState, ContextMenuAction, ContextMenuState, InlineBar, ManagerFocus,
     ManagerPlaceTarget, ManagerState, PaneId, PaneLocation, PaneState,
@@ -51,6 +52,7 @@ pub enum ManagerHit {
     PathInput,
     SearchInput,
     SearchClear,
+    SearchScopeToggle,
     ToggleSplit,
     TogglePreview,
     ToggleHidden,
@@ -406,11 +408,12 @@ fn draw_toolbar(
         }
     }
 
-    // Search field
-    let search_w = if w < 720.0 { 136.0 } else { 196.0 };
+    // Search field with "All" global search scope toggle
+    let search_w = if w < 720.0 { 164.0 } else { 232.0 };
     let search_x = tools_x - 8.0 - search_w;
     let search_r = Rect::new(search_x, field_y, search_w, 30.0);
     let search_focused = state.focus == ManagerFocus::Search;
+    let is_all_scope = active_pane.search_scope == SearchScope::All;
     draw::fill_round_rect(
         cr,
         search_r.x,
@@ -427,7 +430,7 @@ fn draw_toolbar(
         search_r.w,
         search_r.h,
         look.small_radius,
-        if search_focused {
+        if search_focused || is_all_scope {
             look.accent
         } else {
             look.edge
@@ -438,17 +441,23 @@ fn draw_toolbar(
         Icon::Search,
         search_r.x + 7.0,
         search_r.y + 7.0,
-        look.muted,
+        if is_all_scope {
+            look.accent_text
+        } else {
+            look.muted
+        },
     );
-    let clear_space = if active_pane.search_input.is_empty() {
-        6.0
+    let scope_w = 28.0;
+    let clear_w = if active_pane.search_input.is_empty() {
+        0.0
     } else {
-        26.0
+        22.0
     };
+    let right_controls_w = scope_w + clear_w + 8.0;
     let search_text_r = Rect::new(
         search_r.x + 26.0,
         search_r.y,
-        (search_r.w - 26.0 - clear_space).max(20.0),
+        (search_r.w - 26.0 - right_controls_w).max(20.0),
         search_r.h,
     );
     draw_text_input_inner(
@@ -458,12 +467,68 @@ fn draw_toolbar(
         search_text_r,
         SIZE_SMALL,
         search_focused,
-        "Filter folder",
+        if is_all_scope {
+            "Search all files"
+        } else {
+            "Filter folder"
+        },
         false,
     );
     hits.push(search_r, ManagerHit::SearchInput, CursorKind::Text);
     hits.text_boxes
         .push((ManagerFocus::Search, search_text_r, SIZE_SMALL, false));
+
+    let scope_x = search_r.x + search_r.w - 4.0 - clear_w - scope_w;
+    let scope_r = Rect::new(scope_x, search_r.y + 4.0, scope_w, 22.0);
+    let scope_hov = hover_pos.is_some_and(|(px, py)| scope_r.contains(px, py));
+    if is_all_scope {
+        draw::fill_round_rect(
+            cr,
+            scope_r.x,
+            scope_r.y,
+            scope_r.w,
+            scope_r.h,
+            look.small_radius,
+            look.chosen_fill(),
+        );
+    } else if scope_hov {
+        draw::fill_round_rect(
+            cr,
+            scope_r.x,
+            scope_r.y,
+            scope_r.w,
+            scope_r.h,
+            look.small_radius,
+            look.hover_fill(),
+        );
+    }
+    draw::stroke_round_rect(
+        cr,
+        scope_r.x,
+        scope_r.y,
+        scope_r.w,
+        scope_r.h,
+        look.small_radius,
+        if is_all_scope { look.accent } else { look.edge },
+    );
+    draw::text_center(
+        cr,
+        scope_r.x + scope_r.w * 0.5,
+        scope_r.y + 4.0,
+        &Text {
+            size: SIZE_NOTE,
+            bold: is_all_scope,
+            color: if is_all_scope {
+                look.accent_text
+            } else if scope_hov {
+                look.text
+            } else {
+                look.muted
+            },
+            text: "All",
+        },
+    );
+    hits.push(scope_r, ManagerHit::SearchScopeToggle, CursorKind::Pointer);
 
     if !active_pane.search_input.is_empty() {
         let cr_btn = Rect::new(search_r.x + search_r.w - 24.0, search_r.y + 3.0, 22.0, 24.0);
@@ -1423,8 +1488,13 @@ fn draw_pane(
         draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
     }
 
-    // Pane error notice (e.g., unreadable directory)
-    if let Some(ref err) = pane.error_msg {
+    // Pane error notice (unreadable directory or global search error)
+    let banner_err = if pane.is_global_search_active() {
+        pane.global_search_error.as_deref()
+    } else {
+        pane.error_msg.as_deref()
+    };
+    if let Some(err) = banner_err {
         let er = Rect::new(r.x, y, r.w, 32.0);
         draw::set(cr, look.alert_fill());
         cr.rectangle(er.x, er.y, er.w, er.h);
@@ -1538,7 +1608,8 @@ fn draw_pane(
 
     // Scrollable file list
     let list_r = Rect::new(r.x, y, r.w, (r.y + r.h - y).max(20.0));
-    let row_h = if pane.in_recent() || pane.in_trash() {
+    let global_active = pane.is_global_search_active();
+    let row_h = if pane.in_recent() || pane.in_trash() || global_active {
         SUBTITLE_ROW_H
     } else {
         ROW_H
@@ -1554,7 +1625,7 @@ fn draw_pane(
     cr.clip();
 
     let mut max_scroll = 0.0;
-    if pane.loading {
+    if (global_active && pane.global_search_loading) || (!global_active && pane.loading) {
         draw::text_center(
             cr,
             list_r.x + list_r.w * 0.5,
@@ -1563,11 +1634,21 @@ fn draw_pane(
                 size: SIZE_SMALL,
                 bold: false,
                 color: look.muted,
-                text: "Loading",
+                text: if global_active {
+                    "Searching"
+                } else {
+                    "Loading"
+                },
             },
         );
     } else if pane.visible.is_empty() {
-        let msg = if pane.in_trash() {
+        let msg = if global_active {
+            if pane.global_search_error.is_some() {
+                ""
+            } else {
+                "No matching files"
+            }
+        } else if pane.in_trash() {
             "Trash is empty"
         } else if pane.in_recent() {
             "No recent files"
@@ -1576,17 +1657,19 @@ fn draw_pane(
         } else {
             "Empty folder"
         };
-        draw::text_center(
-            cr,
-            list_r.x + list_r.w * 0.5,
-            list_r.y + 36.0,
-            &Text {
-                size: SIZE_SMALL,
-                bold: false,
-                color: look.muted,
-                text: msg,
-            },
-        );
+        if !msg.is_empty() {
+            draw::text_center(
+                cr,
+                list_r.x + list_r.w * 0.5,
+                list_r.y + 36.0,
+                &Text {
+                    size: SIZE_SMALL,
+                    bold: false,
+                    color: look.muted,
+                    text: msg,
+                },
+            );
+        }
     } else {
         let pad_top = 4.0;
         let total_h = pad_top * 2.0 + pane.visible.len() as f64 * row_h;
@@ -1597,7 +1680,9 @@ fn draw_pane(
         let end_idx = (first_idx + max_vis).min(pane.visible.len());
 
         for vi in first_idx..end_idx {
-            let entry = &pane.raw_entries[pane.visible[vi]];
+            let Some(entry) = pane.visible_entry(vi) else {
+                continue;
+            };
             let ry = list_r.y + pad_top + vi as f64 * row_h - pane.list_scroll;
             let row_r = Rect::new(list_r.x + 6.0, ry, list_r.w - 12.0, row_h);
             let is_sel = pane.selected.contains(&vi);
@@ -2233,6 +2318,10 @@ mod tests {
             .targets
             .iter()
             .any(|t| t.action == ManagerHit::ToggleSplit));
+        assert!(hits
+            .targets
+            .iter()
+            .any(|t| t.action == ManagerHit::SearchScopeToggle));
         assert!(hits
             .targets
             .iter()
