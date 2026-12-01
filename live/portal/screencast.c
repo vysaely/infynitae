@@ -19,6 +19,7 @@
 #include <gbm.h>
 #include <glib-unix.h>
 #include <pipewire/pipewire.h>
+#include <signal.h>
 #include <spa/buffer/meta.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
@@ -210,8 +211,9 @@ static gboolean gbm_for(dev_t dev) {
 /* The compositor's display when this portal was started before it (the session starts the portal
  * early, for shortcuts and settings): the name the session put in the user manager's environment
  * (systemctl --user import-environment WAYLAND_DISPLAY). */
-static void learn_wayland_display(void) {
-    if (g_getenv("WAYLAND_DISPLAY")) return;
+void learn_wayland_display(void) {
+    const char *wd = g_getenv("WAYLAND_DISPLAY");
+    if (wd && *wd) return;
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (!bus) return;
     GVariant *reply = g_dbus_connection_call_sync(
@@ -223,15 +225,17 @@ static void learn_wayland_display(void) {
     if (!reply) return;
     GVariant *v = NULL;
     g_variant_get(reply, "(v)", &v);
-    gsize n = 0;
-    const gchar **env = g_variant_get_strv(v, &n);
-    for (gsize i = 0; i < n; i++) {
-        if (g_str_has_prefix(env[i], "WAYLAND_DISPLAY=") && env[i][16]) {
-            g_setenv("WAYLAND_DISPLAY", env[i] + 16, TRUE);
-            break;
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_STRING_ARRAY)) {
+        gsize n = 0;
+        const gchar **env = g_variant_get_strv(v, &n);
+        for (gsize i = 0; i < n; i++) {
+            if (g_str_has_prefix(env[i], "WAYLAND_DISPLAY=") && env[i][16]) {
+                g_setenv("WAYLAND_DISPLAY", env[i] + 16, TRUE);
+                break;
+            }
         }
+        g_free(env);
     }
-    g_free(env);
     g_variant_unref(v);
     g_variant_unref(reply);
 }
@@ -305,13 +309,19 @@ typedef struct {
     guint timer;
 } Stream;
 
+typedef struct {
+    Cast *cast;
+    GSubprocess *proc;
+    GCancellable *cancellable;
+} ChooseOp;
+
 struct Cast {
     guint32 types, cursor;
     GPtrArray *streams; /* Stream* */
     CastStarted started;
     CastEnded ended;
     gpointer data;
-    GCancellable *choosing;
+    ChooseOp *choosing;
     guint ending;
 };
 
@@ -696,8 +706,9 @@ static void cast_report(Cast *c) {
         }
         if (s->node == 0) {
             g_variant_builder_clear(&streams);
-            c->started(NULL, c->data);
+            CastStarted started = c->started;
             c->started = NULL;
+            started(NULL, c->data);
             return;
         }
         GVariantBuilder props;
@@ -739,18 +750,24 @@ static char *window_line(Window *w) {
 }
 
 static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
+    ChooseOp *op = data;
     char *out = NULL;
     GError *error = NULL;
     gboolean ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), res, &out, NULL, &error);
-    g_object_unref(source);
-    if (!ok && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-        g_error_free(error);
-        return; /* the cast is gone */
+    Cast *c = op->cast;
+    if (c && c->choosing == op)
+        c->choosing = NULL;
+    g_object_unref(op->proc);
+    g_object_unref(op->cancellable);
+    g_free(op);
+    if (!c) {
+        g_free(out);
+        g_clear_error(&error);
+        return; /* the cast is gone or Start was closed */
     }
-    Cast *c = data;
-    g_clear_object(&c->choosing);
     if (!ok) {
-        g_printerr("[infynitae-portal] screen sharing: the chooser failed: %s\n", error->message);
+        if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+            g_printerr("[infynitae-portal] screen sharing: the chooser failed: %s\n", error->message);
         g_error_free(error);
     }
     char *answer = g_strstrip(out ? out : g_strdup(""));
@@ -780,9 +797,10 @@ static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
         }
     }
     g_free(answer);
-    if (c->streams->len == 0) {
-        c->started(NULL, c->data);
+    if (c->streams->len == 0 && c->started) {
+        CastStarted started = c->started;
         c->started = NULL;
+        started(NULL, c->data);
     }
 }
 
@@ -815,20 +833,36 @@ void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
         started(NULL, data);
         return;
     }
-    c->choosing = g_cancellable_new();
-    g_subprocess_communicate_utf8_async(p, lines->str, c->choosing, chosen, c);
+    ChooseOp *op = g_new0(ChooseOp, 1);
+    op->cast = c;
+    op->proc = p;
+    op->cancellable = g_cancellable_new();
+    c->choosing = op;
+    g_subprocess_communicate_utf8_async(p, lines->str, op->cancellable, chosen, op);
     g_string_free(lines, TRUE);
 }
 
-void cast_free(Cast *c) {
-    if (c->ending)
+void cast_cancel(Cast *c) {
+    if (c->ending) {
         g_source_remove(c->ending);
-    if (c->choosing) {
-        g_cancellable_cancel(c->choosing);
-        g_object_unref(c->choosing);
+        c->ending = 0;
     }
+    if (c->choosing) {
+        ChooseOp *op = c->choosing;
+        c->choosing = NULL;
+        op->cast = NULL;
+        g_subprocess_send_signal(op->proc, SIGTERM);
+        g_cancellable_cancel(op->cancellable);
+    }
+    c->started = NULL;
+    c->ended = NULL;
     for (guint i = 0; i < c->streams->len; i++)
         stream_free(g_ptr_array_index(c->streams, i));
+    g_ptr_array_set_size(c->streams, 0);
+}
+
+void cast_free(Cast *c) {
+    cast_cancel(c);
     g_ptr_array_unref(c->streams);
     g_free(c);
 }
