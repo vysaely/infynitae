@@ -924,8 +924,9 @@ static gboolean find_level3_key(struct xkb_keymap *map, xkb_layout_index_t group
      * without Alt (Mod1) in the active layout group. */
     xkb_keycode_t ralt = KEY_RIGHTALT + 8;
     if (ralt >= xkb_keymap_min_keycode(map) && ralt <= xkb_keymap_max_keycode(map)) {
-        xkb_mod_index_t mod5 = xkb_keymap_mod_get_index(map, XKB_MOD_NAME_MOD5);
-        xkb_mod_index_t mod1 = xkb_keymap_mod_get_index(map, XKB_MOD_NAME_MOD1);
+        /* XKB_MOD_NAME_MOD5 / XKB_MOD_NAME_MOD1 were added in libxkbcommon 1.8; use literal names for 1.6+ compat. */
+        xkb_mod_index_t mod5 = xkb_keymap_mod_get_index(map, "Mod5");
+        xkb_mod_index_t mod1 = xkb_keymap_mod_get_index(map, "Mod1");
         if (mod5 != XKB_MOD_INVALID) {
             struct xkb_state *st = xkb_state_new(map);
             if (st) {
