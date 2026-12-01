@@ -53,7 +53,16 @@ cat << 'EOF' > "$BIN/gdbus"
 #!/bin/sh
 echo "gdbus: $*" >> "$CALL_LOG"
 EOF
-chmod +x "$BIN/gdbus"
+cat > "$BIN/systemctl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/systemctl.calls"
+exit 1
+EOF
+chmod +x "$BIN/gdbus" "$BIN/systemctl"
+if [ "$(env -i PATH="$BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" != "$BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub in BIN"
+    exit 1
+fi
 
 fail=0
 check() {
@@ -339,13 +348,24 @@ cat > "$RS_HOME/.local/bin/infynitae-wallpaper" <<EOF
 awk '/^NoNewPrivs:/ { print \$2 }' /proc/self/status > "$RS_LOG"
 exec sleep 5
 EOF
-chmod +x "$RS_BIN/infynitae" "$RS_BIN/grim" "$RS_BIN/slurp" "$RS_BIN/setpriv" "$RS_HOME/.local/bin/infynitae-wallpaper"
+cat > "$RS_BIN/systemctl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/rs_systemctl.calls"
+exit 1
+EOF
+chmod +x "$RS_BIN/infynitae" "$RS_BIN/grim" "$RS_BIN/slurp" "$RS_BIN/setpriv" "$RS_BIN/systemctl" "$RS_HOME/.local/bin/infynitae-wallpaper"
+if [ "$(env -i PATH="$RS_BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" != "$RS_BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub in RS_BIN"
+    exit 1
+fi
 env -i HOME="$RS_HOME" PATH="$RS_BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RS_RUN" \
     FREEZE_SCREENSHOT=true INFYNITAE_SETTINGS_APPLIED=1 \
     sh "$REPO_DIR/live/launch.sh" region-screenshot >/dev/null 2>&1 || true
 check "region-screenshot freeze overlay drops NoNewPrivs" "$(cat "$RS_LOG")" 1
 check "  via setpriv --no-new-privs --inh-caps=-all" \
     "$(grep -c -- '--no-new-privs --inh-caps=-all .*infynitae-wallpaper --overlay' "$RS_SETPRIV" || true)" 1
+check "  launch.sh/env.sh systemctl call stayed in temp stub" \
+    "$(grep -q -- '--user import-environment' "$TMP/rs_systemctl.calls" 2>/dev/null && echo yes || echo no)" yes
 
 # Super+V (2026-11-25): the picker lists the compositor's clipboard history and the picked line's
 # entry is the clipboard again (`msg clipboard use`), a pinned one too; with a compositor from
