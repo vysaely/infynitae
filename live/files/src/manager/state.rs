@@ -1681,6 +1681,7 @@ impl ManagerState {
             sources,
             dest_dir: dest_dir.clone(),
             force_cross_fs: false,
+            dest_fs_override: None,
         };
         self.active_job = Some(ActiveJobState {
             id,

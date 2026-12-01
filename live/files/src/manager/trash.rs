@@ -494,6 +494,7 @@ pub fn restore_trash_entry(
                     sources: vec![entry.files_path.clone()],
                     dest_dir: parent.to_path_buf(),
                     force_cross_fs: true,
+                    dest_fs_override: None,
                 },
                 &ctrl,
                 ConflictPolicy::Fixed(conflict_policy),
