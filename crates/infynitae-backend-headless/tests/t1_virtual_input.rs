@@ -82,6 +82,22 @@ fn pointer(r: &mut Rig) -> ZwlrVirtualPointerV1 {
     vp
 }
 
+/// Uploads `keymap` bytes to an existing virtual keyboard and pumps the compositor.
+fn upload_keymap(r: &mut Rig, vk: &ZwpVirtualKeyboardV1, keymap: &[u8]) {
+    // one file per call: tests run in parallel, each removes its own
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("ifn-vi-{}-{n}", std::process::id()));
+    std::fs::File::create(&path)
+        .unwrap()
+        .write_all(keymap)
+        .unwrap();
+    let f = std::fs::File::open(&path).unwrap();
+    vk.keymap(1, f.as_fd(), keymap.len() as u32);
+    r.ls.pump();
+    let _ = std::fs::remove_file(&path);
+}
+
 /// A virtual keyboard that uploaded the seat's keymap as `wl_keyboard` sent it (`None`), as the
 /// portal does, or the keymap `layout` compiles to.
 fn keyboard(r: &mut Rig, layout: Option<&str>) -> ZwpVirtualKeyboardV1 {
@@ -107,18 +123,7 @@ fn keyboard(r: &mut Rig, layout: Option<&str>) -> ZwpVirtualKeyboardV1 {
             text
         }
     };
-    // one file per call: tests run in parallel, each removes its own
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("ifn-vi-{}-{n}-{layout:?}", std::process::id()));
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(&keymap)
-        .unwrap();
-    let f = std::fs::File::open(&path).unwrap();
-    vk.keymap(1, f.as_fd(), keymap.len() as u32);
-    r.ls.pump();
-    let _ = std::fs::remove_file(&path);
+    upload_keymap(r, &vk, &keymap);
     vk
 }
 
@@ -356,5 +361,124 @@ fn while_locked_the_pointer_goes_nowhere_and_the_keyboard_types_nothing() {
     assert!(
         !r.ls.state.seat_modifiers().logo,
         "the held Super was released"
+    );
+}
+
+/// Live keymap reload (`set_keymap_names` via `reload_config`): when an active virtual keyboard
+/// re-uploads the new seat keymap (as the portal's `kb_keymap()` does), seat-keyboard routing
+/// stays active and keys continue reaching the focused window with the updated keymap.
+#[test]
+fn live_keymap_reload_reupload_keeps_seat_keyboard_routing_active() {
+    let temp = infynitae_wayland::cursor::TestTempDir::new("t1_vi_keymap_reload");
+    let mut r = Rig::x8();
+    let w = r.ls.state.core().stage().mapped_elements()[0];
+    infynitae_backend_headless::set_focus(&mut r.ls.state, &mut r.ls.input, Some(w)).unwrap();
+    r.ls.pump();
+    assert_eq!(r.ls.probe.kb.active.as_deref(), Some("W"));
+    let initial_keymap =
+        r.ls.probe
+            .keymap
+            .clone()
+            .expect("initial seat keymap was sent");
+    let vk = keyboard(&mut r, None);
+
+    vk.key(0, KEY_LEFTMETA, 1);
+    r.ls.pump();
+    assert!(
+        r.ls.state.seat_modifiers().logo,
+        "Super works before reload"
+    );
+    vk.key(0, KEY_LEFTMETA, 0);
+    r.ls.pump();
+    assert!(!r.ls.state.seat_modifiers().logo);
+
+    // Reload config with a new multi-layout keymap, triggering WaylandState::set_keymap_names().
+    let cfg_dir = temp.path().join(".config/infynitae");
+    std::fs::create_dir_all(&cfg_dir).expect("config dir");
+    std::fs::write(
+        cfg_dir.join("config"),
+        "XKB_DEFAULT_LAYOUT=\"us,de\"\nXKB_DEFAULT_OPTIONS=\"grp:alt_shift_toggle\"\n",
+    )
+    .expect("config");
+    r.ls.state.set_config_home(temp.path().to_path_buf());
+    r.ls.state.reload_config();
+    r.ls.pump();
+
+    let updated_keymap =
+        r.ls.probe
+            .keymap
+            .clone()
+            .expect("updated seat keymap was sent");
+    assert_ne!(
+        updated_keymap, initial_keymap,
+        "reload_config sent a new keymap to wl_keyboard"
+    );
+
+    // Re-upload the updated seat keymap on the existing active virtual keyboard.
+    upload_keymap(&mut r, &vk, &updated_keymap);
+
+    vk.key(0, KEY_LEFTMETA, 1);
+    r.ls.pump();
+    assert!(
+        r.ls.state.seat_modifiers().logo,
+        "Super still routes through the seat after re-uploading the updated keymap"
+    );
+    vk.key(0, KEY_LEFTMETA, 0);
+    r.ls.pump();
+    assert!(!r.ls.state.seat_modifiers().logo);
+
+    let before = r.ls.probe.key_events.len();
+    vk.key(0, KEY_A, 1);
+    vk.key(0, KEY_A, 0);
+    r.ls.pump();
+    assert!(
+        r.ls.probe.key_events[before..].contains(&(KEY_A, true))
+            && r.ls.probe.key_events[before..].contains(&(KEY_A, false)),
+        "typed key reached the focused window: {:?}",
+        &r.ls.probe.key_events[before..]
+    );
+    assert_eq!(
+        r.ls.probe.keymap.as_deref(),
+        Some(updated_keymap.as_slice()),
+        "focused client kept the updated seat keymap"
+    );
+
+    // Contrast: uploading the stale pre-reload keymap drops seat-keyboard routing, and
+    // re-uploading the updated keymap restores it.
+    upload_keymap(&mut r, &vk, &initial_keymap);
+    vk.key(0, KEY_LEFTMETA, 1);
+    r.ls.pump();
+    assert!(
+        !r.ls.state.seat_modifiers().logo,
+        "stale keymap is no longer recognized as the seat keyboard"
+    );
+    vk.key(0, KEY_LEFTMETA, 0);
+    r.ls.pump();
+
+    upload_keymap(&mut r, &vk, &updated_keymap);
+    vk.key(0, KEY_LEFTMETA, 1);
+    r.ls.pump();
+    assert!(
+        r.ls.state.seat_modifiers().logo,
+        "re-uploading the updated seat keymap restores seat-keyboard routing"
+    );
+    vk.key(0, KEY_LEFTMETA, 0);
+    r.ls.pump();
+    assert!(!r.ls.state.seat_modifiers().logo);
+
+    let before_restored = r.ls.probe.key_events.len();
+    vk.key(0, KEY_A, 1);
+    vk.key(0, KEY_A, 0);
+    r.ls.pump();
+    assert!(
+        r.ls.probe.key_events[before_restored..].contains(&(KEY_A, true))
+            && r.ls.probe.key_events[before_restored..].contains(&(KEY_A, false)),
+        "typed key reached W after restoring seat keymap: {:?}",
+        &r.ls.probe.key_events[before_restored..]
+    );
+    assert_eq!(
+        r.ls.probe.keymap.as_deref(),
+        Some(updated_keymap.as_slice()),
+        "focused client receives the updated seat keymap again"
     );
 }
