@@ -8,7 +8,8 @@
 //! by name come from plocate on a thread of its own (`crate::locate`), killed by the next
 //! keystroke. When the panel closes the card drops all of it.
 
-use crate::card::{Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status};
+use crate::app::App;
+use crate::card::{Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status, Window};
 use crate::cards::clipboard::CopyOwn;
 use crate::cards::{
     apps, clipboard, settings_apps, settings_display, settings_games, settings_input,
@@ -19,7 +20,10 @@ use crate::provider::{CardKind, Size};
 use crate::ui::{self, Row};
 use cairo::Context;
 use std::any::Any;
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const KIND: CardKind = CardKind {
     id: "results",
@@ -349,6 +353,145 @@ fn settings_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
     look.chain(tables).chain(found)
 }
 
+struct SettingRow {
+    name: &'static str,
+    card: &'static str,
+    lower: String,
+}
+
+/// Deduplicated settings rows with precomputed lowercase names, built once per process.
+fn indexed_settings_rows() -> &'static [SettingRow] {
+    static ROWS: OnceLock<Vec<SettingRow>> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        let mut out: Vec<SettingRow> = Vec::new();
+        for (name, card) in settings_rows() {
+            if out.iter().any(|r| r.name == name) {
+                continue;
+            }
+            out.push(SettingRow {
+                name,
+                card,
+                lower: name.to_lowercase(),
+            });
+        }
+        out
+    })
+}
+
+/// Case-insensitive substring check against an already-lowercased `lower_term`, avoiding heap
+/// allocation on the common ASCII path.
+pub(crate) fn contains_lower(hay: &str, lower_term: &str) -> bool {
+    if lower_term.is_empty() {
+        return true;
+    }
+    if hay.is_ascii() && lower_term.is_ascii() {
+        let hb = hay.as_bytes();
+        let nb = lower_term.as_bytes();
+        if nb.len() > hb.len() {
+            return false;
+        }
+        let first = nb[0];
+        let first_upper = first.to_ascii_uppercase();
+        let end = hb.len() - nb.len();
+        let mut i = 0;
+        while i <= end {
+            let b = hb[i];
+            if (b == first || b == first_upper)
+                && hb[i + 1..i + nb.len()].eq_ignore_ascii_case(&nb[1..])
+            {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    hay.to_lowercase().contains(lower_term)
+}
+
+fn ascii_lower_cow(s: &str) -> Cow<'_, str> {
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(s.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+/// O(1) lookup table matching `windows::resolve_app_name` / `simple::app_matches_window_id` when
+/// scanning many windows against many installed apps.
+struct AppIdIndex<'a> {
+    by_stem: HashMap<Cow<'a, str>, usize>,
+    by_last: HashMap<Cow<'a, str>, usize>,
+}
+
+impl<'a> AppIdIndex<'a> {
+    fn new(apps: &'a [App]) -> Self {
+        let mut by_stem = HashMap::with_capacity(apps.len() * 2);
+        let mut by_last = HashMap::with_capacity(apps.len() * 2);
+        let insert_token = |by_stem: &mut HashMap<Cow<'a, str>, usize>,
+                            by_last: &mut HashMap<Cow<'a, str>, usize>,
+                            cand: &'a str,
+                            idx: usize| {
+            let stem = cand.strip_suffix(".desktop").unwrap_or(cand);
+            if !stem.is_empty() {
+                by_stem.entry(ascii_lower_cow(stem)).or_insert(idx);
+            }
+            let last = stem.rsplit('.').next().unwrap_or(stem);
+            if !last.is_empty() {
+                by_last.entry(ascii_lower_cow(last)).or_insert(idx);
+            }
+        };
+        for (i, app) in apps.iter().enumerate() {
+            insert_token(&mut by_stem, &mut by_last, &app.id, i);
+            if let Some(wm) = app.wm_class.as_deref() {
+                insert_token(&mut by_stem, &mut by_last, wm, i);
+            }
+            if !app.name.is_empty() {
+                let key = ascii_lower_cow(&app.name);
+                by_stem.entry(key.clone()).or_insert(i);
+                by_last.entry(key).or_insert(i);
+            }
+            let cmd_bin = app
+                .exec
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .rsplit('/')
+                .next()
+                .unwrap_or("");
+            if !cmd_bin.is_empty() {
+                let key = ascii_lower_cow(cmd_bin);
+                by_stem.entry(key.clone()).or_insert(i);
+                by_last.entry(key).or_insert(i);
+            }
+        }
+        Self { by_stem, by_last }
+    }
+
+    fn resolve<'b>(&self, apps: &'b [App], win: &'b Window) -> &'b str {
+        let trimmed = win.app_id.trim();
+        let w_stem = trimmed.strip_suffix(".desktop").unwrap_or(trimmed);
+        if w_stem.is_empty() {
+            return win.app_id.as_str();
+        }
+        let w_last = w_stem.rsplit('.').next().unwrap_or(w_stem);
+        let lookup = |map: &HashMap<Cow<'a, str>, usize>, s: &str| -> Option<usize> {
+            let key = ascii_lower_cow(s);
+            map.get(key.as_ref()).copied()
+        };
+        let idx_stem = lookup(&self.by_stem, w_stem);
+        let idx_last = (!w_last.is_empty())
+            .then(|| lookup(&self.by_last, w_last))
+            .flatten();
+        let idx = match (idx_stem, idx_last) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        idx.map(|i| apps[i].name.as_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(win.app_id.as_str())
+    }
+}
+
 fn all_in(lower: &str, terms: &[String]) -> bool {
     terms.iter().all(|t| lower.contains(t.as_str()))
 }
@@ -356,18 +499,30 @@ fn all_in(lower: &str, terms: &[String]) -> bool {
 /// The first `PER_KIND` of `entries` holding every word, those starting with the first word ahead
 /// (the order kept otherwise: newest first).
 fn first_matches<'a>(entries: impl Iterator<Item = &'a Entry>, terms: &[String]) -> Vec<Item> {
-    let mut starts = Vec::new();
-    let mut rest = Vec::new();
+    let first = terms[0].as_str();
+    let tail = &terms[1..];
+    let mut starts = Vec::with_capacity(PER_KIND);
+    let mut rest = Vec::with_capacity(PER_KIND);
     for e in entries {
+        if rest.len() == PER_KIND {
+            // Once `rest` is full, only entries starting with the first word can still rank ahead.
+            if e.lower.starts_with(first) && all_in(&e.lower, tail) {
+                starts.push(&e.item);
+                if starts.len() == PER_KIND {
+                    break;
+                }
+            }
+            continue;
+        }
         if !all_in(&e.lower, terms) {
             continue;
         }
-        if e.lower.starts_with(terms[0].as_str()) {
+        if e.lower.starts_with(first) {
             starts.push(&e.item);
             if starts.len() == PER_KIND {
                 break;
             }
-        } else if rest.len() < PER_KIND {
+        } else {
             rest.push(&e.item);
         }
     }
@@ -401,13 +556,58 @@ impl ResultsCard {
         let terms = &self.terms;
         let mut groups: Vec<(Kind, Vec<Item>)> = Vec::new();
 
-        let windows: Vec<Item> = cx
-            .windows
-            .iter()
-            .filter_map(|w| {
-                let app = crate::cards::windows::resolve_app_name(cx.apps, w);
-                let hay = format!("{} {} {}", w.title, app, w.app_id).to_lowercase();
-                all_in(&hay, terms).then(|| Item {
+        let mut windows: Vec<Item> = Vec::with_capacity(PER_KIND);
+        // Per-term candidate app indices whose non-empty name contains that term, computed lazily
+        // only for a term actually missed by a window's title and app_id.
+        let mut apps_for_term: Vec<Option<Vec<usize>>> = vec![None; terms.len()];
+        let mut app_index: Option<AppIdIndex<'_>> = None;
+        let mut resolved_directly = 0usize;
+        for w in cx.windows {
+            let mut all_in_title_or_id = true;
+            let mut impossible = false;
+            for (ti, t) in terms.iter().enumerate() {
+                if !contains_lower(&w.title, t) && !contains_lower(&w.app_id, t) {
+                    all_in_title_or_id = false;
+                    let list = apps_for_term[ti].get_or_insert_with(|| {
+                        cx.apps
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, a)| {
+                                (!a.name.is_empty() && contains_lower(&a.name, t)).then_some(i)
+                            })
+                            .collect()
+                    });
+                    if list.is_empty()
+                        || (list.len() <= 8
+                            && !list.iter().any(|&ai| {
+                                crate::cards::simple::app_matches_window_id(&cx.apps[ai], &w.app_id)
+                            }))
+                    {
+                        impossible = true;
+                        break;
+                    }
+                }
+            }
+            if impossible {
+                continue;
+            }
+            let app = if let Some(index) = &app_index {
+                index.resolve(cx.apps, w)
+            } else if resolved_directly >= 16 && cx.apps.len() > 16 {
+                let index = app_index.insert(AppIdIndex::new(cx.apps));
+                index.resolve(cx.apps, w)
+            } else {
+                resolved_directly += 1;
+                crate::cards::windows::resolve_app_name(cx.apps, w)
+            };
+            if all_in_title_or_id
+                || terms.iter().all(|t| {
+                    contains_lower(&w.title, t)
+                        || contains_lower(app, t)
+                        || contains_lower(&w.app_id, t)
+                })
+            {
+                windows.push(Item {
                     name: if w.title.is_empty() {
                         app.to_string()
                     } else {
@@ -415,22 +615,21 @@ impl ResultsCard {
                     },
                     note: app.to_string(),
                     open: Open::Window(w.id),
-                })
-            })
-            .take(PER_KIND)
-            .collect();
+                });
+                if windows.len() == PER_KIND {
+                    break;
+                }
+            }
+        }
         groups.push((Kind::Windows, windows));
 
-        let mut settings: Vec<Item> = Vec::new();
-        for (name, card) in settings_rows() {
-            if settings.iter().any(|s| s.open == Open::Setting(name)) {
-                continue;
-            }
-            if all_in(&name.to_lowercase(), terms) {
+        let mut settings: Vec<Item> = Vec::with_capacity(PER_KIND);
+        for row in indexed_settings_rows() {
+            if all_in(&row.lower, terms) {
                 settings.push(Item {
-                    name: name.to_string(),
-                    note: card.to_string(),
-                    open: Open::Setting(name),
+                    name: row.name.to_string(),
+                    note: row.card.to_string(),
+                    open: Open::Setting(row.name),
                 });
                 if settings.len() == PER_KIND {
                     break;
@@ -540,26 +739,37 @@ impl Card for ResultsCard {
     }
 
     fn draw(&self, cr: &Context, cx: &Cx, body: Rect, hits: &mut Hits) {
+        let clip = cr.clip_extents().ok();
+        let visible = |top_y: f64, h: f64| {
+            clip.is_none_or(|(_, top, _, bot)| top < bot && top_y + h > top && top_y < bot)
+        };
         let mut y = body.1;
         let mut hit = HIT_BASE;
         for (kind, items) in &self.found {
-            apps::draw_subhead(cr, cx.theme, body, y, kind.heading());
+            if visible(y, SUB_H) {
+                apps::draw_subhead(cr, cx.theme, body, y, kind.heading());
+            }
             y += SUB_H;
             for item in items {
-                ui::row(
-                    cr,
-                    cx,
-                    hits,
-                    hit,
-                    (body.0, y, body.2, ui::ROW_H),
-                    &Row {
-                        icon: None,
-                        name: &item.name,
-                        state: &item.note,
-                        on: false,
-                        right: 0.0,
-                    },
-                );
+                let row_r = (body.0, y, body.2, ui::ROW_H);
+                if visible(y, ui::ROW_H) {
+                    ui::row(
+                        cr,
+                        cx,
+                        hits,
+                        hit,
+                        row_r,
+                        &Row {
+                            icon: None,
+                            name: &item.name,
+                            state: &item.note,
+                            on: false,
+                            right: 0.0,
+                        },
+                    );
+                } else {
+                    hits.add(hit, row_r);
+                }
                 hits.label(hit, format!("{} {}", kind.tag(), item.name));
                 hit += 1;
                 y += ui::ROW_H;
@@ -1112,6 +1322,146 @@ mod tests {
         assert!(
             worst < Duration::from_millis(16),
             "slowest keystroke {worst:?}"
+        );
+    }
+
+    #[test]
+    fn app_id_index_matches_resolve_app_name_across_edge_cases() {
+        let apps = vec![
+            App {
+                id: "org.mozilla.firefox.desktop".into(),
+                name: "Firefox".into(),
+                exec: "/usr/bin/firefox %u".into(),
+                wm_class: Some("Firefox-Bin".into()),
+                ..Default::default()
+            },
+            App {
+                id: "org.mozilla.firefox".into(),
+                name: "Second Firefox".into(),
+                exec: "firefox".into(),
+                ..Default::default()
+            },
+            App {
+                id: "empty-name".into(),
+                name: String::new(),
+                exec: "emptybin".into(),
+                ..Default::default()
+            },
+            App {
+                id: "empty-name".into(),
+                name: "Shadowed Name".into(),
+                exec: "emptybin".into(),
+                ..Default::default()
+            },
+            App {
+                id: "foot".into(),
+                name: "Foot Terminal".into(),
+                exec: "/usr/bin/foot --server".into(),
+                ..Default::default()
+            },
+        ];
+        let index = AppIdIndex::new(&apps);
+        let cases = [
+            "org.mozilla.firefox",
+            "ORG.MOZILLA.FIREFOX.desktop",
+            "firefox",
+            "firefox-bin",
+            "  Firefox  ",
+            "empty-name",
+            "foot",
+            "foo.",
+            "",
+            "   ",
+            "unmatched.App",
+        ];
+        for (i, app_id) in cases.iter().enumerate() {
+            let win = Window {
+                id: i as u64,
+                title: String::new(),
+                app_id: (*app_id).into(),
+                focused: false,
+            };
+            assert_eq!(
+                index.resolve(&apps, &win),
+                crate::cards::windows::resolve_app_name(&apps, &win),
+                "app_id={app_id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn contains_lower_matches_ascii_and_unicode() {
+        assert!(contains_lower("Document 42", "document"));
+        assert!(contains_lower("Document 42", "42"));
+        assert!(contains_lower("Document 42", ""));
+        assert!(!contains_lower("Doc", "document"));
+        assert!(contains_lower("Übung Café", "übung"));
+        assert!(contains_lower("Übung Café", "café"));
+        assert!(contains_lower("İstanbul", "i\u{307}stanbul"));
+    }
+
+    #[test]
+    fn window_search_resolves_app_name_across_many_windows_and_stays_fast() {
+        let th = theme();
+        let mut apps: Vec<App> = (0..50)
+            .map(|i| App {
+                id: format!("org.example.tool{i}"),
+                name: format!("Tool Suite {i}"),
+                exec: format!("tool{i}"),
+                ..Default::default()
+            })
+            .collect();
+        apps[45].name = "Special Browser".into();
+        let windows: Vec<Window> = (0..50)
+            .map(|i| Window {
+                id: i,
+                title: format!("Untitled {i}"),
+                app_id: format!("tool{i}"),
+                focused: false,
+            })
+            .collect();
+        let mut cx = test_cx(&th);
+        cx.apps = &apps;
+        cx.windows = &windows;
+        let mut c = open_card(SearchData::default(), &cx);
+        // Matches via resolved app name at index 45 (>16 threshold).
+        type_q(&mut c, "special", &cx);
+        assert_eq!(shown(&c), [("Windows", vec!["Untitled 45"])]);
+        assert_eq!(c.found[0].1[0].note, "Special Browser");
+        // Matches >16 apps by name ("tool") and only window 49 by title ("49"), exercising AppIdIndex.
+        type_q(&mut c, "tool suite 49", &cx);
+        assert_eq!(shown(&c), [("Windows", vec!["Untitled 49"])]);
+        assert_eq!(c.found[0].1[0].note, "Tool Suite 49");
+    }
+
+    #[test]
+    fn clipped_results_draw_still_registers_offscreen_hits_and_labels() {
+        let th = theme();
+        let cx = test_cx(&th);
+        let data = SearchData {
+            clips: (0..4)
+                .map(|i| file(&format!("find clip {i}"), ""))
+                .collect(),
+            recent: (0..4)
+                .map(|i| file(&format!("find recent {i}"), "~"))
+                .collect(),
+            ..Default::default()
+        };
+        let mut c = open_card(data, &cx);
+        type_q(&mut c, "find", &cx);
+        let h = c.height(&cx, 400.0);
+        let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 120).unwrap();
+        let cr = Context::new(&surf).unwrap();
+        // Clip to the top 80 px so most rows sit below the clip rect.
+        cr.rectangle(0.0, 0.0, 400.0, 80.0);
+        cr.clip();
+        let mut hits = Hits::new(None, None);
+        c.draw(&cr, &cx, (0.0, 0.0, 400.0, h), &mut hits);
+        assert_eq!(hits.list.len(), 8);
+        assert_eq!(hits.texts.len(), 8);
+        assert_eq!(
+            hits.texts[7],
+            (Some(HIT_BASE + 7), "recent find recent 3".into())
         );
     }
 }

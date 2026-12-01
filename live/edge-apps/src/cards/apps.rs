@@ -322,37 +322,77 @@ fn strip_desktop_suffix(s: &str) -> &str {
 
 /// Maps XDG desktop categories into one primary group (priority order prevents duplicate rows when
 /// entries declare multiple categories such as `Network;FileTransfer;Game`).
-fn app_category(app: &App) -> &'static str {
-    let has = |needle: &str| {
-        app.categories
-            .iter()
-            .any(|c| c.eq_ignore_ascii_case(needle))
-    };
-    if has("Game") {
-        "Games"
-    } else if has("AudioVideo") || has("Audio") || has("Video") {
-        "Media"
-    } else if has("Graphics") {
-        "Graphics"
-    } else if has("Development") {
-        "Development"
-    } else if has("Office") {
-        "Office"
-    } else if has("Education") {
-        "Education"
-    } else if has("Science") {
-        "Science"
-    } else if has("Network") || has("WebBrowser") {
-        "Internet"
-    } else if has("Settings") || has("DesktopSettings") {
-        "Settings"
-    } else if has("System") || has("TerminalEmulator") || has("Monitor") {
-        "System"
-    } else if has("Utility") || has("Accessories") || has("FileManager") {
-        "Utilities"
-    } else {
-        "Other"
+fn app_category_idx(app: &App) -> usize {
+    let mut best = 11usize;
+    for c in &app.categories {
+        let prio = match c.len() {
+            4 if c.eq_ignore_ascii_case("Game") => 0,
+            5 if c.eq_ignore_ascii_case("Audio") || c.eq_ignore_ascii_case("Video") => 1,
+            6 if c.eq_ignore_ascii_case("Office") => 4,
+            6 if c.eq_ignore_ascii_case("System") => 9,
+            7 if c.eq_ignore_ascii_case("Science") => 6,
+            7 if c.eq_ignore_ascii_case("Network") => 7,
+            7 if c.eq_ignore_ascii_case("Monitor") => 9,
+            7 if c.eq_ignore_ascii_case("Utility") => 10,
+            8 if c.eq_ignore_ascii_case("Graphics") => 2,
+            8 if c.eq_ignore_ascii_case("Settings") => 8,
+            9 if c.eq_ignore_ascii_case("Education") => 5,
+            10 if c.eq_ignore_ascii_case("AudioVideo") => 1,
+            10 if c.eq_ignore_ascii_case("WebBrowser") => 7,
+            11 if c.eq_ignore_ascii_case("Development") => 3,
+            11 if c.eq_ignore_ascii_case("Accessories")
+                || c.eq_ignore_ascii_case("FileManager") =>
+            {
+                10
+            }
+            15 if c.eq_ignore_ascii_case("DesktopSettings") => 8,
+            16 if c.eq_ignore_ascii_case("TerminalEmulator") => 9,
+            _ => continue,
+        };
+        if prio < best {
+            best = prio;
+            if best == 0 {
+                break;
+            }
+        }
     }
+    best
+}
+
+fn app_category(app: &App) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "Games",
+        "Media",
+        "Graphics",
+        "Development",
+        "Office",
+        "Education",
+        "Science",
+        "Internet",
+        "Settings",
+        "System",
+        "Utilities",
+        "Other",
+    ];
+    NAMES[app_category_idx(app)]
+}
+
+fn app_category_lower(app: &App) -> &'static str {
+    const LOWER: [&str; 12] = [
+        "games",
+        "media",
+        "graphics",
+        "development",
+        "office",
+        "education",
+        "science",
+        "internet",
+        "settings",
+        "system",
+        "utilities",
+        "other",
+    ];
+    LOWER[app_category_idx(app)]
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -418,21 +458,18 @@ impl AppsListCard {
         }
     }
 
-    /// The apps matching the query, best first, by their index in `cx.apps`.
-    fn matches(&self, cx: &Cx) -> Vec<usize> {
-        search_apps(cx.apps, cx.recent, &self.query)
-            .into_iter()
-            .filter_map(|m| cx.apps.iter().position(|a| std::ptr::eq(a, m)))
-            .collect()
-    }
-
     fn visible_window(&self, cx: &Cx) -> (Vec<ListItem>, usize, usize) {
         if !self.query.is_empty() {
-            let found = self.matches(cx);
-            let total = found.len();
             let cap = Self::max_rows(cx.size);
+            let (found, total) = search_app_indices_window(
+                cx.apps,
+                cx.recent,
+                &self.query,
+                Some(self.scroll.saturating_add(cap)),
+            );
             let start = self.scroll.min(total.saturating_sub(cap));
-            let items = found[start..(start + cap).min(total)]
+            let end = (start + cap).min(found.len());
+            let items = found[start..end]
                 .iter()
                 .map(|&i| ListItem::App(i))
                 .collect();
@@ -473,7 +510,7 @@ impl Card for AppsListCard {
     fn status(&self, cx: &Cx) -> Status {
         if cx.apps.is_empty() {
             Status::Missing("No applications installed".into())
-        } else if !self.query.is_empty() && self.matches(cx).is_empty() {
+        } else if !self.query.is_empty() && count_app_matches(cx.apps, &self.query, 1) == 0 {
             // nothing matches what was typed: the list steps aside
             Status::Hidden
         } else {
@@ -485,7 +522,7 @@ impl Card for AppsListCard {
         if self.query.is_empty() {
             return None;
         }
-        let n = self.matches(cx).len();
+        let n = count_app_matches(cx.apps, &self.query, usize::MAX);
         Some(if n == 1 {
             "1 app".to_string()
         } else {
@@ -494,6 +531,10 @@ impl Card for AppsListCard {
     }
 
     fn height(&self, cx: &Cx, _width: f64) -> f64 {
+        if !self.query.is_empty() {
+            let cap = Self::max_rows(cx.size);
+            return count_app_matches(cx.apps, &self.query, cap) as f64 * ROW_H;
+        }
         let (items, _, _) = self.visible_window(cx);
         items.iter().map(|it| it.height()).sum()
     }
@@ -556,7 +597,11 @@ impl Card for AppsListCard {
             }
             // Enter with nothing selected: the best match
             Event::Enter => {
-                let Some(&i) = self.matches(cx).first().filter(|_| !self.query.is_empty()) else {
+                if self.query.is_empty() {
+                    return false;
+                }
+                let (top, _) = search_app_indices_window(cx.apps, cx.recent, &self.query, Some(1));
+                let Some(&i) = top.first() else {
                     return false;
                 };
                 out.push(Action::Launch(cx.apps[i].id.clone()));
@@ -567,7 +612,7 @@ impl Card for AppsListCard {
                 let total = if self.query.is_empty() {
                     cx.apps.len()
                 } else {
-                    self.matches(cx).len()
+                    count_app_matches(cx.apps, &self.query, usize::MAX)
                 };
                 let max = total.saturating_sub(Self::max_rows(cx.size));
                 crate::card::scroll_rows(
@@ -767,6 +812,94 @@ fn word_starts_with(hay: &str, needle: &str) -> bool {
         .any(|w| w.starts_with(needle))
 }
 
+fn starts_with_lower_ascii(s: &str, lower_term: &str) -> bool {
+    s.len() >= lower_term.len()
+        && s.as_bytes()[..lower_term.len()].eq_ignore_ascii_case(lower_term.as_bytes())
+}
+
+fn starts_with_lower(s: &str, lower_term: &str) -> bool {
+    if s.is_ascii() && lower_term.is_ascii() {
+        starts_with_lower_ascii(s, lower_term)
+    } else {
+        s.to_lowercase().starts_with(lower_term)
+    }
+}
+
+/// Single-pass ASCII name matcher returning `(score in 0..=3, first index of lower_term[0])`.
+/// When the first byte never appears, subsequence matching (score 8) is also impossible.
+fn match_name_ascii(name: &str, lower_term: &str) -> (Option<u8>, Option<usize>) {
+    let hb = name.as_bytes();
+    let nb = lower_term.as_bytes();
+    let nlen = nb.len();
+    let hlen = hb.len();
+    if nlen == 0 {
+        return (Some(if hlen == 0 { 0 } else { 1 }), Some(0));
+    }
+    let first = nb[0];
+    let first_upper = first.to_ascii_uppercase();
+    // Words from `split(|c| !c.is_alphanumeric())` contain only alphanumeric bytes, so a needle
+    // containing punctuation can match as a substring (3) but never as a word prefix (2).
+    let term_alnum = nb.iter().all(u8::is_ascii_alphanumeric);
+    let mut first_at = None;
+    let mut found_contains = false;
+    let mut i = 0;
+    while i < hlen {
+        let b = hb[i];
+        if b == first || b == first_upper {
+            if first_at.is_none() {
+                first_at = Some(i);
+            }
+            if i + nlen <= hlen {
+                let mut k = 1;
+                while k < nlen && hb[i + k].to_ascii_lowercase() == nb[k] {
+                    k += 1;
+                }
+                if k == nlen {
+                    if i == 0 {
+                        return (Some(if hlen == nlen { 0 } else { 1 }), first_at);
+                    }
+                    if term_alnum && !hb[i - 1].is_ascii_alphanumeric() {
+                        return (Some(2), first_at);
+                    }
+                    found_contains = true;
+                }
+            }
+        }
+        i += 1;
+    }
+    (found_contains.then_some(3), first_at)
+}
+
+fn match_id_ascii(id: &str, lower_term: &str) -> Option<u8> {
+    let hb = id.as_bytes();
+    let nb = lower_term.as_bytes();
+    let nlen = nb.len();
+    if nlen == 0 {
+        return Some(4);
+    }
+    if nlen > hb.len() {
+        return None;
+    }
+    let first = nb[0];
+    let first_upper = first.to_ascii_uppercase();
+    let end = hb.len() - nlen;
+    let mut i = 0;
+    while i <= end {
+        let b = hb[i];
+        if b == first || b == first_upper {
+            let mut k = 1;
+            while k < nlen && hb[i + k].to_ascii_lowercase() == nb[k] {
+                k += 1;
+            }
+            if k == nlen {
+                return Some(if i == 0 { 4 } else { 5 });
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn subseq_match(needle: &str, hay: &str) -> bool {
     let mut chars = needle.chars();
     let Some(mut cur) = chars.next() else {
@@ -783,93 +916,202 @@ fn subseq_match(needle: &str, hay: &str) -> bool {
     false
 }
 
+fn subseq_match_lower_ascii_from(lower_needle: &str, hay: &[u8]) -> bool {
+    let nb = lower_needle.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    let mut ni = 0;
+    for &b in hay {
+        if b.to_ascii_lowercase() == nb[ni] {
+            ni += 1;
+            if ni == nb.len() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn cmp_lower(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        for (&ab, &bb) in a.as_bytes().iter().zip(b.as_bytes()) {
+            let ord = ab.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        return a.len().cmp(&b.len());
+    }
+    a.to_lowercase().cmp(&b.to_lowercase())
+}
+
 fn score_term(app: &App, term: &str) -> Option<u8> {
-    let name = app.name.to_lowercase();
-    if name == term {
-        return Some(0);
-    }
-    if name.starts_with(term) {
-        return Some(1);
-    }
-    if word_starts_with(&name, term) {
-        return Some(2);
-    }
-    if name.contains(term) {
-        return Some(3);
+    let term_ascii = term.is_ascii();
+    let mut name_owned: Option<String> = None;
+    let mut first_at: Option<usize> = None;
+    if app.name.is_ascii() && term_ascii {
+        let (score, pos) = match_name_ascii(&app.name, term);
+        if score.is_some() {
+            return score;
+        }
+        first_at = pos;
+    } else {
+        let name = app.name.to_lowercase();
+        if name == term {
+            return Some(0);
+        }
+        if name.starts_with(term) {
+            return Some(1);
+        }
+        if word_starts_with(&name, term) {
+            return Some(2);
+        }
+        if name.contains(term) {
+            return Some(3);
+        }
+        name_owned = Some(name);
     }
 
-    let id = strip_desktop_suffix(&app.id).to_lowercase();
-    if id == term || id.starts_with(term) {
-        return Some(4);
-    }
-    if id.contains(term) {
-        return Some(5);
+    let id = strip_desktop_suffix(&app.id);
+    if id.is_ascii() && term_ascii {
+        if let Some(s) = match_id_ascii(id, term) {
+            return Some(s);
+        }
+    } else {
+        let id_low = id.to_lowercase();
+        if id_low.starts_with(term) {
+            return Some(4);
+        }
+        if id_low.contains(term) {
+            return Some(5);
+        }
     }
 
-    let cat_group = app_category(app).to_lowercase();
-    if cat_group.starts_with(term)
-        || app
-            .categories
-            .iter()
-            .any(|c| c.to_lowercase().starts_with(term))
-    {
+    let cat_group = app_category_lower(app);
+    if cat_group.starts_with(term) {
         return Some(6);
     }
-    if cat_group.contains(term)
-        || app
-            .categories
-            .iter()
-            .any(|c| c.to_lowercase().contains(term))
-    {
+    let mut found_cat_contains = cat_group.contains(term);
+    for c in &app.categories {
+        if starts_with_lower(c, term) {
+            return Some(6);
+        }
+        if !found_cat_contains && crate::cards::search::contains_lower(c, term) {
+            found_cat_contains = true;
+        }
+    }
+    if found_cat_contains {
         return Some(7);
     }
 
-    if subseq_match(term, &name) {
-        return Some(8);
+    if let Some(name) = name_owned.as_deref() {
+        if subseq_match(term, name) {
+            return Some(8);
+        }
+    } else if let Some(start) = first_at {
+        if subseq_match_lower_ascii_from(&term[1..], &app.name.as_bytes()[start + 1..]) {
+            return Some(8);
+        }
     }
     None
 }
 
+fn query_terms(query: &str) -> Vec<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    trimmed.split_whitespace().map(str::to_lowercase).collect()
+}
+
+fn score_app(app: &App, terms: &[String]) -> Option<u16> {
+    let mut total = 0u16;
+    for term in terms {
+        total += u16::from(score_term(app, term)?);
+    }
+    Some(total)
+}
+
+fn count_app_matches(apps: &[App], query: &str, cap: usize) -> usize {
+    if cap == 0 {
+        return 0;
+    }
+    let terms = query_terms(query);
+    if terms.is_empty() {
+        return 0;
+    }
+    apps.iter()
+        .filter(|app| score_app(app, &terms).is_some())
+        .take(cap)
+        .count()
+}
+
+/// Returns `(indices, total)` for apps matching `query` in rank order. When `top_k` is `Some(k)`,
+/// only the top `k` indices are selected and sorted while `total` stays the full match count.
+fn search_app_indices_window(
+    apps: &[App],
+    recent: &crate::recent::Recent,
+    query: &str,
+    top_k: Option<usize>,
+) -> (Vec<usize>, usize) {
+    let terms = query_terms(query);
+    if terms.is_empty() {
+        return (Vec::new(), 0);
+    }
+
+    let mut started: Option<HashMap<&str, f64>> = None;
+    let mut ranked: Vec<(u16, f64, usize)> = Vec::new();
+    for (idx, app) in apps.iter().enumerate() {
+        let Some(total_score) = score_app(app, &terms) else {
+            continue;
+        };
+        let scores = started.get_or_insert_with(|| recent.scores());
+        let lately = scores.get(app.id.as_str()).copied().unwrap_or(0.0);
+        ranked.push((total_score, lately, idx));
+    }
+    let total = ranked.len();
+    if total == 0 {
+        return (Vec::new(), 0);
+    }
+    let cmp = |a: &(u16, f64, usize), b: &(u16, f64, usize)| {
+        a.0.cmp(&b.0)
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| cmp_lower(&apps[a.2].name, &apps[b.2].name))
+            .then_with(|| apps[a.2].id.cmp(&apps[b.2].id))
+            // Keep original input order on full ties to match stable `sort_by`.
+            .then_with(|| a.2.cmp(&b.2))
+    };
+    if let Some(k) = top_k {
+        if k == 0 {
+            return (Vec::new(), total);
+        }
+        if k == 1 {
+            let best = ranked.into_iter().min_by(cmp).map(|(_, _, i)| i);
+            return (best.into_iter().collect(), total);
+        }
+        if k < ranked.len() {
+            ranked.select_nth_unstable_by(k - 1, cmp);
+            ranked.truncate(k);
+        }
+    }
+    ranked.sort_unstable_by(cmp);
+    (ranked.into_iter().map(|(_, _, idx)| idx).collect(), total)
+}
+
 /// The apps matching every word of `query`, best match first; within one match quality the apps
 /// started often and lately (`Recent::scores`) first, then by name. Nothing typed: none.
+#[cfg(test)]
 pub fn search_apps<'a>(
     apps: &'a [App],
     recent: &crate::recent::Recent,
     query: &str,
 ) -> Vec<&'a App> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-    let terms: Vec<String> = trimmed.split_whitespace().map(str::to_lowercase).collect();
-    if terms.is_empty() {
-        return Vec::new();
-    }
-
-    let started = recent.scores();
-    let mut ranked: Vec<(u16, f64, String, &App)> = Vec::new();
-    for app in apps {
-        let mut total_score = 0u16;
-        let mut matched = true;
-        for term in &terms {
-            let Some(s) = score_term(app, term) else {
-                matched = false;
-                break;
-            };
-            total_score += u16::from(s);
-        }
-        if matched {
-            let lately = started.get(app.id.as_str()).copied().unwrap_or(0.0);
-            ranked.push((total_score, lately, app.name.to_lowercase(), app));
-        }
-    }
-    ranked.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| b.1.total_cmp(&a.1))
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.id.cmp(&b.3.id))
-    });
-    ranked.into_iter().map(|(_, _, _, app)| app).collect()
+    search_app_indices_window(apps, recent, query, None)
+        .0
+        .into_iter()
+        .map(|i| &apps[i])
+        .collect()
 }
 
 #[derive(Default)]
@@ -897,11 +1139,11 @@ impl Card for SearchCard {
         if cx.size == Size::S || self.query.trim().is_empty() {
             return SEARCH_BAR_H;
         }
-        let matches = search_apps(cx.apps, cx.recent, &self.query);
-        let results_h = if matches.is_empty() {
+        let shown = count_app_matches(cx.apps, &self.query, SEARCH_MAX_RESULTS);
+        let results_h = if shown == 0 {
             ui::LIST_ROW_H
         } else {
-            matches.len().min(SEARCH_MAX_RESULTS) as f64 * ROW_H
+            shown as f64 * ROW_H
         };
         SEARCH_BAR_H + SEARCH_GAP + results_h
     }
@@ -911,7 +1153,7 @@ impl Card for SearchCard {
         let trimmed = self.query.trim();
         let active = !trimmed.is_empty();
         let matches = if cx.size != Size::S && active {
-            search_apps(cx.apps, cx.recent, &self.query)
+            search_app_indices_window(cx.apps, cx.recent, &self.query, Some(SEARCH_MAX_RESULTS)).0
         } else {
             Vec::new()
         };
@@ -935,7 +1177,8 @@ impl Card for SearchCard {
                     &empty_t,
                 );
             } else {
-                for (i, app) in matches.iter().take(SEARCH_MAX_RESULTS).enumerate() {
+                for (i, &app_idx) in matches.iter().enumerate() {
+                    let app = &cx.apps[app_idx];
                     let row_r = (body.0, y, body.2, ROW_H);
                     let hit_id = H_SEARCH_RESULT_BASE + i as u32;
                     draw_row_entry(
@@ -1063,13 +1306,11 @@ impl Card for SearchCard {
                 if self.query.is_empty() {
                     return false;
                 }
-                let Some(app) = search_apps(cx.apps, cx.recent, &self.query)
-                    .into_iter()
-                    .next()
-                else {
+                let (top, _) = search_app_indices_window(cx.apps, cx.recent, &self.query, Some(1));
+                let Some(&app_idx) = top.first() else {
                     return false;
                 };
-                out.push(Action::Launch(app.id.clone()));
+                out.push(Action::Launch(cx.apps[app_idx].id.clone()));
                 out.push(Action::ClosePanel);
                 true
             }
@@ -1085,11 +1326,16 @@ impl Card for SearchCard {
                 if idx >= SEARCH_MAX_RESULTS {
                     return false;
                 }
-                let matches = search_apps(cx.apps, cx.recent, &self.query);
-                let Some(app) = matches.get(idx) else {
+                let (matches, _) = search_app_indices_window(
+                    cx.apps,
+                    cx.recent,
+                    &self.query,
+                    Some(SEARCH_MAX_RESULTS),
+                );
+                let Some(&app_idx) = matches.get(idx) else {
                     return false;
                 };
-                out.push(Action::Launch(app.id.clone()));
+                out.push(Action::Launch(cx.apps[app_idx].id.clone()));
                 out.push(Action::ClosePanel);
                 true
             }
@@ -2595,5 +2841,73 @@ mod tests {
             eventually(|| host_registered(&reader)),
             "the edge registers as a host with itself once it serves"
         );
+    }
+
+    #[test]
+    fn fast_score_term_and_partial_top_k_match_full_ranking() {
+        let apps = vec![
+            make_app("exact", "Foo", &["Utility"]),
+            make_app("prefix", "Foobar", &["Utility"]),
+            make_app("word-after-sub", "barfoo Foo", &["Utility"]),
+            make_app("sub-only", "barfoo", &["Utility"]),
+            make_app("foo-id.desktop", "Unrelated", &["Utility"]),
+            make_app("my-foo-id", "Unrelated Two", &["Utility"]),
+            make_app("cat-start", "Something", &["Foothill"]),
+            make_app("cat-sub", "Another", &["BigFoot"]),
+            make_app("subseq", "F-o-x-o", &["Utility"]),
+            make_app("btop", "btop++", &["System", "Monitor"]),
+            make_app("uni", "Übung Café", &["Education"]),
+            make_app("multi-cat", "Player", &["Network", "FileTransfer", "Game"]),
+            make_app("dup", "Same", &["Utility"]),
+            make_app("dup", "Same", &["Utility"]),
+        ];
+
+        assert_eq!(score_term(&apps[0], "foo"), Some(0));
+        assert_eq!(score_term(&apps[1], "foo"), Some(1));
+        assert_eq!(score_term(&apps[2], "foo"), Some(2));
+        assert_eq!(score_term(&apps[3], "foo"), Some(3));
+        assert_eq!(score_term(&apps[4], "foo"), Some(4));
+        assert_eq!(score_term(&apps[5], "foo"), Some(5));
+        assert_eq!(score_term(&apps[6], "foo"), Some(6));
+        assert_eq!(score_term(&apps[7], "foo"), Some(7));
+        assert_eq!(score_term(&apps[8], "foo"), Some(8));
+        // Punctuation needle must not match as a word prefix (score 2); only substring (score 3).
+        assert_eq!(score_term(&apps[9], "++"), Some(3));
+        // Unicode folding falls back cleanly.
+        assert_eq!(score_term(&apps[10], "übung"), Some(1));
+        assert_eq!(score_term(&apps[10], "café"), Some(2));
+        // Category priority puts Game ahead of Network.
+        assert_eq!(app_category(&apps[11]), "Games");
+        assert_eq!(app_category_lower(&apps[11]), "games");
+
+        let full = search_apps(&apps, &crate::recent::NONE, "foo");
+        let full_ids: Vec<&str> = full.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            full_ids,
+            vec![
+                "exact",
+                "prefix",
+                "word-after-sub",
+                "sub-only",
+                "foo-id.desktop",
+                "my-foo-id",
+                "cat-start",
+                "cat-sub",
+                "subseq",
+            ]
+        );
+        for k in [0, 1, 2, 4, 6, 9, 20] {
+            let (idxs, total) =
+                search_app_indices_window(&apps, &crate::recent::NONE, "foo", Some(k));
+            assert_eq!(total, full.len());
+            let got: Vec<&str> = idxs.iter().map(|&i| apps[i].id.as_str()).collect();
+            let want: Vec<&str> = full_ids.iter().copied().take(k).collect();
+            assert_eq!(got, want, "top_k={k}");
+        }
+        // Full tie preserves input index order identically to stable sort.
+        let (dup_idxs, dup_total) =
+            search_app_indices_window(&apps, &crate::recent::NONE, "same", Some(1));
+        assert_eq!(dup_total, 2);
+        assert_eq!(dup_idxs, vec![12]);
     }
 }
