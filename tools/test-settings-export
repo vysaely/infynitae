@@ -23,7 +23,18 @@ cat > "$BIN/notify-send" <<EOF
 printf '%s\n' "\$*" > "$TMP/notify.log"
 EOF
 chmod +x "$BIN/notify-send"
+for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
+    printf '#!/bin/sh\nexit 0\n' > "$BIN/$cmd"
+    chmod +x "$BIN/$cmd"
+done
 PATH="$BIN:$PATH"
+export PATH
+unset DBUS_SESSION_BUS_ADDRESS
+[ "$(command -v dbus-update-activation-environment)" = "$BIN/dbus-update-activation-environment" ] \
+    && [ "$(command -v systemctl)" = "$BIN/systemctl" ] || {
+    echo "FAIL: host dbus-update-activation-environment or systemctl is reachable" >&2
+    exit 1
+}
 
 H="$TMP/home"
 CFG_DIR="$H/.config/infynitae"

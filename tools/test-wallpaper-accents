@@ -16,7 +16,19 @@ export XDG_STATE_HOME="$H/.local/state"
 export XDG_CACHE_HOME="$H/.cache"
 export XDG_RUNTIME_DIR="$TMP/run"
 unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY DISPLAY 2>/dev/null || true
-mkdir -p "$H/.config/infynitae" "$H/.local/bin" "$H/.local/state/infynitae" "$XDG_RUNTIME_DIR"
+STUB_BIN="$TMP/stub-bin"
+mkdir -p "$STUB_BIN" "$H/.config/infynitae" "$H/.local/bin" "$H/.local/state/infynitae" "$XDG_RUNTIME_DIR"
+for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
+    printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/$cmd"
+    chmod +x "$STUB_BIN/$cmd"
+done
+PATH="$STUB_BIN:$PATH"
+export PATH
+[ "$(command -v dbus-update-activation-environment)" = "$STUB_BIN/dbus-update-activation-environment" ] \
+    && [ "$(command -v systemctl)" = "$STUB_BIN/systemctl" ] || {
+    echo "FAIL: host dbus-update-activation-environment or systemctl is reachable" >&2
+    exit 1
+}
 
 pass=0 fail=0
 check() {
