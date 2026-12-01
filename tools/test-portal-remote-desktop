@@ -1,7 +1,8 @@
 #!/bin/sh
 # tools/test-portal-remote-desktop: verifies live/portal/remote-desktop.c (D-Bus introspection,
 # CreateSession, SelectDevices, learn_wayland_display, duplicate Start guard, Request.Close,
-# Session.Close, stream-to-output matching without window/output coordinate collisions) and the
+# Session.Close, stream-to-output matching without window/output coordinate collisions, live
+# keymap reload sync, multi-group levels 0..3 lookup, and modifier ownership/teardown) and the
 # portal helper scripts (live/screenshare-chooser, live/remote/remote-desktop-ask) resolving
 # paths via ~/.config/infynitae/checkout without hardcoded ~/infynitae or fuzzel.
 # Runs on a private dbus-run-session with stand-in HOME, XDG_RUNTIME_DIR, and XDG_STATE_HOME,
@@ -224,6 +225,422 @@ if gcc -O1 -I"$P" $(pkg-config --cflags $MODS) -o "$TMP/unit_streams" \
     fi
 else
     bad "unit_streams compile" "failed"
+fi
+
+# 2b. Unit check: live keymap reload sync, kb_modifiers(), active-group levels 0..3 lookup,
+# modifier ownership tracking (client-held vs portal-synthesized), and teardown cleanup.
+cat > "$TMP/unit_keyboard.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "remote-desktop.c"
+
+typedef enum { EV_KEYMAP, EV_KEY, EV_DESTROY } WireKind;
+
+typedef struct {
+    WireKind kind;
+    void *proxy;
+    uint32_t key;
+    uint32_t state;
+    uint32_t size;
+    char *keymap;
+} WireEv;
+
+#define MAX_WIRE_EV 256
+static WireEv wire_ev[MAX_WIRE_EV];
+static int wire_ev_count = 0;
+static int flush_calls = 0;
+
+static void wire_clear(void) {
+    for (int i = 0; i < wire_ev_count; i++)
+        free(wire_ev[i].keymap);
+    wire_ev_count = 0;
+    flush_calls = 0;
+}
+
+uint32_t __wrap_wl_proxy_get_version(struct wl_proxy *p) {
+    (void)p;
+    return 1;
+}
+
+int __wrap_wl_display_flush(struct wl_display *d) {
+    (void)d;
+    flush_calls++;
+    return 0;
+}
+
+struct wl_proxy *__wrap_wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
+                                               const struct wl_interface *interface,
+                                               uint32_t version, uint32_t flags, ...) {
+    (void)interface; (void)version;
+    va_list ap;
+    va_start(ap, flags);
+    if (wire_ev_count < MAX_WIRE_EV) {
+        if (opcode == ZWP_VIRTUAL_KEYBOARD_V1_KEYMAP && flags == 0) {
+            uint32_t fmt = va_arg(ap, uint32_t);
+            int32_t fd = va_arg(ap, int32_t);
+            uint32_t size = va_arg(ap, uint32_t);
+            (void)fmt;
+            char *buf = calloc(1, size + 1);
+            if (buf && size > 0) {
+                ssize_t got = pread(fd, buf, size, 0);
+                if (got < 0)
+                    buf[0] = '\0';
+            }
+            wire_ev[wire_ev_count++] = (WireEv){
+                .kind = EV_KEYMAP, .proxy = proxy, .size = size, .keymap = buf
+            };
+        } else if (opcode == ZWP_VIRTUAL_KEYBOARD_V1_KEY && flags == 0) {
+            uint32_t t = va_arg(ap, uint32_t);
+            uint32_t key = va_arg(ap, uint32_t);
+            uint32_t st = va_arg(ap, uint32_t);
+            (void)t;
+            wire_ev[wire_ev_count++] = (WireEv){
+                .kind = EV_KEY, .proxy = proxy, .key = key, .state = st
+            };
+        } else if (opcode == ZWP_VIRTUAL_KEYBOARD_V1_DESTROY && (flags & WL_MARSHAL_FLAG_DESTROY)) {
+            wire_ev[wire_ev_count++] = (WireEv){ .kind = EV_DESTROY, .proxy = proxy };
+        }
+    }
+    va_end(ap);
+    return NULL;
+}
+
+static char *compile_keymap_str(const char *layout, const char *variant, const char *options) {
+    struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    struct xkb_rule_names r = { "evdev", "", layout, variant, options };
+    struct xkb_keymap *km = xkb_keymap_new_from_names(ctx, &r, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    char *s = km ? xkb_keymap_get_as_string(km, XKB_KEYMAP_FORMAT_TEXT_V1) : NULL;
+    if (km)
+        xkb_keymap_unref(km);
+    xkb_context_unref(ctx);
+    return s;
+}
+
+static void feed_seat_keymap(const char *text) {
+    uint32_t size = (uint32_t)strlen(text) + 1;
+    int fd = memfd_create("test-seat-keymap", MFD_CLOEXEC);
+    if (fd < 0 || write(fd, text, size) != (ssize_t)size) {
+        fprintf(stderr, "FAIL memfd setup\n");
+        exit(1);
+    }
+    kb_keymap(NULL, NULL, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+}
+
+static void send_keycode(Session *s, gint32 key, guint32 state) {
+    GVariantBuilder opts;
+    g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+    GVariant *p = g_variant_ref_sink(
+        g_variant_new("(oa{sv}iu)", "/s/test", &opts, key, state));
+    notify(s, "NotifyKeyboardKeycode", p);
+    g_variant_unref(p);
+}
+
+static void send_keysym(Session *s, gint32 sym, guint32 state) {
+    GVariantBuilder opts;
+    g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+    GVariant *p = g_variant_ref_sink(
+        g_variant_new("(oa{sv}iu)", "/s/test", &opts, sym, state));
+    notify(s, "NotifyKeyboardKeysym", p);
+    g_variant_unref(p);
+}
+
+/* Replays recorded EV_KEY events on an xkb_state at `group` and returns the last non-modifier
+ * keysym produced on key-down, verifying that the actual emitted evdev sequence types it. */
+static xkb_keysym_t replay_typed_sym(struct xkb_keymap *km, xkb_layout_index_t group) {
+    struct xkb_state *st = xkb_state_new(km);
+    xkb_state_update_mask(st, 0, 0, 0, 0, 0, group);
+    xkb_keysym_t typed = XKB_KEY_NoSymbol;
+    for (int i = 0; i < wire_ev_count; i++) {
+        if (wire_ev[i].kind != EV_KEY)
+            continue;
+        xkb_keycode_t kc = wire_ev[i].key + 8;
+        if (wire_ev[i].state) {
+            xkb_keysym_t sym = xkb_state_key_get_one_sym(st, kc);
+            if (sym != XKB_KEY_Shift_L && sym != XKB_KEY_Shift_R &&
+                sym != XKB_KEY_ISO_Level3_Shift && sym != XKB_KEY_Mode_switch)
+                typed = sym;
+            xkb_state_update_key(st, kc, XKB_KEY_DOWN);
+        } else {
+            xkb_state_update_key(st, kc, XKB_KEY_UP);
+        }
+    }
+    xkb_state_unref(st);
+    return typed;
+}
+
+static int count_key_ev(uint32_t key, uint32_t state) {
+    int n = 0;
+    for (int i = 0; i < wire_ev_count; i++) {
+        if (wire_ev[i].kind == EV_KEY && wire_ev[i].key == key && wire_ev[i].state == state)
+            n++;
+    }
+    return n;
+}
+
+static int rc = 0;
+static void check_ok(const char *name, gboolean cond) {
+    if (cond) {
+        printf("ok   %s\n", name);
+    } else {
+        printf("FAIL %s\n", name);
+        rc = 1;
+    }
+}
+
+int main(void) {
+    wl = (struct wl_display *)(uintptr_t)0x1;
+
+    char *km_us = compile_keymap_str("us", "", "");
+    char *km_us_de = compile_keymap_str("us,de", "", "grp:alt_shift_toggle");
+    char *km_us_ru = compile_keymap_str("us,ru", "", "grp:alt_shift_toggle");
+    char *km_de_caps = compile_keymap_str("de", "", "lv3:ralt_alt,lv3:caps_switch");
+    if (!km_us || !km_us_de || !km_us_ru || !km_de_caps) {
+        fprintf(stderr, "FAIL could not compile standard xkb layouts\n");
+        return 1;
+    }
+
+    /* 1. Live keymap reload sync across multiple active sessions (skipping pointer-only). */
+    Session s1 = { .remote = TRUE, .started = TRUE,
+                   .keyboard = (struct zwp_virtual_keyboard_v1 *)(uintptr_t)0x101 };
+    Session s2 = { .remote = TRUE, .started = TRUE,
+                   .keyboard = (struct zwp_virtual_keyboard_v1 *)(uintptr_t)0x102 };
+    Session s_nokb = { .remote = TRUE, .started = TRUE, .keyboard = NULL };
+    rd_sessions = g_list_append(rd_sessions, &s1);
+    rd_sessions = g_list_append(rd_sessions, &s_nokb);
+    rd_sessions = g_list_append(rd_sessions, &s2);
+
+    wire_clear();
+    feed_seat_keymap(km_us_de);
+    check_ok("kb_keymap re-uploads new keymap to both active virtual keyboards",
+             wire_ev_count == 2 &&
+             wire_ev[0].kind == EV_KEYMAP && wire_ev[0].proxy == s1.keyboard &&
+             wire_ev[1].kind == EV_KEYMAP && wire_ev[1].proxy == s2.keyboard &&
+             wire_ev[0].keymap && strcmp(wire_ev[0].keymap, km_us_de) == 0 &&
+             wire_ev[1].keymap && strcmp(wire_ev[1].keymap, km_us_de) == 0 &&
+             flush_calls == 1);
+
+    /* 2. kb_modifiers tracks depressed/latched/locked/group and clamps invalid groups. */
+    kb_modifiers(NULL, NULL, 1, 0x5, 0x2, 0x10, 1);
+    check_ok("kb_modifiers stores depressed/latched/locked/group",
+             seat_mods.depressed == 0x5 && seat_mods.latched == 0x2 &&
+             seat_mods.locked == 0x10 && seat_mods.group == 1);
+    kb_modifiers(NULL, NULL, 2, 0, 0, 0, 99);
+    check_ok("kb_modifiers clamps out-of-range group to 0", seat_mods.group == 0);
+
+    /* 3. Active layout group (us,de group 1 = de): levels 0..3 + real xkb_state replay. */
+    kb_modifiers(NULL, NULL, 3, 0, 0, 0, 1);
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_z, 1);
+    send_keysym(&s1, XKB_KEY_z, 0);
+    check_ok("us,de group 1: 'z' types 'z' via KEY_Y (21) with no modifiers",
+             replay_typed_sym(xkb_keymap, 1) == XKB_KEY_z &&
+             count_key_ev(21, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 1) == 0 &&
+             count_key_ev(KEY_RIGHTALT, 1) == 0);
+
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_at, 1);
+    send_keysym(&s1, XKB_KEY_at, 0);
+    check_ok("us,de group 1: '@' (level 2) uses KEY_RIGHTALT (100) + Q (16) and releases both",
+             replay_typed_sym(xkb_keymap, 1) == XKB_KEY_at &&
+             count_key_ev(KEY_RIGHTALT, 1) == 1 && count_key_ev(KEY_RIGHTALT, 0) == 1 &&
+             count_key_ev(16, 1) == 1 && count_key_ev(16, 0) == 1 &&
+             count_key_ev(KEY_LEFTSHIFT, 1) == 0);
+
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 1);
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 0);
+    check_ok("us,de group 1: Omega (level 3) uses Shift + KEY_RIGHTALT + Q and releases all",
+             replay_typed_sym(xkb_keymap, 1) == XKB_KEY_Greek_OMEGA &&
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 1 &&
+             count_key_ev(KEY_RIGHTALT, 1) == 1 && count_key_ev(KEY_RIGHTALT, 0) == 1 &&
+             count_key_ev(16, 1) == 1 && count_key_ev(16, 0) == 1);
+
+    /* Unicode keysym 0x010020ac normalizes to EuroSign (level 2 on E = 18 in de). */
+    wire_clear();
+    send_keysym(&s1, 0x010020ac, 1);
+    send_keysym(&s1, 0x010020ac, 0);
+    check_ok("us,de group 1: Unicode 0x010020ac normalizes to EuroSign via AltGr+E",
+             replay_typed_sym(xkb_keymap, 1) == XKB_KEY_EuroSign &&
+             count_key_ev(KEY_RIGHTALT, 1) == 1 && count_key_ev(KEY_RIGHTALT, 0) == 1);
+
+    /* 4. Modifier ownership: physical/client Shift and Level3 are never released by keysyms. */
+    wire_clear();
+    send_keycode(&s1, KEY_LEFTSHIFT, 1);
+    send_keysym(&s1, XKB_KEY_A, 1);
+    send_keysym(&s1, XKB_KEY_A, 0);
+    check_ok("client-held KEY_LEFTSHIFT stays pressed after level-1 keysym release",
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 0 &&
+             count_key_ev(30, 1) == 1 && count_key_ev(30, 0) == 1);
+    send_keycode(&s1, KEY_LEFTSHIFT, 0);
+    check_ok("client KEY_LEFTSHIFT release emits exactly one release",
+             count_key_ev(KEY_LEFTSHIFT, 0) == 1);
+
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_Shift_L, 1);
+    send_keysym(&s1, XKB_KEY_A, 1);
+    send_keysym(&s1, XKB_KEY_A, 0);
+    check_ok("explicit Shift_L keysym stays pressed after level-1 keysym release",
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 0);
+    send_keysym(&s1, XKB_KEY_Shift_L, 0);
+    check_ok("explicit Shift_L keysym release emits release",
+             count_key_ev(KEY_LEFTSHIFT, 0) == 1);
+
+    wire_clear();
+    send_keycode(&s1, KEY_RIGHTALT, 1);
+    send_keysym(&s1, XKB_KEY_at, 1);
+    send_keysym(&s1, XKB_KEY_at, 0);
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 1);
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 0);
+    check_ok("client-held Level3 stays pressed across level-2 and level-3 keysym releases",
+             count_key_ev(KEY_RIGHTALT, 1) == 1 && count_key_ev(KEY_RIGHTALT, 0) == 0 &&
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 1);
+    send_keycode(&s1, KEY_RIGHTALT, 0);
+    check_ok("client Level3 release emits release", count_key_ev(KEY_RIGHTALT, 0) == 1);
+
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_ISO_Level3_Shift, 1);
+    send_keysym(&s1, XKB_KEY_at, 1);
+    send_keysym(&s1, XKB_KEY_at, 0);
+    check_ok("explicit ISO_Level3_Shift keysym stays pressed after level-2 keysym release",
+             count_key_ev(KEY_RIGHTALT, 1) == 1 && count_key_ev(KEY_RIGHTALT, 0) == 0);
+    send_keysym(&s1, XKB_KEY_ISO_Level3_Shift, 0);
+    check_ok("explicit ISO_Level3_Shift keysym release emits release",
+             count_key_ev(KEY_RIGHTALT, 0) == 1);
+
+    /* Ownership transfer: portal synthesizes Shift, client then presses Shift, keysym releases. */
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_A, 1);
+    send_keycode(&s1, KEY_LEFTSHIFT, 1);
+    send_keysym(&s1, XKB_KEY_A, 0);
+    check_ok("synthesized Shift taken over by client press is not released on keysym release",
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 0);
+    send_keycode(&s1, KEY_LEFTSHIFT, 0);
+    check_ok("taken-over Shift releases on client keycode release",
+             count_key_ev(KEY_LEFTSHIFT, 0) == 1);
+
+    /* Rollover: two level-1 keysyms held simultaneously keep Shift until both release. */
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_A, 1);
+    send_keysym(&s1, XKB_KEY_B, 1);
+    send_keysym(&s1, XKB_KEY_A, 0);
+    check_ok("rollover keeps synthetic Shift while second level-1 keysym is still held",
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 0);
+    send_keysym(&s1, XKB_KEY_B, 0);
+    check_ok("rollover releases synthetic Shift after last level-1 keysym releases",
+             count_key_ev(KEY_LEFTSHIFT, 0) == 1);
+
+    /* 5. Alternate Level3 keycode (de + lv3:ralt_alt,lv3:caps_switch -> CAPS 58, not RALT 100). */
+    feed_seat_keymap(km_de_caps);
+    check_ok("kb_keymap clamps group 1 back to 0 when reloaded to 1-layout keymap",
+             seat_mods.group == 0);
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_at, 1);
+    send_keysym(&s1, XKB_KEY_at, 0);
+    check_ok("lv3:ralt_alt,lv3:caps_switch synthesizes CAPS (58), not RALT (100), for level 2",
+             replay_typed_sym(xkb_keymap, 0) == XKB_KEY_at &&
+             count_key_ev(58, 1) == 1 && count_key_ev(58, 0) == 1 &&
+             count_key_ev(KEY_RIGHTALT, 1) == 0);
+
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 1);
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 0);
+    check_ok("lv3:ralt_alt,lv3:caps_switch synthesizes Shift + CAPS (58) for level 3",
+             replay_typed_sym(xkb_keymap, 0) == XKB_KEY_Greek_OMEGA &&
+             count_key_ev(KEY_LEFTSHIFT, 1) == 1 && count_key_ev(KEY_LEFTSHIFT, 0) == 1 &&
+             count_key_ev(58, 1) == 1 && count_key_ev(58, 0) == 1);
+
+    /* 6. Cyrillic secondary layout (us,ru group 1) + Unicode normalization + unmapped keysym. */
+    feed_seat_keymap(km_us_ru);
+    kb_modifiers(NULL, NULL, 4, 0, 0, 0, 1);
+    wire_clear();
+    send_keysym(&s1, 0x01000434, 1); /* Cyrillic small letter de */
+    send_keysym(&s1, 0x01000434, 0);
+    check_ok("us,ru group 1: Unicode Cyrillic 'd' types Cyrillic_de",
+             replay_typed_sym(xkb_keymap, 1) == XKB_KEY_Cyrillic_de);
+
+    /* Unmapped keysyms (emoji, German umlaut, Cyrillic on plain us) and negative keycode emit nothing. */
+    feed_seat_keymap(km_us);
+    wire_clear();
+    send_keysym(&s1, 0x0101f600, 1);
+    send_keysym(&s1, 0x0101f600, 0);
+    send_keysym(&s1, XKB_KEY_adiaeresis, 1);
+    send_keysym(&s1, XKB_KEY_adiaeresis, 0);
+    send_keysym(&s1, XKB_KEY_Cyrillic_de, 1);
+    send_keysym(&s1, XKB_KEY_Cyrillic_de, 0);
+    send_keycode(&s1, -1, 1);
+    send_keycode(&s1, -1, 0);
+    check_ok("out-of-keymap keysyms and negative keycodes emit zero events",
+             wire_ev_count == 0);
+
+    /* 7. Mid-keypress live keymap reload releases the originally pressed keycode & Level3. */
+    feed_seat_keymap(km_us_de);
+    kb_modifiers(NULL, NULL, 5, 0, 0, 0, 1);
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_at, 1);
+    feed_seat_keymap(km_us);
+    send_keysym(&s1, XKB_KEY_at, 0);
+    check_ok("mid-keypress keymap reload still releases original Q (16) and RALT (100)",
+             count_key_ev(16, 1) == 1 && count_key_ev(16, 0) == 1 &&
+             count_key_ev(KEY_RIGHTALT, 1) == 1 && count_key_ev(KEY_RIGHTALT, 0) == 1 &&
+             count_key_ev(3, 0) == 0);
+
+    /* 8. Teardown releases held synthetic Shift + Level3 before destroying virtual keyboard. */
+    feed_seat_keymap(km_us_de);
+    kb_modifiers(NULL, NULL, 6, 0, 0, 0, 1);
+    wire_clear();
+    send_keysym(&s1, XKB_KEY_Greek_OMEGA, 1); /* holds synth Shift (42) + synth Level3 (100) */
+    wire_clear();
+    devices_destroy(&s1);
+    int destroy_idx = -1, shift_up_idx = -1, l3_up_idx = -1;
+    for (int i = 0; i < wire_ev_count; i++) {
+        if (wire_ev[i].kind == EV_KEY && wire_ev[i].key == KEY_LEFTSHIFT && wire_ev[i].state == 0)
+            shift_up_idx = i;
+        if (wire_ev[i].kind == EV_KEY && wire_ev[i].key == KEY_RIGHTALT && wire_ev[i].state == 0)
+            l3_up_idx = i;
+        if (wire_ev[i].kind == EV_DESTROY)
+            destroy_idx = i;
+    }
+    check_ok("devices_destroy releases held synthetic Shift and Level3 before keyboard destroy",
+             shift_up_idx >= 0 && l3_up_idx >= 0 && destroy_idx > shift_up_idx &&
+             destroy_idx > l3_up_idx && !s1.synth_shift_down && !s1.synth_level3_down &&
+             s1.active_keysym_count == 0);
+
+    wire_clear();
+    g_list_free(rd_sessions);
+    rd_sessions = NULL;
+    if (xkb_keymap)
+        xkb_keymap_unref(xkb_keymap);
+    if (xkb_ctx)
+        xkb_context_unref(xkb_ctx);
+    g_free(keymap_text);
+    free(km_us);
+    free(km_us_de);
+    free(km_us_ru);
+    free(km_de_caps);
+    return rc;
+}
+EOF
+
+# shellcheck disable=SC2046
+if gcc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$P" $(pkg-config --cflags $MODS) \
+        -o "$TMP/unit_keyboard" "$TMP/unit_keyboard.c" "$P/screencast.c" \
+        "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
+        "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
+        "$P/ext-image-capture-source-v1-protocol.c" \
+        "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
+        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version -Wl,--wrap=wl_display_flush \
+        $(pkg-config --libs $MODS); then
+    if ! "$TMP/unit_keyboard"; then
+        fail=1
+    fi
+else
+    bad "unit_keyboard compile" "failed"
 fi
 
 # 3. D-Bus integration test on a private dbus-run-session.

@@ -16,6 +16,7 @@
  */
 
 #define _GNU_SOURCE
+#include <errno.h>
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <signal.h>
@@ -24,6 +25,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon-names.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "remote-desktop.h"
@@ -175,6 +178,14 @@ static char *keymap_text;
 static uint32_t keymap_size;
 static struct xkb_context *xkb_ctx;
 static struct xkb_keymap *xkb_keymap;
+static struct {
+    uint32_t depressed;
+    uint32_t latched;
+    uint32_t locked;
+    xkb_layout_index_t group;
+} seat_mods;
+
+static void sessions_upload_keymap(void);
 
 static void xdg_output_position(void *data, struct zxdg_output_v1 *x, int32_t px, int32_t py) {
     Output *o = data;
@@ -199,9 +210,42 @@ static void output_watch(Output *o) {
     }
 }
 
-/* the seat's keymap, as the compositor sends it: the virtual keyboard uploads it back */
+static int keymap_memfd(void) {
+    if (!keymap_text || keymap_size == 0)
+        return -1;
+    int fd = memfd_create("infynitae-keymap", MFD_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    size_t written = 0;
+    while (written < keymap_size) {
+        ssize_t n = write(fd, keymap_text + written, keymap_size - written);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            close(fd);
+            return -1;
+        }
+        written += (size_t)n;
+    }
+    return fd;
+}
+
+static gboolean keymap_upload(struct zwp_virtual_keyboard_v1 *keyboard) {
+    if (!keyboard)
+        return FALSE;
+    int fd = keymap_memfd();
+    if (fd < 0)
+        return FALSE;
+    zwp_virtual_keyboard_v1_keymap(keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, keymap_size);
+    close(fd);
+    return TRUE;
+}
+
+/* the seat's keymap, as the compositor sends it: every active virtual keyboard uploads it back */
 static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
-    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+    (void)data;
+    (void)k;
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
         char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (map != MAP_FAILED) {
             g_free(keymap_text);
@@ -210,10 +254,17 @@ static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_
             keymap_text[size] = '\0';
             keymap_size = size;
             munmap(map, size);
+            if (!xkb_ctx)
+                xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
             if (xkb_keymap)
                 xkb_keymap_unref(xkb_keymap);
-            xkb_keymap = xkb_keymap_new_from_string(xkb_ctx, keymap_text, XKB_KEYMAP_FORMAT_TEXT_V1,
-                                                    XKB_KEYMAP_COMPILE_NO_FLAGS);
+            xkb_keymap = xkb_ctx
+                ? xkb_keymap_new_from_string(xkb_ctx, keymap_text, XKB_KEYMAP_FORMAT_TEXT_V1,
+                                             XKB_KEYMAP_COMPILE_NO_FLAGS)
+                : NULL;
+            if (!xkb_keymap || seat_mods.group >= xkb_keymap_num_layouts(xkb_keymap))
+                seat_mods.group = 0;
+            sessions_upload_keymap();
         }
     }
     close(fd);
@@ -221,10 +272,24 @@ static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_
 static void kb_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *f, struct wl_array *a) {}
 static void kb_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *f) {}
 static void kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st) {}
-static void kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {}
+static void kb_modifiers(void *data, struct wl_keyboard *k, uint32_t serial,
+                         uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
+    (void)data;
+    (void)k;
+    (void)serial;
+    seat_mods.depressed = depressed;
+    seat_mods.latched = latched;
+    seat_mods.locked = locked;
+    if (xkb_keymap) {
+        xkb_layout_index_t n = xkb_keymap_num_layouts(xkb_keymap);
+        seat_mods.group = (n > 0 && group < n) ? group : 0;
+    } else {
+        seat_mods.group = group;
+    }
+}
 static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t delay) {}
 static const struct wl_keyboard_listener kb_listener = {
-    kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat,
+    kb_keymap, kb_enter, kb_leave, kb_key, kb_modifiers, kb_repeat,
 };
 
 static void registry_global(void *data, struct wl_registry *r, uint32_t name, const char *iface,
@@ -311,6 +376,21 @@ typedef struct {
     struct zwlr_virtual_pointer_v1 *pointer; /* bound to that screen, for absolute motion */
 } Stream;
 
+#define KEY_LEFTSHIFT 42
+#define KEY_RIGHTSHIFT 54
+#define KEY_RIGHTALT 100
+#define SHIFT_LEFT_BIT 1u
+#define SHIFT_RIGHT_BIT 2u
+#define MAX_ACTIVE_KEYSYMS 32
+
+typedef struct {
+    uint32_t keysym;
+    uint32_t keycode;
+    gboolean need_shift;
+    gboolean need_level3;
+    gboolean is_mod_key;
+} ActiveKeysym;
+
 typedef struct {
     char *handle;
     char *app_id;
@@ -323,11 +403,47 @@ typedef struct {
     GArray *streams; /* Stream */
     struct zwlr_virtual_pointer_v1 *pointer;
     struct zwp_virtual_keyboard_v1 *keyboard;
+    /* Modifier ownership: remote-pressed vs portal-synthesized Shift and Level3/AltGr. */
+    guint8 client_shift_mask;
+    gboolean synth_shift_down;
+    uint32_t client_level3_keys[4];
+    guint client_level3_count;
+    gboolean synth_level3_down;
+    uint32_t synth_level3_key;
+    ActiveKeysym active_keysyms[MAX_ACTIVE_KEYSYMS];
+    guint active_keysym_count;
 } Session;
 
 static GDBusConnection *conn;
 static GDBusNodeInfo *node;
 static GList *rd_sessions; /* Session* */
+
+static void sessions_upload_keymap(void) {
+    gboolean sent = FALSE;
+    for (GList *l = rd_sessions; l; l = l->next) {
+        Session *s = l->data;
+        if (s->keyboard && keymap_upload(s->keyboard))
+            sent = TRUE;
+    }
+    if (sent && wl)
+        wl_display_flush(wl);
+}
+
+static void release_synth_modifiers(Session *s) {
+    if (s->keyboard) {
+        guint32 t = now_ms();
+        if (s->synth_shift_down)
+            zwp_virtual_keyboard_v1_key(s->keyboard, t, KEY_LEFTSHIFT, 0);
+        if (s->synth_level3_down)
+            zwp_virtual_keyboard_v1_key(s->keyboard, t, s->synth_level3_key, 0);
+    }
+    s->synth_shift_down = FALSE;
+    s->synth_level3_down = FALSE;
+    s->synth_level3_key = 0;
+    s->client_shift_mask = 0;
+    s->client_level3_count = 0;
+    s->active_keysym_count = 0;
+}
 
 static Session *session_find(const char *handle) {
     for (GList *l = rd_sessions; l; l = l->next)
@@ -345,6 +461,7 @@ static void devices_destroy(Session *s) {
     }
     if (s->pointer)
         zwlr_virtual_pointer_v1_destroy(s->pointer);
+    release_synth_modifiers(s);
     if (s->keyboard)
         zwp_virtual_keyboard_v1_destroy(s->keyboard);
     s->pointer = NULL;
@@ -516,13 +633,14 @@ static gboolean devices_create(Session *s) {
         }
     }
     if (s->devices & DEVICE_KEYBOARD) {
-        int fd = memfd_create("infynitae-keymap", MFD_CLOEXEC);
-        if (fd < 0 || write(fd, keymap_text, keymap_size) != (ssize_t)keymap_size) {
-            if (fd >= 0)
-                close(fd);
+        int fd = keymap_memfd();
+        if (fd < 0)
+            return FALSE;
+        s->keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
+        if (!s->keyboard) {
+            close(fd);
             return FALSE;
         }
-        s->keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
         zwp_virtual_keyboard_v1_keymap(s->keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, keymap_size);
         close(fd);
     }
@@ -738,19 +856,88 @@ static void ask(Call *call) {
 
 /* ---- input ------------------------------------------------------------------------------ */
 
-/* the keycode (and whether Shift) that types `keysym` with the seat's keymap, first layout */
-static gboolean keysym_to_key(uint32_t keysym, uint32_t *key, gboolean *shift) {
+static xkb_layout_index_t active_layout_group(void) {
     if (!xkb_keymap)
+        return 0;
+    xkb_layout_index_t n = xkb_keymap_num_layouts(xkb_keymap);
+    return (n > 0 && seat_mods.group < n) ? seat_mods.group : 0;
+}
+
+static gboolean key_has_sym_level0(struct xkb_keymap *map, xkb_keycode_t kc,
+                                   xkb_layout_index_t group, xkb_keysym_t target) {
+    const xkb_keysym_t *syms = NULL;
+    int n = xkb_keymap_key_get_syms_by_level(map, kc, group, 0, &syms);
+    for (int i = 0; i < n; i++) {
+        if (syms[i] == target)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean find_level3_sym(struct xkb_keymap *map, xkb_layout_index_t group,
+                                xkb_keysym_t target, uint32_t *out_key) {
+    xkb_keycode_t min = xkb_keymap_min_keycode(map);
+    xkb_keycode_t max = xkb_keymap_max_keycode(map);
+    xkb_keycode_t ralt = xkb_keymap_key_by_name(map, "RALT");
+    xkb_keycode_t lvl3_fake = xkb_keymap_key_by_name(map, "LVL3");
+    xkb_keycode_t mdsw_fake = xkb_keymap_key_by_name(map, "MDSW");
+
+    if (ralt == XKB_KEYCODE_INVALID && (xkb_keycode_t)(KEY_RIGHTALT + 8) >= min &&
+        (xkb_keycode_t)(KEY_RIGHTALT + 8) <= max)
+        ralt = KEY_RIGHTALT + 8;
+
+    /* Prefer RALT when it maps to Level3 in the active group, then any other physical key,
+     * and only fall back to the virtual <LVL3>/<MDSW> keys if no physical key maps to it. */
+    if (ralt != XKB_KEYCODE_INVALID && ralt >= 8 && key_has_sym_level0(map, ralt, group, target)) {
+        *out_key = ralt - 8;
+        return TRUE;
+    }
+    for (xkb_keycode_t kc = min; kc <= max; kc++) {
+        if (kc < 8 || kc == lvl3_fake || kc == mdsw_fake)
+            continue;
+        if (key_has_sym_level0(map, kc, group, target)) {
+            *out_key = kc - 8;
+            return TRUE;
+        }
+    }
+    if (lvl3_fake != XKB_KEYCODE_INVALID && lvl3_fake >= 8 &&
+        key_has_sym_level0(map, lvl3_fake, group, target)) {
+        *out_key = lvl3_fake - 8;
+        return TRUE;
+    }
+    if (mdsw_fake != XKB_KEYCODE_INVALID && mdsw_fake >= 8 &&
+        key_has_sym_level0(map, mdsw_fake, group, target)) {
+        *out_key = mdsw_fake - 8;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean find_level3_key(struct xkb_keymap *map, xkb_layout_index_t group, uint32_t *out_key) {
+    if (!map)
         return FALSE;
-    xkb_keycode_t min = xkb_keymap_min_keycode(xkb_keymap), max = xkb_keymap_max_keycode(xkb_keymap);
-    for (xkb_level_index_t level = 0; level < 2; level++) {
-        for (xkb_keycode_t kc = min; kc <= max; kc++) {
-            const xkb_keysym_t *syms;
-            int n = xkb_keymap_key_get_syms_by_level(xkb_keymap, kc, 0, level, &syms);
-            for (int i = 0; i < n; i++) {
-                if (syms[i] == keysym) {
-                    *key = kc - 8;
-                    *shift = level == 1;
+    if (find_level3_sym(map, group, XKB_KEY_ISO_Level3_Shift, out_key))
+        return TRUE;
+    if (find_level3_sym(map, group, XKB_KEY_Mode_switch, out_key))
+        return TRUE;
+    /* Fall back to KEY_RIGHTALT only when it is in the keymap and actually sets Mod5
+     * without Alt (Mod1) in the active layout group. */
+    xkb_keycode_t ralt = KEY_RIGHTALT + 8;
+    if (ralt >= xkb_keymap_min_keycode(map) && ralt <= xkb_keymap_max_keycode(map)) {
+        /* XKB_MOD_NAME_MOD5 / XKB_MOD_NAME_MOD1 were added in libxkbcommon 1.8; use literal names for 1.6+ compat. */
+        xkb_mod_index_t mod5 = xkb_keymap_mod_get_index(map, "Mod5");
+        xkb_mod_index_t mod1 = xkb_keymap_mod_get_index(map, "Mod1");
+        if (mod5 != XKB_MOD_INVALID) {
+            struct xkb_state *st = xkb_state_new(map);
+            if (st) {
+                xkb_state_update_mask(st, 0, 0, 0, 0, 0, group);
+                xkb_state_update_key(st, ralt, XKB_KEY_DOWN);
+                gboolean ok = xkb_state_mod_index_is_active(st, mod5, XKB_STATE_MODS_EFFECTIVE) > 0 &&
+                              (mod1 == XKB_MOD_INVALID ||
+                               xkb_state_mod_index_is_active(st, mod1, XKB_STATE_MODS_EFFECTIVE) <= 0);
+                xkb_state_unref(st);
+                if (ok) {
+                    *out_key = KEY_RIGHTALT;
                     return TRUE;
                 }
             }
@@ -759,7 +946,270 @@ static gboolean keysym_to_key(uint32_t keysym, uint32_t *key, gboolean *shift) {
     return FALSE;
 }
 
-#define KEY_LEFTSHIFT 42
+static gboolean is_level3_keycode(uint32_t key) {
+    if (!xkb_keymap)
+        return FALSE;
+    xkb_layout_index_t group = active_layout_group();
+    xkb_keycode_t kc = key + 8;
+    if (kc < xkb_keymap_min_keycode(xkb_keymap) || kc > xkb_keymap_max_keycode(xkb_keymap))
+        return FALSE;
+    if (key_has_sym_level0(xkb_keymap, kc, group, XKB_KEY_ISO_Level3_Shift) ||
+        key_has_sym_level0(xkb_keymap, kc, group, XKB_KEY_Mode_switch))
+        return TRUE;
+    uint32_t l3 = 0;
+    return find_level3_key(xkb_keymap, group, &l3) && l3 == key;
+}
+
+static gboolean keysym_find_in_group(xkb_keysym_t target, xkb_layout_index_t group,
+                                     gboolean has_level3, uint32_t *key,
+                                     gboolean *need_shift, gboolean *need_level3) {
+    if (target == XKB_KEY_ISO_Level3_Shift || target == XKB_KEY_Mode_switch) {
+        uint32_t l3 = 0;
+        if (find_level3_sym(xkb_keymap, group, target, &l3)) {
+            *key = l3;
+            *need_shift = FALSE;
+            *need_level3 = FALSE;
+            return TRUE;
+        }
+    }
+    xkb_keycode_t min = xkb_keymap_min_keycode(xkb_keymap);
+    xkb_keycode_t max = xkb_keymap_max_keycode(xkb_keymap);
+    xkb_level_index_t max_level = has_level3 ? 4 : 2;
+    /* Prefer standard keycodes (<= 255, which also work in XWayland) over extended keys (> 255,
+     * such as I443 EuroSign) before falling back to extended keycodes. */
+    for (int pass = 0; pass < 2; pass++) {
+        xkb_keycode_t lo = pass == 0 ? (min < 8 ? 8 : min) : 256;
+        xkb_keycode_t hi = pass == 0 ? (max < 255 ? max : 255) : max;
+        if (lo > hi)
+            continue;
+        for (xkb_level_index_t level = 0; level < max_level; level++) {
+            for (xkb_keycode_t kc = lo; kc <= hi; kc++) {
+                const xkb_keysym_t *syms = NULL;
+                int n = xkb_keymap_key_get_syms_by_level(xkb_keymap, kc, group, level, &syms);
+                for (int i = 0; i < n; i++) {
+                    if (syms[i] == target) {
+                        *key = kc - 8;
+                        *need_shift = (level == 1 || level == 3);
+                        *need_level3 = (level == 2 || level == 3);
+                        return TRUE;
+                    }
+                }
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* Finds the evdev keycode and synthetic modifiers (Shift, Level3/AltGr) that type `keysym`
+ * in the seat's active layout group (falling back to group 0) across levels 0..3.
+ * Unicode keysyms (0x01000000 | cp) and named XKB keysyms are normalized against each other
+ * within the active layout; keysyms absent from the active layout return FALSE cleanly.
+ * A temporary one-key XKB map is not used because Smithay broadcasts non-seat virtual
+ * keyboard keymaps to every wl_keyboard (clobbering kb_keymap() and other clients) and
+ * drops seat-keyboard routing on the virtual keyboard. */
+static gboolean keysym_to_key(uint32_t keysym, uint32_t *key, gboolean *need_shift,
+                              gboolean *need_level3, uint32_t *level3_key) {
+    if (!xkb_keymap || keysym == XKB_KEY_NoSymbol)
+        return FALSE;
+    xkb_layout_index_t group = active_layout_group();
+    uint32_t l3 = 0;
+    gboolean has_level3 = find_level3_key(xkb_keymap, group, &l3);
+    if (level3_key)
+        *level3_key = has_level3 ? l3 : 0;
+
+    if (keysym_find_in_group(keysym, group, has_level3, key, need_shift, need_level3))
+        return TRUE;
+
+    uint32_t cp = xkb_keysym_to_utf32(keysym);
+    if (cp != 0) {
+        xkb_keysym_t canonical = xkb_utf32_to_keysym(cp);
+        if (canonical != XKB_KEY_NoSymbol && canonical != keysym &&
+            keysym_find_in_group(canonical, group, has_level3, key, need_shift, need_level3))
+            return TRUE;
+        xkb_keysym_t unicode_sym = 0x01000000u | cp;
+        if (unicode_sym != keysym && unicode_sym != canonical &&
+            keysym_find_in_group(unicode_sym, group, has_level3, key, need_shift, need_level3))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean client_level3_held(const Session *s) {
+    return s->client_level3_count > 0;
+}
+
+static void client_level3_add(Session *s, uint32_t key) {
+    for (guint i = 0; i < s->client_level3_count; i++) {
+        if (s->client_level3_keys[i] == key)
+            return;
+    }
+    if (s->client_level3_count < G_N_ELEMENTS(s->client_level3_keys))
+        s->client_level3_keys[s->client_level3_count++] = key;
+}
+
+static gboolean client_level3_remove(Session *s, uint32_t key) {
+    for (guint i = 0; i < s->client_level3_count; i++) {
+        if (s->client_level3_keys[i] == key) {
+            s->client_level3_keys[i] = s->client_level3_keys[--s->client_level3_count];
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void send_client_keycode(Session *s, guint32 t, uint32_t key, gboolean pressed) {
+    if (pressed) {
+        if (key == KEY_LEFTSHIFT) {
+            s->client_shift_mask |= SHIFT_LEFT_BIT;
+            if (s->synth_shift_down) {
+                /* Key is already down on the virtual keyboard; transfer ownership to client. */
+                s->synth_shift_down = FALSE;
+                return;
+            }
+        } else if (key == KEY_RIGHTSHIFT) {
+            s->client_shift_mask |= SHIFT_RIGHT_BIT;
+        } else if (is_level3_keycode(key)) {
+            client_level3_add(s, key);
+            if (s->synth_level3_down && s->synth_level3_key == key) {
+                s->synth_level3_down = FALSE;
+                s->synth_level3_key = 0;
+                return;
+            }
+        }
+        zwp_virtual_keyboard_v1_key(s->keyboard, t, key, 1);
+    } else {
+        if (key == KEY_LEFTSHIFT) {
+            gboolean held = (s->client_shift_mask & SHIFT_LEFT_BIT) != 0;
+            s->client_shift_mask &= (guint8)~SHIFT_LEFT_BIT;
+            if (!held && s->synth_shift_down)
+                return;
+        } else if (key == KEY_RIGHTSHIFT) {
+            s->client_shift_mask &= (guint8)~SHIFT_RIGHT_BIT;
+        } else if (!client_level3_remove(s, key)) {
+            if (s->synth_level3_down && s->synth_level3_key == key)
+                return;
+        }
+        zwp_virtual_keyboard_v1_key(s->keyboard, t, key, 0);
+    }
+}
+
+static void active_keysym_set(Session *s, uint32_t keysym, uint32_t keycode,
+                              gboolean need_shift, gboolean need_level3, gboolean is_mod_key) {
+    for (guint i = 0; i < s->active_keysym_count; i++) {
+        if (s->active_keysyms[i].keysym == keysym) {
+            s->active_keysyms[i].keycode = keycode;
+            s->active_keysyms[i].need_shift = need_shift;
+            s->active_keysyms[i].need_level3 = need_level3;
+            s->active_keysyms[i].is_mod_key = is_mod_key;
+            return;
+        }
+    }
+    if (s->active_keysym_count < MAX_ACTIVE_KEYSYMS) {
+        s->active_keysyms[s->active_keysym_count++] = (ActiveKeysym){
+            .keysym = keysym,
+            .keycode = keycode,
+            .need_shift = need_shift,
+            .need_level3 = need_level3,
+            .is_mod_key = is_mod_key,
+        };
+    }
+}
+
+static gboolean active_keysym_take(Session *s, uint32_t keysym, ActiveKeysym *out) {
+    for (guint i = 0; i < s->active_keysym_count; i++) {
+        if (s->active_keysyms[i].keysym == keysym) {
+            *out = s->active_keysyms[i];
+            s->active_keysyms[i] = s->active_keysyms[--s->active_keysym_count];
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void notify_keysym(Session *s, guint32 t, gint32 raw_keysym, guint32 state) {
+    if (raw_keysym <= 0)
+        return;
+    uint32_t keysym = (uint32_t)raw_keysym;
+    if (state) {
+        uint32_t key = 0, level3_key = 0;
+        gboolean need_shift = FALSE, need_level3 = FALSE;
+        if (!keysym_to_key(keysym, &key, &need_shift, &need_level3, &level3_key))
+            return;
+        gboolean is_mod = !need_shift && !need_level3 &&
+                          (key == KEY_LEFTSHIFT || key == KEY_RIGHTSHIFT || is_level3_keycode(key));
+        if (is_mod) {
+            send_client_keycode(s, t, key, TRUE);
+            active_keysym_set(s, keysym, key, FALSE, FALSE, TRUE);
+            return;
+        }
+        if (need_shift) {
+            if (s->client_shift_mask == 0 && !s->synth_shift_down) {
+                zwp_virtual_keyboard_v1_key(s->keyboard, t, KEY_LEFTSHIFT, 1);
+                s->synth_shift_down = TRUE;
+            }
+        } else if (s->synth_shift_down) {
+            zwp_virtual_keyboard_v1_key(s->keyboard, t, KEY_LEFTSHIFT, 0);
+            s->synth_shift_down = FALSE;
+        }
+        if (need_level3) {
+            if (!client_level3_held(s)) {
+                if (s->synth_level3_down && s->synth_level3_key != level3_key) {
+                    zwp_virtual_keyboard_v1_key(s->keyboard, t, s->synth_level3_key, 0);
+                    s->synth_level3_down = FALSE;
+                }
+                if (!s->synth_level3_down) {
+                    zwp_virtual_keyboard_v1_key(s->keyboard, t, level3_key, 1);
+                    s->synth_level3_down = TRUE;
+                    s->synth_level3_key = level3_key;
+                }
+            }
+        } else if (s->synth_level3_down) {
+            zwp_virtual_keyboard_v1_key(s->keyboard, t, s->synth_level3_key, 0);
+            s->synth_level3_down = FALSE;
+            s->synth_level3_key = 0;
+        }
+        zwp_virtual_keyboard_v1_key(s->keyboard, t, key, 1);
+        active_keysym_set(s, keysym, key, need_shift, need_level3, FALSE);
+    } else {
+        ActiveKeysym ak;
+        if (active_keysym_take(s, keysym, &ak)) {
+            if (ak.is_mod_key) {
+                send_client_keycode(s, t, ak.keycode, FALSE);
+                return;
+            }
+            zwp_virtual_keyboard_v1_key(s->keyboard, t, ak.keycode, 0);
+            gboolean still_shift = FALSE, still_level3 = FALSE;
+            for (guint i = 0; i < s->active_keysym_count; i++) {
+                if (!s->active_keysyms[i].is_mod_key) {
+                    if (s->active_keysyms[i].need_shift)
+                        still_shift = TRUE;
+                    if (s->active_keysyms[i].need_level3)
+                        still_level3 = TRUE;
+                }
+            }
+            if (s->synth_shift_down && !still_shift) {
+                zwp_virtual_keyboard_v1_key(s->keyboard, t, KEY_LEFTSHIFT, 0);
+                s->synth_shift_down = FALSE;
+            }
+            if (s->synth_level3_down && !still_level3) {
+                zwp_virtual_keyboard_v1_key(s->keyboard, t, s->synth_level3_key, 0);
+                s->synth_level3_down = FALSE;
+                s->synth_level3_key = 0;
+            }
+        } else {
+            uint32_t key = 0, level3_key = 0;
+            gboolean need_shift = FALSE, need_level3 = FALSE;
+            if (!keysym_to_key(keysym, &key, &need_shift, &need_level3, &level3_key))
+                return;
+            gboolean is_mod = !need_shift && !need_level3 &&
+                              (key == KEY_LEFTSHIFT || key == KEY_RIGHTSHIFT || is_level3_keycode(key));
+            if (is_mod)
+                send_client_keycode(s, t, key, FALSE);
+            else
+                zwp_virtual_keyboard_v1_key(s->keyboard, t, key, 0);
+        }
+    }
+}
 
 static void notify(Session *s, const char *method, GVariant *params) {
     guint32 t = now_ms();
@@ -818,19 +1268,13 @@ static void notify(Session *s, const char *method, GVariant *params) {
         gint32 key;
         guint32 state;
         g_variant_get(params, "(o@a{sv}iu)", NULL, NULL, &key, &state);
-        zwp_virtual_keyboard_v1_key(s->keyboard, t, key, state ? 1 : 0);
+        if (key >= 0)
+            send_client_keycode(s, t, (uint32_t)key, state != 0);
     } else if (g_strcmp0(method, "NotifyKeyboardKeysym") == 0 && s->keyboard) {
         gint32 keysym;
-        guint32 state, key;
-        gboolean shift;
+        guint32 state;
         g_variant_get(params, "(o@a{sv}iu)", NULL, NULL, &keysym, &state);
-        if (keysym_to_key(keysym, &key, &shift)) {
-            if (shift && state)
-                zwp_virtual_keyboard_v1_key(s->keyboard, t, KEY_LEFTSHIFT, 1);
-            zwp_virtual_keyboard_v1_key(s->keyboard, t, key, state ? 1 : 0);
-            if (shift && !state)
-                zwp_virtual_keyboard_v1_key(s->keyboard, t, KEY_LEFTSHIFT, 0);
-        }
+        notify_keysym(s, t, keysym, state);
     }
     if (wl)
         wl_display_flush(wl);
