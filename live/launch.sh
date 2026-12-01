@@ -188,6 +188,8 @@ GM_ARGS
                     exec nemo
                 elif command -v dolphin >/dev/null 2>&1; then
                     exec dolphin --new-window
+                elif command -v pcmanfm-qt >/dev/null 2>&1; then
+                    exec pcmanfm-qt
                 else
                     exec $TERM_CMD -e sh -c "ls -la; exec \$SHELL"
                 fi

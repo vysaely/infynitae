@@ -162,9 +162,9 @@ PAN_MODE="free"
     #    grab    the canvas moves under a fixed cursor
     #    rts     camera grip (edge-scroll style)
 
-ZOOM_FEEL="smooth"
+ZOOM_FEEL="instant"
     # How camera zooms move (wheel, fit, overview, window slots, back)
-    # default: smooth
+    # default: instant
     #   instant  each step written at once
     #   quick    fast glide (about 100 ms)
     #   smooth   gentle glide (about 165 ms)
@@ -472,7 +472,7 @@ LAUNCHER="auto"
 FILE_MANAGER="auto"
     # Super+E (terminal ones like yazi, lf open in TERMINAL)
     # default: auto
-    # options: auto  · any command
+    #   auto    yazi, lf, thunar, nemo, dolphin or pcmanfm-qt  · any command
 
 FILE_PICKER="infynitae"
     # Open and Save file dialogs through xdg-desktop-portal [reload]
@@ -514,16 +514,16 @@ XWAYLAND="true"
     # default: true
     # options: true  · false
 
-SESSION_RESTORE="restart"
+SESSION_RESTORE="false"
     # Save and reopen the apps that were open, where they were [reload]
     # restart: only after the compositor restarts, never after the PC restarts
-    # default: restart
-    # options: true  · restart  · false
+    # default: false
+    # options: false  · restart  · true
 
-START_TERMINAL="true"
+START_TERMINAL="false"
     # Open a terminal at login when nothing was restored [at login]
-    # default: true
-    # options: true  · false
+    # default: false
+    # options: false  · true
 
 CLIPBOARD_PERSIST="true"
     # Keep the clipboard after the app that copied closes: the compositor keeps a copy of its
@@ -853,9 +853,16 @@ RECORD_CODEC="hevc"
     # options: hevc  · auto  · av1  · h264
 
 RECORD_AUDIO="desktop"
-    # The system's default devices (the microphone only for mic or both)
+    # Which audio tracks are recorded (microphone only when requested)
     # default: desktop
-    # options: desktop  · mic  · both  · none
+    #   desktop    one track: the PC's default output
+    #   mic        one track: the default microphone
+    #   both       one mixed track: desktop + microphone
+    #   separate   two unmixed tracks: desktop and microphone
+    #   tracks     separate tracks: desktop, microphone, and each running app (gpu-screen-recorder)
+    #   custom     comma-separated tracks, e.g. "desktop,mic,apps" or "desktop,mic,app:Firefox"
+    #              (',' = separate track, '|' = mix onto one track)
+    #   none       no audio
     #RECORD_NOTIFY="false"   no notification when recording starts, stops or a clip is saved
 
 

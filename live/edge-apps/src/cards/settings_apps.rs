@@ -60,7 +60,7 @@ pub const FOUND: &[FoundSetting] = &[
         name: "Files",
         says: "",
         categories: &["FileManager"],
-        auto_order: &["yazi", "lf", "thunar", "nemo", "dolphin"],
+        auto_order: &["yazi", "lf", "thunar", "nemo", "dolphin", "pcmanfm-qt"],
         after: After::Use,
     },
     FoundSetting {

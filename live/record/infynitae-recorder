@@ -170,14 +170,124 @@ detect_encoder_pipeline() {
 }
 
 # ---- The audio input ----
-# RECORD_AUDIO: desktop (the default output's sound) | mic (the default input) | both (mixed) |
-# none. The devices are the system's defaults when recording starts. "true"/"false" are the old
-# spellings of desktop/none. The microphone is only ever recorded when asked for.
+# RECORD_AUDIO:
+#   desktop (one track: default output) | mic (one track: default input) | both (one mixed track) |
+#   separate (two tracks: desktop + mic) | tracks / all / apps (separate tracks: desktop + mic +
+#   every running app from `gpu-screen-recorder --list-application-audio`) |
+#   comma-separated track list (e.g. "desktop,mic,apps" or "desktop,mic,app:Firefox", where ','
+#   starts a new audio track and '|' mixes sources onto one track) | none.
+# "true"/"false" are the old spellings of desktop/none. The microphone is only ever recorded when asked for.
+gsr_audio_tracks() {
+    raw="${RECORD_AUDIO:-desktop}"
+    raw_lc=$(printf '%s' "$raw" | tr 'A-Z' 'a-z')
+    case "$raw_lc" in
+        ''|none|false|0|no|off) return 0 ;;
+        desktop|true|1|yes|on) printf '%s\n' "default_output"; return 0 ;;
+        mic|microphone) printf '%s\n' "default_input"; return 0 ;;
+        both) printf '%s\n' "default_output|default_input"; return 0 ;;
+        separate) printf '%s\n%s\n' "default_output" "default_input"; return 0 ;;
+        tracks|all|apps) spec="desktop,mic,apps" ;;
+        *) spec="$raw" ;;
+    esac
+
+    seen=""
+    emit_track() {
+        t="$1"
+        [ -n "$t" ] || return 0
+        case "$seen" in
+            *"
+$t
+"*) return 0 ;;
+        esac
+        seen="${seen}
+${t}
+"
+        printf '%s\n' "$t"
+    }
+
+    map_audio_item() {
+        item=$(printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        item_lc=$(printf '%s' "$item" | tr 'A-Z' 'a-z')
+        case "$item_lc" in
+            '') printf '%s' "" ;;
+            desktop|output|default_output) printf '%s' "default_output" ;;
+            mic|microphone|input|default_input) printf '%s' "default_input" ;;
+            *) printf '%s' "$item" ;;
+        esac
+    }
+
+    old_ifs=$IFS
+    IFS=','
+    set -f
+    # shellcheck disable=SC2086
+    for entry in $spec; do
+        set +f
+        IFS=$old_ifs
+        trimmed=$(printf '%s' "$entry" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        trimmed_lc=$(printf '%s' "$trimmed" | tr 'A-Z' 'a-z')
+        case "$trimmed_lc" in
+            '') ;;
+            apps)
+                if command -v gpu-screen-recorder >/dev/null 2>&1; then
+                    app_list=$(gpu-screen-recorder --list-application-audio 2>/dev/null || true)
+                    if [ -n "$app_list" ]; then
+                        IFS='
+'
+                        for app in $app_list; do
+                            app_trim=$(printf '%s' "$app" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+                            [ -n "$app_trim" ] && emit_track "app:$app_trim"
+                        done
+                        IFS=$old_ifs
+                    fi
+                fi
+                ;;
+            *)
+                mapped=""
+                IFS='|'
+                set -f
+                # shellcheck disable=SC2086
+                for part in $trimmed; do
+                    set +f
+                    IFS=$old_ifs
+                    m=$(map_audio_item "$part")
+                    if [ -n "$m" ]; then
+                        if [ -n "$mapped" ]; then
+                            mapped="${mapped}|${m}"
+                        else
+                            mapped="$m"
+                        fi
+                    fi
+                done
+                set +f
+                IFS=$old_ifs
+                emit_track "$mapped"
+                ;;
+        esac
+        IFS=','
+        set -f
+    done
+    set +f
+    IFS=$old_ifs
+}
+
 detect_audio_args() {
-    case "$(echo "${RECORD_AUDIO:-desktop}" | tr 'A-Z' 'a-z')" in
-        desktop|true|1|yes|on) want_desktop=1; want_mic=0 ;;
-        mic|microphone) want_desktop=0; want_mic=1 ;;
-        both|all) want_desktop=1; want_mic=1 ;;
+    raw_lc=$(printf '%s' "${RECORD_AUDIO:-desktop}" | tr 'A-Z' 'a-z')
+    want_desktop=0; want_mic=0; separate_tracks=0
+    case "$raw_lc" in
+        ''|none|false|0|no|off) echo ""; return ;;
+        desktop|true|1|yes|on) want_desktop=1 ;;
+        mic|microphone) want_mic=1 ;;
+        both) want_desktop=1; want_mic=1 ;;
+        separate|tracks|all|apps) want_desktop=1; want_mic=1; separate_tracks=1 ;;
+        *,*)
+            separate_tracks=1
+            case ",$raw_lc," in
+                *,desktop,*|*,desktop\|*|*\|desktop,*|*,default_output,*) want_desktop=1 ;;
+            esac
+            case ",$raw_lc," in
+                *,mic,*|*,microphone,*|*,mic\|*|*\|mic,*|*,default_input,*) want_mic=1 ;;
+            esac
+            ;;
         *) echo ""; return ;;
     esac
     command -v pactl >/dev/null 2>&1 || { echo ""; return; }
@@ -192,8 +302,13 @@ detect_audio_args() {
         [ -n "$SOURCE" ] && works "$SOURCE" && mic="$SOURCE"
     fi
     if [ -n "$desk" ] && [ -n "$mic" ]; then
-        # input 0 is the video; 1 and 2 are mixed into one track
-        echo "-f pulse -i $desk -f pulse -i $mic -filter_complex [1:a][2:a]amix=inputs=2:duration=longest[a] -map 0:v -map [a] -c:a aac -b:a 192k"
+        if [ "$separate_tracks" = 1 ]; then
+            # input 0 is the video; 1 and 2 are kept as separate audio tracks
+            echo "-f pulse -i $desk -f pulse -i $mic -map 0:v -map 1:a -map 2:a -c:a aac -b:a 192k"
+        else
+            # input 0 is the video; 1 and 2 are mixed into one track
+            echo "-f pulse -i $desk -f pulse -i $mic -filter_complex [1:a][2:a]amix=inputs=2:duration=longest[a] -map 0:v -map [a] -c:a aac -b:a 192k"
+        fi
     elif [ -n "$desk$mic" ]; then
         echo "-f pulse -i $desk$mic -c:a aac -b:a 192k"
     else
@@ -255,11 +370,18 @@ start_gsr_replay() {
     set -- -w screen -f "$RECORD_FPS" -r "$TOTAL_SECS" -c mp4 -k "$(gsr_codec)" -o "$out"
     [ "$storage" = disk ] && set -- "$@" -replay-storage disk
     [ "$out" != "$CLIPS_DIR" ] && set -- "$@" -sc "$(readlink -f "$0")"
-    case "$(echo "${RECORD_AUDIO:-desktop}" | tr 'A-Z' 'a-z')" in
-        desktop|true|1|yes|on) set -- "$@" -a default_output ;;
-        mic|microphone) set -- "$@" -a default_input ;;
-        both|all) set -- "$@" -a "default_output|default_input" ;;
-    esac
+    AUDIO_TRACKS=$(gsr_audio_tracks)
+    if [ -n "$AUDIO_TRACKS" ]; then
+        old_ifs=$IFS
+        IFS='
+'
+        set -f
+        for track in $AUDIO_TRACKS; do
+            [ -n "$track" ] && set -- "$@" -a "$track"
+        done
+        set +f
+        IFS=$old_ifs
+    fi
     echo "[infynitae-recorder] Replay buffer: gpu-screen-recorder ($*)"
     exec nice -n 10 gpu-screen-recorder "$@"
 }
@@ -393,8 +515,8 @@ save_replay_clip() {
         DURATION_STR="${DURATION_MIN}m"
     fi
 
-    # stream-copy concat (no re-encoding)
-    ffmpeg -loglevel error -y -f concat -safe 0 -i "$CONCAT_LIST" -c copy "$OUT_FILE"
+    # stream-copy concat (no re-encoding; -map 0 keeps all audio tracks)
+    ffmpeg -loglevel error -y -f concat -safe 0 -i "$CONCAT_LIST" -map 0 -c copy "$OUT_FILE"
     rm -f "$CONCAT_LIST"
 
     notify_toast "Clip saved (${DURATION_STR})" "Saved to ${OUT_FILE##*/}"

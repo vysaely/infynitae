@@ -337,7 +337,7 @@ fn run() -> ExitCode {
     if let Ok(mode) = std::env::var("PAN_MODE") {
         core.set_pan_mode(parse_pan_mode(&mode));
     }
-    core.set_zoom_feel(infynitae_core::navigation::ZoomFeel::Smooth);
+    core.set_zoom_feel(infynitae_core::navigation::ZoomFeel::Instant);
     if let Ok(feel) = std::env::var("ZOOM_FEEL") {
         core.set_zoom_feel(infynitae_core::navigation::ZoomFeel::parse(&feel));
     }

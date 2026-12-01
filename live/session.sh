@@ -400,7 +400,7 @@ fi
 RESTORE_BIN=$(infy_bin infynitae-restore || true)
 RESTORE_SESSION=false
 # restart: the watcher runs as with true; restore and check skip a snapshot from before this boot
-if infy_on "${SESSION_RESTORE:-restart}" || [ "${SESSION_RESTORE:-restart}" = restart ]; then
+if infy_on "${SESSION_RESTORE:-false}" || [ "${SESSION_RESTORE:-false}" = restart ]; then
     if [ -n "$RESTORE_BIN" ]; then
         # check: a saved window whose app can be launched (else the terminal below starts).
         # The watcher starts once the restore is done: a snapshot taken while windows are
@@ -419,7 +419,7 @@ fi
 if [ "$RESTORE_SESSION" = "true" ]; then
     exit 0
 fi
-if ! infy_on "${START_TERMINAL:-true}"; then
+if ! infy_on "${START_TERMINAL:-false}"; then
     exit 0
 fi
 

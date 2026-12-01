@@ -35,13 +35,13 @@ pub enum ZoomFeel {
 }
 
 impl ZoomFeel {
-    /// Parses a `ZOOM_FEEL` config value, defaulting unrecognized values to `Smooth`.
+    /// Parses a `ZOOM_FEEL` config value, defaulting unrecognized values to `Instant`.
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "instant" => Self::Instant,
             "quick" => Self::Quick,
+            "smooth" => Self::Smooth,
             "floaty" => Self::Floaty,
-            _ => Self::Smooth,
+            _ => Self::Instant,
         }
     }
 
@@ -1254,13 +1254,13 @@ mod tests {
     }
 
     #[test]
-    fn zoom_feel_parses_all_values_and_defaults_to_smooth() {
+    fn zoom_feel_parses_all_values_and_defaults_to_instant() {
         assert_eq!(ZoomFeel::parse("instant"), ZoomFeel::Instant);
         assert_eq!(ZoomFeel::parse("QUICK"), ZoomFeel::Quick);
         assert_eq!(ZoomFeel::parse("smooth"), ZoomFeel::Smooth);
         assert_eq!(ZoomFeel::parse("floaty"), ZoomFeel::Floaty);
-        assert_eq!(ZoomFeel::parse("unknown"), ZoomFeel::Smooth);
-        assert_eq!(ZoomFeel::parse(""), ZoomFeel::Smooth);
+        assert_eq!(ZoomFeel::parse("unknown"), ZoomFeel::Instant);
+        assert_eq!(ZoomFeel::parse(""), ZoomFeel::Instant);
         assert!(ZoomFeel::Instant.tau_secs().is_none());
         let q = ZoomFeel::Quick.tau_secs().unwrap() * LN_20 * 1000.0;
         let s = ZoomFeel::Smooth.tau_secs().unwrap() * LN_20 * 1000.0;
