@@ -1,0 +1,818 @@
+#!/bin/sh
+# tools/test-portal-remote-desktop: verifies live/portal/remote-desktop.c (D-Bus introspection,
+# CreateSession, SelectDevices, learn_wayland_display, duplicate Start guard, Request.Close,
+# Session.Close, stream-to-output matching without window/output coordinate collisions) and the
+# portal helper scripts (live/screenshare-chooser, live/remote/remote-desktop-ask) resolving
+# paths via ~/.config/infynitae/checkout without hardcoded ~/infynitae or fuzzel.
+# Runs on a private dbus-run-session with stand-in HOME, XDG_RUNTIME_DIR, and XDG_STATE_HOME,
+# so nothing touches the running desktop.
+set -eu
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d "/tmp/infynitae-test-portal-rd.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+P="$REPO_DIR/live/portal"
+MODS="gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm"
+
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1: $2"; fail=1; }
+check() {
+    if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi
+}
+
+# 1. Build infynitae-portal cleanly with -Wall -Werror (and -Wextra -Wno-unused-parameter on
+# remote-desktop.c and screencast.c).
+# shellcheck disable=SC2046
+if gcc -O2 -Wall -Wextra -Wno-unused-parameter -Werror -c $(pkg-config --cflags $MODS) \
+        "$P/remote-desktop.c" -o "$TMP/rd.o" \
+    && gcc -O2 -Wall -Wextra -Wno-unused-parameter -Werror -c $(pkg-config --cflags $MODS) \
+        "$P/screencast.c" -o "$TMP/sc.o" \
+    && gcc -O2 -Wall -Werror $(pkg-config --cflags $MODS) -o "$TMP/portal" \
+        "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+        "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" \
+        "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
+        "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
+        "$P/ext-image-capture-source-v1-protocol.c" \
+        "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
+        $(pkg-config --libs $MODS); then
+    ok "infynitae-portal compiles cleanly (-Wall -Werror; remote-desktop.c/screencast.c -Wextra)"
+else
+    bad "infynitae-portal compile" "compiler failed"
+    exit 1
+fi
+
+# 2. Unit check: keep_streams + devices_create output (x, y) matching for monitor vs window streams.
+# Wraps only the Wayland client wire boundary (wl_proxy_marshal_flags / wl_proxy_get_version /
+# wl_display_flush) so no compositor is needed.
+cat > "$TMP/unit_streams.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "remote-desktop.c"
+
+static int ptr_with_output_calls = 0;
+static struct wl_output *last_bound_output = NULL;
+
+uint32_t __wrap_wl_proxy_get_version(struct wl_proxy *p) {
+    (void)p;
+    return 2;
+}
+
+int __wrap_wl_display_flush(struct wl_display *d) {
+    (void)d;
+    return 0;
+}
+
+struct wl_proxy *__wrap_wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
+                                               const struct wl_interface *interface,
+                                               uint32_t version, uint32_t flags, ...) {
+    (void)proxy; (void)interface; (void)version; (void)flags;
+    va_list ap;
+    va_start(ap, flags);
+    if (opcode == ZWLR_VIRTUAL_POINTER_MANAGER_V1_CREATE_VIRTUAL_POINTER) {
+        (void)va_arg(ap, void *); /* seat */
+        va_end(ap);
+        return (struct wl_proxy *)(uintptr_t)0x1000;
+    }
+    if (opcode == ZWLR_VIRTUAL_POINTER_MANAGER_V1_CREATE_VIRTUAL_POINTER_WITH_OUTPUT) {
+        (void)va_arg(ap, void *); /* seat */
+        struct wl_output *out = va_arg(ap, struct wl_output *);
+        va_end(ap);
+        ptr_with_output_calls++;
+        last_bound_output = out;
+        return (struct wl_proxy *)out;
+    }
+    va_end(ap);
+    return NULL;
+}
+
+static GVariant *make_streams(void) {
+    GVariantBuilder arr, p;
+    g_variant_builder_init(&arr, G_VARIANT_TYPE("a(ua{sv})"));
+
+    /* 10: monitor stream at (0, 0) */
+    g_variant_builder_init(&p, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&p, "{sv}", "source_type", g_variant_new_uint32(CAST_MONITOR));
+    g_variant_builder_add(&p, "{sv}", "position", g_variant_new("(ii)", 0, 0));
+    g_variant_builder_add(&p, "{sv}", "size", g_variant_new("(ii)", 1920, 1080));
+    g_variant_builder_add(&arr, "(ua{sv})", 10u, &p);
+
+    /* 20: monitor stream at (1920, 0) */
+    g_variant_builder_init(&p, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&p, "{sv}", "source_type", g_variant_new_uint32(CAST_MONITOR));
+    g_variant_builder_add(&p, "{sv}", "position", g_variant_new("(ii)", 1920, 0));
+    g_variant_builder_add(&p, "{sv}", "size", g_variant_new("(ii)", 2560, 1440));
+    g_variant_builder_add(&arr, "(ua{sv})", 20u, &p);
+
+    /* 30: window stream without position (screencast.c omits position for CAST_WINDOW) */
+    g_variant_builder_init(&p, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&p, "{sv}", "source_type", g_variant_new_uint32(CAST_WINDOW));
+    g_variant_builder_add(&p, "{sv}", "size", g_variant_new("(ii)", 800, 600));
+    g_variant_builder_add(&arr, "(ua{sv})", 30u, &p);
+
+    /* 40: window stream with explicit position (0, 0) must still not bind to output (0, 0) */
+    g_variant_builder_init(&p, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&p, "{sv}", "source_type", g_variant_new_uint32(CAST_WINDOW));
+    g_variant_builder_add(&p, "{sv}", "position", g_variant_new("(ii)", 0, 0));
+    g_variant_builder_add(&p, "{sv}", "size", g_variant_new("(ii)", 640, 480));
+    g_variant_builder_add(&arr, "(ua{sv})", 40u, &p);
+
+    /* 50: monitor stream missing position must not default-collide with output (0, 0) */
+    g_variant_builder_init(&p, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&p, "{sv}", "source_type", g_variant_new_uint32(CAST_MONITOR));
+    g_variant_builder_add(&p, "{sv}", "size", g_variant_new("(ii)", 1920, 1080));
+    g_variant_builder_add(&arr, "(ua{sv})", 50u, &p);
+
+    return g_variant_ref_sink(g_variant_builder_end(&arr));
+}
+
+int main(void) {
+    int rc = 0;
+    /* Pretend the Wayland compositor is connected so devices_create exercises stream matching. */
+    wl = (struct wl_display *)(uintptr_t)0x1;
+    vp_manager = (struct zwlr_virtual_pointer_manager_v1 *)(uintptr_t)0x2;
+    vk_manager = (struct zwp_virtual_keyboard_manager_v1 *)(uintptr_t)0x3;
+    seat = (struct wl_seat *)(uintptr_t)0x4;
+    keymap_text = g_strdup("xkb");
+
+    Output out_a = { .name = 1, .output = (struct wl_output *)(uintptr_t)0xA000, .x = 0, .y = 0, .w = 1920, .h = 1080 };
+    Output out_b = { .name = 2, .output = (struct wl_output *)(uintptr_t)0xB000, .x = 1920, .y = 0, .w = 2560, .h = 1440 };
+    outputs = g_list_append(outputs, &out_a);
+    outputs = g_list_append(outputs, &out_b);
+
+    Session s = { 0 };
+    s.remote = TRUE;
+    s.devices = DEVICE_POINTER;
+    s.streams = g_array_new(FALSE, TRUE, sizeof(Stream));
+
+    GVariant *streams = make_streams();
+    GVariantBuilder out;
+    g_variant_builder_init(&out, G_VARIANT_TYPE_VARDICT);
+    keep_streams(&s, streams, &out);
+    g_variant_builder_clear(&out);
+    g_variant_unref(streams);
+
+    if (!devices_create(&s)) {
+        fprintf(stderr, "FAIL devices_create returned FALSE\n");
+        return 1;
+    }
+
+    Stream *st0 = &g_array_index(s.streams, Stream, 0);
+    Stream *st1 = &g_array_index(s.streams, Stream, 1);
+    Stream *st2 = &g_array_index(s.streams, Stream, 2);
+    Stream *st3 = &g_array_index(s.streams, Stream, 3);
+    Stream *st4 = &g_array_index(s.streams, Stream, 4);
+
+    if (st0->pointer == (struct zwlr_virtual_pointer_v1 *)out_a.output)
+        printf("ok   monitor stream at (0,0) binds to output A\n");
+    else {
+        printf("FAIL monitor stream at (0,0) bound to %p, expected %p\n", (void *)st0->pointer, (void *)out_a.output);
+        rc = 1;
+    }
+    if (st1->pointer == (struct zwlr_virtual_pointer_v1 *)out_b.output)
+        printf("ok   monitor stream at (1920,0) binds to output B\n");
+    else {
+        printf("FAIL monitor stream at (1920,0) bound to %p, expected %p\n", (void *)st1->pointer, (void *)out_b.output);
+        rc = 1;
+    }
+    if (st2->pointer == NULL)
+        printf("ok   window stream without position does not collide with output at (0,0)\n");
+    else {
+        printf("FAIL window stream without position wrongly bound to %p\n", (void *)st2->pointer);
+        rc = 1;
+    }
+    if (st3->pointer == NULL)
+        printf("ok   window stream with position (0,0) does not bind to output at (0,0)\n");
+    else {
+        printf("FAIL window stream with position (0,0) wrongly bound to %p\n", (void *)st3->pointer);
+        rc = 1;
+    }
+    if (st4->pointer == NULL)
+        printf("ok   monitor stream missing position does not collide with output at (0,0)\n");
+    else {
+        printf("FAIL monitor stream missing position wrongly bound to %p\n", (void *)st4->pointer);
+        rc = 1;
+    }
+    if (ptr_with_output_calls == 2)
+        printf("ok   only the 2 positioned monitor streams created output-bound pointers\n");
+    else {
+        printf("FAIL expected 2 output-bound pointers, got %d\n", ptr_with_output_calls);
+        rc = 1;
+    }
+
+    g_array_unref(s.streams);
+    g_list_free(outputs);
+    g_free(keymap_text);
+    return rc;
+}
+EOF
+
+# shellcheck disable=SC2046
+if gcc -O1 -I"$P" $(pkg-config --cflags $MODS) -o "$TMP/unit_streams" \
+        "$TMP/unit_streams.c" "$P/screencast.c" \
+        "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
+        "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
+        "$P/ext-image-capture-source-v1-protocol.c" \
+        "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
+        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version -Wl,--wrap=wl_display_flush \
+        $(pkg-config --libs $MODS); then
+    if ! "$TMP/unit_streams"; then
+        fail=1
+    fi
+else
+    bad "unit_streams compile" "failed"
+fi
+
+# 3. D-Bus integration test on a private dbus-run-session.
+if ! command -v dbus-run-session >/dev/null 2>&1; then
+    echo "skip: no dbus-run-session"
+else
+    cat > "$TMP/driver.c" <<'EOF'
+#include <gio/gio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define DEST "org.freedesktop.impl.portal.desktop.infynitae"
+#define OBJ  "/org/freedesktop/portal/desktop"
+#define RD   "org.freedesktop.impl.portal.RemoteDesktop"
+#define SESS "org.freedesktop.impl.portal.Session"
+#define REQ  "org.freedesktop.impl.portal.Request"
+
+static int systemd_env_calls = 0;
+
+static const gchar systemd_xml[] =
+  "<node>"
+  "  <interface name='org.freedesktop.systemd1.Manager'>"
+  "    <property name='Environment' type='as' access='read'/>"
+  "  </interface>"
+  "</node>";
+
+static GVariant *systemd_get_prop(GDBusConnection *c, const gchar *sender, const gchar *path,
+                                  const gchar *iface, const gchar *prop, GError **error,
+                                  gpointer data) {
+    (void)c; (void)sender; (void)path; (void)iface; (void)error; (void)data;
+    if (g_strcmp0(prop, "Environment") == 0) {
+        systemd_env_calls++;
+        const char *env[] = { "XDG_SESSION_TYPE=wayland", "WAYLAND_DISPLAY=wayland-rd-test", NULL };
+        return g_variant_new_strv(env, -1);
+    }
+    return NULL;
+}
+
+static const GDBusInterfaceVTable systemd_vtable = { NULL, systemd_get_prop, NULL, { 0 } };
+
+typedef struct {
+    GMainLoop *loop;
+    GVariant *reply;
+    GError *err;
+    gboolean done;
+    gboolean timed_out;
+} AsyncCall;
+
+static void on_done(GObject *src, GAsyncResult *res, gpointer data) {
+    AsyncCall *ac = data;
+    ac->reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &ac->err);
+    ac->done = TRUE;
+    if (ac->loop && g_main_loop_is_running(ac->loop))
+        g_main_loop_quit(ac->loop);
+}
+
+static gboolean on_timeout(gpointer data) {
+    AsyncCall *ac = data;
+    ac->timed_out = TRUE;
+    if (ac->loop && g_main_loop_is_running(ac->loop))
+        g_main_loop_quit(ac->loop);
+    return G_SOURCE_REMOVE;
+}
+
+static void pump_until_file(const char *path, int max_ms) {
+    GMainContext *ctx = g_main_context_default();
+    for (int elapsed = 0; elapsed < max_ms; elapsed += 20) {
+        while (g_main_context_pending(ctx))
+            g_main_context_iteration(ctx, FALSE);
+        if (g_file_test(path, G_FILE_TEST_EXISTS))
+            return;
+        g_usleep(20000);
+    }
+}
+
+static void wait_call(AsyncCall *ac, int timeout_ms) {
+    if (ac->done)
+        return;
+    ac->loop = g_main_loop_new(NULL, FALSE);
+    guint tid = g_timeout_add(timeout_ms, on_timeout, ac);
+    g_main_loop_run(ac->loop);
+    if (!ac->timed_out)
+        g_source_remove(tid);
+    g_main_loop_unref(ac->loop);
+    ac->loop = NULL;
+}
+
+static void write_script(const char *path, const char *body) {
+    GError *e = NULL;
+    if (!g_file_set_contents(path, body, -1, &e)) {
+        fprintf(stderr, "FAIL write_script %s: %s\n", path, e ? e->message : "?");
+        exit(1);
+    }
+    chmod(path, 0755);
+}
+
+static GVariant *call_on_loop(GDBusConnection *c, const char *iface, const char *path,
+                              const char *method, GVariant *params, const GVariantType *ret_type,
+                              int timeout_ms, GError **err) {
+    AsyncCall ac = { 0 };
+    g_dbus_connection_call(c, DEST, path, iface, method, params, ret_type,
+                           G_DBUS_CALL_FLAGS_NONE, timeout_ms, NULL, on_done, &ac);
+    wait_call(&ac, timeout_ms + 500);
+    if (ac.timed_out && !ac.err)
+        ac.err = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "timed out");
+    if (err)
+        *err = ac.err;
+    else
+        g_clear_error(&ac.err);
+    return ac.reply;
+}
+
+static guint32 variant_response(GVariant *r) {
+    guint32 code = 99;
+    GVariant *res = NULL;
+    g_variant_get(r, "(u@a{sv})", &code, &res);
+    g_variant_unref(res);
+    return code;
+}
+
+static int failures = 0;
+static void ok(const char *msg) { printf("ok   %s\n", msg); }
+static void bad(const char *msg, const char *detail) {
+    printf("FAIL %s: %s\n", msg, detail);
+    failures++;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) {
+        fprintf(stderr, "usage: driver <ask_script> <tmp_dir> <state_dir>\n");
+        return 1;
+    }
+    const char *ask_script = argv[1];
+    const char *tmp_dir = argv[2];
+    const char *state_dir = argv[3];
+    GError *err = NULL;
+
+    GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+    if (!conn) {
+        bad("connect to session bus", err ? err->message : "unknown");
+        return 1;
+    }
+
+    /* Wait for portal to appear and check introspection + properties. */
+    GVariant *intro = NULL;
+    for (int i = 0; i < 60 && !intro; i++) {
+        g_clear_error(&err);
+        intro = g_dbus_connection_call_sync(conn, DEST, OBJ, "org.freedesktop.DBus.Introspectable",
+                                            "Introspect", NULL, G_VARIANT_TYPE("(s)"),
+                                            G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &err);
+        if (!intro)
+            g_usleep(50000);
+    }
+    if (!intro) {
+        bad("RemoteDesktop introspection", err ? err->message : "portal did not appear");
+        return 1;
+    }
+    const char *xml = NULL;
+    g_variant_get(intro, "(&s)", &xml);
+    if (strstr(xml, RD) != NULL)
+        ok("RemoteDesktop interface present in D-Bus introspection");
+    else
+        bad("RemoteDesktop introspection", "interface missing from XML");
+    g_variant_unref(intro);
+
+    GVariant *dev_prop = g_dbus_connection_call_sync(
+        conn, DEST, OBJ, "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", RD, "AvailableDeviceTypes"), G_VARIANT_TYPE("(v)"),
+        G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &err);
+    if (dev_prop) {
+        GVariant *inner = NULL;
+        g_variant_get(dev_prop, "(v)", &inner);
+        if (g_variant_get_uint32(inner) == 3u)
+            ok("RemoteDesktop AvailableDeviceTypes is keyboard|pointer (3)");
+        else
+            bad("AvailableDeviceTypes", "expected 3");
+        g_variant_unref(inner);
+        g_variant_unref(dev_prop);
+    } else {
+        bad("AvailableDeviceTypes", err ? err->message : "call failed");
+        g_clear_error(&err);
+    }
+
+    /* Unauthorized caller (not owning org.freedesktop.portal.Desktop) gets AccessDenied. */
+    {
+        GVariantBuilder empty;
+        g_variant_builder_init(&empty, G_VARIANT_TYPE_VARDICT);
+        GVariant *r = g_dbus_connection_call_sync(
+            conn, DEST, OBJ, RD, "CreateSession",
+            g_variant_new("(oosa{sv})", "/r/unauth", "/s/unauth", "evil.app", &empty),
+            G_VARIANT_TYPE("(ua{sv})"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &err);
+        if (!r && err && strstr(err->message, "AccessDenied"))
+            ok("unauthorized RemoteDesktop.CreateSession gets AccessDenied");
+        else
+            bad("unauthorized CreateSession", r ? "unexpectedly succeeded" : (err ? err->message : "wrong error"));
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+    }
+
+    /* Second private bus connection (never owns org.freedesktop.portal.Desktop) for Request.Close auth test. */
+    const char *bus_addr = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+    GDBusConnection *unauth_conn = g_dbus_connection_new_for_address_sync(
+        bus_addr, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+        NULL, NULL, &err);
+    if (!unauth_conn) {
+        bad("open second bus connection", err ? err->message : "unknown");
+        return 1;
+    }
+
+    /* Own org.freedesktop.portal.Desktop and mock org.freedesktop.systemd1. */
+    GVariant *rn = g_dbus_connection_call_sync(
+        conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.portal.Desktop", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &err);
+    if (!rn) { bad("own org.freedesktop.portal.Desktop", err ? err->message : "?"); return 1; }
+    g_variant_unref(rn);
+
+    GDBusNodeInfo *sd_info = g_dbus_node_info_new_for_xml(systemd_xml, NULL);
+    g_dbus_connection_register_object(conn, "/org/freedesktop/systemd1", sd_info->interfaces[0],
+                                      &systemd_vtable, NULL, NULL, &err);
+    rn = g_dbus_connection_call_sync(
+        conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.systemd1", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &err);
+    if (!rn) { bad("own mock org.freedesktop.systemd1", err ? err->message : "?"); return 1; }
+    g_variant_unref(rn);
+
+    /* A. CreateSession + SelectDevices + Start with always_allowed app: verifies learn_wayland_display(). */
+    {
+        char *allow_dir = g_build_filename(state_dir, "infynitae", NULL);
+        g_mkdir_with_parents(allow_dir, 0700);
+        char *allow_file = g_build_filename(allow_dir, "remote-desktop-allowed", NULL);
+        g_file_set_contents(allow_file, "org.test.Allowed\n", -1, NULL);
+        g_free(allow_file);
+        g_free(allow_dir);
+
+        GVariantBuilder opts;
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        GVariant *r = call_on_loop(conn, RD, OBJ, "CreateSession",
+            g_variant_new("(oosa{sv})", "/r/c1", "/s/s1", "org.test.Allowed", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), 3000, &err);
+        if (r && variant_response(r) == 0)
+            ok("RemoteDesktop.CreateSession returns 0");
+        else
+            bad("CreateSession", err ? err->message : "non-zero response");
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&opts, "{sv}", "types", g_variant_new_uint32(3u));
+        r = call_on_loop(conn, RD, OBJ, "SelectDevices",
+            g_variant_new("(oosa{sv})", "/r/d1", "/s/s1", "org.test.Allowed", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), 3000, &err);
+        if (r && variant_response(r) == 0)
+            ok("RemoteDesktop.SelectDevices returns 0");
+        else
+            bad("SelectDevices", err ? err->message : "non-zero response");
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        r = call_on_loop(conn, RD, OBJ, "Start",
+            g_variant_new("(oossa{sv})", "/r/st1", "/s/s1", "org.test.Allowed", "", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), 3000, &err);
+        if (r && variant_response(r) == 2)
+            ok("Start without compositor fails cleanly with response 2");
+        else
+            bad("Start without compositor", err ? err->message : "expected response 2");
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+
+        if (systemd_env_calls >= 1)
+            ok("learn_wayland_display queried systemd Manager.Environment when WAYLAND_DISPLAY unset");
+        else
+            bad("learn_wayland_display", "org.freedesktop.systemd1 Manager.Environment was never queried");
+
+        GVariant *cl = call_on_loop(conn, SESS, "/s/s1", "Close", NULL, NULL, 2000, &err);
+        if (cl) g_variant_unref(cl);
+        g_clear_error(&err);
+    }
+
+    /* B. Duplicate Start guard + Request.Close while ask subprocess is blocking. */
+    char *ready1 = g_build_filename(tmp_dir, "ask1.ready", NULL);
+    char *sig1 = g_build_filename(tmp_dir, "ask1.sig", NULL);
+    char *count1 = g_build_filename(tmp_dir, "ask1.count", NULL);
+    {
+        char *body = g_strdup_printf(
+            "#!/bin/sh\n"
+            "echo x >> '%s'\n"
+            "trap 'echo terminated > \"%s\"; exit 0' TERM INT\n"
+            "touch '%s'\n"
+            "while :; do sleep 0.1; done\n",
+            count1, sig1, ready1);
+        write_script(ask_script, body);
+        g_free(body);
+
+        GVariantBuilder opts;
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        GVariant *r = call_on_loop(conn, RD, OBJ, "CreateSession",
+            g_variant_new("(oosa{sv})", "/r/c2", "/s/s2", "org.test.Ask", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), 3000, &err);
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&opts, "{sv}", "types", g_variant_new_uint32(3u));
+        r = call_on_loop(conn, RD, OBJ, "SelectDevices",
+            g_variant_new("(oosa{sv})", "/r/d2", "/s/s2", "org.test.Ask", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), 3000, &err);
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+
+        /* Start #1 (blocks on stub ask script). */
+        AsyncCall start1 = { 0 };
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        g_dbus_connection_call(conn, DEST, OBJ, RD, "Start",
+            g_variant_new("(oossa{sv})", "/r/req2", "/s/s2", "org.test.Ask", "", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), G_DBUS_CALL_FLAGS_NONE, 4000, NULL, on_done, &start1);
+        pump_until_file(ready1, 3000);
+        if (!g_file_test(ready1, G_FILE_TEST_EXISTS)) {
+            bad("stub remote-desktop-ask started", "ask1.ready never appeared");
+        } else {
+            ok("Start spawns remote-desktop-ask from recorded checkout");
+
+            /* Duplicate Start #2 on same session while Start #1 is in ask(). */
+            g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+            GVariant *dup = call_on_loop(conn, RD, OBJ, "Start",
+                g_variant_new("(oossa{sv})", "/r/req2dup", "/s/s2", "org.test.Ask", "", &opts),
+                G_VARIANT_TYPE("(ua{sv})"), 1500, &err);
+            if (dup && variant_response(dup) == 2)
+                ok("duplicate Start while first Start is pending returns 2 immediately");
+            else
+                bad("duplicate Start guard", err ? err->message : "did not reject with 2");
+            if (dup) g_variant_unref(dup);
+            g_clear_error(&err);
+
+            char *cnt_txt = NULL;
+            g_file_get_contents(count1, &cnt_txt, NULL, NULL);
+            int lines = 0;
+            if (cnt_txt) {
+                for (char *p = cnt_txt; *p; p++)
+                    if (*p == '\n') lines++;
+                g_free(cnt_txt);
+            }
+            if (lines == 1)
+                ok("duplicate Start did not spawn a second ask dialog");
+            else {
+                char msg[64];
+                snprintf(msg, sizeof(msg), "ask dialog spawned %d times, expected 1", lines);
+                bad("duplicate Start spawn count", msg);
+            }
+
+            /* Unauthorized Request.Close must get AccessDenied. */
+            GVariant *ur = g_dbus_connection_call_sync(
+                unauth_conn, DEST, "/r/req2", REQ, "Close", NULL, NULL,
+                G_DBUS_CALL_FLAGS_NONE, 1500, NULL, &err);
+            if (!ur && err && strstr(err->message, "AccessDenied"))
+                ok("unauthorized Request.Close gets AccessDenied");
+            else
+                bad("unauthorized Request.Close", ur ? "unexpectedly succeeded" : (err ? err->message : "wrong error"));
+            if (ur) g_variant_unref(ur);
+            g_clear_error(&err);
+
+            /* Authorized Request.Close terminates ask dialog and completes Start #1 with 2. */
+            GVariant *cr = call_on_loop(conn, REQ, "/r/req2", "Close", NULL, NULL, 2000, &err);
+            if (cr) {
+                ok("Request.Close on pending Start handle succeeded");
+                g_variant_unref(cr);
+            } else {
+                bad("Request.Close", err ? err->message : "failed");
+                g_clear_error(&err);
+            }
+
+            wait_call(&start1, 2000);
+            if (start1.reply && variant_response(start1.reply) == 2)
+                ok("pending Start replied 2 after Request.Close");
+            else
+                bad("Start reply after Request.Close", start1.err ? start1.err->message : "did not return 2");
+            if (start1.reply) g_variant_unref(start1.reply);
+            g_clear_error(&start1.err);
+
+            pump_until_file(sig1, 1500);
+            if (g_file_test(sig1, G_FILE_TEST_EXISTS))
+                ok("Request.Close sent SIGTERM to pending ask subprocess");
+            else
+                bad("Request.Close SIGTERM", "ask subprocess did not receive SIGTERM");
+
+            /* After completion, Request handle is unregistered. */
+            GVariant *cr2 = call_on_loop(conn, REQ, "/r/req2", "Close", NULL, NULL, 1500, &err);
+            if (!cr2 && err)
+                ok("Request object unregistered after Request.Close");
+            else
+                bad("Request unregister", "Request.Close succeeded after handle should be gone");
+            if (cr2) g_variant_unref(cr2);
+            g_clear_error(&err);
+        }
+    }
+
+    /* C. Denial path: stub prints nothing -> Start returns 1. */
+    {
+        write_script(ask_script, "#!/bin/sh\nexit 0\n");
+        GVariantBuilder opts;
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        GVariant *r = call_on_loop(conn, RD, OBJ, "Start",
+            g_variant_new("(oossa{sv})", "/r/req2deny", "/s/s2", "org.test.Ask", "", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), 2000, &err);
+        if (r && variant_response(r) == 1)
+            ok("denied RemoteDesktop.Start returns 1");
+        else
+            bad("denied Start", err ? err->message : "expected response 1");
+        if (r) g_variant_unref(r);
+        g_clear_error(&err);
+    }
+
+    /* D. Session.Close while Start is waiting on ask subprocess -> terminates ask & replies 2. */
+    char *ready3 = g_build_filename(tmp_dir, "ask3.ready", NULL);
+    char *sig3 = g_build_filename(tmp_dir, "ask3.sig", NULL);
+    {
+        char *body = g_strdup_printf(
+            "#!/bin/sh\n"
+            "trap 'echo terminated > \"%s\"; exit 0' TERM INT\n"
+            "touch '%s'\n"
+            "while :; do sleep 0.1; done\n",
+            sig3, ready3);
+        write_script(ask_script, body);
+        g_free(body);
+
+        AsyncCall start3 = { 0 };
+        GVariantBuilder opts;
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        g_dbus_connection_call(conn, DEST, OBJ, RD, "Start",
+            g_variant_new("(oossa{sv})", "/r/req3", "/s/s2", "org.test.Ask", "", &opts),
+            G_VARIANT_TYPE("(ua{sv})"), G_DBUS_CALL_FLAGS_NONE, 4000, NULL, on_done, &start3);
+        pump_until_file(ready3, 3000);
+        if (!g_file_test(ready3, G_FILE_TEST_EXISTS)) {
+            bad("Session.Close test setup", "ask3.ready never appeared");
+        } else {
+            GVariant *cl = call_on_loop(conn, SESS, "/s/s2", "Close", NULL, NULL, 2000, &err);
+            if (cl) g_variant_unref(cl);
+            g_clear_error(&err);
+
+            wait_call(&start3, 2000);
+            if (start3.reply && variant_response(start3.reply) == 2)
+                ok("Session.Close while ask is pending replies 2 to Start");
+            else
+                bad("Session.Close pending Start", start3.err ? start3.err->message : "did not return 2");
+            if (start3.reply) g_variant_unref(start3.reply);
+            g_clear_error(&start3.err);
+
+            pump_until_file(sig3, 1500);
+            if (g_file_test(sig3, G_FILE_TEST_EXISTS))
+                ok("Session.Close sent SIGTERM to pending ask subprocess");
+            else
+                bad("Session.Close SIGTERM", "ask subprocess did not receive SIGTERM");
+        }
+    }
+
+    g_free(ready1); g_free(sig1); g_free(count1);
+    g_free(ready3); g_free(sig3);
+    g_dbus_node_info_unref(sd_info);
+    g_object_unref(unauth_conn);
+    g_object_unref(conn);
+    return failures ? 1 : 0;
+}
+EOF
+
+    # shellcheck disable=SC2046
+    if gcc -O1 -Wall -Werror $(pkg-config --cflags gio-2.0 gio-unix-2.0) \
+            -o "$TMP/driver" "$TMP/driver.c" $(pkg-config --libs gio-2.0 gio-unix-2.0); then
+        CK="$TMP/my checkout"
+        mkdir -p "$TMP/home/.config/infynitae" "$TMP/run" "$TMP/state" "$CK/live/remote"
+        printf '%s\n' "$CK" > "$TMP/home/.config/infynitae/checkout"
+        cat > "$TMP/run_bus.sh" <<'BUS'
+set -u
+HOME="$1" XDG_RUNTIME_DIR="$2" XDG_STATE_HOME="$3"
+export HOME XDG_RUNTIME_DIR XDG_STATE_HOME
+env -u WAYLAND_DISPLAY -u DISPLAY "$4" > "$1/portal.log" 2>&1 &
+pid=$!
+"$5" "$6" "$7" "$3"
+rc=$?
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+exit "$rc"
+BUS
+        if ! dbus-run-session -- sh "$TMP/run_bus.sh" \
+                "$TMP/home" "$TMP/run" "$TMP/state" "$TMP/portal" "$TMP/driver" \
+                "$CK/live/remote/remote-desktop-ask" "$TMP"; then
+            fail=1
+        fi
+    else
+        bad "driver compile" "failed"
+    fi
+fi
+
+# 4. Helper script checks: custom checkout (no ~/infynitae), no fuzzel in PATH.
+H2="$TMP/helper_home"
+CK2="$TMP/custom src/infynitae"
+mkdir -p "$H2/.config/infynitae" "$H2/.local/bin" "$TMP/helper_state" "$CK2/live"
+printf '%s\n' "$CK2" > "$H2/.config/infynitae/checkout"
+printf 'SCREENSHARE_ASK="true"\nMENU_PICKER=""\n' > "$CK2/live/config.sh"
+
+# Stand-in infynitae-edge ask: records title and choices, prints line $PICK or exits $EDGE_STATUS.
+cat > "$H2/.local/bin/infynitae-edge" <<'EOF'
+#!/bin/sh
+[ "$1" = ask ] || exit 9
+printf '%s\n' "$2" > "$ASK_TITLE_FILE"
+cat > "$ASK_ITEMS_FILE"
+[ "${EDGE_STATUS:-0}" -ne 0 ] && exit "$EDGE_STATUS"
+sed -n "${PICK}p" "$ASK_ITEMS_FILE"
+EOF
+chmod +x "$H2/.local/bin/infynitae-edge"
+
+# Clean PATH with NO fuzzel (use standard tools only, and fail if fuzzel is invoked anywhere).
+NOPICK="$TMP/nobin"
+mkdir -p "$NOPICK"
+cat > "$NOPICK/fuzzel" <<'EOF'
+#!/bin/sh
+echo "fuzzel-called" > "$FUZZEL_MARK"
+exit 99
+EOF
+chmod +x "$NOPICK/fuzzel"
+
+run_helper() {
+    env -i HOME="$H2" XDG_STATE_HOME="$TMP/helper_state" \
+        PATH="$NOPICK:/usr/bin:/bin" \
+        ASK_TITLE_FILE="$TMP/ask.title" ASK_ITEMS_FILE="$TMP/ask.items" \
+        FUZZEL_MARK="$TMP/fuzzel.mark" \
+        PICK="${PICK:-1}" EDGE_STATUS="${EDGE_STATUS:-0}" \
+        sh "$@"
+}
+
+# 4a. screenshare-chooser reads config.sh from recorded checkout (not ~/infynitae) and uses edge ask.
+rm -f "$TMP/fuzzel.mark" "$TMP/ask.title" "$TMP/ask.items"
+sources=$(printf 'Monitor: DP-1\nWindow: Chat (app)\n')
+got=$(printf '%s\n' "$sources" | PICK=2 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser loads config.sh from recorded checkout (not ~/infynitae)" "$got" "Window: Chat (app)"
+check "screenshare-chooser did not invoke fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+# 4b. remote-desktop-ask uses infynitae-edge ask (not fuzzel) and loads config from recorded checkout.
+rm -f "$TMP/fuzzel.mark" "$TMP/ask.title" "$TMP/ask.items"
+got=$(PICK=1 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
+check "remote-desktop-ask: Deny prints nothing" "$got" ""
+check "remote-desktop-ask: title names the app" "$([ -f "$TMP/ask.title" ] && grep -c 'org.rustdesk.RustDesk' "$TMP/ask.title" || echo missing)" "1"
+check "remote-desktop-ask: 3 choices offered for sandboxed app" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "3"
+check "remote-desktop-ask: fuzzel was not called" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+got=$(PICK=2 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
+check "remote-desktop-ask: picking second choice prints once" "$got" "once"
+
+got=$(PICK=3 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
+check "remote-desktop-ask: picking third choice prints always" "$got" "always"
+
+got=$(EDGE_STATUS=1 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
+check "remote-desktop-ask: cancel (exit 1) prints nothing" "$got" ""
+
+rm -f "$TMP/fuzzel.mark"
+got=$(EDGE_STATUS=3 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
+check "remote-desktop-ask: edge not running (exit 3) denies without fuzzel" "$got" ""
+check "remote-desktop-ask: fuzzel not called when edge not running" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+rm -f "$TMP/fuzzel.mark"
+mv "$H2/.local/bin/infynitae-edge" "$H2/.local/bin/infynitae-edge.off"
+got=$(run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
+mv "$H2/.local/bin/infynitae-edge.off" "$H2/.local/bin/infynitae-edge"
+check "remote-desktop-ask: missing infynitae-edge denies without fuzzel" "$got" ""
+check "remote-desktop-ask: fuzzel not called when edge missing" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+rm -f "$TMP/ask.items"
+got=$(PICK=2 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- "" || true)
+check "remote-desktop-ask: unsandboxed app offers 2 choices" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "2"
+check "remote-desktop-ask: unsandboxed app picking second prints once" "$got" "once"
+
+# 4c. No hardcoded ~/infynitae in screencast.c or screenshare-chooser; no fuzzel in remote-desktop-ask.
+if grep -q 'g_get_home_dir().*"infynitae"' "$P/screencast.c"; then
+    bad "screencast.c path resolution" "hardcoded ~/infynitae still present"
+else
+    ok "screencast.c resolves checkout without hardcoded ~/infynitae"
+fi
+if grep -q 'HOME/infynitae/live/config.sh' "$REPO_DIR/live/screenshare-chooser"; then
+    bad "screenshare-chooser path resolution" "hardcoded \$HOME/infynitae/live/config.sh still present"
+else
+    ok "screenshare-chooser does not hardcode \$HOME/infynitae/live/config.sh"
+fi
+if grep -q 'fuzzel' "$REPO_DIR/live/remote/remote-desktop-ask"; then
+    bad "remote-desktop-ask fuzzel removal" "fuzzel still referenced in live/remote/remote-desktop-ask"
+else
+    ok "remote-desktop-ask has no fuzzel dependency"
+fi
+
+[ "$fail" -eq 0 ] && echo "test-portal-remote-desktop: passed" || { echo "test-portal-remote-desktop: FAILED"; exit 1; }

@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #include <gio/gio.h>
 #include <glib-unix.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -35,6 +36,7 @@
 #define RD_IFACE "org.freedesktop.impl.portal.RemoteDesktop"
 #define SC_IFACE "org.freedesktop.impl.portal.ScreenCast"
 #define SESSION_IFACE "org.freedesktop.impl.portal.Session"
+#define REQUEST_IFACE "org.freedesktop.impl.portal.Request"
 
 #define DEVICE_KEYBOARD 1
 #define DEVICE_POINTER 2
@@ -147,6 +149,9 @@ static const gchar rd_xml[] =
   "    <property name='version' type='u' access='read'/>"
   "    <method name='Close'/>"
   "    <signal name='Closed'/>"
+  "  </interface>"
+  "  <interface name='org.freedesktop.impl.portal.Request'>"
+  "    <method name='Close'/>"
   "  </interface>"
   "</node>";
 
@@ -275,6 +280,7 @@ static gboolean wl_readable(gint fd, GIOCondition cond, gpointer data) {
 static gboolean wl_ready(void) {
     if (wl)
         return vp_manager && vk_manager && seat && keymap_text;
+    learn_wayland_display();
     wl = wl_display_connect(NULL);
     if (!wl) {
         g_printerr("[infynitae-portal] remote desktop: no Wayland display\n");
@@ -299,6 +305,8 @@ static uint32_t now_ms(void) {
 
 typedef struct {
     uint32_t node;
+    guint32 source_type; /* CAST_MONITOR or CAST_WINDOW */
+    gboolean has_position;
     int32_t x, y, w, h; /* where the stream's screen is, logical px */
     struct zwlr_virtual_pointer_v1 *pointer; /* bound to that screen, for absolute motion */
 } Stream;
@@ -345,15 +353,17 @@ static void devices_destroy(Session *s) {
         wl_display_flush(wl);
 }
 
-static void call_fail(struct Call *call);
+static void call_cancel(Session *s, struct Call *call);
 
 /* The session ends: its devices go (the compositor releases what they held), the cast with it. */
 static void session_end(Session *s, gboolean emit_closed) {
     devices_destroy(s);
     if (s->starting)
-        call_fail(s->starting);
-    if (s->cast)
+        call_cancel(s, s->starting);
+    if (s->cast) {
         cast_free(s->cast);
+        s->cast = NULL;
+    }
     if (emit_closed)
         g_dbus_connection_emit_signal(conn, NULL, s->handle, SESSION_IFACE, "Closed", NULL, NULL);
     if (s->reg_id)
@@ -391,13 +401,33 @@ static Session *session_new(const char *handle, const char *app_id, gboolean rem
 typedef enum { CONSENT_INPUT, CONSENT_SCREEN } Consent;
 
 typedef struct Call {
+    int refcount;
     GDBusMethodInvocation *inv;
     Consent consent;
+    char *handle;
+    guint req_reg_id;
     char *session;
     char *app_id;
+    GSubprocess *proc;
+    GCancellable *cancellable;
+    gboolean closed;
 } Call;
 
-static void call_free(Call *call) {
+static Call *call_ref(Call *call) {
+    call->refcount++;
+    return call;
+}
+
+static void call_unref(Call *call) {
+    if (!call || --call->refcount > 0)
+        return;
+    if (call->req_reg_id && conn) {
+        g_dbus_connection_unregister_object(conn, call->req_reg_id);
+        call->req_reg_id = 0;
+    }
+    g_clear_object(&call->proc);
+    g_clear_object(&call->cancellable);
+    g_free(call->handle);
     g_free(call->session);
     g_free(call->app_id);
     g_free(call);
@@ -412,9 +442,63 @@ static void reply(GDBusMethodInvocation *inv, guint32 response, GVariantBuilder 
     g_dbus_method_invocation_return_value(inv, g_variant_new("(ua{sv})", response, results));
 }
 
-static void call_fail(Call *call) {
-    reply(call->inv, 2, NULL);
-    call_free(call);
+/* Finishes a pending Start call once: unregisters its Request handle, sends the D-Bus reply,
+ * and drops the session's ownership reference. */
+static void call_complete(Call *call, guint32 response, GVariantBuilder *results) {
+    if (call->closed)
+        return;
+    call->closed = TRUE;
+    if (call->req_reg_id && conn) {
+        g_dbus_connection_unregister_object(conn, call->req_reg_id);
+        call->req_reg_id = 0;
+    }
+    GDBusMethodInvocation *inv = call->inv;
+    call->inv = NULL;
+    if (inv)
+        reply(inv, response, results);
+    Session *s = session_find(call->session);
+    if (s && s->starting == call) {
+        s->starting = NULL;
+        call_unref(call);
+    }
+}
+
+/* Aborts a pending Start (from Request.Close or Session.Close): stops any open consent dialog
+ * or chooser, tears down half-started streams, and replies 2. */
+static void call_cancel(Session *s, Call *call) {
+    if (!call || call->closed)
+        return;
+    call_ref(call);
+    if (call->proc)
+        g_subprocess_send_signal(call->proc, SIGTERM);
+    if (call->cancellable)
+        g_cancellable_cancel(call->cancellable);
+    if (s && s->cast)
+        cast_cancel(s->cast);
+    call_complete(call, 2, NULL);
+    call_unref(call);
+}
+
+static Session *session_find_by_request(const char *handle) {
+    for (GList *l = rd_sessions; l; l = l->next) {
+        Session *s = l->data;
+        if (s->starting && s->starting->req_reg_id && g_strcmp0(s->starting->handle, handle) == 0)
+            return s;
+    }
+    return NULL;
+}
+
+/* Only positioned monitor streams map to a wl_output; window streams omit position (so their
+ * default (0, 0) must not collide with an output at (0, 0)). */
+static Output *output_for_stream(const Stream *st) {
+    if (st->source_type != CAST_MONITOR || !st->has_position)
+        return NULL;
+    for (GList *l = outputs; l; l = l->next) {
+        Output *o = l->data;
+        if (o->x == st->x && o->y == st->y)
+            return o;
+    }
+    return NULL;
 }
 
 /* the devices of a started remote desktop session: a pointer, one per stream, a keyboard */
@@ -425,14 +509,10 @@ static gboolean devices_create(Session *s) {
         s->pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vp_manager, seat);
         for (guint i = 0; i < s->streams->len; i++) {
             Stream *st = &g_array_index(s->streams, Stream, i);
-            for (GList *l = outputs; l; l = l->next) {
-                Output *o = l->data;
-                if (o->x == st->x && o->y == st->y) {
-                    st->pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(
-                        vp_manager, seat, o->output);
-                    break;
-                }
-            }
+            Output *o = output_for_stream(st);
+            if (o)
+                st->pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(
+                    vp_manager, seat, o->output);
         }
     }
     if (s->devices & DEVICE_KEYBOARD) {
@@ -458,18 +538,20 @@ static void keep_streams(Session *s, GVariant *streams, GVariantBuilder *out) {
     g_variant_iter_init(&it, streams);
     while (g_variant_iter_next(&it, "(u@a{sv})", &node_id, &props)) {
         Stream st = { .node = node_id };
-        g_variant_lookup(props, "position", "(ii)", &st.x, &st.y);
+        g_variant_lookup(props, "source_type", "u", &st.source_type);
+        st.has_position = g_variant_lookup(props, "position", "(ii)", &st.x, &st.y);
         g_variant_lookup(props, "size", "(ii)", &st.w, &st.h);
         g_array_append_val(s->streams, st);
         g_variant_unref(props);
     }
-    g_variant_builder_add(out, "{sv}", "streams", streams);
+    if (out)
+        g_variant_builder_add(out, "{sv}", "streams", streams);
 }
 
 static void rd_finish_start(Call *call, GVariant *streams) {
     Session *s = session_find(call->session);
-    if (!s) {
-        reply(call->inv, 2, NULL);
+    if (!s || call->closed) {
+        call_complete(call, 2, NULL);
         return;
     }
     GVariantBuilder results;
@@ -477,8 +559,12 @@ static void rd_finish_start(Call *call, GVariant *streams) {
     if (streams)
         keep_streams(s, streams, &results);
     if (!devices_create(s)) {
+        devices_destroy(s);
+        g_array_set_size(s->streams, 0);
+        if (s->cast)
+            cast_cancel(s->cast);
         g_variant_builder_clear(&results);
-        reply(call->inv, 2, NULL);
+        call_complete(call, 2, NULL);
         return;
     }
     s->started = TRUE;
@@ -486,7 +572,7 @@ static void rd_finish_start(Call *call, GVariant *streams) {
     printf("[infynitae-portal] Remote desktop started: app='%s', devices %u, streams %u\n",
            s->app_id, s->devices, s->streams->len);
     fflush(stdout);
-    reply(call->inv, 0, &results);
+    call_complete(call, 0, &results);
 }
 
 /* ---- asking you ------------------------------------------------------------------------- */
@@ -539,24 +625,30 @@ static void remember(Consent kind, const char *app_id) {
 static void cast_started(GVariant *streams, gpointer data) {
     Session *s = data;
     Call *call = s->starting;
-    s->starting = NULL;
+    if (!call || call->closed) {
+        if (streams) {
+            g_variant_ref_sink(streams);
+            g_variant_unref(streams);
+        }
+        return;
+    }
     if (!streams) {
-        call_fail(call);
+        call_complete(call, 2, NULL);
         return;
     }
     g_variant_ref_sink(streams);
     if (call->consent == CONSENT_INPUT) {
         rd_finish_start(call, streams);
     } else {
+        s->started = TRUE;
         GVariantBuilder results;
         g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
         g_variant_builder_add(&results, "{sv}", "streams", streams);
         printf("[infynitae-portal] Screen sharing started: app='%s'\n", s->app_id);
         fflush(stdout);
-        reply(call->inv, 0, &results);
+        call_complete(call, 0, &results);
     }
     g_variant_unref(streams);
-    call_free(call);
 }
 
 /* the compositor ended the share: the app hears that its session closed */
@@ -568,20 +660,29 @@ static void cast_ended(gpointer data) {
 static void start_after_consent(Call *call) {
     Session *s = session_find(call->session);
     if (s && s->cast) {
-        s->starting = call;
         cast_start(s->cast, cast_started, cast_ended, s);
     } else if (s && call->consent == CONSENT_INPUT) {
         rd_finish_start(call, NULL);
-        call_free(call);
     } else {
-        call_fail(call);
+        call_complete(call, 2, NULL);
     }
 }
 
 static void asked(GObject *source, GAsyncResult *res, gpointer data) {
     Call *call = data;
+    GSubprocess *proc = G_SUBPROCESS(source);
     char *out = NULL;
-    g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), res, &out, NULL, NULL);
+    GError *error = NULL;
+    g_subprocess_communicate_utf8_finish(proc, res, &out, NULL, &error);
+    g_clear_error(&error);
+    if (call->proc == proc)
+        g_clear_object(&call->proc);
+    g_clear_object(&call->cancellable);
+    if (call->closed || !call->inv) {
+        g_free(out);
+        call_unref(call);
+        return;
+    }
     char *answer = g_strstrip(out ? out : g_strdup(""));
     if (g_strcmp0(answer, "always") == 0)
         remember(call->consent, call->app_id);
@@ -591,20 +692,19 @@ static void asked(GObject *source, GAsyncResult *res, gpointer data) {
         printf("[infynitae-portal] %s denied: app='%s'\n",
                call->consent == CONSENT_SCREEN ? "Screen sharing" : "Remote desktop", call->app_id);
         fflush(stdout);
-        reply(call->inv, 1, NULL);
-        call_free(call);
+        call_complete(call, 1, NULL);
     }
     g_free(answer);
-    g_object_unref(source);
+    call_unref(call);
 }
 
 /* The checkout the session scripts run from, as they resolve it: the one install.sh recorded in
  * ~/.config/infynitae/checkout (its first line), else ~/infynitae. */
-static char *checkout_dir(void) {
+char *checkout_dir(void) {
     char *record = g_build_filename(g_get_home_dir(), ".config", "infynitae", "checkout", NULL);
     char *dir = NULL;
     if (g_file_get_contents(record, &dir, NULL, NULL)) {
-        dir[strcspn(dir, "\n")] = '\0';
+        dir[strcspn(dir, "\r\n")] = '\0';
         if (!*dir)
             g_clear_pointer(&dir, g_free);
     }
@@ -613,6 +713,7 @@ static char *checkout_dir(void) {
 }
 
 static void ask(Call *call) {
+    learn_wayland_display();
     char *checkout = checkout_dir();
     char *script = g_build_filename(checkout, "live", "remote",
                                     call->consent == CONSENT_SCREEN ? "screenshare-ask"
@@ -627,11 +728,12 @@ static void ask(Call *call) {
     if (!p) {
         g_printerr("[infynitae-portal] remote desktop: cannot ask: %s\n", error->message);
         g_clear_error(&error);
-        reply(call->inv, 2, NULL);
-        call_free(call);
+        call_complete(call, 2, NULL);
         return;
     }
-    g_subprocess_communicate_utf8_async(p, NULL, NULL, asked, call);
+    call->proc = p;
+    call->cancellable = g_cancellable_new();
+    g_subprocess_communicate_utf8_async(p, NULL, call->cancellable, asked, call_ref(call));
 }
 
 /* ---- input ------------------------------------------------------------------------------ */
@@ -676,6 +778,7 @@ static void notify(Session *s, const char *method, GVariant *params) {
                 zwlr_virtual_pointer_v1_motion_absolute(st->pointer, t, (uint32_t)CLAMP(x, 0, st->w),
                                                         (uint32_t)CLAMP(y, 0, st->h), st->w, st->h);
                 zwlr_virtual_pointer_v1_frame(st->pointer);
+                break;
             }
         }
     } else if (g_strcmp0(method, "NotifyPointerButton") == 0 && s->pointer) {
@@ -735,12 +838,24 @@ static void notify(Session *s, const char *method, GVariant *params) {
 
 /* ---- the interfaces --------------------------------------------------------------------- */
 
-static Call *call_new(GDBusMethodInvocation *inv, Consent consent, const char *session, const char *app_id) {
+static Call *call_new(GDBusMethodInvocation *inv, const char *handle, Consent consent,
+                      const char *session, const char *app_id) {
     Call *call = g_new0(Call, 1);
+    call->refcount = 1;
     call->inv = inv;
     call->consent = consent;
+    call->handle = g_strdup(handle);
     call->session = g_strdup(session);
     call->app_id = g_strdup(app_id);
+    GError *err = NULL;
+    call->req_reg_id = g_dbus_connection_register_object(
+        conn, handle, g_dbus_node_info_lookup_interface(node, REQUEST_IFACE),
+        &vtable, NULL, NULL, &err);
+    if (!call->req_reg_id && err) {
+        g_printerr("[infynitae-portal] remote desktop: Request %s not registered: %s\n",
+                   handle, err->message);
+        g_clear_error(&err);
+    }
     return call;
 }
 
@@ -767,6 +882,18 @@ static void method_call(GDBusConnection *c, const gchar *sender, const gchar *pa
     if (!from_portal(c, sender)) {
         g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.AccessDenied",
                                                    "only xdg-desktop-portal may call this");
+        return;
+    }
+    if (g_strcmp0(iface, REQUEST_IFACE) == 0) {
+        if (g_strcmp0(method, "Close") != 0) {
+            g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.UnknownMethod",
+                                                       "Unknown method");
+            return;
+        }
+        Session *s = session_find_by_request(path);
+        g_dbus_method_invocation_return_value(inv, NULL);
+        if (s && s->starting)
+            call_cancel(s, s->starting);
         return;
     }
     if (g_strcmp0(iface, SESSION_IFACE) == 0) {
@@ -801,18 +928,22 @@ static void method_call(GDBusConnection *c, const gchar *sender, const gchar *pa
                 session_new(session, app_id, TRUE);
             reply(inv, 0, NULL);
         } else if (g_strcmp0(method, "SelectDevices") == 0) {
-            guint32 types = DEVICE_KEYBOARD | DEVICE_POINTER;
-            g_variant_lookup(options, "types", "u", &types);
-            if (s)
+            if (!s || !s->remote || s->starting || s->started) {
+                reply(inv, 2, NULL);
+            } else {
+                guint32 types = DEVICE_KEYBOARD | DEVICE_POINTER;
+                g_variant_lookup(options, "types", "u", &types);
                 s->devices = types & (DEVICE_KEYBOARD | DEVICE_POINTER);
-            reply(inv, s ? 0 : 2, NULL);
+                reply(inv, 0, NULL);
+            }
         } else if (g_strcmp0(method, "Start") == 0) {
-            if (!s || !s->remote || s->starting) {
+            if (!s || !s->remote || s->starting || s->started) {
                 reply(inv, 2, NULL);
             } else {
                 if (!s->devices)
                     s->devices = DEVICE_KEYBOARD | DEVICE_POINTER;
-                Call *call = call_new(inv, CONSENT_INPUT, session, app_id);
+                Call *call = call_new(inv, handle, CONSENT_INPUT, session, app_id);
+                s->starting = call;
                 if (always_allowed(CONSENT_INPUT, app_id))
                     start_after_consent(call);
                 else
@@ -830,18 +961,23 @@ static void method_call(GDBusConnection *c, const gchar *sender, const gchar *pa
                 session_end(s, FALSE);
             reply(inv, ok ? 0 : 2, NULL);
         } else if (g_strcmp0(method, "SelectSources") == 0) {
-            /* a remote desktop session gets its cast at its sources */
-            if (s && !s->cast)
-                s->cast = cast_new();
-            if (s && s->cast)
-                cast_select(s->cast, options);
-            reply(inv, s && s->cast ? 0 : 2, NULL);
+            if (!s || s->starting || s->started) {
+                reply(inv, 2, NULL);
+            } else {
+                /* a remote desktop session gets its cast at its sources */
+                if (!s->cast)
+                    s->cast = cast_new();
+                if (s->cast)
+                    cast_select(s->cast, options);
+                reply(inv, s->cast ? 0 : 2, NULL);
+            }
         } else if (g_strcmp0(method, "Start") == 0) {
-            if (!s || !s->cast || s->remote || s->starting) {
+            if (!s || !s->cast || s->remote || s->starting || s->started) {
                 reply(inv, 2, NULL);
             } else {
                 /* a screen share asks you first, once per app (owner, 2026-10-31) */
-                Call *call = call_new(inv, CONSENT_SCREEN, session, app_id);
+                Call *call = call_new(inv, handle, CONSENT_SCREEN, session, app_id);
+                s->starting = call;
                 if (always_allowed(CONSENT_SCREEN, app_id))
                     start_after_consent(call);
                 else
