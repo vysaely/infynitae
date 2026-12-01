@@ -113,8 +113,7 @@ impl Shell {
     ) -> Rect {
         let pointer = self.pointer_for(output);
         let editing = interactive && self.editing();
-        let rooms = self.panel_rooms(ps, w, h);
-        let (pbox, local_rects, content_h) = self.layout_panel_with(ps, w, h, &rooms);
+        let (rooms, pbox, local_rects, content_h) = self.layout_panel_with_rooms(ps, w, h);
         let max_scroll = (content_h - pbox.3).max(0.0);
         let scroll = scroll_pos.clamp(0.0, max_scroll);
         let rects: Vec<(usize, Rect)> = local_rects

@@ -673,19 +673,25 @@ impl Shell {
         })
     }
 
-    fn panel_rooms(&self, ps: &PanelState, w: f64, h: f64) -> Vec<f64> {
+    pub(super) fn layout_panel_with_rooms(
+        &self,
+        ps: &PanelState,
+        w: f64,
+        h: f64,
+    ) -> (Vec<f64>, Rect, Vec<(usize, Rect)>, f64) {
         let mut rooms = vec![f64::INFINITY; ps.cards.len()];
-        if self.editing() {
-            return rooms;
+        let (pbox, local_rects, content_h) = self.layout_panel_with(ps, w, h, &rooms);
+        if self.editing() || !ps.cards.iter().any(|pc| pc.card.flexible()) {
+            return (rooms, pbox, local_rects, content_h);
         }
-        let (pbox, _, content_h) = self.layout_panel_with(ps, w, h, &rooms);
         let mut over = content_h - pbox.3;
         if over <= 0.0 {
-            return rooms;
+            return (rooms, pbox, local_rects, content_h);
         }
         let above = ps.panel.side == Side::Bottom;
         let pw = Self::panel_width(ps, w);
         let body_w = pw - 2.0 * (PAD_X - 8.0);
+        let mut changed = false;
         for (i, pc) in ps.cards.iter().enumerate().rev() {
             if over <= 0.0 {
                 break;
@@ -701,9 +707,21 @@ impl Shell {
             let room = (body - over).max(0.0);
             let given = pc.card.height(&Cx { room, ..cx }, body_w);
             rooms[i] = room;
+            changed = true;
             over -= body - given;
         }
-        rooms
+        if !changed {
+            return (rooms, pbox, local_rects, content_h);
+        }
+        let next = self.layout_panel_with(ps, w, h, &rooms);
+        (rooms, next.0, next.1, next.2)
+    }
+
+    fn panel_rooms(&self, ps: &PanelState, w: f64, h: f64) -> Vec<f64> {
+        if self.editing() || !ps.cards.iter().any(|pc| pc.card.flexible()) {
+            return vec![f64::INFINITY; ps.cards.len()];
+        }
+        self.layout_panel_with_rooms(ps, w, h).0
     }
 
     fn layout_panel_local(
@@ -712,8 +730,8 @@ impl Shell {
         w: f64,
         h: f64,
     ) -> (Rect, Vec<(usize, Rect)>, f64) {
-        let rooms = self.panel_rooms(ps, w, h);
-        self.layout_panel_with(ps, w, h, &rooms)
+        let (_, pbox, rects, content_h) = self.layout_panel_with_rooms(ps, w, h);
+        (pbox, rects, content_h)
     }
 
     /// `layout_panel_local` with each card's body room given.
@@ -1402,22 +1420,25 @@ impl Shell {
     fn card_event(&mut self, idx: usize, ci: usize, ev: &Event) -> bool {
         let editing = self.editing();
         let above = self.panels[idx].panel.side == Side::Bottom;
-        let (w, h) = self
-            .open_output
-            .or(self.last_output)
-            .and_then(|id| self.frames.borrow().get(&id).map(|f| f.screen))
-            .unwrap_or_else(|| {
-                if self.last_output.is_some() {
-                    self.last_screen
-                } else {
-                    self.frame_screen.get()
-                }
-            });
-        let room = self
-            .rooms(idx, w, h)
-            .get(ci)
-            .copied()
-            .unwrap_or(f64::INFINITY);
+        let room = if self.panels[idx].cards[ci].card.flexible() {
+            let (w, h) = self
+                .open_output
+                .or(self.last_output)
+                .and_then(|id| self.frames.borrow().get(&id).map(|f| f.screen))
+                .unwrap_or_else(|| {
+                    if self.last_output.is_some() {
+                        self.last_screen
+                    } else {
+                        self.frame_screen.get()
+                    }
+                });
+            self.rooms(idx, w, h)
+                .get(ci)
+                .copied()
+                .unwrap_or(f64::INFINITY)
+        } else {
+            f64::INFINITY
+        };
         let pc = &mut self.panels[idx].cards[ci];
         let mut out = Vec::new();
         let changed = {

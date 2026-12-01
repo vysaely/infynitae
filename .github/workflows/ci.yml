@@ -56,7 +56,7 @@ jobs:
       - name: cargo-audit (pinned binary release)
         run: |
           mkdir -p "$RUNNER_TEMP/audit"
-          curl -fsSL "$CARGO_AUDIT_URL" -o "$RUNNER_TEMP/audit.tgz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_AUDIT_URL" -o "$RUNNER_TEMP/audit.tgz"
           echo "$CARGO_AUDIT_SHA256  $RUNNER_TEMP/audit.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/audit.tgz" --strip-components=1 -C "$RUNNER_TEMP/audit"
       - run: |
@@ -72,7 +72,7 @@ jobs:
       - name: xwayland-satellite at the pinned commit
         run: |
           commit=$(sed -n 's/^COMMIT="\(.*\)"$/\1/p' live/build-satellite.sh)
-          curl -fsSL "https://raw.githubusercontent.com/Supreeeme/xwayland-satellite/$commit/Cargo.lock" -o "$RUNNER_TEMP/satellite.lock"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/Supreeeme/xwayland-satellite/$commit/Cargo.lock" -o "$RUNNER_TEMP/satellite.lock"
           "$RUNNER_TEMP/audit/cargo-audit" audit --file "$RUNNER_TEMP/satellite.lock" \
             --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195 --ignore RUSTSEC-2026-0009
 
@@ -149,7 +149,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/shot-rs
@@ -178,7 +178,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/health
@@ -208,7 +208,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/winapp
@@ -234,7 +234,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/files
@@ -267,7 +267,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/sandbox-socket
@@ -293,7 +293,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/edge-apps
@@ -345,7 +345,7 @@ jobs:
       - name: Unused dependencies (cargo-machete)
         run: |
           mkdir -p "$RUNNER_TEMP/machete"
-          curl -fsSL "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$CARGO_MACHETE_URL" -o "$RUNNER_TEMP/machete.tar.gz"
           echo "$CARGO_MACHETE_SHA256  $RUNNER_TEMP/machete.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata crates enforcement
