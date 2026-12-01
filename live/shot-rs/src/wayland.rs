@@ -1927,6 +1927,7 @@ mod tests {
 \t\t<AE01> = 10;
 \t\t<AE02> = 11;
 \t\t<AE03> = 12;
+\t\t<AD05> = 28;
 \t\t<AC01> = 38;
 \t\t<AC02> = 39;
 \t\t<AB01> = 52;
@@ -1962,6 +1963,7 @@ mod tests {
 \t\tkey <AE01> { [ 1, exclam ] };
 \t\tkey <AE02> { [ 2, at ] };
 \t\tkey <AE03> { [ 3, numbersign ] };
+\t\tkey <AD05> { [ t, T ] };
 \t\tkey <AC01> { [ a, A ] };
 \t\tkey <AC02> { [ s, S ] };
 \t\tkey <AB01> { [ z, Z ] };
@@ -1974,6 +1976,8 @@ mod tests {
 \0";
 
     const KEY_ESC: u32 = 1;
+    const KEY_T: u32 = 20;
+    const KEY_A: u32 = 30;
     const KEY_S: u32 = 31;
     const KEY_B: u32 = 48;
     const KEY_LCTL: u32 = 29;
@@ -3536,5 +3540,84 @@ mod tests {
         assert!(mock.send_key_if_focused(KEY_ESC, false));
         let outcome = client.join().unwrap().unwrap();
         assert!(matches!(outcome, Outcome::Plain(_)));
+    }
+
+    /// End-to-end text tool through the mock Wayland seat: `t`, click, type `a` and `b`
+    /// (both tool shortcuts outside typing mode), then Ctrl+S. Verifies the saved PNG contains
+    /// multi-column accent glyph pixels around the clicked spot and leaves the rest untouched.
+    #[test]
+    fn text_tool_renders_typed_letters_into_saved_png() {
+        let box_path = std::env::temp_dir().join(format!("shot-boxes-text-{}", std::process::id()));
+        let _ = std::fs::remove_file(&box_path);
+        let (mock, conn) = MockWayland::start(vec![MockOutputSpec {
+            width: 800,
+            height: 600,
+            x: 0,
+            y: 0,
+            name: "DP-1",
+        }]);
+        let box_for_client = box_path.clone();
+        let client = std::thread::spawn(move || {
+            run_wayland_with_conn(
+                &conn,
+                Mode::Region,
+                false,
+                test_look(),
+                Snapshot::default(),
+                Some(box_for_client),
+            )
+        });
+
+        mock.wait_until(|st| st.focused_surface.is_some());
+        let picker_sid = mock.focused_surface().unwrap();
+        mock.send_pointer_drag(picker_sid, (100.0, 100.0), (300.0, 300.0));
+
+        let (_, ix, iy) = wait_boxes_file(&box_path).expect("editor boxes dump");
+        let _ = std::fs::remove_file(&box_path);
+        let editor_sid = mock.focused_surface().unwrap_or(picker_sid);
+
+        assert!(mock.send_key_if_focused(KEY_T, false));
+        mock.send_pointer_click(editor_sid, (ix + 50.0, iy + 100.0), false);
+        assert!(mock.send_key_if_focused(KEY_A, false));
+        assert!(mock.send_key_if_focused(KEY_B, false));
+        assert!(mock.send_key_if_focused(KEY_S, true));
+
+        let Outcome::Save(png) = client.join().unwrap().unwrap() else {
+            panic!("expected Save outcome");
+        };
+        let mut cursor = std::io::Cursor::new(&png);
+        let mut surf = cairo::ImageSurface::create_from_png(&mut cursor).unwrap();
+        assert_eq!((surf.width(), surf.height()), (200, 200));
+        let stride = surf.stride() as usize;
+        let data = surf.data().unwrap();
+        let mut count = 0usize;
+        let (mut min_x, mut max_x) = (i32::MAX, i32::MIN);
+        let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
+        for y in 84..120 {
+            let row = y as usize * stride;
+            for x in 48..100 {
+                let o = row + x as usize * 4;
+                // Accent is RGB (0, 255, 0) -> BGRA (0, 255, 0, 255).
+                if data[o] <= 8 && data[o + 1] >= 247 && data[o + 2] <= 8 {
+                    count += 1;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        let (span_x, span_y) = if count == 0 {
+            (0, 0)
+        } else {
+            (max_x - min_x, max_y - min_y)
+        };
+        assert!(
+            count >= 20 && span_x >= 12 && span_y >= 8,
+            "typed \"ab\" PNG render: count={count} span={span_x}x{span_y}"
+        );
+        drop(data);
+        assert_eq!(decode_png_pixel(&png, 10, 10), (50, 100, 200));
+        assert_eq!(decode_png_pixel(&png, 150, 100), (50, 100, 200));
     }
 }

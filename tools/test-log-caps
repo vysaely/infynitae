@@ -9,7 +9,17 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 MOCK_BIN="$TMP/bin"
 mkdir -p "$MOCK_BIN"
+cat > "$MOCK_BIN/systemctl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/systemctl.calls"
+exit 1
+EOF
+chmod +x "$MOCK_BIN/systemctl"
 export PATH="$MOCK_BIN:$PATH"
+if [ "$(command -v systemctl 2>/dev/null || true)" != "$MOCK_BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub, got '$(command -v systemctl 2>/dev/null || true)'"
+    exit 1
+fi
 
 fails=0
 check() {

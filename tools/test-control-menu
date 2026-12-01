@@ -125,7 +125,17 @@ cat > "$BIN/ps" << 'EOF'
 [ -f "$PS_FILE" ] && cat "$PS_FILE"
 EOF
 
+cat > "$BIN/systemctl" << EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/systemctl.calls"
+exit 1
+EOF
+
 chmod +x "$BIN"/*
+if [ "$(env -i PATH="$BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" != "$BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub"
+    exit 1
+fi
 
 fail=0
 check() {
@@ -304,5 +314,7 @@ printf 'All sound · 60%%\n50%%\n' > "$TMP/picks"
 run_menu volume
 check "volume: sets default sink to 50%" \
     "$(grep '^pactl:set-sink-volume ' "$LOG" || true)" "pactl:set-sink-volume @DEFAULT_SINK@ 50%"
+check "systemctl stub was not invoked during menu tests" \
+    "$([ -s "$TMP/systemctl.calls" ] && echo yes || echo no)" no
 
 [ "$fail" -eq 0 ] && echo "test-control-menu: passed" || { echo "test-control-menu: FAILED"; exit 1; }
