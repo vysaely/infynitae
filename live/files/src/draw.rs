@@ -277,6 +277,9 @@ pub enum Icon {
     TextFile,
     ChevronDown,
     Check,
+    Trash,
+    SplitView,
+    Plus,
 }
 
 pub fn icon(cr: &Context, ic: Icon, x: f64, y: f64, color: Rgba) {
@@ -427,6 +430,39 @@ pub fn icon(cr: &Context, ic: Icon, x: f64, y: f64, color: Rgba) {
             cr.move_to(ox + 3.5, oy + 8.5);
             cr.line_to(ox + 6.5, oy + 11.5);
             cr.line_to(ox + 12.5, oy + 5.0);
+            let _ = cr.stroke();
+        }
+        Icon::Trash => {
+            cr.move_to(ox + 3.0, oy + 4.5);
+            cr.line_to(ox + 13.0, oy + 4.5);
+            cr.move_to(ox + 6.0, oy + 4.5);
+            cr.line_to(ox + 6.5, oy + 2.8);
+            cr.line_to(ox + 9.5, oy + 2.8);
+            cr.line_to(ox + 10.0, oy + 4.5);
+            let _ = cr.stroke();
+            cr.move_to(ox + 4.2, oy + 4.5);
+            cr.line_to(ox + 4.8, oy + 13.0);
+            cr.line_to(ox + 11.2, oy + 13.0);
+            cr.line_to(ox + 11.8, oy + 4.5);
+            let _ = cr.stroke();
+            cr.move_to(ox + 6.8, oy + 7.2);
+            cr.line_to(ox + 6.8, oy + 10.8);
+            cr.move_to(ox + 9.2, oy + 7.2);
+            cr.line_to(ox + 9.2, oy + 10.8);
+            let _ = cr.stroke();
+        }
+        Icon::SplitView => {
+            round_rect(cr, ox + 2.0, oy + 3.0, 12.0, 10.0, 1.5);
+            let _ = cr.stroke();
+            cr.move_to(ox + 8.0, oy + 3.0);
+            cr.line_to(ox + 8.0, oy + 13.0);
+            let _ = cr.stroke();
+        }
+        Icon::Plus => {
+            cr.move_to(ox + 8.0, oy + 3.5);
+            cr.line_to(ox + 8.0, oy + 12.5);
+            cr.move_to(ox + 3.5, oy + 8.0);
+            cr.line_to(ox + 12.5, oy + 8.0);
             let _ = cr.stroke();
         }
     }
