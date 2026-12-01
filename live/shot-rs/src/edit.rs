@@ -933,6 +933,56 @@ mod tests {
             .unwrap()
     }
 
+    /// Counts pixels within `tol` per channel of `want` (BGRA) inside `rect`, and returns their
+    /// bounding box `(count, min_x, max_x, min_y, max_y)`.
+    fn matching_bounds(
+        s: &mut cairo::ImageSurface,
+        rect: Rect,
+        want: [u8; 4],
+        tol: i32,
+    ) -> (usize, i32, i32, i32, i32) {
+        s.flush();
+        let stride = s.stride() as usize;
+        let d = s.data().unwrap();
+        let mut count = 0usize;
+        let (mut min_x, mut max_x) = (i32::MAX, i32::MIN);
+        let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
+        for y in rect.y..rect.bottom() {
+            let row = y as usize * stride;
+            for x in rect.x..rect.right() {
+                let o = row + x as usize * 4;
+                if (0..3).all(|c| (d[o + c] as i32 - want[c] as i32).abs() <= tol) {
+                    count += 1;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        if count == 0 {
+            return (0, 0, 0, 0, 0);
+        }
+        (count, min_x, max_x, min_y, max_y)
+    }
+
+    fn count_non_white(s: &mut cairo::ImageSurface, rect: Rect) -> usize {
+        s.flush();
+        let stride = s.stride() as usize;
+        let d = s.data().unwrap();
+        let mut count = 0usize;
+        for y in rect.y..rect.bottom() {
+            let row = y as usize * stride;
+            for x in rect.x..rect.right() {
+                let o = row + x as usize * 4;
+                if d[o..o + 4] != [255, 255, 255, 255] {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
     #[test]
     fn pixelate_averages_each_block_and_leaves_the_rest() {
         // columns 0 and 1 white, 2 to 7 black
@@ -1063,6 +1113,8 @@ mod tests {
     #[test]
     fn typing_takes_the_keys_until_enter_then_enter_copies() {
         let mut e = editor();
+        let accent = [0, 255, 0, 255];
+        let want_at = (50.0, 46.0 - TEXT_SIZE * 0.6);
         key(&mut e, Keysym::t, "t", false);
         e.press(150.0, 120.0).unwrap();
         for (sym, t) in [(Keysym::H, "H"), (Keysym::i, "i"), (Keysym::c, "c")] {
@@ -1071,11 +1123,52 @@ mod tests {
         // c typed a letter: the tool stays Text
         assert_eq!(e.tool, Tool::Text);
         key(&mut e, Keysym::BackSpace, "\u{8}", false);
+
+        // Before Enter: live typing state holds "Hi", render() draws it in the view, and result()
+        // already includes the uncommitted text.
+        assert_eq!(
+            e.typing.as_ref().map(|t| (t.at, t.text.as_str())),
+            Some((want_at, "Hi"))
+        );
+        let mut view = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 300).unwrap();
+        e.render(&view, &look()).unwrap();
+        let (img, _) = e.frame();
+        let (live_n, live_x0, live_x1, live_y0, live_y1) = matching_bounds(
+            &mut view,
+            Rect::new(img.x as i32 + 48, img.y as i32 + 30, 50, 40),
+            accent,
+            8,
+        );
+        assert!(
+            live_n >= 20 && live_x1 - live_x0 >= 10 && live_y1 - live_y0 >= 8,
+            "live typing render: n={live_n} span={}x{}",
+            live_x1 - live_x0,
+            live_y1 - live_y0
+        );
+        let mut before_enter = e.result().unwrap();
+        let (uncommitted_n, _, _, _, _) =
+            matching_bounds(&mut before_enter, Rect::new(48, 30, 50, 40), accent, 8);
+        assert!(uncommitted_n >= 20, "uncommitted result n={uncommitted_n}");
+
         assert_eq!(key(&mut e, Keysym::Return, "\r", false), Step::Redraw);
-        match e.marks.as_slice() {
-            [Mark::Text { text, .. }] => assert_eq!(text, "Hi"),
-            other => panic!("{other:?}"),
-        }
+        assert!(e.typing.is_none());
+        assert_eq!(
+            e.marks.as_slice(),
+            &[Mark::Text {
+                at: want_at,
+                text: "Hi".to_string(),
+                color: look().accent,
+                size: TEXT_SIZE,
+            }]
+        );
+        let mut out = e.result().unwrap();
+        let (n, x0, x1, y0, y1) = matching_bounds(&mut out, Rect::new(48, 30, 50, 40), accent, 8);
+        assert!(
+            n >= 20 && x1 - x0 >= 10 && y1 - y0 >= 8,
+            "committed text render: n={n} x={x0}..={x1} y={y0}..={y1}"
+        );
+        assert_eq!(count_non_white(&mut out, Rect::new(0, 0, 45, 100)), 0);
+        assert_eq!(count_non_white(&mut out, Rect::new(120, 0, 80, 100)), 0);
         assert_eq!(
             key(&mut e, Keysym::Return, "\r", false),
             Step::Done(Finish::Copy)
@@ -1089,7 +1182,10 @@ mod tests {
         e.press(150.0, 120.0).unwrap();
         key(&mut e, Keysym::a, "a", false);
         assert_eq!(key(&mut e, Keysym::Escape, "\u{1b}", false), Step::Redraw);
+        assert!(e.typing.is_none());
         assert!(e.marks.is_empty());
+        let mut out = e.result().unwrap();
+        assert_eq!(count_non_white(&mut out, Rect::new(0, 0, 200, 100)), 0);
         assert_eq!(
             key(&mut e, Keysym::Escape, "\u{1b}", false),
             Step::Done(Finish::Original)
@@ -1099,6 +1195,8 @@ mod tests {
     #[test]
     fn save_keeps_text_still_being_typed() {
         let mut e = editor();
+        let accent = [0, 255, 0, 255];
+        let want_at = (50.0, 46.0 - TEXT_SIZE * 0.6);
         key(&mut e, Keysym::t, "t", false);
         e.press(150.0, 120.0).unwrap();
         key(&mut e, Keysym::o, "o", false);
@@ -1106,7 +1204,60 @@ mod tests {
             key(&mut e, Keysym::s, "\u{13}", true),
             Step::Done(Finish::Save)
         );
-        assert_eq!(e.marks.len(), 1);
+        assert!(e.typing.is_none());
+        assert_eq!(
+            e.marks.as_slice(),
+            &[Mark::Text {
+                at: want_at,
+                text: "o".to_string(),
+                color: look().accent,
+                size: TEXT_SIZE,
+            }]
+        );
+        let mut out = e.result().unwrap();
+        let (n, x0, x1, y0, y1) = matching_bounds(&mut out, Rect::new(48, 30, 40, 40), accent, 8);
+        assert!(
+            n >= 10 && x1 - x0 >= 5 && y1 - y0 >= 6,
+            "saved text render: n={n} x={x0}..={x1} y={y0}..={y1}"
+        );
+        assert_eq!(count_non_white(&mut out, Rect::new(0, 0, 45, 100)), 0);
+        assert_eq!(count_non_white(&mut out, Rect::new(110, 0, 90, 100)), 0);
+    }
+
+    #[test]
+    fn text_tool_renders_multiple_letters_wider_than_one_and_undo_clears_it() {
+        let accent = [0, 255, 0, 255];
+        let render_text = |letters: &[(Keysym, &str)]| {
+            let mut e = editor();
+            key(&mut e, Keysym::t, "t", false);
+            e.press(150.0, 120.0).unwrap();
+            for &(sym, s) in letters {
+                assert_eq!(key(&mut e, sym, s, false), Step::Redraw);
+            }
+            assert_eq!(key(&mut e, Keysym::Return, "\r", false), Step::Redraw);
+            let mut out = e.result().unwrap();
+            let bounds = matching_bounds(&mut out, Rect::new(48, 30, 60, 40), accent, 8);
+            (e, bounds)
+        };
+
+        let (_, (n_a, ax0, ax1, ay0, ay1)) = render_text(&[(Keysym::a, "a")]);
+        let (mut e_ab, (n_ab, abx0, abx1, aby0, aby1)) =
+            render_text(&[(Keysym::a, "a"), (Keysym::b, "b")]);
+        assert!(
+            n_ab > n_a && (abx1 - abx0) > (ax1 - ax0),
+            "\"ab\" (n={n_ab}, x={abx0}..={abx1}, y={aby0}..={aby1}) must be wider and denser than \"a\" (n={n_a}, x={ax0}..={ax1}, y={ay0}..={ay1})"
+        );
+        assert!(
+            n_ab >= 20 && abx1 - abx0 >= 12 && aby1 - aby0 >= 8,
+            "\"ab\" render: n={n_ab} span={}x{}",
+            abx1 - abx0,
+            aby1 - aby0
+        );
+
+        assert_eq!(key(&mut e_ab, Keysym::z, "\u{1a}", true), Step::Redraw);
+        assert!(e_ab.marks.is_empty());
+        let mut undone = e_ab.result().unwrap();
+        assert_eq!(count_non_white(&mut undone, Rect::new(0, 0, 200, 100)), 0);
     }
 
     #[test]

@@ -214,9 +214,17 @@ for name, tool in (("arrow", "a"), ("pen", "p")):
     check(f"{name}: the line is in the accent", p is not None and near(p(120, 150), acc, 8), f"{p(120, 150) if p else None} want {acc}")
 def type_ab(x, y):
     at(x + 50, y + 150); click(); wait(0.2); chord("a"); chord("b")
+plain = pixels(f"{D}/plain0.png") if size(f"{D}/plain0.png") == (400, 300) else None
 p = marked("text", "t", type_ab)
-hit = p is not None and any(near(p(px, py), acc, 8) for px in range(48, 90) for py in range(130, 160))
-check("text: the typed letters are in the accent", hit, "no accent pixel in (48..90, 130..160)")
+pts = [(px, py) for px in range(48, 100) for py in range(134, 168)
+       if p is not None and near(p(px, py), acc, 8)
+       and (plain is None or not near(plain(px, py), acc, 8))]
+span_x = (max(px for px, _ in pts) - min(px for px, _ in pts)) if pts else 0
+span_y = (max(py for _, py in pts) - min(py for _, py in pts)) if pts else 0
+far_clean = p is not None and (not near(p(200, 150), acc, 8) or (plain is not None and near(plain(200, 150), acc, 8)))
+check("text: the typed letters are drawn in the accent at the clicked spot",
+      len(pts) >= 20 and span_x >= 12 and span_y >= 8 and far_clean,
+      f"{len(pts)} accent px, span {span_x}x{span_y}, far {p(200, 150) if p else None}")
 marked("pixelate", "x", lambda x, y: drag(x + 50, y + 50, x + 250, y + 200))
 
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
