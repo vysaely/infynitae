@@ -1,0 +1,220 @@
+#!/bin/sh
+# live/remote/screenshare-ask with stand-ins for infynitae-edge, fuzzel and MENU_PICKER in a
+# throwaway HOME and PATH. Verifies infynitae-edge ask use, safe deny when cancelled or
+# unavailable, explicit MENU_PICKER override, SCREENSHARE_ASK bypass, recorded checkout config
+# loading, and input sanitising. Nothing here touches the running desktop.
+set -u
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+SCRIPT="$REPO_DIR/live/remote/screenshare-ask"
+TMP=$(mktemp -d "/tmp/infynitae-test-screenshare-ask.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+fail=0
+check() {
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: got [$2] want [$3]"
+        fail=1
+    fi
+}
+
+H="$TMP/home"
+CO="$TMP/checkout"
+mkdir -p "$H/.config/infynitae" "$H/.local/bin" "$H/infynitae/live" "$CO/live" "$TMP/nobin" "$TMP/pathbin"
+printf '%s\n' "$CO" > "$H/.config/infynitae/checkout"
+cp "$REPO_DIR/live/config.sh" "$CO/live/config.sh"
+# Poison ~/infynitae/live/config.sh to prove ~/.config/infynitae/checkout takes precedence.
+printf 'SCREENSHARE_ASK="false"\n' > "$H/infynitae/live/config.sh"
+
+make_edge_stub() {
+    cat > "$1" <<'EOF'
+#!/bin/sh
+echo "edge-called" > "$EDGE_MARK"
+[ "$1" = ask ] || exit 9
+printf '%s\n' "$2" > "$ASK_TITLE_FILE"
+cat > "$ASK_ITEMS_FILE"
+if [ "${EDGE_STATUS:-0}" -ne 0 ]; then
+    [ -n "${EDGE_ECHO_ON_ERR:-}" ] && sed -n "${EDGE_ECHO_ON_ERR}p" "$ASK_ITEMS_FILE"
+    exit "$EDGE_STATUS"
+fi
+sed -n "${PICK}p" "$ASK_ITEMS_FILE"
+EOF
+    chmod +x "$1"
+}
+
+make_edge_stub "$H/.local/bin/infynitae-edge"
+make_edge_stub "$TMP/pathbin/infynitae-edge"
+
+# Poisoned fuzzel stub: must never be invoked unless explicitly chosen via MENU_PICKER.
+cat > "$TMP/nobin/fuzzel" <<'EOF'
+#!/bin/sh
+echo "fuzzel-called" > "$FUZZEL_MARK"
+exit 99
+EOF
+chmod +x "$TMP/nobin/fuzzel"
+
+cat > "$TMP/custom-picker" <<'EOF'
+#!/bin/sh
+echo "picker-called" > "$PICKER_MARK"
+cat > "$PICKER_ITEMS_FILE"
+if [ "${PICKER_STATUS:-0}" -ne 0 ]; then
+    [ -n "${PICKER_ECHO_ON_ERR:-}" ] && sed -n "${PICKER_ECHO_ON_ERR}p" "$PICKER_ITEMS_FILE"
+    exit "$PICKER_STATUS"
+fi
+sed -n "${PICK}p" "$PICKER_ITEMS_FILE"
+EOF
+chmod +x "$TMP/custom-picker"
+
+write_cfg() {
+    printf '%s\n' "$1" > "$H/.config/infynitae/config"
+}
+
+reset_marks() {
+    rm -f "$TMP/edge.mark" "$TMP/fuzzel.mark" "$TMP/picker.mark" \
+        "$TMP/ask.title" "$TMP/ask.items" "$TMP/picker.items"
+}
+
+run_ask() {
+    env -i HOME="$H" \
+        PATH="${TEST_PATH:-$TMP/nobin:/usr/bin:/bin}" \
+        EDGE_MARK="$TMP/edge.mark" \
+        FUZZEL_MARK="$TMP/fuzzel.mark" \
+        PICKER_MARK="$TMP/picker.mark" \
+        ASK_TITLE_FILE="$TMP/ask.title" \
+        ASK_ITEMS_FILE="$TMP/ask.items" \
+        PICKER_ITEMS_FILE="$TMP/picker.items" \
+        PICK="${PICK:-1}" \
+        EDGE_STATUS="${EDGE_STATUS:-0}" \
+        EDGE_ECHO_ON_ERR="${EDGE_ECHO_ON_ERR:-}" \
+        PICKER_STATUS="${PICKER_STATUS:-0}" \
+        PICKER_ECHO_ON_ERR="${PICKER_ECHO_ON_ERR:-}" \
+        sh "$SCRIPT" "$@"
+}
+
+# 1. Sandboxed app with default SCREENSHARE_ASK="app": uses infynitae-edge ask, Deny first.
+write_cfg 'SCREENSHARE_ASK="app"
+MENU_PICKER=""'
+
+reset_marks
+got=$(PICK=1 run_ask -- com.obsproject.Studio || true)
+check "sandboxed: Deny prints nothing" "$got" ""
+check "sandboxed: infynitae-edge ask was used" "$([ -f "$TMP/edge.mark" ] && echo yes || echo no)" "yes"
+check "sandboxed: fuzzel was not called" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+check "sandboxed: title names the app" "$([ -f "$TMP/ask.title" ] && grep -c 'com.obsproject.Studio' "$TMP/ask.title" || echo missing)" "1"
+check "sandboxed: 3 choices offered" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "3"
+check "sandboxed: Deny is listed first" "$([ -f "$TMP/ask.items" ] && sed -n '1p' "$TMP/ask.items" || echo missing)" "Deny"
+
+reset_marks
+got=$(PICK=2 run_ask -- com.obsproject.Studio || true)
+check "sandboxed: picking second choice prints once" "$got" "once"
+
+reset_marks
+got=$(PICK=3 run_ask -- com.obsproject.Studio || true)
+check "sandboxed: picking third choice prints always" "$got" "always"
+
+# 2. Unsandboxed app (empty app id): 2 choices only, no Always.
+reset_marks
+got=$(PICK=1 run_ask -- "" || true)
+check "unsandboxed: Deny prints nothing" "$got" ""
+check "unsandboxed: 2 choices offered" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "2"
+check "unsandboxed: Deny is listed first" "$([ -f "$TMP/ask.items" ] && sed -n '1p' "$TMP/ask.items" || echo missing)" "Deny"
+
+reset_marks
+got=$(PICK=2 run_ask -- "" || true)
+check "unsandboxed: picking second choice prints once" "$got" "once"
+
+# 3. Cancel, edge unavailable, missing binary, or non-zero exit with output: safe deny, no fuzzel.
+reset_marks
+got=$(EDGE_STATUS=1 run_ask -- com.obsproject.Studio || true)
+check "cancel (exit 1) prints nothing" "$got" ""
+check "cancel does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+reset_marks
+got=$(EDGE_STATUS=3 run_ask -- com.obsproject.Studio || true)
+check "edge not running (exit 3) denies" "$got" ""
+check "edge not running does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+reset_marks
+got=$(EDGE_STATUS=1 EDGE_ECHO_ON_ERR=2 run_ask -- com.obsproject.Studio || true)
+check "non-zero edge exit denies even with stdout text" "$got" ""
+
+reset_marks
+mv "$H/.local/bin/infynitae-edge" "$H/.local/bin/infynitae-edge.off"
+got=$(run_ask -- com.obsproject.Studio || true)
+check "missing infynitae-edge denies" "$got" ""
+check "missing infynitae-edge does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+# 4. infynitae-edge on PATH works when ~/.local/bin/infynitae-edge is absent.
+reset_marks
+got=$(TEST_PATH="$TMP/pathbin:$TMP/nobin:/usr/bin:/bin" PICK=2 run_ask -- com.obsproject.Studio || true)
+check "infynitae-edge on PATH prints once" "$got" "once"
+check "infynitae-edge on PATH does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+mv "$H/.local/bin/infynitae-edge.off" "$H/.local/bin/infynitae-edge"
+
+# 5. App id sanitisation: control characters stripped, trimmed, capped at 80 bytes (fits 159-byte ask limit).
+reset_marks
+dirty=$(printf '  \tcom.example.\n%090d  ' 0)
+got=$(PICK=3 run_ask -- "$dirty" || true)
+check "dirty long app id: picking third choice prints always" "$got" "always"
+title_lines=$([ -f "$TMP/ask.title" ] && wc -l < "$TMP/ask.title" | tr -d ' ' || echo 0)
+title_bytes=$([ -f "$TMP/ask.title" ] && tr -d '\n' < "$TMP/ask.title" | LC_ALL=C wc -c | tr -d ' ' || echo 999)
+always_bytes=$([ -f "$TMP/ask.items" ] && sed -n '3p' "$TMP/ask.items" | tr -d '\n' | LC_ALL=C wc -c | tr -d ' ' || echo 999)
+ctrl_left=$([ -f "$TMP/ask.title" ] && tr -d '\n' < "$TMP/ask.title" | LC_ALL=C tr -cd '\000-\037\177' | LC_ALL=C wc -c | tr -d ' ' || echo 999)
+check "dirty long app id: title stays on 1 line" "$title_lines" "1"
+check "dirty long app id: title fits 159 bytes" "$([ "$title_bytes" -le 159 ] && echo ok || echo "$title_bytes")" "ok"
+check "dirty long app id: always item fits 159 bytes" "$([ "$always_bytes" -le 159 ] && echo ok || echo "$always_bytes")" "ok"
+check "dirty long app id: no control characters in title" "$ctrl_left" "0"
+
+reset_marks
+blank_id=$(printf ' \t\n\r ')
+got=$(PICK=2 run_ask -- "$blank_id" || true)
+check "whitespace/control-only app id treated as unsandboxed (2 choices)" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "2"
+check "whitespace/control-only app id: picking second prints once" "$got" "once"
+
+# 6. SCREENSHARE_ASK bypass values allow without prompting.
+for val in false 0 no off; do
+    write_cfg "SCREENSHARE_ASK=\"$val\"
+MENU_PICKER=\"\""
+    reset_marks
+    got=$(run_ask -- com.obsproject.Studio || true)
+    check "SCREENSHARE_ASK=$val prints once without asking" "$got" "once"
+    check "SCREENSHARE_ASK=$val does not call edge or fuzzel" \
+        "$([ -f "$TMP/edge.mark" ] || [ -f "$TMP/fuzzel.mark" ] && echo called || echo clean)" "clean"
+done
+
+# 7. Explicit MENU_PICKER is honoured instead of infynitae-edge ask.
+write_cfg "SCREENSHARE_ASK=\"app\"
+MENU_PICKER=\"$TMP/custom-picker\""
+
+reset_marks
+got=$(PICK=2 run_ask -- com.obsproject.Studio || true)
+check "explicit MENU_PICKER: prints once" "$got" "once"
+check "explicit MENU_PICKER: invoked custom picker" "$([ -f "$TMP/picker.mark" ] && echo yes || echo no)" "yes"
+check "explicit MENU_PICKER: did not call edge or fuzzel" \
+    "$([ -f "$TMP/edge.mark" ] || [ -f "$TMP/fuzzel.mark" ] && echo called || echo clean)" "clean"
+
+reset_marks
+got=$(PICK=3 run_ask -- com.obsproject.Studio || true)
+check "explicit MENU_PICKER: prints always" "$got" "always"
+
+reset_marks
+got=$(PICK=1 run_ask -- com.obsproject.Studio || true)
+check "explicit MENU_PICKER: Deny prints nothing" "$got" ""
+
+reset_marks
+got=$(PICKER_STATUS=1 PICKER_ECHO_ON_ERR=2 run_ask -- com.obsproject.Studio || true)
+check "explicit MENU_PICKER: non-zero exit denies safely" "$got" ""
+
+# 8. Static checks: no fuzzel fallback, no hard-coded hex colours, ASCII-only (no emoji/symbols).
+check "screenshare-ask has no fuzzel reference" "$(grep -c 'fuzzel' "$SCRIPT" || true)" "0"
+check "screenshare-ask has no hex colour literals" "$(grep -Ec '#[0-9A-Fa-f]{6}' "$SCRIPT" || true)" "0"
+non_ascii=$(LC_ALL=C tr -d '\011\012\015\040-\176' < "$SCRIPT" | LC_ALL=C wc -c | tr -d ' ')
+check "screenshare-ask is ASCII-only (no emoji or symbols)" "$non_ascii" "0"
+
+if [ "$fail" -eq 0 ]; then
+    echo "test-screenshare-ask: passed"
+else
+    echo "test-screenshare-ask: FAILED"
+    exit 1
+fi

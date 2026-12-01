@@ -95,6 +95,7 @@ jobs:
       - run: sh tools/test-edge-pick
       - run: sh tools/test-control-menu
       - run: sh tools/test-screenshare-chooser
+      - run: sh tools/test-screenshare-ask
       - run: sh tools/test-mako-config
       - run: sh tools/test-config-renames
       - run: sh tools/test-config-check
@@ -117,6 +118,7 @@ jobs:
       - run: sh tools/test-qt-theme
       - run: sh tools/test-portal-settings
       - run: sh tools/test-portal-screencast
+      - run: sh tools/test-portal-remote-desktop
       - run: sh tools/test-env
       - run: sh tools/test-session
       - run: sh tools/test-install-lib

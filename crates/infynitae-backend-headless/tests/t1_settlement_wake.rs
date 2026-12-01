@@ -357,13 +357,20 @@ fn the_wake_up_follows_the_deadline_and_is_cancelled_with_the_epoch() {
     assert_eq!(l.settled.len(), 0, "not settled before its deadline");
     let second = l.open_discrete();
     assert!(second >= first + 60);
-    assert_eq!(l.deadline(), Some(second + t_settle), "the step moved it");
+    let deadline = second + t_settle;
+    assert_eq!(l.deadline(), Some(deadline), "the step moved it");
+    let before = l.session.now_ms();
     let sleep = l.sleep().unwrap();
-    let remaining = (second + t_settle).saturating_sub(l.session.now_ms());
+    let after = l.session.now_ms();
+    // `now_ms` floors elapsed time to whole milliseconds while `sleep` is sub-millisecond:
+    // before <= elapsed_at_sleep < after + 1 ms, so
+    // deadline - (after + 1 ms) <= sleep <= deadline - before.
+    let max_remaining = deadline.saturating_sub(before);
+    let min_remaining = deadline.saturating_sub(after.saturating_add(1));
     assert!(
-        sleep <= Duration::from_millis(remaining)
-            && sleep + Duration::from_millis(20) >= Duration::from_millis(remaining),
-        "the wake-up did not follow the deadline: {sleep:?} for {remaining} ms"
+        sleep <= Duration::from_millis(max_remaining)
+            && sleep >= Duration::from_millis(min_remaining),
+        "the wake-up did not follow the deadline: {sleep:?} outside [{min_remaining}, {max_remaining}] ms"
     );
     // the first deadline passes without a settlement
     while l.session.now_ms() < first + t_settle + 10 {
