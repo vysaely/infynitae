@@ -5,6 +5,7 @@
 use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
+use crate::manager::ipc::{BindError, IpcServer};
 use crate::manager::launch::{
     encode_gnome_copied_files, encode_plain_paths, encode_uri_list, parse_gnome_copied_files,
     parse_uri_list, spawn_open_file, spawn_open_with, spawn_terminal_in, ClipboardMode,
@@ -268,7 +269,11 @@ struct ManagerApp {
     dir_watcher: Option<Arc<DirWatcher>>,
 }
 
-pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
+pub fn run_manager_window(
+    initial_dir: Option<PathBuf>,
+    select_path: Option<PathBuf>,
+    ipc_socket: Option<PathBuf>,
+) -> Result<(), String> {
     let conn =
         Connection::connect_to_env().map_err(|e| format!("Wayland connection failed: {e}"))?;
     let (globals, event_queue) = registry_queue_init::<ManagerApp>(&conn)
@@ -285,7 +290,7 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
     let fractional_mgr: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     let cursor_shape_mgr: Option<WpCursorShapeManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
 
-    let (state, initial_effects) = ManagerState::from_system(initial_dir);
+    let (state, initial_effects) = ManagerState::from_system(initial_dir, select_path);
     let look = Look::load();
 
     let surface = compositor.create_surface(&qh);
@@ -366,6 +371,30 @@ pub fn run_manager_window(initial_dir: Option<PathBuf>) -> Result<(), String> {
                 Ok(PostAction::Continue)
             },
         );
+    }
+
+    // Single-instance IPC socket listener (skipped cleanly when another window already owns it,
+    // such as a secondary --new-window instance).
+    if let Some(sock_path) = ipc_socket {
+        match IpcServer::bind(sock_path) {
+            Ok(server) => {
+                let _ = loop_handle.insert_source(
+                    Generic::new(server, Interest::READ, Mode::Level),
+                    |_, server, app| {
+                        for req in server.accept_pending() {
+                            let fx = app.state.apply_ipc_request(req);
+                            app.apply_effects(fx);
+                            app.dirty = true;
+                        }
+                        Ok(PostAction::Continue)
+                    },
+                );
+            }
+            Err(BindError::AlreadyRunning) => {}
+            Err(BindError::Io(e)) => {
+                eprintln!("infynitae-files: IPC socket disabled: {e}");
+            }
+        }
     }
 
     // Watch open pane directories with non-recursive inotify for live listing refresh.

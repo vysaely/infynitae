@@ -7,6 +7,7 @@
 use crate::fs_list::{
     entry_from_recent, format_size, shorten_home, sort_entries, FileEntry, SortColumn, SortOrder,
 };
+use crate::manager::ipc::IpcRequest;
 use crate::manager::launch::ClipboardMode;
 use crate::manager::ops::{
     create_dir, create_empty_file, delete_permanently, inspect_properties, rename_entry,
@@ -536,7 +537,10 @@ pub struct ManagerState {
 }
 
 impl ManagerState {
-    pub fn from_system(initial_dir: Option<PathBuf>) -> (Self, Vec<ManagerEffect>) {
+    pub fn from_system(
+        initial_dir: Option<PathBuf>,
+        select_path: Option<PathBuf>,
+    ) -> (Self, Vec<ManagerEffect>) {
         let home = home_dir();
         let places = Places::load_system();
         let mime_db = Arc::new(MimeDb::load_system());
@@ -545,7 +549,11 @@ impl ManagerState {
             .filter(|p| p.is_dir())
             .or_else(|| home.clone().filter(|p| p.is_dir()))
             .unwrap_or_else(|| PathBuf::from("/"));
-        Self::new(start, places, mime_db, home, recent, None)
+        let (mut state, fx) = Self::new(start, places, mime_db, home, recent, None);
+        if let Some(sel) = select_path {
+            state.set_pending_select_on_active(&sel);
+        }
+        (state, fx)
     }
 
     pub fn new(
@@ -642,6 +650,52 @@ impl ManagerState {
     fn window_title_effect(&self) -> ManagerEffect {
         let name = self.current_tab().title(self.home.as_deref());
         ManagerEffect::UpdateTitle(format!("{name} - Files"))
+    }
+
+    fn set_pending_select_on_active(&mut self, path: &Path) {
+        if let Some(name) = path.file_name() {
+            let name_str = name.to_string_lossy().into_owned();
+            let pane = self.active_pane_mut();
+            if name_str.starts_with('.') {
+                pane.show_hidden = true;
+            }
+            pane.pending_select_name = Some(name_str);
+        }
+    }
+
+    /// Routes an incoming single-instance IPC request into a new tab (opening a directory, or
+    /// opening the parent folder and selecting the requested item).
+    pub fn apply_ipc_request(&mut self, req: IpcRequest) -> Vec<ManagerEffect> {
+        match req {
+            IpcRequest::OpenTab { path: None } => {
+                let loc = self.home.clone().map(PaneLocation::Dir);
+                self.new_tab(loc)
+            }
+            IpcRequest::OpenTab { path: Some(path) } => {
+                if path.is_file() {
+                    let parent = path
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("/"))
+                        .to_path_buf();
+                    let fx = self.new_tab(Some(PaneLocation::Dir(parent)));
+                    self.set_pending_select_on_active(&path);
+                    fx
+                } else {
+                    self.new_tab(Some(PaneLocation::Dir(path)))
+                }
+            }
+            IpcRequest::Select { path } => {
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("/"))
+                    .to_path_buf();
+                let fx = self.new_tab(Some(PaneLocation::Dir(parent)));
+                self.set_pending_select_on_active(&path);
+                fx
+            }
+        }
     }
 
     /* ---- Tab and Split View controls ---- */
@@ -3062,5 +3116,40 @@ mod tests {
         let fx = st.confirm_inline_bar();
         apply_loads_sync(&mut st, fx);
         assert!(st.active_pane().trash_entries.is_empty());
+    }
+
+    #[test]
+    fn ipc_requests_open_tabs_and_select_target_files() {
+        let env = TestEnv::new("ipc-state");
+        fs::write(env.docs.join(".secret"), b"hidden").unwrap();
+        let mut st = env.make_state();
+        assert_eq!(st.tabs.len(), 1);
+
+        // OpenTab with a directory opens a new tab at that folder.
+        let fx = st.apply_ipc_request(IpcRequest::OpenTab {
+            path: Some(env.docs.clone()),
+        });
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.tabs.len(), 2);
+        assert_eq!(st.active_tab, 1);
+        assert_eq!(st.active_pane().current_dir, env.docs);
+
+        // Select opens parent folder and selects the named file (enabling hidden for dotfiles).
+        let fx = st.apply_ipc_request(IpcRequest::Select {
+            path: env.docs.join(".secret"),
+        });
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.tabs.len(), 3);
+        assert_eq!(st.active_pane().current_dir, env.docs);
+        assert!(st.active_pane().show_hidden);
+        let sel = st.active_pane().selected_entries();
+        assert_eq!(sel.len(), 1);
+        assert_eq!(sel[0].display_name, ".secret");
+
+        // OpenTab with None defaults to Home.
+        let fx = st.apply_ipc_request(IpcRequest::OpenTab { path: None });
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.tabs.len(), 4);
+        assert_eq!(st.active_pane().current_dir, env.home);
     }
 }
