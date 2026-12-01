@@ -248,56 +248,6 @@ pub fn unescape_octal(s: &str) -> String {
     out
 }
 
-fn mount_last_part(mount_point: &str) -> String {
-    let trimmed = mount_point.trim_end_matches('/');
-    if trimmed.is_empty() {
-        "/".to_string()
-    } else {
-        trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FstabMount {
-    pub gvfs_show: bool,
-    pub gvfs_name: Option<String>,
-}
-
-pub fn parse_fstab(fstab_text: &str) -> HashMap<String, FstabMount> {
-    let mut map = HashMap::new();
-    for raw in fstab_text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 4 {
-            continue;
-        }
-        let mount_point = unescape_octal(parts[1]);
-        let options = parts[3];
-        let mut gvfs_show = false;
-        let mut gvfs_name = None;
-        for opt in options.split(',') {
-            if opt == "x-gvfs-show" {
-                gvfs_show = true;
-            } else if let Some(name) = opt.strip_prefix("x-gvfs-name=") {
-                gvfs_name = Some(unescape_octal(name));
-            }
-        }
-        if gvfs_show {
-            map.insert(
-                mount_point,
-                FstabMount {
-                    gvfs_show,
-                    gvfs_name,
-                },
-            );
-        }
-    }
-    map
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedMount {
     pub name: String,
@@ -312,65 +262,7 @@ pub fn parse_mountinfo_and_fstab(
     user: &str,
     labels: &HashMap<String, String>,
 ) -> Vec<ParsedMount> {
-    let fstab_map = parse_fstab(fstab);
-    let user_media_prefix = format!("/run/media/{user}/");
-    let mut mounts_by_point: HashMap<String, (String, bool)> = HashMap::new();
-
-    for line in mountinfo.lines() {
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        if tokens.len() < 7 {
-            continue;
-        }
-        let mount_point = unescape_octal(tokens[4]);
-        let Some(sep_idx) = tokens.iter().position(|&t| t == "-") else {
-            continue;
-        };
-        let Some(&device_raw) = tokens.get(sep_idx + 2) else {
-            continue;
-        };
-        let device = unescape_octal(device_raw);
-
-        if fstab_map.contains_key(&mount_point) {
-            mounts_by_point.insert(mount_point, (device, false));
-        } else if !user.is_empty() {
-            if let Some(sub) = mount_point.strip_prefix(&user_media_prefix) {
-                if !sub.is_empty() {
-                    mounts_by_point.insert(mount_point, (device, true));
-                }
-            }
-        }
-    }
-
-    let mut result = Vec::new();
-    for (mount_point, (device, removable)) in mounts_by_point {
-        let fstab_name = fstab_map
-            .get(&mount_point)
-            .and_then(|e| e.gvfs_name.as_ref())
-            .filter(|n| !n.is_empty())
-            .cloned();
-        let name = fstab_name
-            .or_else(|| labels.get(&device).cloned())
-            .unwrap_or_else(|| mount_last_part(&mount_point));
-        result.push(ParsedMount {
-            name,
-            mount_point,
-            device,
-            removable,
-        });
-    }
-
-    result.sort_by(|a, b| {
-        let a_num = roman_to_number(&a.name);
-        let b_num = roman_to_number(&b.name);
-        match (a_num, b_num) {
-            (Some(na), Some(nb)) => na.cmp(&nb).then_with(|| a.name.cmp(&b.name)),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.name.cmp(&b.name),
-        }
-    });
-
-    result
+    crate::manager::drives::discover_mounts(mountinfo, fstab, user, labels)
 }
 
 pub fn read_disk_by_label_from(dir: &Path, root: &Path) -> HashMap<String, String> {

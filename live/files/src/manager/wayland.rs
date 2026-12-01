@@ -5,6 +5,9 @@
 use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
+use crate::manager::drives::{
+    load_system_drives, spawn_eject_drive, spawn_format_drive, DriveActionResult, MountWatcher,
+};
 use crate::manager::ipc::{BindError, IpcServer};
 use crate::manager::launch::{
     encode_gnome_copied_files, encode_plain_paths, encode_uri_list, parse_gnome_copied_files,
@@ -91,6 +94,8 @@ enum WorkerMsg {
     Job(JobEvent),
     PasteText(String),
     PasteFiles(ClipboardMode, Vec<PathBuf>),
+    MountsChanged,
+    DriveActionDone(DriveActionResult),
 }
 
 enum ClipboardPayload {
@@ -267,6 +272,7 @@ struct ManagerApp {
     active_job_ctrl: Option<JobControl>,
     worker_tx: Sender<WorkerMsg>,
     dir_watcher: Option<Arc<DirWatcher>>,
+    _mount_watcher: Option<MountWatcher>,
 }
 
 pub fn run_manager_window(
@@ -418,6 +424,13 @@ pub fn run_manager_window(
         );
     }
 
+    // Watch /proc/self/mountinfo with POLLPRI so plugging/ejecting drives refreshes Places live.
+    let mount_tx = worker_tx.clone();
+    let mount_watcher = MountWatcher::spawn(PathBuf::from("/proc/self/mountinfo"), move || {
+        let _ = mount_tx.send(WorkerMsg::MountsChanged);
+    })
+    .ok();
+
     let mut app = ManagerApp {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -464,6 +477,7 @@ pub fn run_manager_window(
         active_job_ctrl: None,
         worker_tx,
         dir_watcher,
+        _mount_watcher: mount_watcher,
     };
 
     app.apply_effects(initial_effects);
@@ -530,6 +544,22 @@ impl ManagerApp {
             WorkerMsg::PasteFiles(mode, paths) => {
                 let fx = self.state.start_paste_job(mode, paths);
                 self.apply_effects(fx);
+                self.dirty = true;
+            }
+            WorkerMsg::MountsChanged => {
+                let drives = load_system_drives();
+                let fx = self.state.update_drives(drives);
+                self.apply_effects(fx);
+                self.dirty = true;
+            }
+            WorkerMsg::DriveActionDone(res) => {
+                let reload = res.reload_places;
+                self.state.apply_drive_action_result(res);
+                if reload {
+                    let drives = load_system_drives();
+                    let fx = self.state.update_drives(drives);
+                    self.apply_effects(fx);
+                }
                 self.dirty = true;
             }
         }
@@ -611,6 +641,22 @@ impl ManagerApp {
                 }
                 ManagerEffect::OpenTerminal(dir) => {
                     if let Err(e) = spawn_terminal_in(&dir) {
+                        self.state.notice = Some(crate::manager::state::StatusNotice {
+                            message: e,
+                            can_undo: false,
+                            is_error: true,
+                        });
+                        self.dirty = true;
+                    }
+                }
+                ManagerEffect::EjectDrive(drive) => {
+                    let tx = self.worker_tx.clone();
+                    spawn_eject_drive(drive, move |res| {
+                        let _ = tx.send(WorkerMsg::DriveActionDone(res));
+                    });
+                }
+                ManagerEffect::FormatDrive(drive) => {
+                    if let Err(e) = spawn_format_drive(&drive) {
                         self.state.notice = Some(crate::manager::state::StatusNotice {
                             message: e,
                             can_undo: false,
@@ -1014,6 +1060,10 @@ impl ManagerApp {
                 self.state.open_context_menu(pane, Some(vi), pos)
             }
             Some(ManagerHit::PaneBackground(pane)) => self.state.open_context_menu(pane, None, pos),
+            Some(ManagerHit::Place(target)) => {
+                self.state.open_place_context_menu(target, pos);
+                Vec::new()
+            }
             _ => {
                 self.state.context_menu = None;
                 Vec::new()

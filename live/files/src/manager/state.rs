@@ -7,6 +7,7 @@
 use crate::fs_list::{
     entry_from_recent, format_size, shorten_home, sort_entries, FileEntry, SortColumn, SortOrder,
 };
+use crate::manager::drives::DriveActionResult;
 use crate::manager::ipc::IpcRequest;
 use crate::manager::launch::ClipboardMode;
 use crate::manager::ops::{
@@ -20,7 +21,7 @@ use crate::manager::trash::{
 };
 use crate::manager::undo::{UndoEntry, UndoStack};
 use crate::mime::MimeDb;
-use crate::places::{home_dir, Places};
+use crate::places::{home_dir, DrivePlace, Places};
 use crate::portal::mode::KeyMods;
 use crate::preview::PreviewContent;
 use crate::recent::{load_recent_files, record_recent_files, xbel_path, RecentItem};
@@ -124,6 +125,9 @@ pub enum ContextMenuAction {
     Open,
     OpenWith,
     OpenInNewTab,
+    OpenPlace,
+    EjectDrive,
+    FormatDrive,
     Copy,
     Cut,
     Paste,
@@ -150,6 +154,7 @@ pub struct ContextMenuItem {
 pub struct ContextMenuState {
     pub pos: (f64, f64),
     pub target_paths: Vec<PathBuf>,
+    pub target_drive: Option<DrivePlace>,
     pub items: Vec<ContextMenuItem>,
 }
 
@@ -198,6 +203,8 @@ pub enum ManagerEffect {
     OpenFile(PathBuf),
     OpenWith(PathBuf),
     OpenTerminal(PathBuf),
+    EjectDrive(DrivePlace),
+    FormatDrive(DrivePlace),
     UpdateTitle(String),
     WatchDirs(Vec<PathBuf>),
     Quit,
@@ -2145,10 +2152,139 @@ impl ManagerState {
             self.context_menu = Some(ContextMenuState {
                 pos,
                 target_paths,
+                target_drive: None,
                 items,
             });
         }
         fx
+    }
+
+    /// Opens a right-click context menu for an item in the Places sidebar (drives and folders).
+    pub fn open_place_context_menu(&mut self, target: ManagerPlaceTarget, pos: (f64, f64)) {
+        self.properties = None;
+        let mut items = Vec::new();
+        let mut target_paths = Vec::new();
+        let mut target_drive = None;
+
+        match target {
+            ManagerPlaceTarget::Drive(di) => {
+                if let Some(drive) = self.places.drives.get(di).cloned() {
+                    let is_root = drive.mount_point == Path::new("/");
+                    target_paths.push(drive.mount_point.clone());
+                    items.push(ContextMenuItem {
+                        label: "Open".to_string(),
+                        action: ContextMenuAction::OpenPlace,
+                        danger: false,
+                        enabled: true,
+                    });
+                    items.push(ContextMenuItem {
+                        label: "Open in new tab".to_string(),
+                        action: ContextMenuAction::OpenInNewTab,
+                        danger: false,
+                        enabled: true,
+                    });
+                    if !is_root {
+                        items.push(ContextMenuItem {
+                            label: if drive.removable { "Eject" } else { "Unmount" }.to_string(),
+                            action: ContextMenuAction::EjectDrive,
+                            danger: false,
+                            enabled: true,
+                        });
+                        if drive.removable {
+                            items.push(ContextMenuItem {
+                                label: "Format...".to_string(),
+                                action: ContextMenuAction::FormatDrive,
+                                danger: true,
+                                enabled: true,
+                            });
+                        }
+                    }
+                    target_drive = Some(drive);
+                }
+            }
+            ManagerPlaceTarget::Folder(fi) => {
+                if let Some(folder) = self.places.folders.get(fi) {
+                    target_paths.push(folder.path.clone());
+                    items.push(ContextMenuItem {
+                        label: "Open".to_string(),
+                        action: ContextMenuAction::OpenPlace,
+                        danger: false,
+                        enabled: true,
+                    });
+                    items.push(ContextMenuItem {
+                        label: "Open in new tab".to_string(),
+                        action: ContextMenuAction::OpenInNewTab,
+                        danger: false,
+                        enabled: true,
+                    });
+                }
+            }
+            ManagerPlaceTarget::Trash => {
+                items.push(ContextMenuItem {
+                    label: "Empty trash".to_string(),
+                    action: ContextMenuAction::EmptyTrash,
+                    danger: true,
+                    enabled: !list_trash(self.data_home_override.as_deref()).is_empty(),
+                });
+            }
+            ManagerPlaceTarget::Recent => {}
+        }
+
+        if !items.is_empty() {
+            self.context_menu = Some(ContextMenuState {
+                pos,
+                target_paths,
+                target_drive,
+                items,
+            });
+        } else {
+            self.context_menu = None;
+        }
+    }
+
+    /// Replaces the Places drive list after `/proc/self/mountinfo` changes. If an active pane was
+    /// browsing a mount point that vanished on unmount, navigates that pane back to Home.
+    pub fn update_drives(&mut self, drives: Vec<DrivePlace>) -> Vec<ManagerEffect> {
+        let old_mounts: Vec<PathBuf> = self
+            .places
+            .drives
+            .iter()
+            .map(|d| d.mount_point.clone())
+            .collect();
+        self.places.drives = drives;
+        let removed: Vec<PathBuf> = old_mounts
+            .into_iter()
+            .filter(|m| !self.places.drives.iter().any(|d| d.mount_point == *m))
+            .collect();
+        if removed.is_empty() {
+            return Vec::new();
+        }
+        let fallback = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
+        let mut fx = Vec::new();
+        let tab_idx = self.active_tab;
+        for pane_id in [PaneId::Left, PaneId::Right] {
+            let cur_dir = self.tabs[tab_idx]
+                .pane(pane_id)
+                .and_then(|p| match &p.location {
+                    PaneLocation::Dir(d) => Some(d.clone()),
+                    _ => None,
+                });
+            if let Some(dir) = cur_dir {
+                let on_removed = removed.iter().any(|m| dir == *m || dir.starts_with(m));
+                if on_removed && !dir.exists() {
+                    fx.extend(self.navigate_pane_to(tab_idx, pane_id, fallback.clone()));
+                }
+            }
+        }
+        fx
+    }
+
+    pub fn apply_drive_action_result(&mut self, res: DriveActionResult) {
+        self.notice = Some(StatusNotice {
+            message: res.message,
+            can_undo: false,
+            is_error: res.is_error,
+        });
     }
 
     pub fn trigger_context_action(&mut self, action: ContextMenuAction) -> Vec<ManagerEffect> {
@@ -2171,6 +2307,37 @@ impl ManagerState {
             ContextMenuAction::OpenInNewTab => {
                 if let Some(path) = menu.and_then(|m| m.target_paths.into_iter().next()) {
                     self.new_tab(Some(PaneLocation::Dir(path)))
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::OpenPlace => {
+                if let Some(path) = menu.and_then(|m| m.target_paths.into_iter().next()) {
+                    self.navigate_to(path)
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::EjectDrive => {
+                if let Some(drive) = menu.and_then(|m| m.target_drive) {
+                    let verb = if drive.removable {
+                        "Ejecting"
+                    } else {
+                        "Unmounting"
+                    };
+                    self.notice = Some(StatusNotice {
+                        message: format!("{verb} {}...", drive.name),
+                        can_undo: false,
+                        is_error: false,
+                    });
+                    vec![ManagerEffect::EjectDrive(drive)]
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::FormatDrive => {
+                if let Some(drive) = menu.and_then(|m| m.target_drive) {
+                    vec![ManagerEffect::FormatDrive(drive)]
                 } else {
                     Vec::new()
                 }
@@ -3150,6 +3317,85 @@ mod tests {
         let fx = st.apply_ipc_request(IpcRequest::OpenTab { path: None });
         apply_loads_sync(&mut st, fx);
         assert_eq!(st.tabs.len(), 4);
+        assert_eq!(st.active_pane().current_dir, env.home);
+    }
+
+    #[test]
+    fn places_drive_context_menu_and_live_mount_refresh() {
+        let env = TestEnv::new("drives-menu");
+        let usb_dir = env.root.join("usb_mount");
+        fs::create_dir_all(&usb_dir).unwrap();
+        let mut st = env.make_state();
+
+        let root_drive = DrivePlace {
+            name: "I".into(),
+            mount_point: PathBuf::from("/"),
+            device: "/dev/nvme0n1p1".into(),
+            removable: false,
+            total_bytes: 100,
+            available_bytes: 50,
+        };
+        let usb_drive = DrivePlace {
+            name: "USB Stick".into(),
+            mount_point: usb_dir.clone(),
+            device: "/dev/sdb1".into(),
+            removable: true,
+            total_bytes: 100,
+            available_bytes: 50,
+        };
+        let _ = st.update_drives(vec![root_drive.clone(), usb_drive.clone()]);
+        assert_eq!(st.places.drives.len(), 2);
+
+        // Root drive menu offers Open and Open in new tab, never Eject or Format.
+        st.open_place_context_menu(ManagerPlaceTarget::Drive(0), (40.0, 200.0));
+        let root_actions: Vec<ContextMenuAction> = st
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.action)
+            .collect();
+        assert_eq!(
+            root_actions,
+            vec![
+                ContextMenuAction::OpenPlace,
+                ContextMenuAction::OpenInNewTab
+            ]
+        );
+
+        // Removable drive menu offers Open, Open in new tab, Eject, and Format.
+        st.open_place_context_menu(ManagerPlaceTarget::Drive(1), (40.0, 240.0));
+        let usb_actions: Vec<ContextMenuAction> = st
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.action)
+            .collect();
+        assert_eq!(
+            usb_actions,
+            vec![
+                ContextMenuAction::OpenPlace,
+                ContextMenuAction::OpenInNewTab,
+                ContextMenuAction::EjectDrive,
+                ContextMenuAction::FormatDrive,
+            ]
+        );
+        let fx = st.trigger_context_action(ContextMenuAction::EjectDrive);
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, ManagerEffect::EjectDrive(d) if d.device == "/dev/sdb1")));
+
+        // Open USB drive, simulate removal from mountinfo + deleted mount dir -> falls back to Home.
+        let fx = st.navigate_to(usb_dir.clone());
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.active_pane().current_dir, usb_dir);
+        fs::remove_dir(&usb_dir).unwrap();
+        let fx = st.update_drives(vec![root_drive]);
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.places.drives.len(), 1);
         assert_eq!(st.active_pane().current_dir, env.home);
     }
 }
