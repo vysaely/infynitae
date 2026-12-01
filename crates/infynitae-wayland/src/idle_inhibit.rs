@@ -183,18 +183,103 @@ mod tests {
 
     #[test]
     fn idle_inhibit_decision_runs_no_process_on_calling_thread() {
-        let (mut watcher, _channel) = LogindInhibitWatcher::new();
-        // The decision path is a pure in-memory read: no Command::new, no child process
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        use std::sync::atomic::AtomicU64;
+
+        const INNER_DONE: &str = "INFYNITAE_TEST_WAYLAND_IDLE_DECISION_DONE";
+        const SPAWN_MARKER: &str = "INFYNITAE_TEST_WAYLAND_IDLE_SPAWN_MARKER";
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+        let Some(done_path) = std::env::var_os(INNER_DONE) else {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "infynitae-wayland-idle-no-proc-{}-{id}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let stub_bin = dir.join("bin");
+            std::fs::create_dir_all(&stub_bin).expect("create stub bin dir");
+
+            let spawn_marker = dir.join("spawned");
+            let done_marker = dir.join("done");
+            // Builtins only: the child runs with PATH set solely to stub_bin.
+            let stub_script = format!("#!/bin/sh\n: > \"${SPAWN_MARKER}\"\necho 's \"idle\"'\n");
+            for tool in ["busctl", "systemd-inhibit"] {
+                let path = stub_bin.join(tool);
+                std::fs::write(&path, &stub_script).expect("write stub tool");
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod stub tool");
+            }
+
+            let output = Command::new(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "idle_inhibit::tests::idle_inhibit_decision_runs_no_process_on_calling_thread",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(INNER_DONE, &done_marker)
+                .env(SPAWN_MARKER, &spawn_marker)
+                .env("PATH", &stub_bin)
+                .output()
+                .expect("run inner test");
+
+            let ran = done_marker.exists();
+            let spawned = spawn_marker.exists();
+            let _ = std::fs::remove_dir_all(&dir);
+
+            assert!(
+                output.status.success(),
+                "inner test failed ({}):\nstdout: {}\nstderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(ran, "inner test did not execute");
+            assert!(
+                !spawned,
+                "idle inhibit decision spawned busctl or systemd-inhibit"
+            );
+            return;
+        };
+
+        let (mut watcher, rx) = LogindInhibitWatcher::new();
+        let threads_before = std::fs::read_dir("/proc/self/task")
+            .expect("read /proc/self/task")
+            .count();
         let t0 = Instant::now();
         assert!(!watcher.is_inhibited());
         watcher.update(true);
         assert!(watcher.is_inhibited());
         watcher.update(false);
         assert!(!watcher.is_inhibited());
+
+        // No background query thread or channel message was started by the decision path.
+        let threads_after = std::fs::read_dir("/proc/self/task")
+            .expect("read /proc/self/task")
+            .count();
         assert!(
-            t0.elapsed() < Duration::from_millis(5),
-            "in-memory check takes microseconds"
+            threads_after <= threads_before,
+            "decision spawned a thread: before={threads_before}, after={threads_after}"
         );
+        assert!(
+            !watcher.in_flight.load(Ordering::SeqCst),
+            "decision started an in-flight background query"
+        );
+        assert!(
+            matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+            "decision started a background query"
+        );
+
+        // 500 ms bound: catches a 1 s IPC timeout while tolerating CI scheduling jitter.
+        let elapsed = t0.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "decision took {elapsed:?}, expected non-blocking in-memory check"
+        );
+
+        std::fs::write(done_path, b"ok").expect("write done marker");
     }
 
     #[test]
