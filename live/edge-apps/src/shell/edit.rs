@@ -50,6 +50,7 @@ impl Shell {
         self.keyboard = false;
         self.selected = None;
         self.opened_at = None;
+        self.open_start_ms = 0.0;
         self.open_ms = f64::INFINITY;
         self.query.clear();
         self.reset_keys(idx);

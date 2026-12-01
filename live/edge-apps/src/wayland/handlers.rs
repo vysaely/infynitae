@@ -30,6 +30,7 @@ impl CompositorHandler for App {
                 }
             }
         }
+        let now = self.now();
         let mut osd_changed = false;
         for pl in self
             .popups
@@ -42,7 +43,7 @@ impl CompositorHandler for App {
             if pl.integer_scale != factor {
                 pl.integer_scale = factor;
                 if pl.viewport.is_none()
-                    && pl.render(qh, &self.compositor, &self.shell)
+                    && pl.render(qh, &self.compositor, &self.shell, now)
                     && pl.kind == SurfaceKind::Osd
                 {
                     osd_changed = true;
@@ -71,44 +72,44 @@ impl CompositorHandler for App {
         surface: &wl_surface::WlSurface,
         _: u32,
     ) {
-        let is_output_surface = self.outputs.iter().any(|o| o.layer.wl_surface() == surface);
-        if is_output_surface {
+        let now = self.now();
+        if let Some(i) = self
+            .outputs
+            .iter()
+            .position(|o| o.layer.wl_surface() == surface)
+        {
+            let os_id = self.outputs[i].id;
+            let was_visible_here = self.shell.visible_on(os_id);
             // an animation running (arrival, leaving, a list opening, drag autoscroll): draw again
-            let was_visible = self.shell.visible();
-            let animating =
-                was_visible && (self.shell.tick(Instant::now()) || self.shell.wants_frame());
-            let ended = self.was_animating && !animating;
-            let closed_finished = was_visible && !self.shell.visible();
-            self.was_animating = animating;
-            if let Some(os) = self
-                .outputs
-                .iter_mut()
-                .find(|o| o.layer.wl_surface() == surface)
-            {
-                os.frame_pending = false;
-                if animating && self.shell.visible_on(os.id) {
-                    os.dirty = true;
-                }
-                if os.dirty && self.shell.visible_on(os.id) {
-                    os.render_if_needed(qh, &self.shell);
-                } else if os.clear_pending && !self.shell.visible_on(os.id) {
-                    os.clear_and_commit(qh, &self.shell);
-                } else if os.release_pending && !self.shell.visible_on(os.id) {
-                    os.release_shown_buffer();
-                }
+            let animating = was_visible_here && (self.shell.tick(now) || self.shell.wants_frame());
+            let closed_finished = was_visible_here && !self.shell.visible();
+            let os = &mut self.outputs[i];
+            os.frame_pending = false;
+            if animating && self.shell.visible_on(os_id) {
+                os.dirty = true;
             }
-            if ended || closed_finished {
-                // the panel's size settled or its leaving fade ended: input region / clear follows
+            if os.dirty && self.shell.visible_on(os_id) {
+                os.set_input_region(&self.compositor, &self.shell);
+                os.render_if_needed(qh, &self.shell);
+            } else if os.clear_pending && !self.shell.visible_on(os_id) {
+                os.clear_and_commit(qh, &self.shell);
+            } else if os.release_pending && !self.shell.visible_on(os_id) {
+                os.release_shown_buffer();
+            }
+            if closed_finished {
+                // the leaving fade ended: clear the buffer and drop layer if over fullscreen
                 self.sync_all();
             }
         }
-        if let Some(pl) = self
+        if let Some(idx) = self
             .popups
-            .iter_mut()
-            .find(|p| p.layer.wl_surface() == surface)
+            .iter()
+            .position(|p| p.layer.wl_surface() == surface)
         {
+            self.shell.notify.expire_leaving(now);
+            let pl = &mut self.popups[idx];
             pl.frame_pending = false;
-            pl.render(qh, &self.compositor, &self.shell);
+            pl.render(qh, &self.compositor, &self.shell, now);
         }
         if let Some(ol) = self
             .osd_layer
@@ -116,7 +117,7 @@ impl CompositorHandler for App {
             .filter(|p| p.layer.wl_surface() == surface)
         {
             ol.frame_pending = false;
-            if ol.again && ol.render(qh, &self.compositor, &self.shell) {
+            if ol.again && ol.render(qh, &self.compositor, &self.shell, now) {
                 self.dump_osd_boxes();
             }
         }
@@ -126,11 +127,11 @@ impl CompositorHandler for App {
             .is_some_and(|l| l.layer.wl_surface() == surface)
         {
             // drawn again only while a card's animation runs (or a draw waited for this frame)
-            let running = self.shell.widgets_tick(Instant::now());
+            let running = self.shell.widgets_tick(now);
             if let Some(wl) = self.widget_layer.as_mut() {
                 wl.frame_pending = false;
                 if running || wl.again {
-                    wl.render(qh, &self.compositor, &self.shell);
+                    wl.render(qh, &self.compositor, &self.shell, now);
                 }
             }
         }
@@ -234,6 +235,7 @@ impl LayerShellHandler for App {
             os.configured = true;
             os.apply_mode(qh, &self.compositor, &self.shell);
         }
+        let now = self.now();
         let mut osd_changed = false;
         if let Some(pl) = self
             .popups
@@ -247,7 +249,7 @@ impl LayerShellHandler for App {
             pl.height = configure.new_size.1.max(1);
             pl.configured = true;
             pl.awaiting_configure = false;
-            if pl.render(qh, &self.compositor, &self.shell) && pl.kind == SurfaceKind::Osd {
+            if pl.render(qh, &self.compositor, &self.shell, now) && pl.kind == SurfaceKind::Osd {
                 osd_changed = true;
             }
         }
@@ -491,6 +493,7 @@ impl PointerHandler for App {
                     dev.set_shape(serial, wp_cursor_shape_device_v1::Shape::Default);
                 }
             }
+            let now = self.now();
             if let Some(pl) = self
                 .popups
                 .iter_mut()
@@ -499,7 +502,6 @@ impl PointerHandler for App {
                 // the pop-ups: pointing holds one's time; a click on its x, a button, or the card
                 use crate::notify::{hit, popup_at, Hit};
                 let w = pl.width as f64;
-                let now = Instant::now();
                 let n = &mut self.shell.notify;
                 let before = pl.pointer.and_then(|p| hit(n, w, p));
                 match event.kind {
@@ -514,9 +516,9 @@ impl PointerHandler for App {
                     }
                     PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                         pop_changed |= match hit(n, w, event.position) {
-                            Some(Hit::Dismiss(id)) => n.dismiss(id),
-                            Some(Hit::Action(id, key)) => n.invoke(id, &key),
-                            Some(Hit::Open(id)) => n.invoke(id, "default"),
+                            Some(Hit::Dismiss(id)) => n.dismiss_at(id, now),
+                            Some(Hit::Action(id, key)) => n.invoke_at(id, &key, now),
+                            Some(Hit::Open(id)) => n.invoke_at(id, "default", now),
                             None => false,
                         };
                     }
@@ -668,14 +670,15 @@ impl TouchHandler for App {
     ) {
         if let Some((_, start)) = self.popup_touch.take().filter(|(pid, _)| *pid == id) {
             // both strips are as wide, and a card is in the same place on either
+            let now = self.now();
             let pop_changed = if let Some(pl) = self.popups.first() {
                 use crate::notify::{hit, Hit};
                 let w = pl.width as f64;
                 let n = &mut self.shell.notify;
                 match hit(n, w, start) {
-                    Some(Hit::Dismiss(nid)) => n.dismiss(nid),
-                    Some(Hit::Action(nid, key)) => n.invoke(nid, &key),
-                    Some(Hit::Open(nid)) => n.invoke(nid, "default"),
+                    Some(Hit::Dismiss(nid)) => n.dismiss_at(nid, now),
+                    Some(Hit::Action(nid, key)) => n.invoke_at(nid, &key, now),
+                    Some(Hit::Open(nid)) => n.invoke_at(nid, "default", now),
                     None => false,
                 }
             } else {
@@ -815,6 +818,7 @@ impl Dispatch<WpFractionalScaleV1, wl_surface::WlSurface> for App {
                 }
             }
         }
+        let now = state.now();
         let mut osd_changed = false;
         if let Some(pl) = state
             .popups
@@ -826,7 +830,9 @@ impl Dispatch<WpFractionalScaleV1, wl_surface::WlSurface> for App {
         {
             if pl.fractional_scale_120 != Some(scale) {
                 pl.fractional_scale_120 = Some(scale);
-                if pl.render(qh, &state.compositor, &state.shell) && pl.kind == SurfaceKind::Osd {
+                if pl.render(qh, &state.compositor, &state.shell, now)
+                    && pl.kind == SurfaceKind::Osd
+                {
                     osd_changed = true;
                 }
             }
