@@ -700,7 +700,7 @@ static void asked(GObject *source, GAsyncResult *res, gpointer data) {
 
 /* The checkout the session scripts run from, as they resolve it: the one install.sh recorded in
  * ~/.config/infynitae/checkout (its first line), else ~/infynitae. */
-static char *checkout_dir(void) {
+char *checkout_dir(void) {
     char *record = g_build_filename(g_get_home_dir(), ".config", "infynitae", "checkout", NULL);
     char *dir = NULL;
     if (g_file_get_contents(record, &dir, NULL, NULL)) {

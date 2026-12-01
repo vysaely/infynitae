@@ -33,6 +33,7 @@
 #include "ext-image-capture-source-v1-protocol.h"
 #include "ext-image-copy-capture-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
+#include "remote-desktop.h"
 #include "screencast.h"
 #include "xdg-output-protocol.h"
 
@@ -820,7 +821,9 @@ void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
             g_string_append_printf(lines, "%s\n", line);
             g_free(line);
         }
-    char *chooser = g_build_filename(g_get_home_dir(), "infynitae", "live", "screenshare-chooser", NULL);
+    char *checkout = checkout_dir();
+    char *chooser = g_build_filename(checkout, "live", "screenshare-chooser", NULL);
+    g_free(checkout);
     GError *error = NULL;
     GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE, &error,
                                       chooser, NULL);

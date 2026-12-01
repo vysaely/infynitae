@@ -14,7 +14,10 @@
 # Nothing printed: the share is cancelled.
 
 if [ $# -eq 0 ]; then
-    [ -f "$HOME/infynitae/live/config.sh" ] && . "$HOME/infynitae/live/config.sh"
+    # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
+    INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
+    INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+    [ -f "$INFYNITAE_DIR/live/config.sh" ] && . "$INFYNITAE_DIR/live/config.sh"
     case "${SCREENSHARE_ASK:-app}" in
         1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) set -- ask "${MENU_PICKER:-}" ;;
         *) set -- first "${MENU_PICKER:-}" ;;
@@ -39,7 +42,8 @@ if [ "$mode" = "first" ]; then
 fi
 
 edge="$HOME/.local/bin/infynitae-edge"
-if [ -z "$picker" ] && [ -x "$edge" ] && [ "$(printf '%s\n' "$sources" | grep -c .)" -le 12 ]; then
+[ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
+if [ -z "$picker" ] && [ -n "$edge" ] && [ -x "$edge" ] && [ "$(printf '%s\n' "$sources" | grep -c .)" -le 12 ]; then
     # the edge's card; it answers with the line as it showed it (a long one cut at 159 bytes), so
     # the answer is matched back to the whole line the portal gave
     answer=$(printf '%s\n' "$sources" | "$edge" ask "Share which screen or window?")
