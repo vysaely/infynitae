@@ -10,15 +10,590 @@ REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d "/tmp/infynitae-test-portal-screencast.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
-cc -O1 -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+MODS="gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm"
+# shellcheck disable=SC2046
+cc -O1 -Wall -Werror -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
     "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
     "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" "$P/ext-image-capture-source-v1-protocol.c" \
     "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
-    $(pkg-config --cflags --libs gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm)
+    $(pkg-config --cflags --libs $MODS)
 fail=0
 check() {
     if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $2"; fail=1; fi
 }
+
+# Unit checks for screencast.c: SelectSources multiple parsing, INFYNITAE_CHOOSER_MULTIPLE env,
+# multi-line chosen() parsing (single vs multiple, deduplication, MAX_STREAMS cap), multi-stream
+# cast_report() a(ua{sv}) payload, and teardown on cast_free() and mid-startup stream failure.
+cat > "$TMP/unit_screencast.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "screencast.c"
+
+static uintptr_t next_source_id = 0x2000;
+static uintptr_t next_session_id = 0x4000;
+static uintptr_t next_pw_stream_id = 0x6000;
+
+static int sources_created = 0;
+static int sources_destroyed = 0;
+static int sessions_created = 0;
+static int sessions_destroyed = 0;
+static int pw_streams_created = 0;
+static int pw_streams_destroyed = 0;
+static int roundtrip_calls = 0;
+
+typedef struct {
+    struct pw_stream *stream;
+    uint32_t node_id;
+} FakePwNode;
+
+static FakePwNode fake_nodes[64];
+static int fake_node_count = 0;
+
+static void reset_wire_counts(void) {
+    sources_created = 0;
+    sources_destroyed = 0;
+    sessions_created = 0;
+    sessions_destroyed = 0;
+    pw_streams_created = 0;
+    pw_streams_destroyed = 0;
+    roundtrip_calls = 0;
+    fake_node_count = 0;
+}
+
+static void set_fake_node_id(struct pw_stream *st, uint32_t id) {
+    for (int i = 0; i < fake_node_count; i++) {
+        if (fake_nodes[i].stream == st) {
+            fake_nodes[i].node_id = id;
+            return;
+        }
+    }
+    if (fake_node_count < 64) {
+        fake_nodes[fake_node_count++] = (FakePwNode){ .stream = st, .node_id = id };
+    }
+}
+
+uint32_t __wrap_wl_proxy_get_version(struct wl_proxy *p) {
+    (void)p;
+    return 1;
+}
+
+int __wrap_wl_proxy_add_listener(struct wl_proxy *p, void (**impl)(void), void *data) {
+    (void)p;
+    (void)impl;
+    (void)data;
+    return 0;
+}
+
+int __wrap_wl_display_flush(struct wl_display *d) {
+    (void)d;
+    return 0;
+}
+
+int __wrap_wl_display_roundtrip(struct wl_display *d) {
+    (void)d;
+    roundtrip_calls++;
+    return 0;
+}
+
+struct wl_proxy *__wrap_wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
+                                               const struct wl_interface *interface,
+                                               uint32_t version, uint32_t flags, ...) {
+    (void)version;
+    if (flags & WL_MARSHAL_FLAG_DESTROY) {
+        if (opcode == EXT_IMAGE_COPY_CAPTURE_SESSION_V1_DESTROY)
+            sessions_destroyed++;
+        else if (opcode == EXT_IMAGE_CAPTURE_SOURCE_V1_DESTROY)
+            sources_destroyed++;
+        return NULL;
+    }
+    if (interface == &ext_image_capture_source_v1_interface &&
+        (proxy == (struct wl_proxy *)screen_sources || proxy == (struct wl_proxy *)window_sources)) {
+        sources_created++;
+        return (struct wl_proxy *)(next_source_id += 0x10);
+    }
+    if (interface == &ext_image_copy_capture_session_v1_interface &&
+        proxy == (struct wl_proxy *)copy_manager) {
+        sessions_created++;
+        return (struct wl_proxy *)(next_session_id += 0x10);
+    }
+    return NULL;
+}
+
+struct pw_stream *__wrap_pw_stream_new(struct pw_core *core, const char *name,
+                                       struct pw_properties *props) {
+    (void)core;
+    (void)name;
+    if (props)
+        pw_properties_free(props);
+    pw_streams_created++;
+    struct pw_stream *st = (struct pw_stream *)(next_pw_stream_id += 0x10);
+    set_fake_node_id(st, SPA_ID_INVALID);
+    return st;
+}
+
+void __wrap_pw_stream_add_listener(struct pw_stream *stream, struct spa_hook *listener,
+                                   const struct pw_stream_events *events, void *data) {
+    (void)stream;
+    (void)listener;
+    (void)events;
+    (void)data;
+}
+
+int __wrap_pw_stream_connect(struct pw_stream *stream, enum pw_direction direction,
+                             uint32_t target_id, enum pw_stream_flags flags,
+                             const struct spa_pod **params, uint32_t n_params) {
+    (void)stream;
+    (void)direction;
+    (void)target_id;
+    (void)flags;
+    (void)params;
+    (void)n_params;
+    return 0;
+}
+
+void __wrap_pw_stream_destroy(struct pw_stream *stream) {
+    (void)stream;
+    pw_streams_destroyed++;
+}
+
+uint32_t __wrap_pw_stream_get_node_id(struct pw_stream *stream) {
+    for (int i = 0; i < fake_node_count; i++) {
+        if (fake_nodes[i].stream == stream)
+            return fake_nodes[i].node_id;
+    }
+    return SPA_ID_INVALID;
+}
+
+static int rc = 0;
+static void check_ok(const char *name, gboolean cond) {
+    if (cond) {
+        printf("ok   %s\n", name);
+    } else {
+        printf("FAIL %s\n", name);
+        rc = 1;
+    }
+}
+
+typedef struct {
+    int started_calls;
+    GVariant *last_streams;
+    int ended_calls;
+} CastObs;
+
+static void obs_started(GVariant *streams, gpointer data) {
+    CastObs *o = data;
+    o->started_calls++;
+    if (o->last_streams) {
+        g_variant_unref(o->last_streams);
+        o->last_streams = NULL;
+    }
+    if (streams)
+        o->last_streams = g_variant_ref_sink(streams);
+}
+
+static void obs_ended(gpointer data) {
+    ((CastObs *)data)->ended_calls++;
+}
+
+static Cast *make_cast(void) {
+    Cast *c = g_new0(Cast, 1);
+    c->types = CAST_MONITOR;
+    c->cursor = CURSOR_HIDDEN;
+    c->streams = g_ptr_array_new();
+    return c;
+}
+
+static void add_fake_screen(uint32_t name, uintptr_t out_ptr, const char *conn,
+                            int32_t x, int32_t y, int32_t w, int32_t h) {
+    Screen *s = g_new0(Screen, 1);
+    s->name = name;
+    s->output = (struct wl_output *)out_ptr;
+    s->connector = g_strdup(conn);
+    s->x = x;
+    s->y = y;
+    s->w = w;
+    s->h = h;
+    screens = g_list_append(screens, s);
+}
+
+static void clear_fake_screens(void) {
+    for (GList *l = screens; l; l = l->next) {
+        Screen *s = l->data;
+        g_free(s->connector);
+        g_free(s);
+    }
+    g_list_free(screens);
+    screens = NULL;
+}
+
+static void clear_fake_windows(void) {
+    for (GList *l = windows; l; l = l->next) {
+        Window *w = l->data;
+        g_free(w->title);
+        g_free(w->app_id);
+        g_free(w);
+    }
+    g_list_free(windows);
+    windows = NULL;
+}
+
+static void pump_until(gboolean (*pred)(gpointer), gpointer data, int max_ms) {
+    GMainContext *ctx = g_main_context_default();
+    for (int elapsed = 0; elapsed < max_ms; elapsed += 10) {
+        while (g_main_context_pending(ctx))
+            g_main_context_iteration(ctx, FALSE);
+        if (pred(data))
+            return;
+        g_usleep(10000);
+    }
+}
+
+static gboolean choose_done(gpointer data) {
+    return ((Cast *)data)->choosing == NULL;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        fprintf(stderr, "usage: unit_screencast <tmp_dir>\n");
+        return 1;
+    }
+    const char *tmp_dir = argv[1];
+
+    wl = (struct wl_display *)(uintptr_t)0x1;
+    shm = (struct wl_shm *)(uintptr_t)0x2;
+    copy_manager = (struct ext_image_copy_capture_manager_v1 *)(uintptr_t)0x3;
+    screen_sources = (struct ext_output_image_capture_source_manager_v1 *)(uintptr_t)0x4;
+    window_sources = (struct ext_foreign_toplevel_image_capture_source_manager_v1 *)(uintptr_t)0x5;
+    pw_core = (struct pw_core *)(uintptr_t)0x6;
+
+    /* 1. cast_select() parses multiple boolean option alongside types and cursor_mode. */
+    {
+        Cast *c = make_cast();
+        check_ok("cast_select default multiple is FALSE", !c->multiple);
+
+        GVariantBuilder b;
+        g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(CAST_MONITOR | CAST_WINDOW));
+        g_variant_builder_add(&b, "{sv}", "cursor_mode", g_variant_new_uint32(CURSOR_EMBEDDED));
+        g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(TRUE));
+        GVariant *opts = g_variant_ref_sink(g_variant_builder_end(&b));
+        cast_select(c, opts);
+        g_variant_unref(opts);
+        check_ok("cast_select sets multiple=TRUE, types=3, cursor=2",
+                 c->multiple && c->types == (CAST_MONITOR | CAST_WINDOW) && c->cursor == CURSOR_EMBEDDED);
+
+        g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(FALSE));
+        opts = g_variant_ref_sink(g_variant_builder_end(&b));
+        cast_select(c, opts);
+        g_variant_unref(opts);
+        check_ok("cast_select sets multiple=FALSE when false", !c->multiple);
+
+        g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(TRUE));
+        opts = g_variant_ref_sink(g_variant_builder_end(&b));
+        cast_select(c, opts);
+        g_variant_unref(opts);
+
+        g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+        opts = g_variant_ref_sink(g_variant_builder_end(&b));
+        cast_select(c, opts);
+        g_variant_unref(opts);
+        check_ok("cast_select resets multiple=FALSE when omitted", !c->multiple);
+
+        cast_free(c);
+    }
+
+    /* 2. Single-select vs multi-select parsing, deduplication, and MAX_STREAMS cap. */
+    for (int i = 1; i <= 20; i++) {
+        char conn[32];
+        snprintf(conn, sizeof(conn), "DP-%d", i);
+        add_fake_screen((uint32_t)i, (uintptr_t)(0x10000 + i * 0x10), conn, (i - 1) * 1920, 0, 1920, 1080);
+    }
+    Window *fw = g_new0(Window, 1);
+    fw->handle = (struct ext_foreign_toplevel_handle_v1 *)(uintptr_t)0x90001;
+    fw->title = g_strdup("Chat");
+    fw->app_id = g_strdup("app");
+    windows = g_list_append(windows, fw);
+
+    {
+        reset_wire_counts();
+        Cast *c = make_cast();
+        c->multiple = FALSE;
+        cast_apply_choices(c, "Monitor: DP-1\nMonitor: DP-2\n");
+        Stream *s0 = c->streams->len > 0 ? g_ptr_array_index(c->streams, 0) : NULL;
+        check_ok("single-select chosen parsing caps at 1 stream",
+                 c->streams->len == 1 && s0 && g_strcmp0(s0->connector, "DP-1") == 0);
+        cast_free(c);
+        check_ok("single-select cast_free destroys 1 source and 1 session",
+                 sources_created == 1 && sources_destroyed == 1 &&
+                 sessions_created == 1 && sessions_destroyed == 1);
+    }
+
+    {
+        reset_wire_counts();
+        Cast *c = make_cast();
+        c->multiple = TRUE;
+        c->types = CAST_MONITOR;
+        /* 20 duplicates of DP-1 + blank/CRLF/unknown/Window (disallowed by types) + DP-2 */
+        GString *in = g_string_new("\r\nMonitor: UNKNOWN\nWindow: Chat (app)\n");
+        for (int i = 0; i < 20; i++)
+            g_string_append(in, "Monitor: DP-1\r\n");
+        g_string_append(in, "Monitor: DP-2\n");
+        cast_apply_choices(c, in->str);
+        g_string_free(in, TRUE);
+        Stream *s0 = c->streams->len > 0 ? g_ptr_array_index(c->streams, 0) : NULL;
+        Stream *s1 = c->streams->len > 1 ? g_ptr_array_index(c->streams, 1) : NULL;
+        check_ok("multi-select deduplicates repeated monitors without eating MAX_STREAMS budget",
+                 c->streams->len == 2 &&
+                 s0 && g_strcmp0(s0->connector, "DP-1") == 0 &&
+                 s1 && g_strcmp0(s1->connector, "DP-2") == 0);
+        cast_free(c);
+        check_ok("deduped multi-select cast_free destroys all 2 sources and 2 sessions",
+                 sources_created == 2 && sources_destroyed == 2 &&
+                 sessions_created == 2 && sessions_destroyed == 2);
+    }
+
+    {
+        reset_wire_counts();
+        Cast *c = make_cast();
+        c->multiple = TRUE;
+        GString *in = g_string_new(NULL);
+        for (int i = 1; i <= 20; i++)
+            g_string_append_printf(in, "Monitor: DP-%d\n", i);
+        cast_apply_choices(c, in->str);
+        g_string_free(in, TRUE);
+        Stream *last = c->streams->len == MAX_STREAMS ? g_ptr_array_index(c->streams, MAX_STREAMS - 1) : NULL;
+        check_ok("multi-select caps distinct monitors at MAX_STREAMS (16)",
+                 c->streams->len == MAX_STREAMS && MAX_STREAMS == 16 &&
+                 last && g_strcmp0(last->connector, "DP-16") == 0);
+        cast_free(c);
+        check_ok("MAX_STREAMS cast_free destroys all 16 sources and 16 sessions",
+                 sources_created == MAX_STREAMS && sources_destroyed == MAX_STREAMS &&
+                 sessions_created == MAX_STREAMS && sessions_destroyed == MAX_STREAMS);
+    }
+
+    clear_fake_screens();
+    clear_fake_windows();
+
+    /* 3. cast_start() passes INFYNITAE_CHOOSER_MULTIPLE env accurately, parses multi-line output,
+     *    reports all streams in a(ua{sv}) once all PipeWire nodes arrive, and cleans up on close/failure. */
+    add_fake_screen(1, 0x20001, "DP-1", 0, 0, 1920, 1080);
+    add_fake_screen(2, 0x20002, "HDMI-A-1", 1920, 0, 2560, 1440);
+
+    char *home_dir = g_build_filename(tmp_dir, "sc_home", NULL);
+    char *cfg_dir = g_build_filename(home_dir, ".config", "infynitae", NULL);
+    char *ck_dir = g_build_filename(tmp_dir, "sc_checkout", NULL);
+    char *live_dir = g_build_filename(ck_dir, "live", NULL);
+    char *env_file = g_build_filename(tmp_dir, "chooser.env", NULL);
+    char *chooser_path = g_build_filename(live_dir, "screenshare-chooser", NULL);
+    char *checkout_rec = g_build_filename(cfg_dir, "checkout", NULL);
+    g_mkdir_with_parents(cfg_dir, 0700);
+    g_mkdir_with_parents(live_dir, 0700);
+    g_file_set_contents(checkout_rec, ck_dir, -1, NULL);
+    g_setenv("HOME", home_dir, TRUE);
+
+    /* Stub chooser records INFYNITAE_CHOOSER_MULTIPLE and prints all stdin Monitor lines. */
+    char *stub = g_strdup_printf(
+        "#!/bin/sh\n"
+        "printf '%%s\\n' \"${INFYNITAE_CHOOSER_MULTIPLE-<unset>}\" > '%s'\n"
+        "cat\n",
+        env_file);
+    g_file_set_contents(chooser_path, stub, -1, NULL);
+    chmod(chooser_path, 0755);
+    g_free(stub);
+
+    /* 3a. Single-select unsets INFYNITAE_CHOOSER_MULTIPLE even if set in portal env. */
+    {
+        reset_wire_counts();
+        g_setenv("INFYNITAE_CHOOSER_MULTIPLE", "1", TRUE);
+        Cast *c = make_cast();
+        c->multiple = FALSE;
+        CastObs obs = { 0 };
+        cast_start(c, obs_started, obs_ended, &obs);
+        pump_until(choose_done, c, 2000);
+        char *seen_env = NULL;
+        g_file_get_contents(env_file, &seen_env, NULL, NULL);
+        if (seen_env)
+            g_strstrip(seen_env);
+        check_ok("cast_start single-select unsets INFYNITAE_CHOOSER_MULTIPLE in chooser env",
+                 g_strcmp0(seen_env, "<unset>") == 0 && c->streams->len == 1);
+        g_free(seen_env);
+        g_unsetenv("INFYNITAE_CHOOSER_MULTIPLE");
+        cast_free(c);
+    }
+
+    /* 3b. Multi-select sets INFYNITAE_CHOOSER_MULTIPLE=1, opens 2 PipeWire streams, reports both in a(ua{sv}). */
+    {
+        reset_wire_counts();
+        Cast *c = make_cast();
+        c->multiple = TRUE;
+        CastObs obs = { 0 };
+        cast_start(c, obs_started, obs_ended, &obs);
+        pump_until(choose_done, c, 2000);
+        char *seen_env = NULL;
+        g_file_get_contents(env_file, &seen_env, NULL, NULL);
+        if (seen_env)
+            g_strstrip(seen_env);
+        check_ok("cast_start multi-select sets INFYNITAE_CHOOSER_MULTIPLE=1 and opens 2 monitor streams",
+                 g_strcmp0(seen_env, "1") == 0 && c->streams->len == 2);
+        g_free(seen_env);
+
+        Stream *s0 = g_ptr_array_index(c->streams, 0);
+        Stream *s1 = g_ptr_array_index(c->streams, 1);
+        session_size(s0, s0->session, 1920, 1080);
+        session_shm(s0, s0->session, WL_SHM_FORMAT_XRGB8888);
+        session_done(s0, s0->session);
+        session_size(s1, s1->session, 2560, 1440);
+        session_shm(s1, s1->session, WL_SHM_FORMAT_XRGB8888);
+        session_done(s1, s1->session);
+        check_ok("session_done connects 2 distinct PipeWire streams",
+                 pw_streams_created == 2 && s0->stream && s1->stream && s0->stream != s1->stream);
+
+        /* First stream gets node 101: cast_report must wait for the second stream. */
+        set_fake_node_id(s0->stream, 101);
+        stream_state(s0, PW_STREAM_STATE_CONNECTING, PW_STREAM_STATE_PAUSED, NULL);
+        check_ok("cast_report waits until every monitor stream has its PipeWire node",
+                 obs.started_calls == 0);
+
+        /* Second stream gets node 102: cast_report emits both streams in a(ua{sv}). */
+        set_fake_node_id(s1->stream, 102);
+        stream_state(s1, PW_STREAM_STATE_CONNECTING, PW_STREAM_STATE_PAUSED, NULL);
+
+        gboolean payload_ok = FALSE;
+        if (obs.started_calls == 1 && obs.last_streams && g_variant_n_children(obs.last_streams) == 2) {
+            guint32 n0 = 0, n1 = 0, t0 = 0, t1 = 0;
+            gint32 x0 = -1, y0 = -1, w0 = 0, h0 = 0, x1 = -1, y1 = -1, w1 = 0, h1 = 0;
+            GVariant *p0 = NULL, *p1 = NULL;
+            g_variant_get_child(obs.last_streams, 0, "(u@a{sv})", &n0, &p0);
+            g_variant_get_child(obs.last_streams, 1, "(u@a{sv})", &n1, &p1);
+            g_variant_lookup(p0, "source_type", "u", &t0);
+            g_variant_lookup(p0, "position", "(ii)", &x0, &y0);
+            g_variant_lookup(p0, "size", "(ii)", &w0, &h0);
+            g_variant_lookup(p1, "source_type", "u", &t1);
+            g_variant_lookup(p1, "position", "(ii)", &x1, &y1);
+            g_variant_lookup(p1, "size", "(ii)", &w1, &h1);
+            g_variant_unref(p0);
+            g_variant_unref(p1);
+            payload_ok = (n0 == 101 && t0 == CAST_MONITOR && x0 == 0 && y0 == 0 && w0 == 1920 && h0 == 1080 &&
+                          n1 == 102 && t1 == CAST_MONITOR && x1 == 1920 && y1 == 0 && w1 == 2560 && h1 == 1440);
+        }
+        check_ok("cast_report reports both monitor streams in a(ua{sv}) with geometry", payload_ok);
+        check_ok("cast_stream_connector resolves both monitor stream nodes",
+                 g_strcmp0(cast_stream_connector(c, 101), "DP-1") == 0 &&
+                 g_strcmp0(cast_stream_connector(c, 102), "HDMI-A-1") == 0 &&
+                 cast_stream_connector(c, 999) == NULL);
+
+        if (obs.last_streams)
+            g_variant_unref(obs.last_streams);
+
+        /* Post-start stop on stream 1 triggers ended callback once; cast_free destroys all streams. */
+        session_stopped(s1, s1->session);
+        while (g_main_context_pending(g_main_context_default()))
+            g_main_context_iteration(g_main_context_default(), FALSE);
+        check_ok("post-start session_stopped on second stream triggers ended callback",
+                 obs.ended_calls == 1);
+
+        cast_free(c);
+        check_ok("cast_free destroys both PipeWire streams, capture sessions, and sources",
+                 pw_streams_destroyed == 2 && sessions_destroyed == 2 && sources_destroyed == 2);
+    }
+
+    /* 3c. Mid-startup partial failure: stream 1 fails while stream 0 is still pending. */
+    {
+        reset_wire_counts();
+        Cast *c = make_cast();
+        c->multiple = TRUE;
+        CastObs obs = { 0 };
+        cast_start(c, obs_started, obs_ended, &obs);
+        pump_until(choose_done, c, 2000);
+        Stream *s0 = g_ptr_array_index(c->streams, 0);
+        Stream *s1 = g_ptr_array_index(c->streams, 1);
+        session_size(s0, s0->session, 1920, 1080);
+        session_shm(s0, s0->session, WL_SHM_FORMAT_XRGB8888);
+        session_done(s0, s0->session);
+        /* s0 is still SPA_ID_INVALID; s1 fails before getting a node. */
+        stream_fail(s1);
+        check_ok("mid-startup failure on second stream fails Start immediately with NULL",
+                 obs.started_calls == 1 && obs.last_streams == NULL);
+        /* Drain deferred cleanup idle: must free both streams without calling ended. */
+        while (g_main_context_pending(g_main_context_default()))
+            g_main_context_iteration(g_main_context_default(), FALSE);
+        check_ok("mid-startup failure cleans up all half-started streams without firing ended",
+                 c->streams->len == 0 && obs.ended_calls == 0 &&
+                 pw_streams_destroyed == 1 && sessions_destroyed == 2 && sources_destroyed == 2);
+        cast_free(c);
+    }
+
+    /* 3d. Empty chooser output (user cancel) fails Start cleanly with 0 streams, and Window works when allowed. */
+    {
+        reset_wire_counts();
+        g_file_set_contents(chooser_path, "#!/bin/sh\nexit 0\n", -1, NULL);
+        chmod(chooser_path, 0755);
+        Cast *c = make_cast();
+        c->multiple = TRUE;
+        CastObs obs = { 0 };
+        cast_start(c, obs_started, obs_ended, &obs);
+        pump_until(choose_done, c, 2000);
+        check_ok("empty chooser output replies NULL with 0 streams created",
+                 obs.started_calls == 1 && obs.last_streams == NULL &&
+                 c->streams->len == 0 && sources_created == 0 && sessions_created == 0);
+        cast_free(c);
+
+        Window *w = g_new0(Window, 1);
+        w->handle = (struct ext_foreign_toplevel_handle_v1 *)(uintptr_t)0x90002;
+        w->title = g_strdup("Editor");
+        w->app_id = g_strdup("edit");
+        windows = g_list_append(windows, w);
+        Cast *cw = make_cast();
+        cw->types = CAST_MONITOR | CAST_WINDOW;
+        cw->multiple = TRUE;
+        cast_apply_choices(cw, "Window: Editor (edit)\nWindow: Editor (edit)\n");
+        Stream *sw = cw->streams->len == 1 ? g_ptr_array_index(cw->streams, 0) : NULL;
+        check_ok("window selection still works and deduplicates when CAST_WINDOW enabled",
+                 cw->streams->len == 1 && sw && sw->kind == CAST_WINDOW && sw->toplevel == w->handle);
+        cast_free(cw);
+        clear_fake_windows();
+    }
+
+    clear_fake_screens();
+    g_free(home_dir);
+    g_free(cfg_dir);
+    g_free(ck_dir);
+    g_free(live_dir);
+    g_free(env_file);
+    g_free(chooser_path);
+    g_free(checkout_rec);
+    return rc;
+}
+EOF
+
+# shellcheck disable=SC2046
+if gcc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$P" $(pkg-config --cflags $MODS) \
+        -o "$TMP/unit_screencast" "$TMP/unit_screencast.c" "$P/remote-desktop.c" \
+        "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
+        "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
+        "$P/ext-image-capture-source-v1-protocol.c" \
+        "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
+        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version \
+        -Wl,--wrap=wl_proxy_add_listener -Wl,--wrap=wl_display_flush -Wl,--wrap=wl_display_roundtrip \
+        -Wl,--wrap=pw_stream_new -Wl,--wrap=pw_stream_add_listener -Wl,--wrap=pw_stream_connect \
+        -Wl,--wrap=pw_stream_destroy -Wl,--wrap=pw_stream_get_node_id \
+        $(pkg-config --libs $MODS); then
+    if ! "$TMP/unit_screencast" "$TMP"; then
+        fail=1
+    fi
+else
+    echo "FAIL unit_screencast compile"
+    fail=1
+fi
 if ! command -v dbus-run-session >/dev/null 2>&1 || ! command -v gdbus >/dev/null 2>&1; then
     echo "skip: no dbus-run-session or gdbus"
     exit 0

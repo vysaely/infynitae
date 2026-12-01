@@ -56,6 +56,11 @@ cat > "$TMP/unit_streams.c" <<'EOF'
 
 static int ptr_with_output_calls = 0;
 static struct wl_output *last_bound_output = NULL;
+static void *destroyed_ptrs[32];
+static int destroyed_ptr_count = 0;
+static void *abs_ptr[8];
+static uint32_t abs_x[8], abs_y[8], abs_w[8], abs_h[8];
+static int abs_count = 0;
 
 uint32_t __wrap_wl_proxy_get_version(struct wl_proxy *p) {
     (void)p;
@@ -70,24 +75,60 @@ int __wrap_wl_display_flush(struct wl_display *d) {
 struct wl_proxy *__wrap_wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
                                                const struct wl_interface *interface,
                                                uint32_t version, uint32_t flags, ...) {
-    (void)proxy; (void)interface; (void)version; (void)flags;
+    (void)interface; (void)version;
     va_list ap;
     va_start(ap, flags);
-    if (opcode == ZWLR_VIRTUAL_POINTER_MANAGER_V1_CREATE_VIRTUAL_POINTER) {
-        (void)va_arg(ap, void *); /* seat */
-        va_end(ap);
-        return (struct wl_proxy *)(uintptr_t)0x1000;
-    }
-    if (opcode == ZWLR_VIRTUAL_POINTER_MANAGER_V1_CREATE_VIRTUAL_POINTER_WITH_OUTPUT) {
-        (void)va_arg(ap, void *); /* seat */
-        struct wl_output *out = va_arg(ap, struct wl_output *);
-        va_end(ap);
-        ptr_with_output_calls++;
-        last_bound_output = out;
-        return (struct wl_proxy *)out;
+    if (proxy == (struct wl_proxy *)vp_manager) {
+        if (opcode == ZWLR_VIRTUAL_POINTER_MANAGER_V1_CREATE_VIRTUAL_POINTER) {
+            (void)va_arg(ap, void *); /* seat */
+            va_end(ap);
+            return (struct wl_proxy *)(uintptr_t)0x1000;
+        }
+        if (opcode == ZWLR_VIRTUAL_POINTER_MANAGER_V1_CREATE_VIRTUAL_POINTER_WITH_OUTPUT) {
+            (void)va_arg(ap, void *); /* seat */
+            struct wl_output *out = va_arg(ap, struct wl_output *);
+            va_end(ap);
+            ptr_with_output_calls++;
+            last_bound_output = out;
+            return (struct wl_proxy *)out;
+        }
+    } else if ((flags & WL_MARSHAL_FLAG_DESTROY) && opcode == ZWLR_VIRTUAL_POINTER_V1_DESTROY) {
+        if (destroyed_ptr_count < 32)
+            destroyed_ptrs[destroyed_ptr_count++] = proxy;
+    } else if (flags == 0 && opcode == ZWLR_VIRTUAL_POINTER_V1_MOTION_ABSOLUTE) {
+        (void)va_arg(ap, uint32_t); /* time */
+        uint32_t x = va_arg(ap, uint32_t);
+        uint32_t y = va_arg(ap, uint32_t);
+        uint32_t w = va_arg(ap, uint32_t);
+        uint32_t h = va_arg(ap, uint32_t);
+        if (abs_count < 8) {
+            abs_ptr[abs_count] = proxy;
+            abs_x[abs_count] = x;
+            abs_y[abs_count] = y;
+            abs_w[abs_count] = w;
+            abs_h[abs_count] = h;
+            abs_count++;
+        }
     }
     va_end(ap);
     return NULL;
+}
+
+static gboolean ptr_was_destroyed(void *p) {
+    for (int i = 0; i < destroyed_ptr_count; i++) {
+        if (destroyed_ptrs[i] == p)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void send_abs_motion(Session *s, guint32 stream_id, double x, double y) {
+    GVariantBuilder opts;
+    g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+    GVariant *p = g_variant_ref_sink(
+        g_variant_new("(oa{sv}udd)", "/s/test", &opts, stream_id, x, y));
+    notify(s, "NotifyPointerMotionAbsolute", p);
+    g_variant_unref(p);
 }
 
 static GVariant *make_streams(void) {
@@ -204,7 +245,85 @@ int main(void) {
         rc = 1;
     }
 
+    /* Multi-stream NotifyPointerMotionAbsolute routes each stream ID to its own output pointer. */
+    send_abs_motion(&s, 10u, 100.0, 200.0);
+    send_abs_motion(&s, 20u, 300.0, 400.0);
+    if (abs_count == 2 &&
+        abs_ptr[0] == (void *)out_a.output && abs_x[0] == 100 && abs_y[0] == 200 && abs_w[0] == 1920 && abs_h[0] == 1080 &&
+        abs_ptr[1] == (void *)out_b.output && abs_x[1] == 300 && abs_y[1] == 400 && abs_w[1] == 2560 && abs_h[1] == 1440)
+        printf("ok   NotifyPointerMotionAbsolute routes each monitor stream to its bound output pointer\n");
+    else {
+        printf("FAIL NotifyPointerMotionAbsolute routing mismatch (count=%d)\n", abs_count);
+        rc = 1;
+    }
+
+    /* devices_destroy releases every per-stream virtual pointer and the session pointer. */
+    void *sess_ptr = s.pointer;
+    devices_destroy(&s);
+    if (destroyed_ptr_count == 3 &&
+        ptr_was_destroyed(out_a.output) && ptr_was_destroyed(out_b.output) && ptr_was_destroyed(sess_ptr) &&
+        st0->pointer == NULL && st1->pointer == NULL && s.pointer == NULL)
+        printf("ok   devices_destroy releases all per-stream pointers and session pointer\n");
+    else {
+        printf("FAIL devices_destroy released %d pointers, expected 3\n", destroyed_ptr_count);
+        rc = 1;
+    }
+
     g_array_unref(s.streams);
+    g_list_free(outputs);
+    outputs = NULL;
+
+    /* Connector identity matching: two outputs sharing (0, 0) bind distinctly by xdg_output.name. */
+    ptr_with_output_calls = 0;
+    destroyed_ptr_count = 0;
+    Output out_c = { .name = 3, .output = (struct wl_output *)(uintptr_t)0xC000, .x = 0, .y = 0, .w = 1920, .h = 1080 };
+    Output out_d = { .name = 4, .output = (struct wl_output *)(uintptr_t)0xD000, .x = 0, .y = 0, .w = 1920, .h = 1080 };
+    xdg_output_name(&out_c, NULL, "DP-1");
+    xdg_output_name(&out_d, NULL, "HDMI-A-1");
+    outputs = g_list_append(outputs, &out_c);
+    outputs = g_list_append(outputs, &out_d);
+
+    Session s2 = { 0 };
+    s2.remote = TRUE;
+    s2.devices = DEVICE_POINTER;
+    s2.streams = g_array_new(FALSE, TRUE, sizeof(Stream));
+    g_array_set_clear_func(s2.streams, stream_clear);
+
+    Stream m0 = { .node = 101, .source_type = CAST_MONITOR, .has_position = TRUE, .x = 0, .y = 0, .w = 1920, .h = 1080, .connector = g_strdup("DP-1") };
+    Stream m1 = { .node = 102, .source_type = CAST_MONITOR, .has_position = TRUE, .x = 0, .y = 0, .w = 1920, .h = 1080, .connector = g_strdup("HDMI-A-1") };
+    Stream m2 = { .node = 103, .source_type = CAST_MONITOR, .has_position = TRUE, .x = 0, .y = 0, .w = 1920, .h = 1080, .connector = g_strdup("DP-GONE") };
+    g_array_append_val(s2.streams, m0);
+    g_array_append_val(s2.streams, m1);
+    g_array_append_val(s2.streams, m2);
+
+    if (!devices_create(&s2)) {
+        fprintf(stderr, "FAIL devices_create (connector identity) returned FALSE\n");
+        rc = 1;
+    } else {
+        Stream *r0 = &g_array_index(s2.streams, Stream, 0);
+        Stream *r1 = &g_array_index(s2.streams, Stream, 1);
+        Stream *r2 = &g_array_index(s2.streams, Stream, 2);
+        if (r0->pointer == (struct zwlr_virtual_pointer_v1 *)out_c.output &&
+            r1->pointer == (struct zwlr_virtual_pointer_v1 *)out_d.output &&
+            r2->pointer == NULL && ptr_with_output_calls == 2)
+            printf("ok   connector identity binds overlapping outputs distinctly and skips missing connector\n");
+        else {
+            printf("FAIL connector identity binding: r0=%p r1=%p r2=%p calls=%d\n",
+                   (void *)r0->pointer, (void *)r1->pointer, (void *)r2->pointer, ptr_with_output_calls);
+            rc = 1;
+        }
+        devices_destroy(&s2);
+        if (destroyed_ptr_count == 3 && r0->pointer == NULL && r1->pointer == NULL && s2.pointer == NULL)
+            printf("ok   connector-bound multi-stream pointers all released by devices_destroy\n");
+        else {
+            printf("FAIL connector-bound devices_destroy count=%d\n", destroyed_ptr_count);
+            rc = 1;
+        }
+    }
+
+    g_array_unref(s2.streams);
+    g_free(out_c.connector);
+    g_free(out_d.connector);
     g_list_free(outputs);
     g_free(keymap_text);
     return rc;
@@ -212,7 +331,7 @@ int main(void) {
 EOF
 
 # shellcheck disable=SC2046
-if gcc -O1 -I"$P" $(pkg-config --cflags $MODS) -o "$TMP/unit_streams" \
+if gcc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$P" $(pkg-config --cflags $MODS) -o "$TMP/unit_streams" \
         "$TMP/unit_streams.c" "$P/screencast.c" \
         "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
         "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
@@ -1140,7 +1259,7 @@ fi
 # 4. Helper script checks: custom checkout (no ~/infynitae), no fuzzel in PATH.
 H2="$TMP/helper_home"
 CK2="$TMP/custom src/infynitae"
-mkdir -p "$H2/.config/infynitae" "$H2/.local/bin" "$TMP/helper_state" "$CK2/live"
+mkdir -p "$H2/.config/infynitae" "$H2/.local/bin" "$TMP/helper_state/infynitae" "$CK2/live"
 printf '%s\n' "$CK2" > "$H2/.config/infynitae/checkout"
 printf 'SCREENSHARE_ASK="true"\nMENU_PICKER=""\n' > "$CK2/live/config.sh"
 
@@ -1171,6 +1290,7 @@ run_helper() {
         ASK_TITLE_FILE="$TMP/ask.title" ASK_ITEMS_FILE="$TMP/ask.items" \
         FUZZEL_MARK="$TMP/fuzzel.mark" \
         PICK="${PICK:-1}" EDGE_STATUS="${EDGE_STATUS:-0}" \
+        ${INFYNITAE_CHOOSER_MULTIPLE:+INFYNITAE_CHOOSER_MULTIPLE="$INFYNITAE_CHOOSER_MULTIPLE"} \
         sh "$@"
 }
 
@@ -1180,6 +1300,65 @@ sources=$(printf 'Monitor: DP-1\nWindow: Chat (app)\n')
 got=$(printf '%s\n' "$sources" | PICK=2 run_helper "$REPO_DIR/live/screenshare-chooser")
 check "screenshare-chooser loads config.sh from recorded checkout (not ~/infynitae)" "$got" "Window: Chat (app)"
 check "screenshare-chooser did not invoke fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+# 4a-multimon. screenshare-chooser single-select vs INFYNITAE_CHOOSER_MULTIPLE=1.
+two_mon=$(printf 'Monitor: DP-1\nMonitor: HDMI-A-1\nWindow: Chat (app)\n')
+all_two=$(printf 'Monitor: DP-1\nMonitor: HDMI-A-1')
+
+rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
+got=$(printf '%s\n' "$two_mon" | PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser single-select ask omits All monitors (line 1 is Monitor: DP-1)" "$got" "Monitor: DP-1"
+check "screenshare-chooser single-select ask offers 3 items" "$(wc -l < "$TMP/ask.items" | tr -d ' ')" "3"
+
+rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
+got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=0 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser INFYNITAE_CHOOSER_MULTIPLE=0 keeps single-select" "$got" "Monitor: DP-1"
+
+rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
+got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser multiple=1 ask line 1 (All monitors) outputs all Monitor lines" "$got" "$all_two"
+check "screenshare-chooser multiple=1 ask offers 4 items (All monitors + 2 monitors + 1 window)" "$(wc -l < "$TMP/ask.items" | tr -d ' ')" "4"
+check "screenshare-chooser multiple=1 ask item 1 is All monitors" "$(sed -n '1p' "$TMP/ask.items")" "All monitors"
+check "screenshare-chooser multiple=1 did not invoke fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+
+got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=3 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser multiple=1 can still pick a single monitor" "$got" "Monitor: HDMI-A-1"
+
+got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=4 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser multiple=1 can still pick a single window" "$got" "Window: Chat (app)"
+
+rm -f "$TMP/ask.items"
+got=$(printf '%s\n' "$sources" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser multiple=1 with only 1 monitor omits All monitors" "$got" "Monitor: DP-1"
+check "screenshare-chooser multiple=1 with only 1 monitor offers 2 items" "$(wc -l < "$TMP/ask.items" | tr -d ' ')" "2"
+
+# Custom picker (dmenu-style) with multiple=1 picking All monitors.
+cat > "$TMP/custom-picker" <<'EOF'
+#!/bin/sh
+head -n 1
+EOF
+chmod +x "$TMP/custom-picker"
+got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 run_helper "$REPO_DIR/live/screenshare-chooser" ask "$TMP/custom-picker")
+check "screenshare-chooser multiple=1 with custom picker expands All monitors" "$got" "$all_two"
+
+# first mode (SCREENSHARE_ASK=app): single-select prints first monitor; multiple=1 prints all monitors.
+got=$(printf '%s\n' "$two_mon" | run_helper "$REPO_DIR/live/screenshare-chooser" first "")
+check "screenshare-chooser single-select first mode prints only first monitor" "$got" "Monitor: DP-1"
+got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 run_helper "$REPO_DIR/live/screenshare-chooser" first "")
+check "screenshare-chooser multiple=1 first mode prints all monitors" "$got" "$all_two"
+
+# 12 sources + All monitors = 13 lines > 12-line edge ask cap -> uses picker instead of edge ask.
+rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
+twelve=$(printf 'Monitor: DP-1\nMonitor: HDMI-A-1\n'; for i in $(seq 1 10); do printf 'Window: w%d (app)\n' "$i"; done)
+got=$(printf '%s\n' "$twelve" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser" || true)
+check "screenshare-chooser multiple=1 respects 12-line edge limit after adding All monitors" \
+    "$([ -f "$TMP/fuzzel.mark" ] && [ ! -f "$TMP/ask.items" ] && echo fallback || echo edge)" "fallback"
+
+# screenshare.log records multi-monitor picks on one line and never records window titles.
+check "screenshare.log records multi-monitor pick on one line" \
+    "$(grep -c 'Monitor: DP-1, Monitor: HDMI-A-1' "$TMP/helper_state/infynitae/screenshare.log" 2>/dev/null || true)" "3"
+check "screenshare.log does not leak window titles" \
+    "$(grep -c 'Chat (app)' "$TMP/helper_state/infynitae/screenshare.log" 2>/dev/null || true)" "0"
 
 # 4b. remote-desktop-ask uses infynitae-edge ask (not fuzzel) and loads config from recorded checkout.
 rm -f "$TMP/fuzzel.mark" "$TMP/ask.title" "$TMP/ask.items"
