@@ -3,20 +3,28 @@
 //! `/proc/self/mountinfo`, `/dev/disk/by-label`, `/run/media/<user>/`) matching
 //! `live/edge-apps/src/cards/files.rs` and `docs/DRIVES.md`.
 
+use crate::manager::ops::fsync_dir;
+use crate::portal::protocol::path_to_file_uri;
+use crate::text_input::normalize_lexical;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::mem::MaybeUninit;
+use std::os::fd::FromRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+static BOOKMARK_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderPlace {
     pub name: String,
     pub path: PathBuf,
     pub is_home: bool,
+    pub is_bookmark: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +100,7 @@ impl Places {
                     name: "Home".to_string(),
                     path: h.to_path_buf(),
                     is_home: true,
+                    is_bookmark: false,
                 });
             }
             if let Some(cfg) = config_dir {
@@ -106,6 +115,7 @@ impl Places {
                                 name,
                                 path: p,
                                 is_home: false,
+                                is_bookmark: false,
                             });
                         }
                     }
@@ -122,6 +132,7 @@ impl Places {
                                 name,
                                 path: p,
                                 is_home: false,
+                                is_bookmark: true,
                             });
                         }
                     }
@@ -383,6 +394,13 @@ fn expand_home_dir(s: &str, home: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+pub fn gtk_bookmarks_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(xdg).join("gtk-3.0/bookmarks"));
+    }
+    home_dir().map(|h| h.join(".config/gtk-3.0/bookmarks"))
+}
+
 pub fn parse_gtk_bookmarks(text: &str) -> Vec<(PathBuf, Option<String>)> {
     let mut out = Vec::new();
     for raw in text.lines() {
@@ -402,6 +420,130 @@ pub fn parse_gtk_bookmarks(text: &str) -> Vec<(PathBuf, Option<String>)> {
         }
     }
     out
+}
+
+fn bookmark_line_path(raw: &str) -> Option<PathBuf> {
+    let line = raw.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let uri = line.split([' ', '\t']).next()?;
+    file_uri_to_path(uri).map(|p| normalize_lexical(&p))
+}
+
+/// Appends `dir` as a percent-encoded `file://` URI to `bookmarks_file` via atomic temp+rename,
+/// preserving comments, blank lines, and non-`file://` external lines verbatim.
+/// Returns `Ok(false)` when `dir` is already bookmarked.
+pub fn add_gtk_bookmark(
+    bookmarks_file: &Path,
+    dir: &Path,
+    label: Option<&str>,
+) -> io::Result<bool> {
+    let target = normalize_lexical(dir);
+    let existing = match fs::read_to_string(bookmarks_file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    if existing
+        .lines()
+        .any(|line| bookmark_line_path(line).as_deref() == Some(target.as_path()))
+    {
+        return Ok(false);
+    }
+
+    let uri = path_to_file_uri(&target);
+    let clean_label: Option<String> = label
+        .map(|l| l.chars().filter(|&c| !c.is_control()).collect::<String>())
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty());
+
+    let mut out = String::with_capacity(existing.len() + uri.len() + 32);
+    out.push_str(&existing);
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&uri);
+    if let Some(l) = clean_label {
+        out.push(' ');
+        out.push_str(&l);
+    }
+    out.push('\n');
+
+    atomic_write_bookmarks(bookmarks_file, out.as_bytes())?;
+    Ok(true)
+}
+
+/// Removes every `file://` line resolving to `dir` from `bookmarks_file` via atomic temp+rename,
+/// preserving comments, blank lines, and non-`file://` external lines verbatim.
+/// Returns `Ok(false)` when no matching line existed.
+pub fn remove_gtk_bookmark(bookmarks_file: &Path, dir: &Path) -> io::Result<bool> {
+    let target = normalize_lexical(dir);
+    let existing = match fs::read_to_string(bookmarks_file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+
+    let mut out = String::with_capacity(existing.len());
+    let mut removed = false;
+    for chunk in existing.split_inclusive('\n') {
+        let bare = chunk.trim_end_matches(['\r', '\n']);
+        if bookmark_line_path(bare).as_deref() == Some(target.as_path()) {
+            removed = true;
+            continue;
+        }
+        out.push_str(chunk);
+    }
+
+    if !removed {
+        return Ok(false);
+    }
+    atomic_write_bookmarks(bookmarks_file, out.as_bytes())?;
+    Ok(true)
+}
+
+fn atomic_write_bookmarks(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let pid = std::process::id();
+    let (tmp_path, mut file) = loop {
+        let seq = BOOKMARK_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".bookmarks.{pid}.{seq}.tmp"));
+        let c_path = CString::new(candidate.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+        let fd = unsafe {
+            libc::open(
+                c_path.as_ptr(),
+                libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY | libc::O_CLOEXEC,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd >= 0 {
+            break (candidate, unsafe { File::from_raw_fd(fd) });
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EEXIST) {
+            return Err(err);
+        }
+    };
+
+    let write_res = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp_path, dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    let _ = fsync_dir(parent);
+    Ok(())
 }
 
 pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
@@ -503,5 +645,53 @@ XDG_PICTURES_DIR=\"$HOME/Pictures\"
         assert_eq!(parsed[0].1.as_deref(), Some("My%20Work"));
         assert_eq!(parsed[1].0, PathBuf::from("/mnt/III/Music"));
         assert_eq!(parsed[1].1, None);
+    }
+
+    #[test]
+    fn gtk_bookmarks_atomic_add_and_remove_preserve_comments_and_external_uris() {
+        let dir = std::env::temp_dir().join(format!("inf-bookmarks-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bm_file = dir.join("gtk-3.0/bookmarks");
+        fs::create_dir_all(bm_file.parent().unwrap()).unwrap();
+
+        let initial = "\
+# Custom bookmarks header
+sftp://nas.local/media NAS Media
+
+smb://fileserver/share
+file:///home/alice/Existing Existing%20Name
+";
+        fs::write(&bm_file, initial).unwrap();
+
+        let target = Path::new("/home/alice/My Projects/#1 Notes");
+        assert!(add_gtk_bookmark(&bm_file, target, Some("Work Notes")).unwrap());
+        // Adding the same path again is a no-op.
+        assert!(!add_gtk_bookmark(&bm_file, target, None).unwrap());
+
+        let after_add = fs::read_to_string(&bm_file).unwrap();
+        assert!(after_add.contains("# Custom bookmarks header\n"));
+        assert!(after_add.contains("sftp://nas.local/media NAS Media\n\nsmb://fileserver/share\n"));
+        assert!(after_add.contains("file:///home/alice/My%20Projects/%231%20Notes Work Notes\n"));
+
+        let parsed = parse_gtk_bookmarks(&after_add);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[1].0, target);
+        assert_eq!(parsed[1].1.as_deref(), Some("Work Notes"));
+
+        // Removing the added bookmark preserves comments, blank lines, external URIs, and other bookmarks.
+        assert!(remove_gtk_bookmark(&bm_file, target).unwrap());
+        assert!(!remove_gtk_bookmark(&bm_file, target).unwrap());
+        let after_remove = fs::read_to_string(&bm_file).unwrap();
+        assert_eq!(after_remove, initial);
+
+        // No leftover temp files in gtk-3.0/.
+        let names: Vec<String> = fs::read_dir(bm_file.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["bookmarks"]);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

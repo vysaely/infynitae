@@ -15,13 +15,17 @@ use crate::manager::ops::{
     ConflictAnswer, ConflictChoice, ConflictInfo, JobKind, JobOutcome, JobProgress, JobSpec,
     PropertiesInfo,
 };
+use crate::manager::search::{SearchResult, SearchScope};
 use crate::manager::trash::{
     delete_trash_entry_permanently, empty_trash, list_trash, restore_trash_entry, trash_items,
     TrashEntry,
 };
 use crate::manager::undo::{UndoEntry, UndoStack};
 use crate::mime::MimeDb;
-use crate::places::{home_dir, DrivePlace, Places};
+use crate::places::{
+    add_gtk_bookmark, gtk_bookmarks_path, home_dir, remove_gtk_bookmark, DrivePlace, FolderPlace,
+    Places,
+};
 use crate::portal::mode::KeyMods;
 use crate::preview::PreviewContent;
 use crate::recent::{load_recent_files, record_recent_files, xbel_path, RecentItem};
@@ -128,6 +132,8 @@ pub enum ContextMenuAction {
     OpenPlace,
     EjectDrive,
     FormatDrive,
+    AddBookmark,
+    RemoveBookmark,
     Copy,
     Cut,
     Paste,
@@ -190,6 +196,14 @@ pub enum ManagerEffect {
         tab_idx: usize,
         dir: PathBuf,
     },
+    RunGlobalSearch {
+        pane: PaneId,
+        tab_idx: usize,
+        query: String,
+    },
+    CancelGlobalSearch {
+        pane: PaneId,
+    },
     LoadPreview(PathBuf),
     ClearPreview,
     SetTextClipboard(String),
@@ -230,6 +244,11 @@ pub struct PaneState {
     pub path_editing: bool,
     pub path_input: TextInput,
     pub search_input: TextInput,
+    pub search_scope: SearchScope,
+    pub global_search_loading: bool,
+    pub global_search_results: Vec<FileEntry>,
+    pub global_search_truncated: bool,
+    pub global_search_error: Option<String>,
     pub pending_select_name: Option<String>,
     pub error_msg: Option<String>,
 }
@@ -255,11 +274,35 @@ impl PaneState {
             path_editing: false,
             path_input: TextInput::new(""),
             search_input: TextInput::new(""),
+            search_scope: SearchScope::Folder,
+            global_search_loading: false,
+            global_search_results: Vec::new(),
+            global_search_truncated: false,
+            global_search_error: None,
             pending_select_name: None,
             error_msg: None,
         };
         pane.sync_path_input(home);
         pane
+    }
+
+    pub fn is_global_search_active(&self) -> bool {
+        self.search_scope == SearchScope::All && !self.search_input.as_str().trim().is_empty()
+    }
+
+    pub fn active_entries(&self) -> &[FileEntry] {
+        if self.is_global_search_active() {
+            &self.global_search_results
+        } else {
+            &self.raw_entries
+        }
+    }
+
+    pub fn clear_global_search(&mut self) {
+        self.global_search_loading = false;
+        self.global_search_results.clear();
+        self.global_search_truncated = false;
+        self.global_search_error = None;
     }
 
     pub fn in_recent(&self) -> bool {
@@ -352,7 +395,7 @@ impl PaneState {
 
     pub fn visible_entry(&self, vis_idx: usize) -> Option<&FileEntry> {
         let raw_idx = *self.visible.get(vis_idx)?;
-        self.raw_entries.get(raw_idx)
+        self.active_entries().get(raw_idx)
     }
 
     pub fn selected_entries(&self) -> Vec<&FileEntry> {
@@ -403,20 +446,32 @@ impl PaneState {
             .collect();
 
         self.visible.clear();
-        for (i, e) in self.raw_entries.iter().enumerate() {
-            if !self.in_trash() && !self.show_hidden && e.is_hidden {
-                continue;
+        if self.is_global_search_active() {
+            let show_dotfiles = self.show_hidden || q.starts_with('.');
+            for (i, e) in self.global_search_results.iter().enumerate() {
+                if !show_dotfiles && e.is_hidden {
+                    continue;
+                }
+                self.visible.push(i);
             }
-            if !q.is_empty() && !e.display_name.to_ascii_lowercase().contains(&q) {
-                continue;
+        } else {
+            for (i, e) in self.raw_entries.iter().enumerate() {
+                if !self.in_trash() && !self.show_hidden && e.is_hidden {
+                    continue;
+                }
+                if !q.is_empty() && !e.display_name.to_ascii_lowercase().contains(&q) {
+                    continue;
+                }
+                self.visible.push(i);
             }
-            self.visible.push(i);
         }
 
         self.selected.clear();
         for (vi, &ri) in self.visible.iter().enumerate() {
-            if prev_selected_paths.contains(&self.raw_entries[ri].path) {
-                self.selected.insert(vi);
+            if let Some(entry) = self.active_entries().get(ri) {
+                if prev_selected_paths.contains(&entry.path) {
+                    self.selected.insert(vi);
+                }
             }
         }
         if let Some(c) = self.cursor {
@@ -518,6 +573,7 @@ pub struct ManagerState {
     pub home: Option<PathBuf>,
     pub data_home_override: Option<PathBuf>,
     pub xbel_override: Option<PathBuf>,
+    pub bookmarks_path: Option<PathBuf>,
     pub places: Places,
     pub mime_db: Arc<MimeDb>,
     pub recent_items: Vec<RecentItem>,
@@ -557,6 +613,7 @@ impl ManagerState {
             .or_else(|| home.clone().filter(|p| p.is_dir()))
             .unwrap_or_else(|| PathBuf::from("/"));
         let (mut state, fx) = Self::new(start, places, mime_db, home, recent, None);
+        state.bookmarks_path = gtk_bookmarks_path();
         if let Some(sel) = select_path {
             state.set_pending_select_on_active(&sel);
         }
@@ -579,6 +636,7 @@ impl ManagerState {
             home,
             data_home_override,
             xbel_override: None,
+            bookmarks_path: None,
             places,
             mime_db,
             recent_items,
@@ -995,16 +1053,19 @@ impl ManagerState {
         let Some(pane) = self.tabs[tab_idx].pane_mut(pane_id) else {
             return Vec::new();
         };
+        let had_global_search = pane.search_scope == SearchScope::All || pane.global_search_loading;
         pane.error_msg = None;
         pane.path_editing = false;
         pane.search_input.clear();
+        pane.search_scope = SearchScope::Folder;
+        pane.clear_global_search();
         pane.selected.clear();
         pane.cursor = None;
         pane.selection_anchor = None;
         pane.list_scroll = 0.0;
         pane.trash_entries.clear();
 
-        match loc {
+        let mut fx = match loc {
             PaneLocation::Recent => {
                 pane.location = PaneLocation::Recent;
                 pane.loading = false;
@@ -1053,7 +1114,17 @@ impl ManagerState {
                     },
                 ]
             }
+        };
+        if had_global_search {
+            fx.insert(0, ManagerEffect::CancelGlobalSearch { pane: pane_id });
         }
+        if tab_idx == self.active_tab
+            && pane_id == self.tabs[tab_idx].active_pane
+            && matches!(self.focus, ManagerFocus::PathEdit | ManagerFocus::Search)
+        {
+            self.focus = ManagerFocus::FileList;
+        }
+        fx
     }
 
     pub fn apply_dir_loaded(
@@ -1259,12 +1330,233 @@ impl ManagerState {
                 SortColumn::Modified | SortColumn::Size => SortOrder::Desc,
             };
         }
-        if !pane.in_recent() && !pane.in_trash() {
+        if pane.is_global_search_active() {
+            sort_entries(
+                &mut pane.global_search_results,
+                pane.sort_col,
+                pane.sort_order,
+            );
+        } else if !pane.in_recent() && !pane.in_trash() {
             sort_entries(&mut pane.raw_entries, pane.sort_col, pane.sort_order);
         }
         pane.rebuild_visible();
         fx.extend(self.refresh_preview_effect());
         fx
+    }
+
+    pub fn toggle_search_scope(&mut self) -> Vec<ManagerEffect> {
+        let pane_id = self.current_tab().active_pane;
+        let next = match self.active_pane().search_scope {
+            SearchScope::Folder => SearchScope::All,
+            SearchScope::All => SearchScope::Folder,
+        };
+        let pane = self.active_pane_mut();
+        pane.search_scope = next;
+        if next == SearchScope::Folder {
+            pane.clear_global_search();
+            pane.rebuild_visible();
+            let mut fx = vec![ManagerEffect::CancelGlobalSearch { pane: pane_id }];
+            fx.extend(self.refresh_preview_effect());
+            fx
+        } else if pane.search_input.as_str().trim().is_empty() {
+            self.focus = ManagerFocus::Search;
+            Vec::new()
+        } else {
+            self.on_search_query_changed()
+        }
+    }
+
+    pub fn clear_search(&mut self) -> Vec<ManagerEffect> {
+        let pane_id = self.current_tab().active_pane;
+        let was_all = self.active_pane().search_scope == SearchScope::All
+            || self.active_pane().global_search_loading;
+        let pane = self.active_pane_mut();
+        pane.search_input.clear();
+        pane.clear_global_search();
+        pane.rebuild_visible();
+        self.focus = ManagerFocus::FileList;
+        let mut fx = Vec::new();
+        if was_all {
+            fx.push(ManagerEffect::CancelGlobalSearch { pane: pane_id });
+        }
+        fx.extend(self.refresh_preview_effect());
+        fx
+    }
+
+    fn on_search_query_changed(&mut self) -> Vec<ManagerEffect> {
+        let tab_idx = self.active_tab;
+        let pane_id = self.current_tab().active_pane;
+        if self.active_pane().search_scope == SearchScope::All {
+            let query = self.active_pane().search_input.as_str().trim().to_string();
+            let pane = self.active_pane_mut();
+            if query.is_empty() {
+                pane.clear_global_search();
+                pane.rebuild_visible();
+                let mut fx = vec![ManagerEffect::CancelGlobalSearch { pane: pane_id }];
+                fx.extend(self.refresh_preview_effect());
+                fx
+            } else {
+                pane.global_search_loading = true;
+                pane.global_search_error = None;
+                pane.global_search_results.clear();
+                pane.global_search_truncated = false;
+                pane.rebuild_visible();
+                self.preview = PreviewContent::Empty;
+                vec![
+                    ManagerEffect::ClearPreview,
+                    ManagerEffect::RunGlobalSearch {
+                        pane: pane_id,
+                        tab_idx,
+                        query,
+                    },
+                ]
+            }
+        } else {
+            self.active_pane_mut().rebuild_visible();
+            self.refresh_preview_effect()
+        }
+    }
+
+    pub fn apply_global_search_loaded(
+        &mut self,
+        tab_idx: usize,
+        pane_id: PaneId,
+        query: String,
+        result: Result<SearchResult, String>,
+    ) -> Vec<ManagerEffect> {
+        let Some(tab) = self.tabs.get_mut(tab_idx) else {
+            return Vec::new();
+        };
+        let Some(pane) = tab.pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        if pane.search_scope != SearchScope::All || pane.search_input.as_str().trim() != query {
+            return Vec::new();
+        }
+        pane.global_search_loading = false;
+        match result {
+            Ok(mut res) => {
+                sort_entries(&mut res.entries, pane.sort_col, pane.sort_order);
+                pane.global_search_results = res.entries;
+                pane.global_search_truncated = res.truncated;
+                pane.global_search_error = None;
+            }
+            Err(err) => {
+                pane.global_search_results.clear();
+                pane.global_search_truncated = false;
+                pane.global_search_error = Some(err);
+            }
+        }
+        pane.rebuild_visible();
+        if tab_idx == self.active_tab && pane_id == self.tabs[tab_idx].active_pane {
+            self.refresh_preview_effect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn is_bookmarked(&self, path: &Path) -> bool {
+        let norm = normalize_lexical(path);
+        self.places
+            .folders
+            .iter()
+            .any(|f| f.is_bookmark && normalize_lexical(&f.path) == norm)
+    }
+
+    pub fn is_builtin_place(&self, path: &Path) -> bool {
+        let norm = normalize_lexical(path);
+        self.places
+            .folders
+            .iter()
+            .any(|f| !f.is_bookmark && normalize_lexical(&f.path) == norm)
+    }
+
+    pub fn add_bookmark(&mut self, dir: PathBuf) {
+        let norm = normalize_lexical(&dir);
+        if !norm.is_dir() {
+            self.notice = Some(StatusNotice {
+                message: format!("Cannot bookmark {}: not a folder", norm.display()),
+                can_undo: false,
+                is_error: true,
+            });
+            return;
+        }
+        if self.is_builtin_place(&norm) {
+            self.notice = Some(StatusNotice {
+                message: "Folder is already in Places".to_string(),
+                can_undo: false,
+                is_error: false,
+            });
+            return;
+        }
+        if self.is_bookmarked(&norm) {
+            self.notice = Some(StatusNotice {
+                message: "Folder is already bookmarked".to_string(),
+                can_undo: false,
+                is_error: false,
+            });
+            return;
+        }
+        if let Some(ref bm_file) = self.bookmarks_path {
+            if let Err(e) = add_gtk_bookmark(bm_file, &norm, None) {
+                self.notice = Some(StatusNotice {
+                    message: format!("Cannot save bookmark: {e}"),
+                    can_undo: false,
+                    is_error: true,
+                });
+                return;
+            }
+        }
+        let name = norm
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| norm.to_string_lossy().into_owned());
+        self.places.folders.push(FolderPlace {
+            name: name.clone(),
+            path: norm,
+            is_home: false,
+            is_bookmark: true,
+        });
+        self.notice = Some(StatusNotice {
+            message: format!("Bookmarked \"{name}\""),
+            can_undo: false,
+            is_error: false,
+        });
+    }
+
+    pub fn remove_bookmark(&mut self, dir: &Path) {
+        let norm = normalize_lexical(dir);
+        if let Some(ref bm_file) = self.bookmarks_path {
+            if let Err(e) = remove_gtk_bookmark(bm_file, &norm) {
+                self.notice = Some(StatusNotice {
+                    message: format!("Cannot update bookmarks: {e}"),
+                    can_undo: false,
+                    is_error: true,
+                });
+                return;
+            }
+        }
+        let removed_name = self
+            .places
+            .folders
+            .iter()
+            .find(|f| f.is_bookmark && normalize_lexical(&f.path) == norm)
+            .map(|f| f.name.clone());
+        self.places
+            .folders
+            .retain(|f| !(f.is_bookmark && normalize_lexical(&f.path) == norm));
+        let total_places = 2 + self.places.folders.len() + self.places.drives.len();
+        if self.place_cursor >= total_places {
+            self.place_cursor = total_places.saturating_sub(1);
+        }
+        if let Some(name) = removed_name {
+            self.notice = Some(StatusNotice {
+                message: format!("Removed bookmark \"{name}\""),
+                can_undo: false,
+                is_error: false,
+            });
+        }
     }
 
     pub fn toggle_hidden(&mut self) -> Vec<ManagerEffect> {
@@ -2066,6 +2358,21 @@ impl ManagerState {
                     danger: false,
                     enabled: true,
                 });
+                if self.is_bookmarked(&selected[0].path) {
+                    items.push(ContextMenuItem {
+                        label: "Remove bookmark".to_string(),
+                        action: ContextMenuAction::RemoveBookmark,
+                        danger: false,
+                        enabled: true,
+                    });
+                } else if !self.is_builtin_place(&selected[0].path) {
+                    items.push(ContextMenuItem {
+                        label: "Bookmark folder".to_string(),
+                        action: ContextMenuAction::AddBookmark,
+                        danger: false,
+                        enabled: true,
+                    });
+                }
             }
             items.push(ContextMenuItem {
                 label: "Copy".to_string(),
@@ -2140,6 +2447,21 @@ impl ManagerState {
                 danger: false,
                 enabled: true,
             });
+            if self.is_bookmarked(&pane.current_dir) {
+                items.push(ContextMenuItem {
+                    label: "Remove bookmark".to_string(),
+                    action: ContextMenuAction::RemoveBookmark,
+                    danger: false,
+                    enabled: true,
+                });
+            } else if !self.is_builtin_place(&pane.current_dir) {
+                items.push(ContextMenuItem {
+                    label: "Bookmark folder".to_string(),
+                    action: ContextMenuAction::AddBookmark,
+                    danger: false,
+                    enabled: true,
+                });
+            }
             items.push(ContextMenuItem {
                 label: "Open terminal here".to_string(),
                 action: ContextMenuAction::OpenTerminalHere,
@@ -2217,6 +2539,14 @@ impl ManagerState {
                         danger: false,
                         enabled: true,
                     });
+                    if folder.is_bookmark {
+                        items.push(ContextMenuItem {
+                            label: "Remove bookmark".to_string(),
+                            action: ContextMenuAction::RemoveBookmark,
+                            danger: false,
+                            enabled: true,
+                        });
+                    }
                 }
             }
             ManagerPlaceTarget::Trash => {
@@ -2342,6 +2672,21 @@ impl ManagerState {
                     Vec::new()
                 }
             }
+            ContextMenuAction::AddBookmark => {
+                let dir = menu
+                    .and_then(|m| m.target_paths.into_iter().next())
+                    .filter(|p| p.is_dir())
+                    .unwrap_or_else(|| self.active_pane().current_dir.clone());
+                self.add_bookmark(dir);
+                Vec::new()
+            }
+            ContextMenuAction::RemoveBookmark => {
+                let dir = menu
+                    .and_then(|m| m.target_paths.into_iter().next())
+                    .unwrap_or_else(|| self.active_pane().current_dir.clone());
+                self.remove_bookmark(&dir);
+                Vec::new()
+            }
             ContextMenuAction::Copy => self.copy_or_cut_selected(ClipboardMode::Copy),
             ContextMenuAction::Cut => self.copy_or_cut_selected(ClipboardMode::Cut),
             ContextMenuAction::Paste => self.paste_into_active(),
@@ -2409,10 +2754,8 @@ impl ManagerState {
                 Vec::new()
             }
             ManagerFocus::Search => {
-                let pane = self.active_pane_mut();
-                pane.search_input.insert(text);
-                pane.rebuild_visible();
-                self.refresh_preview_effect()
+                self.active_pane_mut().search_input.insert(text);
+                self.on_search_query_changed()
             }
             ManagerFocus::InlineInput => {
                 if let Some(ti) = self.inline_input_mut() {
@@ -2459,11 +2802,7 @@ impl ManagerState {
                 return Vec::new();
             }
             if !self.active_pane().search_input.is_empty() || self.focus == ManagerFocus::Search {
-                let pane = self.active_pane_mut();
-                pane.search_input.clear();
-                pane.rebuild_visible();
-                self.focus = ManagerFocus::FileList;
-                return self.refresh_preview_effect();
+                return self.clear_search();
             }
             self.notice = None;
             return Vec::new();
@@ -2495,6 +2834,17 @@ impl ManagerState {
                     self.dismiss_popups();
                     self.active_pane_mut().search_input.select_all();
                     self.focus = ManagerFocus::Search;
+                    return Vec::new();
+                }
+                ManagerKey::Char('d') | ManagerKey::Char('D')
+                    if !matches!(
+                        self.focus,
+                        ManagerFocus::PathEdit | ManagerFocus::Search | ManagerFocus::InlineInput
+                    ) =>
+                {
+                    if let PaneLocation::Dir(dir) = self.active_pane().location.clone() {
+                        self.add_bookmark(dir);
+                    }
                     return Vec::new();
                 }
                 ManagerKey::Char('h') | ManagerKey::Char('H') => {
@@ -2638,8 +2988,7 @@ impl ManagerState {
                     mods,
                     &mut fx,
                 ) {
-                    self.active_pane_mut().rebuild_visible();
-                    fx.extend(self.refresh_preview_effect());
+                    fx.extend(self.on_search_query_changed());
                 }
                 fx
             }
@@ -2857,6 +3206,16 @@ impl ManagerState {
             } else {
                 format!("{sel_count} selected")
             }
+        } else if pane.is_global_search_active() {
+            if pane.global_search_loading {
+                "Searching...".to_string()
+            } else if pane.global_search_truncated {
+                format!("{total}+ results")
+            } else if total == 1 {
+                "1 result".to_string()
+            } else {
+                format!("{total} results")
+            }
         } else if total == 1 {
             "1 item".to_string()
         } else {
@@ -3005,11 +3364,13 @@ mod tests {
                         name: "Home".into(),
                         path: self.home.clone(),
                         is_home: true,
+                        is_bookmark: false,
                     },
                     crate::places::FolderPlace {
                         name: "Documents".into(),
                         path: self.docs.clone(),
                         is_home: false,
+                        is_bookmark: false,
                     },
                 ],
                 drives: Vec::new(),
@@ -3397,5 +3758,97 @@ mod tests {
         apply_loads_sync(&mut st, fx);
         assert_eq!(st.places.drives.len(), 1);
         assert_eq!(st.active_pane().current_dir, env.home);
+    }
+
+    #[test]
+    fn global_search_scope_and_sidebar_bookmarks_writeback() {
+        let env = TestEnv::new("search-bm");
+        let projects = env.home.join("My Projects");
+        fs::create_dir_all(&projects).unwrap();
+        let report = projects.join("report.txt");
+        fs::write(&report, b"summary").unwrap();
+
+        let bm_file = env.root.join("config/gtk-3.0/bookmarks");
+        let mut st = env.make_state();
+        st.bookmarks_path = Some(bm_file.clone());
+
+        // Toggle global search scope and type query -> emits RunGlobalSearch.
+        let _ = st.toggle_search_scope();
+        assert_eq!(st.active_pane().search_scope, SearchScope::All);
+        assert_eq!(st.focus, ManagerFocus::Search);
+        let fx = st.handle_text_paste("report");
+        assert!(st.active_pane().global_search_loading);
+        assert!(fx.iter().any(|e| matches!(
+            e,
+            ManagerEffect::RunGlobalSearch {
+                pane: PaneId::Left,
+                tab_idx: 0,
+                query
+            } if query == "report"
+        )));
+
+        // Deliver stubbed global search result.
+        let entry = crate::manager::search::entry_from_search_path(
+            report.clone(),
+            Some(&env.home),
+            &st.mime_db,
+        )
+        .unwrap();
+        let _ = st.apply_global_search_loaded(
+            0,
+            PaneId::Left,
+            "report".to_string(),
+            Ok(SearchResult {
+                entries: vec![entry],
+                truncated: true,
+            }),
+        );
+        assert!(!st.active_pane().global_search_loading);
+        assert_eq!(st.active_pane().visible.len(), 1);
+        assert_eq!(
+            st.active_pane().visible_entry(0).unwrap().display_name,
+            "report.txt"
+        );
+        assert_eq!(st.status_summary(), "1+ results");
+
+        // Toggling scope back to Folder cancels global search and restores folder entries.
+        let fx = st.toggle_search_scope();
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, ManagerEffect::CancelGlobalSearch { pane: PaneId::Left })));
+        assert_eq!(st.active_pane().search_scope, SearchScope::Folder);
+
+        // Navigate into "My Projects" and bookmark via Ctrl+D -> writes isolated bookmarks file.
+        let fx = st.navigate_to(projects.clone());
+        apply_loads_sync(&mut st, fx);
+        let _ = st.handle_key(
+            ManagerKey::Char('d'),
+            KeyMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        assert!(st.is_bookmarked(&projects));
+        let disk_text = fs::read_to_string(&bm_file).unwrap();
+        assert!(disk_text.contains("My%20Projects"));
+
+        // Right-click the new bookmark in Places -> offers Remove bookmark -> removes from sidebar & file.
+        let bm_idx = st
+            .places
+            .folders
+            .iter()
+            .position(|f| f.path == projects)
+            .unwrap();
+        st.open_place_context_menu(ManagerPlaceTarget::Folder(bm_idx), (40.0, 120.0));
+        assert!(st
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| i.action == ContextMenuAction::RemoveBookmark));
+        let _ = st.trigger_context_action(ContextMenuAction::RemoveBookmark);
+        assert!(!st.is_bookmarked(&projects));
+        assert!(fs::read_to_string(&bm_file).unwrap().trim().is_empty());
     }
 }

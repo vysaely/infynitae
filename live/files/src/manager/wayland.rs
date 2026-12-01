@@ -14,6 +14,7 @@ use crate::manager::launch::{
     parse_uri_list, spawn_open_file, spawn_open_with, spawn_terminal_in, ClipboardMode,
 };
 use crate::manager::ops::{spawn_job, JobControl, JobEvent};
+use crate::manager::search::{SearchLoaded, SearchWorker};
 use crate::manager::state::{ManagerEffect, ManagerFocus, ManagerKey, ManagerState, PaneId};
 use crate::manager::ui::{
     self, ManagerHit, ManagerLayoutHits, DEFAULT_MGR_H, DEFAULT_MGR_W, MIN_MGR_H, MIN_MGR_W,
@@ -89,6 +90,11 @@ enum WorkerMsg {
         pane: PaneId,
         tab_idx: usize,
         loaded: DirLoaded,
+    },
+    Search {
+        pane: PaneId,
+        tab_idx: usize,
+        loaded: SearchLoaded,
     },
     Preview(PreviewLoaded),
     Job(JobEvent),
@@ -267,6 +273,12 @@ struct ManagerApp {
     right_worker: DirWorker,
     right_tab_ref: Arc<AtomicUsize>,
     right_gen: (usize, u64),
+    left_search_worker: SearchWorker,
+    left_search_tab_ref: Arc<AtomicUsize>,
+    left_search_gen: (usize, u64),
+    right_search_worker: SearchWorker,
+    right_search_tab_ref: Arc<AtomicUsize>,
+    right_search_gen: (usize, u64),
     preview_worker: PreviewWorker,
     preview_gen: u64,
     active_job_ctrl: Option<JobControl>,
@@ -350,6 +362,38 @@ pub fn run_manager_window(
     let preview_worker = PreviewWorker::spawn(Arc::clone(&state.mime_db), move |loaded| {
         let _ = prev_tx.send(WorkerMsg::Preview(loaded));
     });
+
+    let left_search_tx = worker_tx.clone();
+    let left_search_tab_ref = Arc::new(AtomicUsize::new(0));
+    let left_search_tab_worker = Arc::clone(&left_search_tab_ref);
+    let left_search_worker = SearchWorker::spawn(
+        Arc::clone(&state.mime_db),
+        state.home.clone(),
+        move |loaded| {
+            let tab_idx = left_search_tab_worker.load(Ordering::Relaxed);
+            let _ = left_search_tx.send(WorkerMsg::Search {
+                pane: PaneId::Left,
+                tab_idx,
+                loaded,
+            });
+        },
+    );
+
+    let right_search_tx = worker_tx.clone();
+    let right_search_tab_ref = Arc::new(AtomicUsize::new(0));
+    let right_search_tab_worker = Arc::clone(&right_search_tab_ref);
+    let right_search_worker = SearchWorker::spawn(
+        Arc::clone(&state.mime_db),
+        state.home.clone(),
+        move |loaded| {
+            let tab_idx = right_search_tab_worker.load(Ordering::Relaxed);
+            let _ = right_search_tx.send(WorkerMsg::Search {
+                pane: PaneId::Right,
+                tab_idx,
+                loaded,
+            });
+        },
+    );
 
     WaylandSource::new(conn.clone(), event_queue)
         .insert(loop_handle.clone())
@@ -472,6 +516,12 @@ pub fn run_manager_window(
         right_worker,
         right_tab_ref,
         right_gen: (0, 0),
+        left_search_worker,
+        left_search_tab_ref,
+        left_search_gen: (0, 0),
+        right_search_worker,
+        right_search_tab_ref,
+        right_search_gen: (0, 0),
         preview_worker,
         preview_gen: 0,
         active_job_ctrl: None,
@@ -510,6 +560,26 @@ impl ManagerApp {
                     let fx = self
                         .state
                         .apply_dir_loaded(tab_idx, pane, loaded.dir, loaded.result);
+                    self.apply_effects(fx);
+                    self.dirty = true;
+                }
+            }
+            WorkerMsg::Search {
+                pane,
+                tab_idx,
+                loaded,
+            } => {
+                let expected = match pane {
+                    PaneId::Left => self.left_search_gen,
+                    PaneId::Right => self.right_search_gen,
+                };
+                if expected == (tab_idx, loaded.generation) {
+                    let fx = self.state.apply_global_search_loaded(
+                        tab_idx,
+                        pane,
+                        loaded.query,
+                        loaded.result,
+                    );
                     self.apply_effects(fx);
                     self.dirty = true;
                 }
@@ -584,6 +654,34 @@ impl ManagerApp {
                         let g = self.right_worker.request(dir);
                         self.right_gen = (tab_idx, g);
                         self.dirty = true;
+                    }
+                },
+                ManagerEffect::RunGlobalSearch {
+                    pane,
+                    tab_idx,
+                    query,
+                } => match pane {
+                    PaneId::Left => {
+                        self.left_search_tab_ref.store(tab_idx, Ordering::Relaxed);
+                        let g = self.left_search_worker.request(query);
+                        self.left_search_gen = (tab_idx, g);
+                        self.dirty = true;
+                    }
+                    PaneId::Right => {
+                        self.right_search_tab_ref.store(tab_idx, Ordering::Relaxed);
+                        let g = self.right_search_worker.request(query);
+                        self.right_search_gen = (tab_idx, g);
+                        self.dirty = true;
+                    }
+                },
+                ManagerEffect::CancelGlobalSearch { pane } => match pane {
+                    PaneId::Left => {
+                        self.left_search_worker.cancel();
+                        self.left_search_gen.1 = self.left_search_gen.1.wrapping_add(1);
+                    }
+                    PaneId::Right => {
+                        self.right_search_worker.cancel();
+                        self.right_search_gen.1 = self.right_search_gen.1.wrapping_add(1);
                     }
                 },
                 ManagerEffect::LoadPreview(path) => {
@@ -676,6 +774,8 @@ impl ManagerApp {
                 ManagerEffect::Quit => {
                     self.left_worker.cancel();
                     self.right_worker.cancel();
+                    self.left_search_worker.cancel();
+                    self.right_search_worker.cancel();
                     self.preview_worker.cancel();
                     self.state.should_quit = true;
                     return;
@@ -967,13 +1067,8 @@ impl ManagerApp {
                 self.place_text_caret(ManagerFocus::Search, pos.0);
                 Vec::new()
             }
-            ManagerHit::SearchClear => {
-                let pane = self.state.active_pane_mut();
-                pane.search_input.clear();
-                pane.rebuild_visible();
-                self.state.focus = ManagerFocus::FileList;
-                self.state.refresh_preview_effect()
-            }
+            ManagerHit::SearchClear => self.state.clear_search(),
+            ManagerHit::SearchScopeToggle => self.state.toggle_search_scope(),
             ManagerHit::ToggleSplit => self.state.toggle_split_view(),
             ManagerHit::TogglePreview => self.state.toggle_preview(),
             ManagerHit::ToggleHidden => self.state.toggle_hidden(),

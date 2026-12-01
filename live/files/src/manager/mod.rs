@@ -5,6 +5,7 @@ pub mod drives;
 pub mod ipc;
 pub mod launch;
 pub mod ops;
+pub mod search;
 pub mod state;
 pub mod trash;
 pub mod ui;
