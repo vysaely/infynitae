@@ -853,9 +853,16 @@ RECORD_CODEC="hevc"
     # options: hevc  · auto  · av1  · h264
 
 RECORD_AUDIO="desktop"
-    # The system's default devices (the microphone only for mic or both)
+    # Which audio tracks are recorded (microphone only when requested)
     # default: desktop
-    # options: desktop  · mic  · both  · none
+    #   desktop    one track: the PC's default output
+    #   mic        one track: the default microphone
+    #   both       one mixed track: desktop + microphone
+    #   separate   two unmixed tracks: desktop and microphone
+    #   tracks     separate tracks: desktop, microphone, and each running app (gpu-screen-recorder)
+    #   custom     comma-separated tracks, e.g. "desktop,mic,apps" or "desktop,mic,app:Firefox"
+    #              (',' = separate track, '|' = mix onto one track)
+    #   none       no audio
     #RECORD_NOTIFY="false"   no notification when recording starts, stops or a clip is saved
 
 

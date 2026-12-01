@@ -52,7 +52,9 @@ pub const TABLE: &[Setting] = &[
         control: Control::Pick(&[
             ("desktop", "The PC"),
             ("mic", "The microphone"),
-            ("both", "Both"),
+            ("both", "Both (mixed)"),
+            ("separate", "PC and mic (separate tracks)"),
+            ("tracks", "PC, mic and each app (separate tracks)"),
             ("none", "None"),
         ]),
         after: After::Reload("recorder"),
