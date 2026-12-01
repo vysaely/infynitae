@@ -49,14 +49,10 @@ pub const PAD_TOP: f64 = 14.0;
 pub const PAD_BOTTOM: f64 = 12.0;
 pub const HEAD_H: f64 = 26.0;
 pub const GAP: f64 = 12.0;
-/// A card unfolds from its panel's screen edge as it opens; the next card starts this much later.
-pub const ARRIVE_MS: f64 = 170.0;
-pub const ARRIVE_STAGGER_MS: f64 = 18.0;
-pub const ARRIVE_LIFT: f64 = 8.0;
-const ARRIVE_CARDS: f64 = 8.0;
-/// Leaving animation: cards tuck back toward their screen edge when a panel closes.
-pub const LEAVE_MS: f64 = 105.0;
-pub const LEAVE_DROP: f64 = 5.0;
+/// A panel fades in where it stands when it opens, and fades out in place when it closes. It stops
+/// taking clicks the moment it starts closing (`open` is cleared before the fade-out).
+pub const ARRIVE_MS: f64 = 150.0;
+pub const LEAVE_MS: f64 = 120.0;
 /// Pointer dwell before opening a hover panel, and grace before closing when left.
 pub const HOVER_OPEN_MS: f64 = 120.0;
 pub const HOVER_CLOSE_MS: f64 = 250.0;
@@ -83,8 +79,29 @@ struct ClosingPanel {
     transient: Option<PanelState>,
     started: Instant,
     ms: f64,
+    start_alpha: f64,
+    duration_ms: f64,
     scroll: f64,
     output: Option<OutputId>,
+}
+
+impl ClosingPanel {
+    fn alpha_for_ms(&self, ms: f64) -> f64 {
+        if self.duration_ms <= 0.0 {
+            return 0.0;
+        }
+        let t = (ms / self.duration_ms).clamp(0.0, 1.0);
+        (self.start_alpha * crate::ui::fade_out(t)).clamp(0.0, 1.0)
+    }
+
+    fn alpha(&self) -> f64 {
+        self.alpha_for_ms(self.ms)
+    }
+
+    fn alpha_at(&self, now: Instant) -> f64 {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f64() * 1000.0;
+        self.alpha_for_ms(elapsed.max(self.ms))
+    }
 }
 
 pub const NOT_INSTALLED_TEXT: &str = "This app is not installed";
@@ -451,6 +468,7 @@ pub struct Shell {
     pub selected: Option<(usize, u32)>,
     pub keyboard: bool,
     pub opened_at: Option<Instant>,
+    open_start_ms: f64,
     pub open_ms: f64,
     closing: Option<ClosingPanel>,
     pub last_tick: Option<Instant>,
@@ -552,6 +570,7 @@ impl Shell {
             last_output: None,
             actions: Vec::new(),
             opened_at: None,
+            open_start_ms: 0.0,
             open_ms: f64::INFINITY,
             closing: None,
             last_tick: None,
@@ -1100,20 +1119,36 @@ impl Shell {
         if self.editing() {
             self.cancel_edit();
         }
+        let resume_alpha = self
+            .closing
+            .take()
+            .filter(|c| c.transient.is_none() && c.idx == idx && c.output == output)
+            .map_or(0.0, |c| c.alpha_at(now));
         self.open = Some(idx);
         self.open_output = output;
         if let Some(o) = output {
             self.last_output = Some(o);
         }
-        self.closing = None;
         self.panel_scroll = 0.0;
         self.reset_keys(idx);
         self.opened_by_hover = by_hover;
         self.keyboard_held = false;
         self.hover_open = None;
         self.hover_close = None;
-        self.opened_at = Some(now);
-        self.open_ms = 0.0;
+        if resume_alpha >= 1.0 {
+            self.opened_at = None;
+            self.open_start_ms = 0.0;
+            self.open_ms = f64::INFINITY;
+        } else if resume_alpha > 0.0 {
+            let start_ms = crate::ui::fade_in_inv(resume_alpha) * ARRIVE_MS;
+            self.opened_at = Some(now);
+            self.open_start_ms = start_ms;
+            self.open_ms = start_ms;
+        } else {
+            self.opened_at = Some(now);
+            self.open_start_ms = 0.0;
+            self.open_ms = 0.0;
+        }
         self.hovered.clear();
         self.pressed = None;
         self.touch = None;
@@ -1207,6 +1242,7 @@ impl Shell {
         let open = self.open.take();
         let output = self.open_output.take();
         let was = open.is_some();
+        let start_alpha = if was { self.open_alpha_at(now) } else { 0.0 };
         let scroll = self.panel_scroll;
         if let Some(idx) = open {
             if let Some(panel) = self.panels.get_mut(idx) {
@@ -1239,6 +1275,7 @@ impl Shell {
         self.pointer = None;
         self.panel_scroll = 0.0;
         self.opened_at = None;
+        self.open_start_ms = 0.0;
         self.open_ms = f64::INFINITY;
         self.frame.borrow_mut().clear();
         self.frames.borrow_mut().clear();
@@ -1248,11 +1285,13 @@ impl Shell {
             .take()
             .and_then(|t| (t < self.panels.len()).then(|| self.panels.remove(t)));
         if let Some(idx) = open {
-            self.closing = (!self.ask.ask.on).then_some(ClosingPanel {
+            self.closing = (!self.ask.ask.on && start_alpha > 0.0).then_some(ClosingPanel {
                 idx,
                 transient,
                 started: now,
                 ms: 0.0,
+                start_alpha,
+                duration_ms: LEAVE_MS * start_alpha,
                 scroll,
                 output,
             });
@@ -1287,6 +1326,7 @@ impl Shell {
         self.open = Some(t);
         self.open_output = output;
         self.opened_at = Some(Instant::now());
+        self.open_start_ms = 0.0;
         self.open_ms = 0.0;
         self.fetch_needed = true;
     }
@@ -1449,8 +1489,40 @@ impl Shell {
         self.open.is_some() || self.ask.ask.on || self.window_menu.is_some() || self.shortcuts.open
     }
 
+    #[cfg(test)]
     pub fn is_closing(&self) -> bool {
         self.closing.is_some()
+    }
+
+    /// Current opacity of the open or closing panel, 0.0 to 1.0 (0.0 when hidden).
+    pub fn panel_alpha(&self) -> f64 {
+        if self.open.is_some() {
+            if self.open_ms.is_finite() {
+                crate::ui::fade_in(self.open_ms / ARRIVE_MS)
+            } else {
+                1.0
+            }
+        } else if let Some(c) = &self.closing {
+            c.alpha()
+        } else {
+            0.0
+        }
+    }
+
+    fn open_alpha_at(&self, now: Instant) -> f64 {
+        if let Some(t0) = self.opened_at {
+            let elapsed = now.saturating_duration_since(t0).as_secs_f64() * 1000.0;
+            let ms = (self.open_start_ms + elapsed).max(self.open_ms);
+            if ms < ARRIVE_MS {
+                crate::ui::fade_in(ms / ARRIVE_MS)
+            } else {
+                1.0
+            }
+        } else if self.open_ms.is_finite() {
+            crate::ui::fade_in(self.open_ms / ARRIVE_MS)
+        } else {
+            1.0
+        }
     }
 
     /// Something must be drawn on screen (open, asking, or fading out after close).
@@ -1556,27 +1628,30 @@ impl Shell {
         changed
     }
 
-    /// Moves the animations on: the cards' arrival and every shown card's own. True while one runs.
+    /// Moves the animations on: the panel's fade and every shown card's own. True while one runs.
     pub fn tick(&mut self, now: Instant) -> bool {
         let dt = self
             .last_tick
-            .map_or(0.0, |t| now.duration_since(t).as_secs_f64() * 1000.0)
+            .map_or(0.0, |t| {
+                now.saturating_duration_since(t).as_secs_f64() * 1000.0
+            })
             .min(50.0);
         self.last_tick = Some(now);
         let mut running = false;
         if let Some(t0) = self.opened_at {
-            let ms = now.duration_since(t0).as_secs_f64() * 1000.0;
-            if ms < ARRIVE_MS + ARRIVE_STAGGER_MS * ARRIVE_CARDS {
+            let ms = self.open_start_ms + now.saturating_duration_since(t0).as_secs_f64() * 1000.0;
+            if ms < ARRIVE_MS && self.open_ms.is_finite() {
                 self.open_ms = ms;
             } else {
                 self.opened_at = None;
+                self.open_start_ms = 0.0;
                 self.open_ms = f64::INFINITY;
             }
             running = true;
         }
         if let Some(c) = &mut self.closing {
-            let ms = now.duration_since(c.started).as_secs_f64() * 1000.0;
-            if ms < LEAVE_MS {
+            let ms = now.saturating_duration_since(c.started).as_secs_f64() * 1000.0;
+            if ms < c.duration_ms {
                 c.ms = ms;
                 running = true;
             } else {
@@ -1947,6 +2022,227 @@ mod tests {
         assert!(!sh.is_closing());
         assert!(!sh.visible());
         assert!(sh.shown_box(1280.0, 800.0).is_none());
+    }
+
+    #[test]
+    fn a_panel_fades_in_where_it_stands() {
+        // Owner 2026-11-28: the panel feels like it was there all along, only invisible; the key
+        // makes it appear in place. Halfway through opening (and closing) it covers the same
+        // pixels as when fully open, only fainter.
+        let mut sh = shell("SUPER+A top right settings/session");
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        let t0 = Instant::now();
+        assert!(sh.open_panel(idx, false, t0));
+        let shot = |sh: &Shell| {
+            let mut surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 800).unwrap();
+            {
+                let cr = cairo::Context::new(&surf).unwrap();
+                sh.draw(&cr, 1280.0, 800.0);
+            }
+            surf.flush();
+            let stride = surf.stride() as usize;
+            let data = surf.data().unwrap().to_vec();
+            let (mut x0, mut y0, mut x1, mut y1, mut alpha) = (usize::MAX, usize::MAX, 0, 0, 0u64);
+            for y in 0..800 {
+                for x in 0..1280 {
+                    let a = data[y * stride + x * 4 + 3];
+                    if a > 0 {
+                        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                        alpha += u64::from(a);
+                    }
+                }
+            }
+            ((x0, y0, x1, y1), alpha)
+        };
+        sh.open_ms = 0.0;
+        let (_, zero_alpha) = shot(&sh);
+        assert_eq!(zero_alpha, 0, "invisible at 0 ms");
+
+        sh.open_ms = ARRIVE_MS / 2.0;
+        let (half_box, half_alpha) = shot(&sh);
+        sh.open_ms = f64::INFINITY;
+        sh.opened_at = None;
+        let (full_box, full_alpha) = shot(&sh);
+        assert_eq!(
+            half_box, full_box,
+            "no travel and no scale while it appears"
+        );
+        assert!(
+            half_alpha > 0 && half_alpha < full_alpha,
+            "fainter while it appears ({half_alpha} vs {full_alpha})"
+        );
+
+        let t_close = t0 + std::time::Duration::from_millis(500);
+        assert!(sh.close_at(t_close));
+        assert!(sh.tick(t_close + std::time::Duration::from_millis((LEAVE_MS / 2.0) as u64)));
+        let (close_box, close_alpha) = shot(&sh);
+        assert_eq!(
+            close_box, full_box,
+            "no travel and no scale while it fades out"
+        );
+        assert!(
+            close_alpha > 0 && close_alpha < full_alpha,
+            "fainter while it fades out ({close_alpha} vs {full_alpha})"
+        );
+    }
+
+    #[test]
+    fn panel_alpha_progresses_monotonically_on_open_and_close() {
+        let mut sh = shell("SUPER+A top right settings/session");
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        assert_eq!(sh.panel_alpha(), 0.0, "hidden panel has 0 alpha");
+
+        let t0 = Instant::now();
+        assert!(sh.open_panel(idx, false, t0));
+        assert_eq!(sh.panel_alpha(), 0.0);
+
+        let mut prev = sh.panel_alpha();
+        for ms in (10..ARRIVE_MS as u64).step_by(10) {
+            assert!(sh.tick(t0 + std::time::Duration::from_millis(ms)));
+            let cur = sh.panel_alpha();
+            assert!(
+                cur > prev && cur < 1.0,
+                "open alpha at {ms} ms must increase smoothly: prev={prev}, cur={cur}"
+            );
+            prev = cur;
+        }
+        assert!(sh.tick(t0 + std::time::Duration::from_millis(ARRIVE_MS as u64)));
+        assert_eq!(sh.panel_alpha(), 1.0);
+        assert!(!sh.tick(t0 + std::time::Duration::from_millis(ARRIVE_MS as u64 + 16)));
+
+        let t_close = t0 + std::time::Duration::from_millis(500);
+        assert!(sh.close_at(t_close));
+        assert_eq!(sh.panel_alpha(), 1.0);
+        let mut prev = sh.panel_alpha();
+        for ms in (10..LEAVE_MS as u64).step_by(10) {
+            assert!(sh.tick(t_close + std::time::Duration::from_millis(ms)));
+            let cur = sh.panel_alpha();
+            assert!(
+                cur < prev && cur > 0.0,
+                "close alpha at {ms} ms must decrease smoothly: prev={prev}, cur={cur}"
+            );
+            prev = cur;
+        }
+        assert!(!sh.tick(t_close + std::time::Duration::from_millis(LEAVE_MS as u64)));
+        assert_eq!(sh.panel_alpha(), 0.0);
+    }
+
+    #[test]
+    fn reopening_mid_close_reverses_from_current_alpha_without_jumping_to_zero() {
+        let mut sh = shell("SUPER+A top right settings/session");
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        let t0 = Instant::now();
+        assert!(sh.open_panel(idx, false, t0));
+        sh.open_ms = f64::INFINITY;
+        sh.opened_at = None;
+
+        // Close and advance halfway through LEAVE_MS.
+        let t_close = t0 + std::time::Duration::from_millis(500);
+        assert!(sh.close_at(t_close));
+        let t_mid = t_close + std::time::Duration::from_millis((LEAVE_MS / 2.0) as u64);
+        assert!(sh.tick(t_mid));
+        let mid_alpha = sh.panel_alpha();
+        assert!(
+            (mid_alpha - 0.5).abs() < 1e-6,
+            "expected ~0.5 halfway through close, got {mid_alpha}"
+        );
+
+        // Re-opening mid-close continues upward from mid_alpha instead of resetting to 0.
+        assert!(sh.open_panel(idx, false, t_mid));
+        assert!(!sh.is_closing());
+        let resumed = sh.panel_alpha();
+        assert!(
+            (resumed - mid_alpha).abs() < 1e-9,
+            "reopen must start at current alpha {mid_alpha}, got {resumed}"
+        );
+        let mut prev = resumed;
+        for step in (10..=150).step_by(10) {
+            let running = sh.tick(t_mid + std::time::Duration::from_millis(step));
+            let cur = sh.panel_alpha();
+            assert!(
+                cur >= prev && cur <= 1.0,
+                "resumed open alpha must progress monotonically: prev={prev}, cur={cur}"
+            );
+            prev = cur;
+            if !running {
+                break;
+            }
+        }
+        assert_eq!(sh.panel_alpha(), 1.0);
+
+        // Closing mid-open also starts from the current open alpha without jumping to 1.0.
+        let t_fresh = t_mid + std::time::Duration::from_millis(500);
+        assert!(sh.close_at(t_fresh));
+        assert!(!sh.tick(t_fresh + std::time::Duration::from_millis(LEAVE_MS as u64)));
+        let t_open2 = t_fresh + std::time::Duration::from_millis(300);
+        assert!(sh.open_panel(idx, false, t_open2));
+        let t_partial = t_open2 + std::time::Duration::from_millis(45);
+        assert!(sh.tick(t_partial));
+        let partial_alpha = sh.panel_alpha();
+        assert!(partial_alpha > 0.2 && partial_alpha < 0.8);
+        assert!(sh.close_at(t_partial));
+        assert!(
+            (sh.panel_alpha() - partial_alpha).abs() < 1e-9,
+            "closing mid-open must start at {partial_alpha}, got {}",
+            sh.panel_alpha()
+        );
+        assert!(sh.tick(t_partial + std::time::Duration::from_millis(15)));
+        assert!(sh.panel_alpha() < partial_alpha);
+    }
+
+    #[test]
+    fn closing_or_hidden_panel_ignores_clicks_and_hover() {
+        let mut sh = shell("SUPER+A top right 380 settings/session");
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        let t0 = Instant::now();
+        let (pbox, _) = sh.layout(idx, 1280.0, 800.0);
+        let (cx, cy) = (pbox.0 + pbox.2 / 2.0, pbox.1 + pbox.3 / 2.0);
+
+        // Hidden panel rejects clicks and hover.
+        assert!(!sh.pointer_motion_at(1280.0, 800.0, cx, cy, t0));
+        assert!(!sh.click(1280.0, 800.0, cx, cy, Button::Left));
+        assert!(sh.actions.is_empty());
+
+        // Open, draw hits, then begin closing.
+        assert!(sh.open_panel(idx, false, t0));
+        sh.open_ms = f64::INFINITY;
+        sh.opened_at = None;
+        frame(&sh);
+        let hit_r = sh.frame.borrow()[0].2.list[0].1;
+        let (hx, hy) = (hit_r.0 + 4.0, hit_r.1 + 4.0);
+
+        let t_close = t0 + std::time::Duration::from_millis(200);
+        assert!(sh.close_at(t_close));
+        assert!(sh.is_closing());
+        assert!(!sh.active());
+        assert!(!sh.pointer_motion_at(
+            1280.0,
+            800.0,
+            hx,
+            hy,
+            t_close + std::time::Duration::from_millis(30)
+        ));
+        assert!(!sh.click(1280.0, 800.0, hx, hy, Button::Left));
+        assert!(
+            sh.actions.is_empty(),
+            "closing panel must never accept clicks"
+        );
     }
 
     pub(super) fn parse_box_center(dump: &str, prefix: &str) -> (f64, f64) {

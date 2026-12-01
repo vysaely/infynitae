@@ -41,8 +41,9 @@ const BODY_LINE: f64 = 17.0;
 const BODY_LINES: usize = 3;
 const BUTTON_H: f64 = 28.0;
 const BAR_H: f64 = 22.0;
-/// How long a pop-up takes to unfold from the right edge.
-pub const ARRIVE_MS: f64 = 165.0;
+/// How long a pop-up takes to fade in where it stands, and to fade out in place when leaving.
+pub const ARRIVE_MS: f64 = 150.0;
+pub const LEAVE_MS: f64 = 120.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
@@ -217,12 +218,46 @@ pub struct Popup {
     pub until: Option<Instant>,
 }
 
+/// A pop-up fading out in place after expiring, being dismissed, or closing. It accepts no input.
+#[derive(Clone, Debug)]
+pub struct LeavingPopup {
+    pub note: Note,
+    /// top edge on the strip when it began fading out, so it dissolves where it stood
+    pub y: f64,
+    pub started: Instant,
+    pub start_alpha: f64,
+    pub duration_ms: f64,
+}
+
+impl LeavingPopup {
+    pub fn alpha_at(&self, now: Instant) -> f64 {
+        if self.duration_ms <= 0.0 {
+            return 0.0;
+        }
+        let ms = now.saturating_duration_since(self.started).as_secs_f64() * 1000.0;
+        let t = (ms / self.duration_ms).clamp(0.0, 1.0);
+        (self.start_alpha * crate::ui::fade_out(t)).clamp(0.0, 1.0)
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.started).as_secs_f64() * 1000.0 >= self.duration_ms
+    }
+}
+
+/// Opacity of an active pop-up born at `born`, `0.0 -> 1.0` over `ARRIVE_MS`.
+pub fn popup_alpha(born: Instant, now: Instant) -> f64 {
+    let age = now.saturating_duration_since(born).as_secs_f64() * 1000.0;
+    crate::ui::fade_in(age / ARRIVE_MS)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Notify {
     /// the edge serves org.freedesktop.Notifications (the card lists `history`, not makoctl)
     pub serving: bool,
     /// newest first
     pub popups: Vec<Popup>,
+    /// pop-ups currently fading out in place (no input)
+    pub leaving: Vec<LeavingPopup>,
     /// newest first
     pub history: Vec<Note>,
     /// the active bottom-centre OSD, replaced in place
@@ -343,6 +378,7 @@ impl Notify {
             }
         }
         self.history.retain(|n| !same(n));
+        self.leaving.retain(|l| !same(&l.note));
         if !note.transient && note.value.is_none() && !osd {
             self.history.insert(0, note.clone());
             for old in self.history.drain(MAX_HISTORY.min(self.history.len())..) {
@@ -373,6 +409,7 @@ impl Notify {
                 self.popups.remove(i);
             }
             if quiet == Quiet::Game {
+                self.leaving.clear();
                 if let Some(stale) = self.osd.take() {
                     self.out.push(Outgoing::Closed(stale.note.id, 1));
                 }
@@ -429,6 +466,7 @@ impl Notify {
             .popups
             .iter_mut()
             .map(|p| &mut p.note)
+            .chain(self.leaving.iter_mut().map(|l| &mut l.note))
             .chain(self.history.iter_mut())
         {
             let private = from_private_app(note, apps);
@@ -438,13 +476,43 @@ impl Notify {
         changed
     }
 
+    fn start_leaving(&mut self, idx: usize, now: Instant) {
+        let mut y = MARGIN;
+        for p in &self.popups[..idx] {
+            y += popup_h(&p.note) + POPUP_GAP;
+        }
+        let pop = self.popups.remove(idx);
+        let start_alpha = popup_alpha(pop.born, now);
+        if start_alpha <= 0.0 {
+            return;
+        }
+        self.leaving.retain(|l| l.note.id != pop.note.id);
+        self.leaving.push(LeavingPopup {
+            note: pop.note,
+            y,
+            started: now,
+            start_alpha,
+            duration_ms: LEAVE_MS * start_alpha,
+        });
+    }
+
     /// CloseNotification: gone from the screen and the history, NotificationClosed(id, 3).
+    #[cfg(test)]
     pub fn close(&mut self, id: u32) -> bool {
+        self.close_at(id, Instant::now())
+    }
+
+    pub fn close_at(&mut self, id: u32, now: Instant) -> bool {
         let before = self.popups.len() + self.history.len() + usize::from(self.osd.is_some());
-        self.popups.retain(|p| p.note.id != id);
+        while let Some(i) = self.popups.iter().position(|p| p.note.id == id) {
+            self.start_leaving(i, now);
+        }
         self.history.retain(|n| n.id != id);
         if self.osd.as_ref().is_some_and(|o| o.note.id == id) {
             self.osd = None;
+        }
+        if self.hovered == Some(id) {
+            self.hovered = None;
         }
         let after = self.popups.len() + self.history.len() + usize::from(self.osd.is_some());
         let changed = before != after;
@@ -454,19 +522,60 @@ impl Notify {
         changed
     }
 
+    /// Drops leaving pop-ups whose fade-out has finished by `now`. True when any finished.
+    pub fn expire_leaving(&mut self, now: Instant) -> bool {
+        let before = self.leaving.len();
+        self.leaving.retain(|l| !l.done(now));
+        self.leaving.len() != before
+    }
+
+    /// Whether any active or fading-out pop-up belongs to the `private` strip.
+    pub fn has_visible(&self, private: bool) -> bool {
+        self.popups.iter().any(|p| p.note.private == private)
+            || self.leaving.iter().any(|l| l.note.private == private)
+    }
+
+    /// Whether any pop-up on the `private` strip is still fading in or fading out at `now`.
+    pub fn is_animating(&self, private: bool, now: Instant) -> bool {
+        self.popups.iter().any(|p| {
+            p.note.private == private
+                && now.saturating_duration_since(p.born).as_secs_f64() * 1000.0 < ARRIVE_MS
+        }) || self
+            .leaving
+            .iter()
+            .any(|l| l.note.private == private && !l.done(now))
+    }
+
     /// Pop-ups and the OSD whose time is up go (pop-ups stay in the history),
     /// NotificationClosed(id, 1) unless still listed there. The pop-up pointed at waits. Says
     /// whether anything went.
     pub fn expire(&mut self, now: Instant) -> bool {
         let hovered = self.hovered;
+        let mut y = MARGIN;
         let mut gone = Vec::new();
-        self.popups.retain(|p| {
-            let up = p.until.is_some_and(|t| now >= t) && Some(p.note.id) != hovered;
+        let mut kept = Vec::with_capacity(self.popups.len());
+        for pop in std::mem::take(&mut self.popups) {
+            let h = popup_h(&pop.note);
+            let up = pop.until.is_some_and(|t| now >= t) && Some(pop.note.id) != hovered;
             if up {
-                gone.push(p.note.id);
+                gone.push(pop.note.id);
+                let start_alpha = popup_alpha(pop.born, now);
+                if start_alpha > 0.0 {
+                    self.leaving.retain(|l| l.note.id != pop.note.id);
+                    self.leaving.push(LeavingPopup {
+                        note: pop.note,
+                        y,
+                        started: now,
+                        start_alpha,
+                        duration_ms: LEAVE_MS * start_alpha,
+                    });
+                }
+            } else {
+                kept.push(pop);
             }
-            !up
-        });
+            y += h + POPUP_GAP;
+        }
+        self.popups = kept;
         for id in &gone {
             if !self.history.iter().any(|n| n.id == *id) {
                 self.out.push(Outgoing::Closed(*id, 1));
@@ -481,7 +590,8 @@ impl Notify {
                 osd_gone = true;
             }
         }
-        !gone.is_empty() || osd_gone
+        let leaving_gone = self.expire_leaving(now);
+        !gone.is_empty() || osd_gone || leaving_gone
     }
 
     /// The pointer is over pop-up `id` (or none): its time stops while it is, and it gets at
@@ -501,20 +611,33 @@ impl Notify {
         true
     }
 
-    /// The next moment something changes by itself: a pop-up's or the OSD's time up.
+    /// The next moment something changes by itself: a pop-up's or the OSD's time up, or a leaving
+    /// pop-up finishing its fade-out.
     pub fn next_deadline(&self) -> Option<Instant> {
         self.popups
             .iter()
             .filter(|p| Some(p.note.id) != self.hovered)
             .filter_map(|p| p.until)
             .chain(self.osd.as_ref().map(|o| o.until))
+            .chain(
+                self.leaving
+                    .iter()
+                    .map(|l| l.started + Duration::from_secs_f64(l.duration_ms / 1000.0)),
+            )
             .min()
     }
 
     /// The user dismissed `id` (its x, or the card's): gone everywhere, NotificationClosed(id, 2).
+    #[cfg(test)]
     pub fn dismiss(&mut self, id: u32) -> bool {
+        self.dismiss_at(id, Instant::now())
+    }
+
+    pub fn dismiss_at(&mut self, id: u32, now: Instant) -> bool {
         let before = self.popups.len() + self.history.len() + usize::from(self.osd.is_some());
-        self.popups.retain(|p| p.note.id != id);
+        while let Some(i) = self.popups.iter().position(|p| p.note.id == id) {
+            self.start_leaving(i, now);
+        }
         self.history.retain(|n| n.id != id);
         if self.osd.as_ref().is_some_and(|o| o.note.id == id) {
             self.osd = None;
@@ -532,7 +655,12 @@ impl Notify {
 
     /// The user chose `key` ("default" for a click on it): ActionInvoked(id, key), then it goes
     /// (NotificationClosed(id, 2)) unless resident.
+    #[cfg(test)]
     pub fn invoke(&mut self, id: u32, key: &str) -> bool {
+        self.invoke_at(id, key, Instant::now())
+    }
+
+    pub fn invoke_at(&mut self, id: u32, key: &str, now: Instant) -> bool {
         let note = self
             .popups
             .iter()
@@ -547,7 +675,7 @@ impl Notify {
             self.out.push(Outgoing::Action(id, key.to_string()));
         }
         if !note.resident {
-            self.dismiss(id);
+            self.dismiss_at(id, now);
         }
         true
     }
@@ -682,7 +810,7 @@ pub fn popup_at(n: &Notify, w: f64, p: (f64, f64)) -> Option<u32> {
 
 /// Draws the pop-ups that are `private` or not (each strip has its own) on a surface `w` wide,
 /// each in its place among all of them. `pointer` lights the x and buttons under it; each pop-up
-/// slides in from the right as it arrives.
+/// fades in and out where it stands.
 pub fn draw(
     cr: &Context,
     th: &Theme,
@@ -701,26 +829,33 @@ pub fn draw(
             .zip(&n.popups)
             .filter(|(_, p)| p.note.private == private)
         {
-            let age = now.saturating_duration_since(pop.born).as_secs_f64() * 1000.0;
-            let t = crate::ui::ease(age / ARRIVE_MS);
+            let t = popup_alpha(pop.born, now);
             if t <= 0.0 {
                 continue;
             }
-            let lifted = t < 1.0;
-            if lifted {
-                let scale = 0.955 + 0.045 * t;
-                let ax = r.0 + r.2;
-                let ay = r.1 + r.3 * 0.5;
+            // a pop-up fades in where it stands, like the panels
+            let faded = t < 1.0;
+            if faded {
                 cr.push_group();
-                cr.translate(ax + (1.0 - t) * 12.0, ay);
-                cr.scale(scale, scale);
-                cr.translate(-ax, -ay);
             }
             draw_one(cr, th, &pop.note, r, inside(r), &inside);
-            if lifted {
+            if faded {
                 let _ = cr.pop_group_to_source();
-                let _ = cr.paint_with_alpha(t.powf(0.65));
+                let _ = cr.paint_with_alpha(t);
             }
+        }
+        let x = w - MARGIN - POPUP_W;
+        let never = |_: Rect| false;
+        for pop in n.leaving.iter().filter(|l| l.note.private == private) {
+            let t = pop.alpha_at(now);
+            if t <= 0.0 {
+                continue;
+            }
+            let r = (x, pop.y, POPUP_W, popup_h(&pop.note));
+            cr.push_group();
+            draw_one(cr, th, &pop.note, r, false, &never);
+            let _ = cr.pop_group_to_source();
+            let _ = cr.paint_with_alpha(t);
         }
     });
 }
@@ -1376,5 +1511,96 @@ mod tests {
             "a part of the name"
         );
         assert!(n.popups[0].note.private && n.history[0].private);
+    }
+
+    #[test]
+    fn a_popup_fades_in_and_out_in_place_and_drops_hits_on_leave() {
+        let mut n = Notify::default();
+        let t0 = Instant::now();
+        let w = 420.0;
+        let th = Theme::from_config(&crate::config::Config::from_text(""));
+        assert!(n.receive(note(1), t0, Quiet::No));
+
+        let shot = |n: &Notify, at: Instant| {
+            let mut surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 420, 240).unwrap();
+            {
+                let cr = Context::new(&surf).unwrap();
+                draw(&cr, &th, n, w, false, None, at);
+            }
+            surf.flush();
+            let stride = surf.stride() as usize;
+            let data = surf.data().unwrap().to_vec();
+            let (mut x0, mut y0, mut x1, mut y1, mut alpha) = (usize::MAX, usize::MAX, 0, 0, 0u64);
+            for y in 0..240 {
+                for x in 0..420 {
+                    let a = data[y * stride + x * 4 + 3];
+                    if a > 0 {
+                        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                        alpha += u64::from(a);
+                    }
+                }
+            }
+            ((x0, y0, x1, y1), alpha)
+        };
+
+        // Monotonic fade-in 0 -> 1 over ARRIVE_MS.
+        let mut prev = popup_alpha(t0, t0);
+        assert_eq!(prev, 0.0);
+        for ms in (15..ARRIVE_MS as u64).step_by(15) {
+            let cur = popup_alpha(t0, t0 + Duration::from_millis(ms));
+            assert!(cur > prev && cur < 1.0, "at {ms} ms: prev={prev} cur={cur}");
+            prev = cur;
+        }
+        assert_eq!(
+            popup_alpha(t0, t0 + Duration::from_millis(ARRIVE_MS as u64)),
+            1.0
+        );
+
+        let (half_in_box, half_in_alpha) =
+            shot(&n, t0 + Duration::from_millis((ARRIVE_MS / 2.0) as u64));
+        let (full_box, full_alpha) = shot(&n, t0 + Duration::from_millis(ARRIVE_MS as u64));
+        assert_eq!(half_in_box, full_box, "no slide or scale while arriving");
+        assert!(half_in_alpha > 0 && half_in_alpha < full_alpha);
+
+        // Expire starts a LEAVE_MS fade-out in place while dropping hit targets immediately.
+        let t_exp = t0 + Duration::from_secs(6);
+        let (_, r) = layout(&n, w)[0];
+        assert!(n.expire(t_exp));
+        assert!(n.popups.is_empty());
+        assert_eq!(n.leaving.len(), 1);
+        assert_eq!(
+            hit(&n, w, (r.0 + 20.0, r.1 + 20.0)),
+            None,
+            "leaving pop-up is not clickable"
+        );
+        assert_eq!(popup_at(&n, w, (r.0 + 20.0, r.1 + 20.0)), None);
+
+        let mut prev = n.leaving[0].alpha_at(t_exp);
+        assert_eq!(prev, 1.0);
+        for ms in (15..LEAVE_MS as u64).step_by(15) {
+            let cur = n.leaving[0].alpha_at(t_exp + Duration::from_millis(ms));
+            assert!(cur < prev && cur > 0.0, "at {ms} ms: prev={prev} cur={cur}");
+            prev = cur;
+        }
+        let (half_out_box, half_out_alpha) =
+            shot(&n, t_exp + Duration::from_millis((LEAVE_MS / 2.0) as u64));
+        assert_eq!(half_out_box, full_box, "no slide or scale while fading out");
+        assert!(half_out_alpha > 0 && half_out_alpha < full_alpha);
+
+        let t_done = t_exp + Duration::from_millis(LEAVE_MS as u64);
+        assert!(n.expire_leaving(t_done));
+        assert!(n.leaving.is_empty());
+        assert!(!n.has_visible(false));
+        assert_eq!(shot(&n, t_done).1, 0);
+
+        // Dismissing mid-fade-in starts fade-out from the current alpha without jumping to 1.0.
+        let t2 = t_done + Duration::from_secs(1);
+        assert!(n.receive(note(2), t2, Quiet::No));
+        let t_mid = t2 + Duration::from_millis(45);
+        let cur_in = popup_alpha(t2, t_mid);
+        assert!(cur_in > 0.2 && cur_in < 0.8);
+        assert!(n.dismiss_at(2, t_mid));
+        assert_eq!(n.leaving.len(), 1);
+        assert!((n.leaving[0].alpha_at(t_mid) - cur_in).abs() < 1e-9);
     }
 }
