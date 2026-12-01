@@ -557,6 +557,24 @@ pub fn ease(t: f64) -> f64 {
     1.0 - (1.0 - t).powi(4)
 }
 
+/// Quadratic ease-out for opacity fade-in (`0.0 -> 1.0`).
+pub fn fade_in(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(2)
+}
+
+/// Exact inverse of `fade_in`, used to continue a fade-in from the current opacity without jumping.
+pub fn fade_in_inv(alpha: f64) -> f64 {
+    let a = alpha.clamp(0.0, 1.0);
+    1.0 - (1.0 - a).sqrt()
+}
+
+/// Cubic ease-in-out (`1.0 -> 0.0`) for opacity fade-out.
+pub fn fade_out(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
 /// A list that opens in place under (or over) a row.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct List {

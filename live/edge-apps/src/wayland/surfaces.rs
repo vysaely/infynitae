@@ -85,6 +85,8 @@ pub(super) struct OutputSurface {
     pub(super) integer_scale: i32,
     pub(super) fractional_scale_120: Option<u32>,
     pub(super) last_buffer_scale: i32,
+    pub(super) last_kb: Option<KeyboardInteractivity>,
+    pub(super) last_input_rects: Option<Vec<(i32, i32, i32, i32)>>,
     pub(super) last_viewport_dest: Option<(i32, i32)>,
     pub(super) buf_size: (u32, u32),
     pub(super) configured: bool,
@@ -170,41 +172,55 @@ impl OutputSurface {
         }
     }
 
-    pub(super) fn set_input_region(&self, compositor: &CompositorState, shell: &Shell) {
-        let Ok(region) = Region::new(compositor) else {
-            return;
-        };
+    fn input_rects(&self, shell: &Shell) -> Vec<(i32, i32, i32, i32)> {
+        let mut rects = Vec::new();
         let (w, h) = (self.width as f64, self.height as f64);
         let show_here = shell.visible_on(self.id);
         if w > 0.0 && h > 0.0 {
             if show_here && (shell.ask.ask.on || shell.shortcuts.open) {
                 // questions and overlays take the whole screen: a click outside closes
-                region.add(0, 0, w.ceil() as i32, h.ceil() as i32);
+                rects.push((0, 0, w.ceil() as i32, h.ceil() as i32));
             } else if show_here && shell.open.is_some() {
                 let r = open_input_rect(shell, shell.open.unwrap(), w, h);
-                region.add(
+                rects.push((
                     r.0.floor() as i32,
                     r.1.floor() as i32,
                     r.2.ceil() as i32,
                     r.3.ceil() as i32,
-                );
+                ));
             } else {
                 for i in 0..shell.panels.len() {
                     if shell.panels[i].panel.hover {
                         let s = shell.hover_strip(i, w, h);
-                        region.add(
+                        rects.push((
                             s.0.floor() as i32,
                             s.1.floor() as i32,
                             s.2.ceil() as i32,
                             s.3.ceil() as i32,
-                        );
+                        ));
                     }
                 }
             }
         }
+        rects
+    }
+
+    pub(super) fn set_input_region(&mut self, compositor: &CompositorState, shell: &Shell) -> bool {
+        let rects = self.input_rects(shell);
+        if self.last_input_rects.as_ref() == Some(&rects) {
+            return false;
+        }
+        let Ok(region) = Region::new(compositor) else {
+            return false;
+        };
+        for &(x, y, w, h) in &rects {
+            region.add(x, y, w, h);
+        }
         self.layer
             .wl_surface()
             .set_input_region(Some(region.wl_region()));
+        self.last_input_rects = Some(rects);
+        true
     }
 
     pub(super) fn apply_mode(
@@ -215,6 +231,7 @@ impl OutputSurface {
     ) {
         let show_here = shell.visible_on(self.id);
         let below = !show_here && self.fullscreen_under;
+        let mut mode_changed = false;
         if below != self.below {
             // Below the windows the buffer stays attached, so the compositor keeps its copy on
             // the GPU: over a fullscreen window it draws no Bottom layer, and a window that fills
@@ -224,6 +241,7 @@ impl OutputSurface {
             self.layer
                 .set_layer(if below { Layer::Bottom } else { Layer::Top });
             self.below = below;
+            mode_changed = true;
         }
         if !self.configured || self.width == 0 || self.height == 0 {
             return;
@@ -233,14 +251,22 @@ impl OutputSurface {
         } else {
             KeyboardInteractivity::None
         };
-        self.layer.set_keyboard_interactivity(kb);
-        self.set_input_region(compositor, shell);
+        if self.last_kb != Some(kb) {
+            self.layer.set_keyboard_interactivity(kb);
+            self.last_kb = Some(kb);
+            mode_changed = true;
+        }
+        mode_changed |= self.set_input_region(compositor, shell);
         if show_here {
             self.dirty = true;
             self.mapped_closed = false;
             self.clear_pending = false;
             self.release_pending = false;
-            self.render_if_needed(qh, shell);
+            if !self.render_if_needed(qh, shell) && mode_changed {
+                // Frame is in flight: commit the new input region and keyboard interactivity now
+                // so a closing panel stops taking input at once instead of waiting for vblank.
+                self.layer.commit();
+            }
         } else {
             self.dirty = false;
             self.frame_pending = false;
@@ -389,13 +415,13 @@ impl OutputSurface {
         }
     }
 
-    pub(super) fn render_if_needed(&mut self, qh: &QueueHandle<App>, shell: &Shell) {
+    pub(super) fn render_if_needed(&mut self, qh: &QueueHandle<App>, shell: &Shell) -> bool {
         if !self.configured || !self.dirty || self.frame_pending || !shell.visible_on(self.id) {
-            return;
+            return false;
         }
         let (lw, lh) = (self.width as f64, self.height as f64);
         let Some((bx, by, bw, bh)) = shell.shown_box(lw, lh) else {
-            return;
+            return false;
         };
         let Some(slot_idx) = self.acquire_slot() else {
             // both buffers still held: commit unchanged and draw on the callback
@@ -403,27 +429,22 @@ impl OutputSurface {
             wl.frame(qh, FrameCallbackData(wl.clone()));
             self.layer.commit();
             self.frame_pending = true;
-            return;
+            return true;
         };
         let (buf_w, buf_h) = (self.buf_size.0 as i32, self.buf_size.1 as i32);
         let stride = buf_w * 4;
         let (sx, sy) = (f64::from(buf_w) / lw, f64::from(buf_h) / lh);
         let pad = 4.0;
-        let lift = if !shell.ask.ask.on && (shell.open_ms.is_finite() || shell.is_closing()) {
-            ARRIVE_LIFT.max(crate::shell::LEAVE_DROP).ceil()
-        } else {
-            0.0
-        };
-        let x0 = ((bx - pad - lift) * sx).floor().max(0.0) as i32;
-        let y0 = ((by - pad - lift) * sy).floor().max(0.0) as i32;
-        let x1 = ((bx + bw + pad + lift) * sx).ceil().min(f64::from(buf_w)) as i32;
-        let y1 = ((by + bh + pad + lift) * sy).ceil().min(f64::from(buf_h)) as i32;
+        let x0 = ((bx - pad) * sx).floor().max(0.0) as i32;
+        let y0 = ((by - pad) * sy).floor().max(0.0) as i32;
+        let x1 = ((bx + bw + pad) * sx).ceil().min(f64::from(buf_w)) as i32;
+        let y1 = ((by + bh + pad) * sy).ceil().min(f64::from(buf_h)) as i32;
         let new_box = (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0));
         self.apply_surface_scale();
         let slot = self.slots[slot_idx].as_mut().unwrap();
         let old_box = slot.prev_box.replace(new_box);
         if let Some(canvas) = slot.buffer.canvas(&mut self.pool) {
-            if let Some(r) = old_box {
+            if let Some(r) = old_box.filter(|&r| r != new_box) {
                 Self::clear_box(canvas, stride, buf_w, buf_h, r);
             }
             Self::clear_box(canvas, stride, buf_w, buf_h, new_box);
@@ -448,9 +469,12 @@ impl OutputSurface {
             }
         }
         let wl = self.layer.wl_surface();
-        for (dx, dy, dw, dh) in [old_box, self.committed_box.replace(new_box)]
-            .into_iter()
-            .flatten()
+        let prev_committed = self.committed_box.replace(new_box);
+        if let Some((dx, dy, dw, dh)) = old_box.filter(|&r| r != new_box) {
+            wl.damage_buffer(dx, dy, dw, dh);
+        }
+        if let Some((dx, dy, dw, dh)) =
+            prev_committed.filter(|&r| r != new_box && Some(r) != old_box)
         {
             wl.damage_buffer(dx, dy, dw, dh);
         }
@@ -458,11 +482,15 @@ impl OutputSurface {
         wl.frame(qh, FrameCallbackData(wl.clone()));
         self.frame_pending = true;
         self.dirty = false;
-        if slot.buffer.attach_to(wl).is_ok() {
+        let committed = if slot.buffer.attach_to(wl).is_ok() {
             self.last_slot = slot_idx;
             self.layer.commit();
-        }
+            true
+        } else {
+            false
+        };
         crate::boxes::dump_on(shell, self.id, lw, lh);
+        committed
     }
 }
 
@@ -506,12 +534,13 @@ pub(super) struct PopupLayer {
     pub(super) fractional_scale_120: Option<u32>,
     pub(super) last_buffer_scale: i32,
     pub(super) last_viewport_dest: Option<(i32, i32)>,
+    pub(super) last_input_rects: Option<Vec<(i32, i32, i32, i32)>>,
     pub(super) configured: bool,
     pub(super) awaiting_configure: bool,
     /// a buffer is attached (the surface shows)
     pub(super) mapped: bool,
     pub(super) frame_pending: bool,
-    /// draw again on the next frame (a card still sliding in)
+    /// draw again on the next frame (a card still fading)
     pub(super) again: bool,
     /// where the pointer is on it
     pub(super) pointer: Option<(f64, f64)>,
@@ -651,6 +680,7 @@ impl PopupLayer {
             fractional_scale_120,
             last_buffer_scale: 1,
             last_viewport_dest: None,
+            last_input_rects: Some(Vec::new()),
             configured: false,
             awaiting_configure: true,
             mapped: false,
@@ -714,9 +744,12 @@ impl PopupLayer {
         self.mapped = false;
         self.configured = false;
         self.awaiting_configure = false;
+        self.frame_pending = false;
+        self.again = false;
         self.buffer = None;
         self.pointer = None;
         self.last_viewport_dest = None;
+        self.last_input_rects = None;
         // the pool is not kept while nothing shows; each frame is drawn whole in a new buffer
         match SlotPool::new(4096, &self.shm) {
             Ok(pool) => self.pool = pool,
@@ -732,6 +765,7 @@ impl PopupLayer {
         qh: &QueueHandle<App>,
         compositor: &CompositorState,
         shell: &Shell,
+        now: Instant,
     ) -> bool {
         match self.kind {
             SurfaceKind::Widgets => {
@@ -771,12 +805,11 @@ impl PopupLayer {
             SurfaceKind::Popups | SurfaceKind::PrivatePopups => {
                 let n = &shell.notify;
                 let private = self.kind == SurfaceKind::PrivatePopups;
-                if !n.popups.iter().any(|p| p.note.private == private) {
+                if !n.has_visible(private) {
                     return self.unmap();
                 }
-                let now = Instant::now();
-                // only its own cards take the pointer; the rest of the strip lets clicks through
-                // (to the other strip's cards, or what is under both)
+                // only active cards take the pointer; leaving ones and the rest of the strip let
+                // clicks through (to the other strip's cards, or what is under both)
                 let region: Vec<(i32, i32, i32, i32)> = crate::notify::layout(n, self.width as f64)
                     .into_iter()
                     .zip(&n.popups)
@@ -785,14 +818,9 @@ impl PopupLayer {
                         (r.0 as i32, r.1 as i32, r.2.ceil() as i32, r.3.ceil() as i32)
                     })
                     .collect();
-                // a card still sliding in: the next frame too
-                let arriving = n.popups.iter().any(|p| {
-                    p.note.private == private
-                        && now.saturating_duration_since(p.born).as_secs_f64() * 1000.0
-                            < crate::notify::ARRIVE_MS
-                });
+                let animating = n.is_animating(private, now);
                 let pointer = self.pointer;
-                self.present(qh, compositor, &region, arriving, |cr, lw, _| {
+                self.present(qh, compositor, &region, animating, |cr, lw, _| {
                     crate::notify::draw(cr, &shell.theme, n, lw, private, pointer, now)
                 })
             }
@@ -803,6 +831,27 @@ impl PopupLayer {
                 None => self.unmap(),
             },
         }
+    }
+
+    fn update_input_region(
+        &mut self,
+        compositor: &CompositorState,
+        region: &[(i32, i32, i32, i32)],
+    ) -> bool {
+        if self.last_input_rects.as_deref() == Some(region) {
+            return false;
+        }
+        let Ok(r) = Region::new(compositor) else {
+            return false;
+        };
+        for &(x, y, w, h) in region {
+            r.add(x, y, w, h);
+        }
+        self.layer
+            .wl_surface()
+            .set_input_region(Some(r.wl_region()));
+        self.last_input_rects = Some(region.to_vec());
+        true
     }
 
     /// One frame drawn by `draw` (given the surface's logical size), the pointer taken only on
@@ -824,6 +873,9 @@ impl PopupLayer {
         }
         if self.frame_pending {
             self.again = true;
+            if self.update_input_region(compositor, region) {
+                self.layer.commit();
+            }
             return false;
         }
         let (lw, lh) = (self.width as f64, self.height as f64);
@@ -856,14 +908,7 @@ impl PopupLayer {
             }
             surface.flush();
         }
-        if let Ok(r) = Region::new(compositor) {
-            for &(x, y, w, h) in region {
-                r.add(x, y, w, h);
-            }
-            self.layer
-                .wl_surface()
-                .set_input_region(Some(r.wl_region()));
-        }
+        self.update_input_region(compositor, region);
         self.apply_surface_scale();
         let wl = self.layer.wl_surface();
         wl.damage_buffer(0, 0, bw, bh);
@@ -1050,7 +1095,9 @@ mod tests {
 
     #[test]
     fn headless_notification_strip_drops_its_pool_when_the_last_popup_goes() {
-        let (_mock, conn) = MockWayland::start(
+        use smithay_client_toolkit::reexports::client::Proxy;
+
+        let (mock, conn) = MockWayland::start(
             vec![MockOutputSpec {
                 width: 1280,
                 height: 800,
@@ -1062,6 +1109,9 @@ mod tests {
         let sh = Shell::new(crate::config::Config::from_text(""), Vec::new());
         let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
         let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
+        let t0 = Instant::now();
+        let clock = std::rc::Rc::new(std::cell::Cell::new(t0));
+        app.clock = Some(std::rc::Rc::clone(&clock));
         app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
 
@@ -1083,7 +1133,8 @@ mod tests {
             private: false,
         };
         let quiet = crate::notify::Quiet::No;
-        assert!(app.shell.notify.receive(note, Instant::now(), quiet));
+        assert!(app.shell.notify.receive(note, t0, quiet));
+        clock.set(t0 + Duration::from_millis(crate::notify::ARRIVE_MS as u64));
         app.sync_popups();
         for _ in 0..3 {
             eq.roundtrip(&mut app).unwrap();
@@ -1093,11 +1144,26 @@ mod tests {
             .first()
             .expect("the strip is made with the first pop-up");
         assert!(pl.mapped);
+        let sid = pl.layer.wl_surface().id().protocol_id();
+        assert!(!mock.last_commit(sid).input_rects.is_empty());
         let drawn = pl.pool.len();
         assert!(drawn >= (POPUP_STRIP_W * 800 * 4) as usize, "{drawn}");
 
-        assert!(app.shell.notify.close(1));
+        // Closing begins a LEAVE_MS fade-out in place and drops the input region at once.
+        let t_close = t0 + Duration::from_millis(500);
+        clock.set(t_close);
+        assert!(app.shell.notify.close_at(1, t_close));
         app.sync_popups();
+        eq.roundtrip(&mut app).unwrap();
+        assert!(app.popups.first().unwrap().mapped);
+        assert!(
+            mock.last_commit(sid).input_rects.is_empty(),
+            "leaving pop-up drops its Wayland input region immediately"
+        );
+
+        // Once LEAVE_MS elapses, the strip unmaps and lets its pool go.
+        clock.set(t_close + Duration::from_millis(crate::notify::LEAVE_MS as u64));
+        eq.roundtrip(&mut app).unwrap();
         let pl = app.popups.first().unwrap();
         assert!(!pl.mapped);
         assert_eq!(
@@ -1105,6 +1171,156 @@ mod tests {
             4096,
             "the drawn pool ({drawn} bytes) is let go"
         );
+    }
+
+    #[test]
+    fn headless_closing_panel_drops_input_region_immediately_and_empty_while_hidden() {
+        let (mock, conn) = MockWayland::start(
+            vec![MockOutputSpec {
+                width: 1280,
+                height: 800,
+                scale: 1,
+                fractional_120: 120,
+            }],
+            false,
+        );
+        let mut sh = Shell::new(
+            crate::config::Config::from_text(
+                "PANEL_CONTROL=\"SUPER+A top right 380 settings/session\"\n",
+            ),
+            Vec::new(),
+        );
+        for p in &mut sh.panels {
+            p.panel.hover = false;
+        }
+        let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
+        let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
+        let t0 = Instant::now();
+        let clock = std::rc::Rc::new(std::cell::Cell::new(t0));
+        app.clock = Some(std::rc::Rc::clone(&clock));
+        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        eq.roundtrip(&mut app).unwrap();
+        eq.roundtrip(&mut app).unwrap();
+
+        let sid = surface_wl_id(&app.outputs[0]);
+        let hidden = mock.last_commit(sid);
+        assert!(
+            hidden.input_rects.is_empty(),
+            "hidden non-hover panel has empty input region: {:?}",
+            hidden.input_rects
+        );
+        assert_eq!(hidden.keyboard_interactivity, 0);
+
+        // Open panel and advance partway so frame_pending is still true (mid-fade-in).
+        let out_id = app.outputs[0].id;
+        let idx = app
+            .shell
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        assert!(app.shell.open_panel_on(Some(out_id), idx, false, t0));
+        app.sync_all();
+        assert!(app.outputs[0].frame_pending);
+        clock.set(t0 + Duration::from_millis(40));
+        eq.roundtrip(&mut app).unwrap();
+        let open_commit = mock.last_commit(sid);
+        assert_eq!(open_commit.input_rects.len(), 1);
+        assert!(open_commit.keyboard_interactivity > 0);
+        assert!(app.outputs[0].frame_pending);
+
+        // Close while a frame callback is still in flight: input region and keyboard drop at once.
+        let t_close = t0 + Duration::from_millis(50);
+        clock.set(t_close);
+        assert!(app.shell.close_at(t_close));
+        assert!(app.shell.visible(), "panel is still fading out");
+        app.sync_all();
+        eq.roundtrip(&mut app).unwrap();
+
+        let closing_commit = mock.last_commit(sid);
+        assert!(
+            closing_commit.input_rects.is_empty(),
+            "closing panel drops its input region immediately: {:?}",
+            closing_commit.input_rects
+        );
+        assert_eq!(closing_commit.keyboard_interactivity, 0);
+
+        // After LEAVE_MS elapses, the panel hides and its input region stays empty.
+        clock.set(t_close + Duration::from_millis(crate::shell::LEAVE_MS as u64 + 10));
+        for _ in 0..3 {
+            eq.roundtrip(&mut app).unwrap();
+        }
+        assert!(!app.shell.visible());
+        let after_commit = mock.last_commit(sid);
+        assert!(after_commit.input_rects.is_empty());
+        assert_eq!(after_commit.keyboard_interactivity, 0);
+    }
+
+    #[test]
+    fn headless_panel_open_animation_stops_without_double_redraw_when_settled() {
+        let (mock, conn) = MockWayland::start(
+            vec![MockOutputSpec {
+                width: 1280,
+                height: 800,
+                scale: 1,
+                fractional_120: 120,
+            }],
+            false,
+        );
+        let sh = Shell::new(
+            crate::config::Config::from_text(
+                "PANEL_CONTROL=\"SUPER+A top right 380 settings/session\"\n",
+            ),
+            Vec::new(),
+        );
+        let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
+        let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
+        let t0 = Instant::now();
+        let clock = std::rc::Rc::new(std::cell::Cell::new(t0));
+        app.clock = Some(std::rc::Rc::clone(&clock));
+        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        eq.roundtrip(&mut app).unwrap();
+        eq.roundtrip(&mut app).unwrap();
+
+        let sid = surface_wl_id(&app.outputs[0]);
+        let before_open = mock.commit_count(sid);
+        let out_id = app.outputs[0].id;
+        let idx = app
+            .shell
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        assert!(app.shell.open_panel_on(Some(out_id), idx, false, t0));
+        app.sync_all();
+
+        // Advance to ARRIVE_MS: frame 0's callback ticks open_ms to INFINITY and queues the
+        // settled alpha=1.0 frame.
+        clock.set(t0 + Duration::from_millis(crate::shell::ARRIVE_MS as u64));
+        eq.roundtrip(&mut app).unwrap();
+        assert_eq!(app.shell.panel_alpha(), 1.0);
+        assert!(app.shell.opened_at.is_none());
+
+        // Flush the settled alpha=1.0 frame and dispatch its callback (must queue no new frame).
+        clock.set(t0 + Duration::from_millis(crate::shell::ARRIVE_MS as u64 + 16));
+        eq.roundtrip(&mut app).unwrap();
+        assert!(!app.outputs[0].frame_pending);
+        let settled_commits = mock.commit_count(sid);
+        assert_eq!(
+            settled_commits,
+            before_open + 2,
+            "expected exactly initial open frame + final settled frame"
+        );
+
+        // One more roundtrip confirms no redundant double-redraw was queued on settle.
+        clock.set(t0 + Duration::from_millis(crate::shell::ARRIVE_MS as u64 + 32));
+        eq.roundtrip(&mut app).unwrap();
+        let after_commits = mock.commit_count(sid);
+        assert_eq!(
+            after_commits, settled_commits,
+            "settled open animation must not double-redraw"
+        );
+        assert!(!app.outputs[0].frame_pending);
     }
 
     #[test]

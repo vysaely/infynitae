@@ -4,8 +4,8 @@ use super::*;
 
 impl Shell {
     /// Draws the open (or closing) panel on a screen of `w x h`: each card's box, header and body,
-    /// rising in as the panel opens or fading out as it closes; keeps each card's hits for the
-    /// pointer while open. Returns the panel's box.
+    /// fading in where it stands as the panel opens or fading out as it closes; keeps each card's
+    /// hits for the pointer while open. Returns the panel's box.
     pub fn draw(&self, cr: &cairo::Context, w: f64, h: f64) -> Option<Rect> {
         self.draw_on(screen_key(w, h), cr, w, h)
     }
@@ -89,13 +89,12 @@ impl Shell {
                 &self.panels[idx],
                 idx,
                 self.panel_scroll,
-                None,
+                true,
             ));
         }
         if let Some(c) = &self.closing {
             let ps = c.transient.as_ref().or_else(|| self.panels.get(c.idx))?;
-            let cp = (1.0 - crate::ui::ease((c.ms / LEAVE_MS).clamp(0.0, 1.0))).clamp(0.0, 1.0);
-            return Some(self.draw_panel(output, cr, w, h, ps, c.idx, c.scroll, Some(cp)));
+            return Some(self.draw_panel(output, cr, w, h, ps, c.idx, c.scroll, false));
         }
         None
     }
@@ -110,10 +109,9 @@ impl Shell {
         ps: &PanelState,
         idx: usize,
         scroll_pos: f64,
-        closing_p: Option<f64>,
+        interactive: bool,
     ) -> Rect {
         let pointer = self.pointer_for(output);
-        let interactive = closing_p.is_none();
         let editing = interactive && self.editing();
         let rooms = self.panel_rooms(ps, w, h);
         let (pbox, local_rects, content_h) = self.layout_panel_with(ps, w, h, &rooms);
@@ -126,127 +124,107 @@ impl Shell {
         let above = ps.panel.side == Side::Bottom;
         let th = &self.theme;
         let mut frame = Vec::new();
-        let top = rects.iter().map(|(_, r)| r.1).fold(f64::INFINITY, f64::min);
-        let bottom = rects.iter().map(|(_, r)| r.1 + r.3).fold(0.0, f64::max);
-        cr.save().ok();
-        let clip_pad = if closing_p.is_some() {
-            LEAVE_DROP
-        } else if self.open_ms.is_finite() {
-            ARRIVE_LIFT
+        // The whole panel fades in place: no travel, no scale, every card at once.
+        let alpha = self.panel_alpha();
+        if alpha <= 0.0 {
+            if interactive {
+                for &(ci, r) in &rects {
+                    frame.push((ci, r, Hits::new(None, None)));
+                }
+            }
         } else {
-            0.0
-        };
-        let clip = clip_rect_for_side(ps.panel.side, pbox, clip_pad, w, h);
-        cr.rectangle(clip.0, clip.1, clip.2, clip.3);
-        cr.clip();
-        for (ci, r) in &rects {
-            let pc = &ps.cards[*ci];
-            let cx = Cx {
-                room: rooms[*ci],
-                ..self.cx(pc.size, pc.app_id.as_deref(), above)
-            };
-            let status = pc.card.status(&cx);
-            let sel = if !interactive || editing {
-                None
-            } else {
-                self.selected
-                    .filter(|(c, _)| self.keyboard && c == ci)
-                    .map(|(_, h)| h)
-            };
-            let mut hits = Hits::new(
-                if !interactive || editing {
+            cr.save().ok();
+            cr.rectangle(pbox.0, pbox.1, pbox.2, pbox.3);
+            cr.clip();
+            let faded = alpha < 1.0;
+            if faded {
+                cr.push_group();
+            }
+            for (ci, r) in &rects {
+                let pc = &ps.cards[*ci];
+                let cx = Cx {
+                    room: rooms[*ci],
+                    ..self.cx(pc.size, pc.app_id.as_deref(), above)
+                };
+                let status = pc.card.status(&cx);
+                let sel = if !interactive || editing {
                     None
                 } else {
-                    pointer
-                },
-                sel,
-            );
-            let k = card_stagger(ps.panel.side, ps.panel.align, *r, top, bottom);
-            let p = if let Some(cp) = closing_p {
-                cp
-            } else if self.open_ms.is_finite() {
-                crate::ui::ease((self.open_ms - k * ARRIVE_STAGGER_MS) / ARRIVE_MS)
-            } else {
-                1.0
-            };
-            if p <= 0.0 {
+                    self.selected
+                        .filter(|(c, _)| self.keyboard && c == ci)
+                        .map(|(_, h)| h)
+                };
+                let mut hits = Hits::new(
+                    if !interactive || editing {
+                        None
+                    } else {
+                        pointer
+                    },
+                    sel,
+                );
+                if editing && status == Status::Hidden {
+                    let dash = [4.0, 3.0];
+                    draw::round_rect(
+                        cr,
+                        r.0 + 0.5,
+                        r.1 + 0.5,
+                        r.2 - 1.0,
+                        r.3 - 1.0,
+                        th.corners.min(7.0),
+                    );
+                    draw::set(cr, th.muted.alpha(0.35));
+                    cr.set_line_width(1.0);
+                    cr.set_dash(&dash, 0.0);
+                    let _ = cr.stroke();
+                    cr.set_dash(&[], 0.0);
+                    let title = pc
+                        .card
+                        .title(&cx)
+                        .unwrap_or_else(|| pc.kind.title.to_string());
+                    let name = Text {
+                        size: 13.0,
+                        bold: true,
+                        color: th.text.alpha(0.75),
+                        text: &title,
+                    };
+                    let (nw, _) = draw::measure(cr, &name);
+                    draw::text(cr, r.0 + PAD_X, r.1 + (r.3.min(52.0) - 15.0) / 2.0, &name);
+                    draw::text_max(
+                        cr,
+                        r.0 + PAD_X + nw + 10.0,
+                        r.1 + (r.3.min(52.0) - 13.0) / 2.0 + 1.0,
+                        (r.2 - 2.0 * PAD_X - nw - 10.0).max(10.0),
+                        &Text {
+                            size: 12.0,
+                            bold: false,
+                            color: th.muted,
+                            text: "nothing to show now",
+                        },
+                    );
+                    frame.push((*ci, *r, hits));
+                    continue;
+                }
+                draw_card(cr, th, pc, &cx, status, *r, &mut hits);
+                self.drawn_private
+                    .borrow_mut()
+                    .extend_from_slice(&hits.private);
                 if interactive {
                     frame.push((*ci, *r, hits));
                 }
-                continue;
             }
-            if editing && status == Status::Hidden {
-                let dash = [4.0, 3.0];
-                draw::round_rect(
-                    cr,
-                    r.0 + 0.5,
-                    r.1 + 0.5,
-                    r.2 - 1.0,
-                    r.3 - 1.0,
-                    th.corners.min(7.0),
-                );
-                draw::set(cr, th.muted.alpha(0.35));
-                cr.set_line_width(1.0);
-                cr.set_dash(&dash, 0.0);
-                let _ = cr.stroke();
-                cr.set_dash(&[], 0.0);
-                let title = pc
-                    .card
-                    .title(&cx)
-                    .unwrap_or_else(|| pc.kind.title.to_string());
-                let name = Text {
-                    size: 13.0,
-                    bold: true,
-                    color: th.text.alpha(0.75),
-                    text: &title,
-                };
-                let (nw, _) = draw::measure(cr, &name);
-                draw::text(cr, r.0 + PAD_X, r.1 + (r.3.min(52.0) - 15.0) / 2.0, &name);
-                draw::text_max(
-                    cr,
-                    r.0 + PAD_X + nw + 10.0,
-                    r.1 + (r.3.min(52.0) - 13.0) / 2.0 + 1.0,
-                    (r.2 - 2.0 * PAD_X - nw - 10.0).max(10.0),
-                    &Text {
-                        size: 12.0,
-                        bold: false,
-                        color: th.muted,
-                        text: "nothing to show now",
-                    },
-                );
-                frame.push((*ci, *r, hits));
-                continue;
+            if max_scroll > 0.0 {
+                let sb_cx = self.cx(Size::M, None, above);
+                // the bar keeps the margin from the screen's edges (the panel runs edge to edge)
+                let m = if pbox.3 >= h { MARGIN } else { 0.0 };
+                let view = (pbox.0, pbox.1 + m, pbox.2, pbox.3 - 2.0 * m);
+                crate::ui::scrollbar(cr, &sb_cx, view, content_h - 2.0 * m, scroll);
             }
-            let animated = p < 1.0;
-            let mut alpha = 1.0;
-            if animated {
-                let m = card_motion(ps.panel.side, ps.panel.align, *r, p, closing_p.is_some());
-                alpha = m.alpha;
-                cr.push_group();
-                cr.translate(m.anchor_x + m.dx, m.anchor_y + m.dy);
-                cr.scale(m.scale, m.scale);
-                cr.translate(-m.anchor_x, -m.anchor_y);
-            }
-            draw_card(cr, th, pc, &cx, status, *r, &mut hits);
-            self.drawn_private
-                .borrow_mut()
-                .extend_from_slice(&hits.private);
-            if animated {
+            if faded {
                 let _ = cr.pop_group_to_source();
                 let _ = cr.paint_with_alpha(alpha);
             }
-            if interactive {
-                frame.push((*ci, *r, hits));
-            }
+            cr.restore().ok();
         }
-        if max_scroll > 0.0 {
-            let sb_cx = self.cx(Size::M, None, above);
-            // the bar keeps the margin from the screen's edges (the panel runs edge to edge)
-            let m = if pbox.3 >= h { MARGIN } else { 0.0 };
-            let view = (pbox.0, pbox.1 + m, pbox.2, pbox.3 - 2.0 * m);
-            crate::ui::scrollbar(cr, &sb_cx, view, content_h - 2.0 * m, scroll);
-        }
-        cr.restore().ok();
         if editing {
             let cards = self.edit_cards(idx);
             let (bar, add) = self.edit_rects(idx, w, h);
@@ -387,80 +365,6 @@ pub(super) fn header_title_max_w(card_w: f64, from_w: f64) -> (f64, f64) {
         head_w
     };
     (capped_from, title_w)
-}
-
-pub(super) struct CardMotion {
-    pub(super) dx: f64,
-    pub(super) dy: f64,
-    pub(super) scale: f64,
-    pub(super) anchor_x: f64,
-    pub(super) anchor_y: f64,
-    pub(super) alpha: f64,
-}
-
-/// Stagger order along the panel's own edge: the card closest to the screen edge arrives first.
-pub(super) fn card_stagger(side: Side, align: i8, r: Rect, top: f64, bottom: f64) -> f64 {
-    let dist = match side {
-        Side::Bottom => bottom - (r.1 + r.3),
-        Side::Top => r.1 - top,
-        Side::Left | Side::Right => {
-            if align > 0 {
-                bottom - (r.1 + r.3)
-            } else {
-                r.1 - top
-            }
-        }
-    };
-    (dist / 90.0).clamp(0.0, ARRIVE_CARDS)
-}
-
-/// Edge-anchored unfold for arrival (`closing == false`) and tuck-back for closing: cards travel
-/// out from their own screen edge and scale smoothly around the edge-facing anchor instead of
-/// always sliding up from below.
-pub(super) fn card_motion(side: Side, align: i8, r: Rect, p: f64, closing: bool) -> CardMotion {
-    let p = p.clamp(0.0, 1.0);
-    let travel = (1.0 - p) * if closing { LEAVE_DROP } else { ARRIVE_LIFT };
-    let bias = match align.cmp(&0) {
-        std::cmp::Ordering::Less => 0.25,
-        std::cmp::Ordering::Equal => 0.5,
-        std::cmp::Ordering::Greater => 0.75,
-    };
-    let (dx, dy, anchor_x, anchor_y) = match side {
-        Side::Bottom => (0.0, travel, r.0 + r.2 * bias, r.1 + r.3),
-        Side::Top => (0.0, -travel, r.0 + r.2 * bias, r.1),
-        Side::Left => (-travel, 0.0, r.0, r.1 + r.3 * bias),
-        Side::Right => (travel, 0.0, r.0 + r.2, r.1 + r.3 * bias),
-    };
-    let min_scale = if closing { 0.97 } else { 0.955 };
-    let scale = min_scale + (1.0 - min_scale) * p;
-    let alpha = if closing { p } else { p.powf(0.65) };
-    CardMotion {
-        dx,
-        dy,
-        scale,
-        anchor_x,
-        anchor_y,
-        alpha,
-    }
-}
-
-/// Clip rectangle around `pbox`, extended toward `side` while cards are arriving or leaving.
-pub(super) fn clip_rect_for_side(side: Side, pbox: Rect, pad: f64, w: f64, h: f64) -> Rect {
-    if pad <= 0.0 {
-        return pbox;
-    }
-    match side {
-        Side::Bottom => (pbox.0, pbox.1, pbox.2, (pbox.3 + pad).min(h - pbox.1)),
-        Side::Top => {
-            let y0 = (pbox.1 - pad).max(0.0);
-            (pbox.0, y0, pbox.2, (pbox.1 + pbox.3 - y0).max(0.0))
-        }
-        Side::Left => {
-            let x0 = (pbox.0 - pad).max(0.0);
-            (x0, pbox.1, (pbox.0 + pbox.2 - x0).max(0.0), pbox.3)
-        }
-        Side::Right => (pbox.0, pbox.1, (pbox.2 + pad).min(w - pbox.0), pbox.3),
-    }
 }
 
 pub(super) fn draw_header(cr: &cairo::Context, th: &Theme, r: Rect, title: &str, from: &str) {
@@ -646,96 +550,38 @@ mod tests {
     }
 
     #[test]
-    fn card_motion_and_stagger_follow_each_screen_edge() {
-        let top_card = (100.0, 24.0, 360.0, 80.0);
-        let bot_card = (100.0, 224.0, 360.0, 80.0);
-        let (top, bottom) = (24.0, 304.0);
-
-        // Top panels stagger top-first and unfold downward from the top edge.
-        assert!(
-            card_stagger(Side::Top, 0, top_card, top, bottom)
-                < card_stagger(Side::Top, 0, bot_card, top, bottom)
-        );
-        let m_top = card_motion(Side::Top, 0, top_card, 0.25, false);
-        assert!(m_top.dy < 0.0 && m_top.dx == 0.0);
-        assert!((m_top.anchor_y - top_card.1).abs() < 1e-9);
-        assert!(m_top.scale > 0.95 && m_top.scale < 1.0);
-        assert!(
-            m_top.alpha > 0.25,
-            "arrival alpha ramps up faster than linear"
-        );
-
-        // Bottom panels stagger bottom-first and unfold upward from the bottom edge,
-        // biasing the anchor horizontally toward the panel's alignment.
-        assert!(
-            card_stagger(Side::Bottom, 1, bot_card, top, bottom)
-                < card_stagger(Side::Bottom, 1, top_card, top, bottom)
-        );
-        let m_bot = card_motion(Side::Bottom, 1, bot_card, 0.25, false);
-        assert!(m_bot.dy > 0.0 && m_bot.dx == 0.0);
-        assert!((m_bot.anchor_y - (bot_card.1 + bot_card.3)).abs() < 1e-9);
-        assert!(m_bot.anchor_x > bot_card.0 + bot_card.2 * 0.5);
-
-        // Left and right panels unfold horizontally from their own edges.
-        let m_left = card_motion(Side::Left, -1, top_card, 0.25, false);
-        assert!(m_left.dx < 0.0 && m_left.dy == 0.0);
-        assert!((m_left.anchor_x - top_card.0).abs() < 1e-9);
-
-        let m_right = card_motion(Side::Right, 1, bot_card, 0.25, false);
-        assert!(m_right.dx > 0.0 && m_right.dy == 0.0);
-        assert!((m_right.anchor_x - (bot_card.0 + bot_card.2)).abs() < 1e-9);
-        assert!(
-            card_stagger(Side::Right, 1, bot_card, top, bottom)
-                < card_stagger(Side::Right, 1, top_card, top, bottom)
-        );
-
-        // Closing tucks back toward the same edge with a lighter scale delta.
-        let m_close = card_motion(Side::Top, 0, top_card, 0.5, true);
-        assert!(m_close.dy < 0.0 && m_close.scale > 0.97 && m_close.scale < 1.0);
-        assert!((m_close.alpha - 0.5).abs() < 1e-9);
-
-        // Clip padding opens toward the active edge only.
-        let pbox = (100.0, 24.0, 360.0, 280.0);
-        let c_top = clip_rect_for_side(Side::Top, pbox, ARRIVE_LIFT, 1280.0, 800.0);
-        assert!((c_top.1 - (pbox.1 - ARRIVE_LIFT)).abs() < 1e-9);
-        let c_left = clip_rect_for_side(Side::Left, pbox, ARRIVE_LIFT, 1280.0, 800.0);
-        assert!((c_left.0 - (pbox.0 - ARRIVE_LIFT)).abs() < 1e-9);
-        let c_right = clip_rect_for_side(Side::Right, pbox, ARRIVE_LIFT, 1280.0, 800.0);
-        assert!((c_right.2 - (pbox.2 + ARRIVE_LIFT)).abs() < 1e-9);
-    }
-
-    #[test]
-    fn top_panel_unfolds_from_top_without_clipping_above_pbox() {
-        let mut sh = shell("SUPER+A top right 360 calendar/clock:s");
+    fn private_cutout_rect_matches_when_panel_is_fading_in() {
+        let mut sh = shell("SUPER+A top right 380 notifications/list");
+        sh.notes = vec![crate::card::Note {
+            id: 1,
+            app: "Signal".into(),
+            summary: "Secret".into(),
+            body: "body".into(),
+            actions: vec![],
+            urgency: 1,
+            time: "12:00".into(),
+            private: true,
+        }];
         let idx = sh
             .panels
             .iter()
             .position(|p| p.panel.name == "control")
             .unwrap();
         assert!(sh.open_panel(idx, false, Instant::now()));
-        sh.open_ms = 20.0;
-        let (pbox, _) = sh.layout(idx, 1280.0, 800.0);
-
-        let mut surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 800).unwrap();
-        {
+        let draw_private = |sh: &Shell| {
+            let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 800).unwrap();
             let cr = cairo::Context::new(&surf).unwrap();
             sh.draw(&cr, 1280.0, 800.0);
-        }
-        surf.flush();
-        let stride = surf.stride() as usize;
-        let data = surf.data().unwrap();
-        let mid_x = (pbox.0 + pbox.2 * 0.5) as usize;
-        let above_y = (pbox.1 - 2.0) as usize;
-        let below_y = (pbox.1 + pbox.3 + 2.0) as usize;
-        let above_alpha = data[above_y * stride + mid_x * 4 + 3];
-        let below_alpha = data[below_y * stride + mid_x * 4 + 3];
-        assert!(
-            above_alpha > 0,
-            "top panel card should emerge from above pbox.1 during arrival"
-        );
+            sh.drawn_private.borrow().clone()
+        };
+        sh.open_ms = ARRIVE_MS / 2.0;
+        let fading = draw_private(&sh);
+        sh.open_ms = f64::INFINITY;
+        let settled = draw_private(&sh);
+        assert_eq!(fading.len(), 1);
         assert_eq!(
-            below_alpha, 0,
-            "top panel card must not slide up from below pbox"
+            fading, settled,
+            "private notification cutout rect stays identical during fade-in"
         );
     }
 }

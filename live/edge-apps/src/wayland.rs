@@ -5,7 +5,7 @@
 
 use crate::card::{Action, Button, CommandResult, Data, Rect, Source, Window};
 use crate::paths::runtime_path;
-use crate::shell::{OutputId, Shell, ARRIVE_LIFT};
+use crate::shell::{OutputId, Shell};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
     delegate_dispatch2, delegate_registry,
@@ -169,7 +169,6 @@ struct App {
     /// empties `queued`, does not race a test's check)
     #[cfg(test)]
     ran: Vec<String>,
-    was_animating: bool,
     /// the notification pop-ups' strip, made with the first pop-up, and private apps' strip
     /// (`SurfaceKind::PrivatePopups`), made with the first of theirs
     popups: Vec<PopupLayer>,
@@ -198,7 +197,10 @@ impl App {
     /// After the notifications changed: the config read again when changed (PRIVACY_APPS), then
     /// `show_notes`.
     fn sync_popups(&mut self) {
-        if !self.shell.notify.popups.is_empty() || self.shell.notify.osd.is_some() {
+        if !self.shell.notify.popups.is_empty()
+            || !self.shell.notify.leaving.is_empty()
+            || self.shell.notify.osd.is_some()
+        {
             self.reload_config();
         }
         self.show_notes();
@@ -207,6 +209,8 @@ impl App {
     /// The senders told (signals), the cards' history from the notifications, the pop-ups drawn
     /// (each strip made on the first screen with its first pop-up).
     fn show_notes(&mut self) {
+        let now = self.now();
+        self.shell.notify.expire_leaving(now);
         let out = std::mem::take(&mut self.shell.notify.out);
         if let Some(conn) = &self.notify_conn {
             crate::notify_server::send(conn, out);
@@ -231,12 +235,7 @@ impl App {
             (SurfaceKind::Popups, false),
             (SurfaceKind::PrivatePopups, true),
         ] {
-            let wanted = self
-                .shell
-                .notify
-                .popups
-                .iter()
-                .any(|p| p.note.private == private);
+            let wanted = self.shell.notify.has_visible(private);
             if wanted && !self.popups.iter().any(|p| p.kind == kind) {
                 if let Some(output) = self.outputs.first().map(|o| o.output.clone()) {
                     if let Some(pl) = PopupLayer::new(self, output, kind) {
@@ -246,7 +245,7 @@ impl App {
             }
         }
         for pl in &mut self.popups {
-            pl.render(&self.qh, &self.compositor, &self.shell);
+            pl.render(&self.qh, &self.compositor, &self.shell, now);
         }
         if self.shell.notify.osd.is_some() {
             if let Some(output) = self.target_osd_output() {
@@ -263,7 +262,7 @@ impl App {
             }
         }
         if let Some(ol) = self.osd_layer.as_mut() {
-            if ol.render(&self.qh, &self.compositor, &self.shell) {
+            if ol.render(&self.qh, &self.compositor, &self.shell, now) {
                 self.dump_osd_boxes();
             }
         }
@@ -323,9 +322,10 @@ impl App {
                     None => continue,
                 },
             };
+            let now = self.now();
             let pl = &mut self.private_layers[i];
             pl.private = rects;
-            pl.render(&self.qh, &self.compositor, &self.shell);
+            pl.render(&self.qh, &self.compositor, &self.shell, now);
         }
     }
 
@@ -369,8 +369,9 @@ impl App {
     }
 
     fn redraw_widgets(&mut self) {
+        let now = self.now();
         if let Some(wl) = self.widget_layer.as_mut() {
-            wl.render(&self.qh, &self.compositor, &self.shell);
+            wl.render(&self.qh, &self.compositor, &self.shell, now);
         }
     }
 
@@ -421,6 +422,8 @@ impl App {
             integer_scale,
             fractional_scale_120: None,
             last_buffer_scale: 1,
+            last_kb: None,
+            last_input_rects: None,
             private: Vec::new(),
             private_changed: false,
             last_viewport_dest: None,
@@ -478,6 +481,7 @@ impl App {
                 }
             }
         }
+        let now = self.now();
         let mut osd_changed = false;
         for pl in self
             .popups
@@ -490,7 +494,7 @@ impl App {
             if pl.integer_scale != scale {
                 pl.integer_scale = scale;
                 if pl.viewport.is_none()
-                    && pl.render(qh, &self.compositor, &self.shell)
+                    && pl.render(qh, &self.compositor, &self.shell, now)
                     && pl.kind == SurfaceKind::Osd
                 {
                     osd_changed = true;
@@ -683,9 +687,11 @@ impl App {
         for os in &mut self.outputs {
             if self.shell.visible_on(os.id) {
                 os.dirty = true;
-                os.render_if_needed(&self.qh, &self.shell);
-                // a card that grew or shrank: the input region follows
-                os.set_input_region(&self.compositor, &self.shell);
+                // a card that grew or shrank: the input region follows atomically with the frame
+                let region_changed = os.set_input_region(&self.compositor, &self.shell);
+                if !os.render_if_needed(&self.qh, &self.shell) && region_changed {
+                    os.layer.commit();
+                }
             }
         }
     }
@@ -771,8 +777,14 @@ impl App {
                         t.handle.close();
                     }
                 }
-                Action::Dismiss(id) => notes_changed |= self.shell.notify.dismiss(id),
-                Action::Invoke(id, key) => notes_changed |= self.shell.notify.invoke(id, &key),
+                Action::Dismiss(id) => {
+                    let now = self.now();
+                    notes_changed |= self.shell.notify.dismiss_at(id, now);
+                }
+                Action::Invoke(id, key) => {
+                    let now = self.now();
+                    notes_changed |= self.shell.notify.invoke_at(id, &key, now);
+                }
                 Action::ClosePanel => {
                     self.shell.close();
                 }
@@ -1037,7 +1049,6 @@ fn init_app(
         locator: crate::locate::Locator::new("plocate"),
         #[cfg(test)]
         ran: Vec::new(),
-        was_animating: false,
         popups: Vec::new(),
         private_layers: Vec::new(),
         widget_layer: None,
@@ -1154,13 +1165,14 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
     handle
         .insert_source(notify_rx, |evt, _, app| {
             if let channel::Event::Msg(m) = evt {
+                let now = app.now();
                 let n = &mut app.shell.notify;
                 match m {
                     crate::notify::Incoming::Notify(note) => {
-                        n.receive(*note, Instant::now(), crate::notify::quiet_now());
+                        n.receive(*note, now, crate::notify::quiet_now());
                     }
                     crate::notify::Incoming::Close(id) => {
-                        n.close(id);
+                        n.close_at(id, now);
                     }
                 }
                 app.sync_popups();
@@ -2419,6 +2431,15 @@ mod tests {
                 .and_then(|v| v.last())
                 .cloned()
                 .expect("surface must have at least one commit")
+        }
+
+        pub(super) fn commit_count(&self, surface_id: u32) -> usize {
+            self.state
+                .lock()
+                .unwrap()
+                .surface_commits
+                .get(&surface_id)
+                .map_or(0, Vec::len)
         }
     }
 
