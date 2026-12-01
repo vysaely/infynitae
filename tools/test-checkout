@@ -40,22 +40,33 @@ stub_checkout() {
     printf 'echo "update in $(pwd)" >> "%s"; exit 0\n' "$LOG" > "$1/live/install-lib.sh"
 }
 
+STUB_BIN="$TMP/bin"
+mkdir -p "$STUB_BIN"
+cat > "$STUB_BIN/systemctl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/systemctl.calls"
+exit 1
+EOF
+chmod +x "$STUB_BIN/systemctl"
+
 run_in() {
     home=$1
     shift
-    env -i HOME="$home" PATH="$home/.local/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$TMP/run" "$@" \
+    env -i HOME="$home" PATH="$STUB_BIN:$home/.local/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$TMP/run" "$@" \
         >/dev/null 2>&1 || true
 }
 
 mkdir -p "$TMP/run"
 chmod 700 "$TMP/run"
+check "systemctl resolves to temp stub in run_in PATH" \
+    "$(env -i PATH="$STUB_BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" "$STUB_BIN/systemctl"
 
 # 1. An install from a checkout outside the home folder
 H="$TMP/home"
 CK="$TMP/my src/infynitae"
 mkdir -p "$H" "$CK"
 make_checkout "$CK"
-env -i HOME="$H" PATH="/usr/bin:/bin" bash -c '
+env -i HOME="$H" PATH="$STUB_BIN:/usr/bin:/bin" bash -c '
     . "$1/live/install-lib.sh"
     record_checkout "$1"
     install_programs "$1"' sh "$CK" >/dev/null 2>&1
@@ -94,5 +105,6 @@ cp "$REPO_DIR/update.sh" "$TMP/infynitae-update"
 run_in "$H2" bash "$TMP/infynitae-update"
 check "without a record, an installed infynitae-update updates ~/infynitae" "$(cat "$LOG")" \
     "update in $H2/infynitae"
+check "no test step invoked systemctl" "$([ -s "$TMP/systemctl.calls" ] && echo yes || echo no)" no
 
 exit $fail

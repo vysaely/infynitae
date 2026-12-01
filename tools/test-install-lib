@@ -9,6 +9,20 @@ REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d "/tmp/infynitae-test-install-lib.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
+GUARD_BIN="$TMP/guard-bin"
+mkdir -p "$GUARD_BIN"
+cat > "$GUARD_BIN/systemctl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/guard-systemctl.calls"
+exit 1
+EOF
+chmod +x "$GUARD_BIN/systemctl"
+export PATH="$GUARD_BIN:$PATH"
+if [ "$(command -v systemctl 2>/dev/null || true)" != "$GUARD_BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub, got '$(command -v systemctl 2>/dev/null || true)'"
+    exit 1
+fi
+
 fail=0
 check() {
     if [ "$2" = "$3" ]; then
@@ -398,6 +412,10 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$DG_BIN"/*
+if [ "$(env -i PATH="$DG_BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" != "$DG_BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub in DG_BIN"
+    exit 1
+fi
 
 run_dg() {
     dg_home="$TMP/dg-home-$1"
@@ -718,6 +736,10 @@ esac
 exit 0
 EOF
 chmod +x "$ht_bin/systemctl"
+if [ "$(env -i PATH="$ht_bin:/usr/bin:/bin" sh -c 'command -v systemctl')" != "$ht_bin/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub in ht_bin"
+    exit 1
+fi
 : > "$ht_log"
 HOME="$ht_home" PATH="$ht_bin:/usr/bin:/bin" bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_health_timer "'"$REPO_DIR"'" --dry-run'
@@ -736,5 +758,7 @@ HOME="$ht_home" PATH="$ht_bin:/usr/bin:/bin" HT_ACTIVE_EXIT=0 bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_health_timer "'"$REPO_DIR"'"'
 check "install_health_timer is idempotent when units match and timer active" \
     "$(grep -c 'daemon-reload\|enable --now' "$ht_log" || true)" "0"
+check "no unstubbed systemctl call escaped to default PATH" \
+    "$([ -s "$TMP/guard-systemctl.calls" ] && echo yes || echo no)" "no"
 
 exit $fail

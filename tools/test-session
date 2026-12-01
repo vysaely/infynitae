@@ -13,6 +13,23 @@ MOCK_BIN="$TMP/bin"
 mkdir -p "$MOCK_BIN"
 export PATH="$MOCK_BIN:$PATH"
 
+DEFAULT_SYSTEMCTL_LOG="$TMP/default-systemctl.calls"
+cat > "$MOCK_BIN/systemctl" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$DEFAULT_SYSTEMCTL_LOG"
+exit 1
+EOF
+cat > "$MOCK_BIN/infynitae-reload" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$TMP/default-reload.calls"
+exit 0
+EOF
+chmod +x "$MOCK_BIN/systemctl" "$MOCK_BIN/infynitae-reload"
+if [ "$(command -v systemctl 2>/dev/null || true)" != "$MOCK_BIN/systemctl" ]; then
+    echo "FAIL: systemctl must resolve to temp stub, got '$(command -v systemctl 2>/dev/null || true)'"
+    exit 1
+fi
+
 # Fake infynitae compositor comm for $PPID check
 cat > "$MOCK_BIN/renice" <<EOF
 #!/bin/sh
@@ -43,7 +60,13 @@ if [ ! -d "$HOME1/.local/state/infynitae" ]; then
     echo "FAIL Finding 13: session.sh did not create $HOME1/.local/state/infynitae"
     exit 1
 fi
-echo "ok Finding 13: state directory created at session start"
+if ! grep -q 'xdg-desktop-portal-wlr\.service' "$DEFAULT_SYSTEMCTL_LOG" 2>/dev/null \
+    || ! grep -q 'rustdesk\.service' "$DEFAULT_SYSTEMCTL_LOG" 2>/dev/null \
+    || ! grep -qx 'screenshare' "$TMP/default-reload.calls" 2>/dev/null; then
+    echo "FAIL: session.sh systemctl/infynitae-reload calls were not captured by temp stubs"
+    exit 1
+fi
+echo "ok Finding 13: state directory created at session start (systemctl stubbed)"
 
 # ---- 2. Finding 14: Screen locker verification race on fast-exiting locker
 # If a locker writes "Screen locked" and exits immediately (or daemonizes),
@@ -604,6 +627,10 @@ done
 chmod +x "$TMP/bin10/"*
 session_clipboard() {
     : > "$CLIP_LOG"
+    case "$(env -i PATH="$TMP/bin10:$MOCK_BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" in
+        "$TMP"/*) ;;
+        *) echo "FAIL: section 11 systemctl not stubbed"; exit 1 ;;
+    esac
     # a clean environment: what earlier sections exported must not decide this one
     env -i HOME="$HOME11" WAYLAND_DISPLAY="wayland-test" START_TERMINAL="false" START_LOCKED="0" \
         XDG_RUNTIME_DIR="$TMP" PATH="$TMP/bin10:$MOCK_BIN:/usr/bin:/bin" "$@" \
