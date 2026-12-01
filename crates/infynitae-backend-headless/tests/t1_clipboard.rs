@@ -30,13 +30,15 @@ struct Other {
     probe: Probe,
     qh: QueueHandle<Probe>,
     registry: WlRegistry,
+    client: smithay::reexports::wayland_server::Client,
 }
 
 impl Other {
     fn connect(ls: &mut Lockstep) -> Other {
         let (server_end, client_end) = UnixStream::pair().expect("socketpair");
         client_end.set_nonblocking(true).expect("non-blocking");
-        ls.display
+        let client = ls
+            .display
             .handle()
             .insert_client(server_end, Arc::new(ClientState::default()))
             .expect("insert the second client");
@@ -50,13 +52,18 @@ impl Other {
             probe: Probe::default(),
             qh,
             registry,
+            client,
         }
     }
 
-    /// Exchanges messages between the compositor and both clients until quiescent. The second
-    /// client's connection may be gone (a test kills it): then only the first is driven.
+    /// Exchanges messages between the compositor and both clients until quiescent, including
+    /// in-flight clipboard read pipes (`clipboard.watch`, as `Session` watches them).
     fn drive(&mut self, ls: &mut Lockstep) {
+        use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use smithay::reexports::rustix::io::Errno;
+
         let mut idle = 0;
+        let mut pipe_waits = 0;
         for _ in 0..10_000 {
             ls.pump();
             let mut handled = 0;
@@ -77,10 +84,38 @@ impl Other {
                 .expect("dispatch");
             ls.state.clear_orphaned_selections();
             ls.display.flush_clients().expect("flush");
+            ls.state.clipboard.watch.retain(|(_, t, _)| {
+                Arc::strong_count(t) > 1 && !infynitae_wayland::clipboard::lock(t).finished()
+            });
             if handled == 0 && served == 0 {
                 idle += 1;
                 if idle >= 3 {
-                    return;
+                    // Another test thread spawning a process holds a copy of each pipe's write end
+                    // between fork and exec, so EOF arrives after the Wayland exchange settles.
+                    let mut fds: Vec<PollFd<'_>> = ls
+                        .state
+                        .clipboard
+                        .watch
+                        .iter()
+                        .filter(|(_, _, write)| !write)
+                        .map(|(fd, _, _)| PollFd::new(fd, PollFlags::IN))
+                        .collect();
+                    if fds.is_empty() {
+                        return;
+                    }
+                    let timeout = Timespec {
+                        tv_sec: 2,
+                        tv_nsec: 0,
+                    };
+                    match poll(&mut fds, Some(&timeout)) {
+                        Ok(0) => panic!("clipboard read pipe did not reach EOF"),
+                        Ok(_) | Err(Errno::INTR) => {
+                            pipe_waits += 1;
+                            assert!(pipe_waits < 1_000, "clipboard read pipe did not finish");
+                            idle = 0;
+                        }
+                        Err(e) => panic!("poll clipboard pipe: {e}"),
+                    }
                 }
             } else {
                 idle = 0;
@@ -177,10 +212,26 @@ impl S {
 
     /// B's client quits (a new, idle second client takes its place in the harness).
     fn b_quits(&mut self) {
-        let Other { conn, queue, .. } =
-            std::mem::replace(&mut self.o, Other::connect(&mut self.ls));
+        let Other {
+            conn,
+            queue,
+            client,
+            ..
+        } = std::mem::replace(&mut self.o, Other::connect(&mut self.ls));
         drop(queue);
         drop(conn);
+        // A process another test thread is starting can hold a copy of B's socket between fork
+        // and exec, hiding the hang-up from `dispatch_clients`. Mark and dispatch B directly so
+        // its disconnect runs now.
+        self.ls.display.handle().backend_handle().kill_client(
+            client.id(),
+            smithay::reexports::wayland_server::backend::DisconnectReason::ConnectionClosed,
+        );
+        let _ = self
+            .ls
+            .display
+            .backend()
+            .dispatch_single_client(&mut self.ls.state, client.id());
         self.o.drive(&mut self.ls);
     }
 
@@ -288,10 +339,7 @@ fn a_quitting_owner_clears_the_selection() {
     s.o.drive(&mut s.ls);
     s.focus(s.a);
     assert!(s.ls.probe.clipboard.selection.is_some());
-    let Other { conn, queue, .. } = std::mem::replace(&mut s.o, Other::connect(&mut s.ls));
-    drop(queue);
-    drop(conn);
-    s.o.drive(&mut s.ls);
+    s.b_quits();
     assert!(
         s.ls.probe.clipboard.selection.is_none(),
         "{:?}",
@@ -320,10 +368,7 @@ fn the_source_client_dying_during_a_transfer_ends_it_cleanly() {
     s.focus(s.a);
     let mut reader = s.ls.probe.paste("text/plain");
     // B dies before it serves the request
-    let Other { conn, queue, .. } = std::mem::replace(&mut s.o, Other::connect(&mut s.ls));
-    drop(queue);
-    drop(conn);
-    s.o.drive(&mut s.ls);
+    s.b_quits();
     let mut out = Vec::new();
     reader.read_to_end(&mut out).expect("EOF, not a hang");
     assert!(out.is_empty());
