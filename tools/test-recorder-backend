@@ -277,5 +277,60 @@ check "stop_recording escalates to SIGTERM when recording ignores SIGINT" "$ign_
 check "SIGTERM escalation still leaves replay running" "$replay_still_alive" "yes"
 check "SIGTERM escalation still keeps replay chunks" "$chunks_still_kept" "yes"
 
+# ---- Multi-track audio selection (gsr_audio_tracks and detect_audio_args) ----
+cat > "$TMP/bin/gpu-screen-recorder" <<'EOF'
+#!/bin/sh
+case "$1" in
+    --list-application-audio)
+        printf '%s\n' "WEBRTC VoiceEngine" "Firefox" "Firefox" ""
+        ;;
+esac
+EOF
+chmod +x "$TMP/bin/gpu-screen-recorder"
+
+cat > "$TMP/bin/pactl" <<'EOF'
+#!/bin/sh
+case "$1" in
+    get-default-sink) echo "alsa_out" ;;
+    get-default-source) echo "alsa_in" ;;
+esac
+EOF
+chmod +x "$TMP/bin/pactl"
+
+cat > "$TMP/bin/ffmpeg" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$TMP/bin/ffmpeg"
+
+tracks_for() {
+    PATH="$TMP/bin:$PATH" INFYNITAE_RECORDER_FUNCTIONS=1 RECORD_AUDIO="$1" \
+        sh -c '. "$1"; gsr_audio_tracks' _ "$REPO_DIR/live/record/infynitae-recorder" | paste -sd ';' -
+}
+
+ffmpeg_audio_for() {
+    PATH="$TMP/bin:$PATH" INFYNITAE_RECORDER_FUNCTIONS=1 RECORD_AUDIO="$1" \
+        sh -c '. "$1"; detect_audio_args' _ "$REPO_DIR/live/record/infynitae-recorder"
+}
+
+check "gsr_audio_tracks desktop -> default_output" "$(tracks_for desktop)" "default_output"
+check "gsr_audio_tracks mic -> default_input" "$(tracks_for mic)" "default_input"
+check "gsr_audio_tracks both -> mixed single track" "$(tracks_for both)" "default_output|default_input"
+check "gsr_audio_tracks separate -> desktop and mic on separate tracks" "$(tracks_for separate)" "default_output;default_input"
+check "gsr_audio_tracks tracks -> desktop, mic, and deduplicated per-app tracks (with spaces)" \
+    "$(tracks_for tracks)" "default_output;default_input;app:WEBRTC VoiceEngine;app:Firefox"
+check "gsr_audio_tracks custom comma/pipe mix preserves spaces and order" \
+    "$(tracks_for 'desktop|mic,app:WEBRTC VoiceEngine,app:Firefox')" "default_output|default_input;app:WEBRTC VoiceEngine;app:Firefox"
+check "gsr_audio_tracks none -> empty" "$(tracks_for none)" ""
+
+ff_both=$(ffmpeg_audio_for both)
+ff_sep=$(ffmpeg_audio_for separate)
+ff_tracks=$(ffmpeg_audio_for tracks)
+check "detect_audio_args both uses amix" "$(printf '%s' "$ff_both" | grep -q 'amix=inputs=2' && echo yes || echo no)" "yes"
+check "detect_audio_args separate maps two unmixed audio streams" \
+    "$(printf '%s' "$ff_sep" | grep -q -- '-map 0:v -map 1:a -map 2:a' && echo yes || echo no)" "yes"
+check "detect_audio_args tracks maps two unmixed audio streams on ffmpeg fallback" \
+    "$(printf '%s' "$ff_tracks" | grep -q -- '-map 0:v -map 1:a -map 2:a' && echo yes || echo no)" "yes"
+
 kill -9 "$sup_bg" 2>/dev/null || true
 exit $fail

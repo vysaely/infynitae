@@ -1328,7 +1328,7 @@ impl WaylandState {
                 let mut latency_mode = crate::frame_schedule::LatencyMode::Direct;
                 let mut scaling_filter = ZoomFilter::default();
                 let mut osk_mode = osk::OskMode::default();
-                let mut zoom_feel = infynitae_core::navigation::ZoomFeel::Smooth;
+                let mut zoom_feel = infynitae_core::navigation::ZoomFeel::Instant;
                 // without a DIRECT_SCANOUT line: the environment's, as at start (main.rs), else on
                 let mut direct_scanout = std::env::var("DIRECT_SCANOUT")
                     .map_or(true, |v| parse_bool(&v).unwrap_or(true));
