@@ -1,0 +1,850 @@
+#!/bin/sh
+# tools/test-premote-desktop: offline verification of tools/vm-edge/premote-desktop.py.
+# Checks syntax (py_compile -W error), --self-test, pure helpers, ConfigGuard against
+# live/remote/remote-desktop-ask and live/screenshare-chooser, and full D-Bus payloads and
+# PASS/FAIL exit-code behavior against a mock org.freedesktop.portal.Desktop server on a
+# private dbus-run-session. Never touches the live desktop or host session bus.
+set -eu
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+SCRIPT="$REPO_DIR/tools/vm-edge/premote-desktop.py"
+TMP=$(mktemp -d "/tmp/infynitae-test-premote-desktop.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+# Cut off any inherited display or session bus even if invoked outside safe-run.
+unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS || true
+export PYTHONPYCACHEPREFIX="$TMP/pycache"
+
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1: $2"; fail=1; }
+
+# 1. Syntax check with warnings treated as errors.
+if py_err=$(python3 -W error -m py_compile "$SCRIPT" 2>&1); then
+    if [ -z "$py_err" ]; then
+        ok "py_compile tools/vm-edge/premote-desktop.py (0 warnings)"
+    else
+        bad "py_compile output" "$py_err"
+    fi
+else
+    bad "py_compile" "$py_err"
+    exit 1
+fi
+
+# 2. Built-in offline --self-test.
+if st_out=$(python3 "$SCRIPT" --self-test 2>&1); then
+    if printf '%s\n' "$st_out" | grep -q '^SUMMARY ' && ! printf '%s\n' "$st_out" | grep -q '^FAIL '; then
+        ok "premote-desktop.py --self-test ($(printf '%s\n' "$st_out" | grep '^SUMMARY '))"
+    else
+        bad "premote-desktop.py --self-test output" "$st_out"
+    fi
+else
+    bad "premote-desktop.py --self-test" "$st_out"
+fi
+
+# 3. Mock portal D-Bus server (run as a child process inside a private dbus-run-session).
+cat > "$TMP/mock_portal.py" <<'PY'
+import json
+import os
+import signal
+import sys
+from gi.repository import Gio, GLib
+
+PORTAL_XML = """
+<node>
+  <interface name='org.freedesktop.portal.RemoteDesktop'>
+    <property name='AvailableDeviceTypes' type='u' access='read'/>
+    <property name='version' type='u' access='read'/>
+    <method name='CreateSession'>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='o' name='handle' direction='out'/>
+    </method>
+    <method name='SelectDevices'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='o' name='handle' direction='out'/>
+    </method>
+    <method name='Start'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='s' name='parent_window' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='o' name='handle' direction='out'/>
+    </method>
+    <method name='NotifyPointerMotion'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='d' name='dx' direction='in'/>
+      <arg type='d' name='dy' direction='in'/>
+    </method>
+    <method name='NotifyPointerMotionAbsolute'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='u' name='stream' direction='in'/>
+      <arg type='d' name='x' direction='in'/>
+      <arg type='d' name='y' direction='in'/>
+    </method>
+    <method name='NotifyPointerButton'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='i' name='button' direction='in'/>
+      <arg type='u' name='state' direction='in'/>
+    </method>
+    <method name='NotifyPointerAxis'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='d' name='dx' direction='in'/>
+      <arg type='d' name='dy' direction='in'/>
+    </method>
+    <method name='NotifyPointerAxisDiscrete'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='u' name='axis' direction='in'/>
+      <arg type='i' name='steps' direction='in'/>
+    </method>
+    <method name='NotifyKeyboardKeycode'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='i' name='keycode' direction='in'/>
+      <arg type='u' name='state' direction='in'/>
+    </method>
+    <method name='NotifyKeyboardKeysym'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='i' name='keysym' direction='in'/>
+      <arg type='u' name='state' direction='in'/>
+    </method>
+  </interface>
+  <interface name='org.freedesktop.portal.ScreenCast'>
+    <property name='AvailableSourceTypes' type='u' access='read'/>
+    <property name='AvailableCursorModes' type='u' access='read'/>
+    <property name='version' type='u' access='read'/>
+    <method name='SelectSources'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='o' name='handle' direction='out'/>
+    </method>
+    <method name='OpenPipeWireRemote'>
+      <arg type='o' name='session_handle' direction='in'/>
+      <arg type='a{sv}' name='options' direction='in'/>
+      <arg type='h' name='fd' direction='out'/>
+    </method>
+  </interface>
+  <interface name='org.freedesktop.portal.Session'>
+    <method name='Close'/>
+    <signal name='Closed'>
+      <arg type='a{sv}' name='details'/>
+    </signal>
+  </interface>
+</node>
+"""
+
+DEST = "org.freedesktop.portal.Desktop"
+PATH = "/org/freedesktop/portal/desktop"
+RD_IFACE = "org.freedesktop.portal.RemoteDesktop"
+SC_IFACE = "org.freedesktop.portal.ScreenCast"
+SESSION_IFACE = "org.freedesktop.portal.Session"
+REQUEST_IFACE = "org.freedesktop.portal.Request"
+
+
+def main() -> int:
+    cfg_path, log_path, ready_path = sys.argv[1], sys.argv[2], sys.argv[3]
+    cfg = json.loads(open(cfg_path, encoding="utf-8").read())
+    avail_devices = int(cfg.get("available_device_types", 3))
+    start_response = int(cfg.get("start_response", 0))
+    stream_node = int(cfg.get("stream_node", 42))
+    stream_size = tuple(cfg.get("stream_size", [1920, 1080]))
+    pw_payload = cfg.get("pw_payload", "pw-ok").encode("ascii")
+
+    log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+
+    def record(obj_path: str, iface: str, method: str, args) -> None:
+        log_file.write(json.dumps({"path": obj_path, "iface": iface, "method": method, "args": args}) + "\n")
+        log_file.flush()
+
+    node_info = Gio.DBusNodeInfo.new_for_xml(PORTAL_XML)
+    session_regs = {}
+    loop = GLib.MainLoop()
+
+    def on_method(conn, sender, obj_path, iface, method, params, inv):
+        unpacked = params.unpack() if params is not None else []
+        record(obj_path, iface, method, list(unpacked))
+
+        if iface == SESSION_IFACE and method == "Close":
+            reg_id = session_regs.pop(obj_path, None)
+            if reg_id is not None:
+                conn.unregister_object(reg_id)
+            inv.return_value(None)
+            return
+
+        if iface == SC_IFACE and method == "OpenPipeWireRemote":
+            r_fd, w_fd = os.pipe()
+            os.write(w_fd, pw_payload)
+            os.close(w_fd)
+            fd_list = Gio.UnixFDList()
+            idx = fd_list.append(r_fd)
+            os.close(r_fd)
+            inv.return_value_with_unix_fd_list(GLib.Variant("(h)", (idx,)), fd_list)
+            return
+
+        if method.startswith("Notify"):
+            inv.return_value(None)
+            return
+
+        sender_tok = sender.lstrip(":").replace(".", "_")
+        opts = unpacked[-1]
+        handle_tok = opts["handle_token"]
+        handle_path = f"/org/freedesktop/portal/desktop/request/{sender_tok}/{handle_tok}"
+        inv.return_value(GLib.Variant("(o)", (handle_path,)))
+
+        if iface == RD_IFACE and method == "CreateSession":
+            stoken = opts.get("session_handle_token", "s0")
+            sess_path = f"/org/freedesktop/portal/desktop/session/{sender_tok}/{stoken}"
+            reg_id = conn.register_object(
+                sess_path,
+                node_info.lookup_interface(SESSION_IFACE),
+                on_method,
+                None,
+                None,
+            )
+            session_regs[sess_path] = reg_id
+            resp_code = 0
+            resp_res = {"session_handle": GLib.Variant("s", sess_path)}
+        elif method in ("SelectDevices", "SelectSources"):
+            resp_code = 0
+            resp_res = {}
+        elif iface == RD_IFACE and method == "Start":
+            resp_code = start_response
+            if start_response == 0:
+                stream_props = {
+                    "size": GLib.Variant("(ii)", stream_size),
+                    "position": GLib.Variant("(ii)", (0, 0)),
+                    "source_type": GLib.Variant("u", 1),
+                }
+                resp_res = {
+                    "devices": GLib.Variant("u", avail_devices & 3),
+                    "streams": GLib.Variant("a(ua{sv})", [(stream_node, stream_props)]),
+                }
+            else:
+                resp_res = {}
+        else:
+            resp_code = 2
+            resp_res = {}
+
+        def emit_resp() -> bool:
+            conn.emit_signal(
+                sender,
+                handle_path,
+                REQUEST_IFACE,
+                "Response",
+                GLib.Variant("(ua{sv})", (resp_code, resp_res)),
+            )
+            return False
+
+        GLib.idle_add(emit_resp)
+
+    def on_get_prop(_conn, _sender, obj_path, iface, prop):
+        record(obj_path, "org.freedesktop.DBus.Properties", "Get", [iface, prop])
+        if iface == RD_IFACE:
+            if prop == "AvailableDeviceTypes":
+                return GLib.Variant("u", avail_devices)
+            return GLib.Variant("u", 1)
+        if iface == SC_IFACE:
+            if prop in ("AvailableSourceTypes", "AvailableCursorModes"):
+                return GLib.Variant("u", 3)
+            return GLib.Variant("u", 3)
+        return GLib.Variant("u", 1)
+
+    def on_bus_acquired(conn, _name):
+        for iface_name in (RD_IFACE, SC_IFACE):
+            conn.register_object(
+                PATH,
+                node_info.lookup_interface(iface_name),
+                on_method,
+                on_get_prop,
+                None,
+            )
+
+    def on_name_acquired(_conn, _name):
+        with open(ready_path, "w", encoding="utf-8") as f:
+            f.write("ready\n")
+
+    def on_name_lost(_conn, _name):
+        loop.quit()
+
+    owner_id = Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        DEST,
+        Gio.BusNameOwnerFlags.NONE,
+        on_bus_acquired,
+        on_name_acquired,
+        on_name_lost,
+    )
+    try:
+        from gi.repository import GLibUnix
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (loop.quit(), False)[1])
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (loop.quit(), False)[1])
+    except ImportError:
+        signal.signal(signal.SIGTERM, lambda *_: loop.quit())
+        signal.signal(signal.SIGINT, lambda *_: loop.quit())
+    try:
+        loop.run()
+    finally:
+        Gio.bus_unown_name(owner_id)
+        log_file.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PY
+
+# 4. Unit + real private dbus-run-session mock-portal tests.
+cat > "$TMP/run_tests.py" <<'PY'
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from gi.repository import Gio
+
+REPO_DIR = Path(os.environ["REPO_DIR"])
+SCRIPT_PATH = REPO_DIR / "tools" / "vm-edge" / "premote-desktop.py"
+MOCK_SERVER = Path(os.environ["MOCK_SERVER"])
+
+spec = importlib.util.spec_from_file_location("premote_desktop", SCRIPT_PATH)
+assert spec is not None and spec.loader is not None
+mod = importlib.util.module_from_spec(spec)
+sys.modules["premote_desktop"] = mod
+spec.loader.exec_module(mod)
+
+
+class UnitTests(unittest.TestCase):
+    def test_parse_args_defaults_and_flags(self) -> None:
+        args = mod.parse_args([])
+        self.assertFalse(args.self_test)
+        self.assertFalse(args.skip_video)
+        self.assertFalse(args.skip_lock)
+        self.assertFalse(args.no_auto_approve)
+        self.assertFalse(args.setup_portal)
+        self.assertEqual(args.timeout, 20)
+        self.assertEqual(args.video_seconds, 5.0)
+        self.assertEqual(args.min_frames, 10)
+        self.assertEqual(args.unlock_password, "tester")
+        self.assertEqual(args.unlock_cmd, "")
+
+        custom = mod.parse_args([
+            "--skip-video", "--skip-lock", "--no-auto-approve", "--setup-portal",
+            "--config", "/tmp/c", "--timeout", "9", "--video-seconds", "2.5",
+            "--min-frames", "3", "--unlock-password", "pw", "--unlock-cmd", "true",
+        ])
+        self.assertTrue(custom.skip_video)
+        self.assertTrue(custom.skip_lock)
+        self.assertTrue(custom.no_auto_approve)
+        self.assertTrue(custom.setup_portal)
+        self.assertEqual(custom.config, "/tmp/c")
+        self.assertEqual(custom.timeout, 9)
+        self.assertEqual(custom.video_seconds, 2.5)
+        self.assertEqual(custom.min_frames, 3)
+        self.assertEqual(custom.unlock_password, "pw")
+        self.assertEqual(custom.unlock_cmd, "true")
+
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf), self.assertRaises(SystemExit) as cm:
+            mod.parse_args(["--unknown-flag"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("--unknown-flag", err_buf.getvalue())
+
+    def test_check_runner_output_and_exit_codes(self) -> None:
+        buf = io.StringIO()
+        empty = mod.CheckRunner(stream=buf)
+        self.assertEqual(empty.exit_code(), 1)
+
+        ok_runner = mod.CheckRunner(stream=buf)
+        ok_runner.check("first", True, "detail1")
+        ok_runner.check("second", True)
+        ok_runner.print_summary()
+        self.assertEqual(ok_runner.exit_code(), 0)
+        lines = buf.getvalue().splitlines()
+        self.assertEqual(lines, ["PASS first detail1", "PASS second", "SUMMARY 2 of 2"])
+
+        buf2 = io.StringIO()
+        bad_runner = mod.CheckRunner(stream=buf2)
+        bad_runner.check("a", True)
+        bad_runner.check("b", False, "broken")
+        bad_runner.print_summary()
+        self.assertEqual(bad_runner.exit_code(), 1)
+        self.assertEqual(buf2.getvalue().splitlines(), ["PASS a", "FAIL b broken", "SUMMARY 1 of 2"])
+
+    def test_parse_start_results_and_dimensions(self) -> None:
+        devices, streams = mod.parse_start_results({
+            "devices": 3,
+            "streams": [(55, {"size": (2560, 1440), "position": (0, 0), "source_type": 1})],
+        })
+        self.assertEqual(devices, 3)
+        self.assertEqual(len(streams), 1)
+        self.assertEqual(streams[0][0], 55)
+        self.assertEqual(mod.stream_dimensions(streams[0][1]), (2560, 1440))
+        self.assertIsNone(mod.stream_dimensions({"size": (0, 1080)}))
+        self.assertIsNone(mod.stream_dimensions({}))
+
+    def test_window_center_in_stream_scales_and_clamps(self) -> None:
+        snap = {
+            "outputs": [{"id": 1, "mode": [2880.0, 1620.0], "scale": 1.5, "camera": {"center": [100.0, 50.0], "zoom": 1.0}}],
+            "elements": [{"id": [1, 2], "title": "premote-desktop-probe", "app_id": "alacritty", "anchor": [0.0, 0.0], "size": [400.0, 200.0]}],
+        }
+        # ext = (1920, 1080), element center = (200, 100), camera center = (100, 50) -> (960 + 100, 540 + 50)
+        pos = mod.window_center_in_stream(snap, "premote-desktop-probe", (1920, 1080))
+        self.assertEqual(pos, (1060.0, 590.0))
+
+        # Off-screen window is clamped inside stream bounds.
+        snap["elements"][0]["anchor"] = [9000.0, -9000.0]
+        clamped = mod.window_center_in_stream(snap, "premote-desktop-probe", (1920, 1080))
+        self.assertEqual(clamped, (1919.0, 1.0))
+
+        self.assertIsNone(mod.window_center_in_stream(snap, "nonexistent", (1920, 1080)))
+
+        # Multi-output stream selects the output matching stream_pos.
+        snap2 = {
+            "outputs": [
+                {"id": 1, "position": [0.0, 0.0], "mode": [1920.0, 1080.0], "scale": 1.0, "camera": {"center": [0.0, 0.0], "zoom": 1.0}},
+                {"id": 2, "position": [1920.0, 0.0], "mode": [1280.0, 720.0], "scale": 1.0, "camera": {"center": [500.0, 200.0], "zoom": 1.0}},
+            ],
+            "elements": [{"id": [1, 2], "title": "premote-desktop-probe", "app_id": "alacritty", "anchor": [400.0, 100.0], "size": [200.0, 200.0]}],
+        }
+        # Element center (500, 200) matches output 2 camera center (500, 200) -> center of 1280x720 = (640, 360).
+        self.assertEqual(
+            mod.window_center_in_stream(snap2, "premote-desktop-probe", (1280, 720), stream_pos=(1920, 0)),
+            (640.0, 360.0),
+        )
+
+    def test_parse_journal_events(self) -> None:
+        tsv = (
+            "2026-12-01T12:00:00Z\tvirtual-pointer\t/home/tester/.local/bin/infynitae-portal\t10\tcreated\tallowed\n"
+            "2026-12-01T12:00:00Z\tvirtual-keyboard\t/home/tester/.local/bin/infynitae-portal\t10\tcreated\tallowed\n"
+            "2026-12-01T12:00:01Z\tcapture-start\t/home/tester/.local/bin/infynitae-portal\t10\toutput DP-1\tallowed\n"
+            "2026-12-01T12:00:01Z\tcapture-start\t/usr/bin/grim\t11\toutput DP-1\tallowed\n"
+            "2026-12-01T12:00:02Z\tother-event\t/home/tester/.local/bin/infynitae-portal\t10\tdetail\tdenied\n"
+            "malformed line\n"
+        )
+        seen = mod.parse_journal_events(tsv, "infynitae-portal")
+        self.assertEqual(seen, {"virtual-pointer", "virtual-keyboard", "capture-start"})
+
+    def test_patch_config_text(self) -> None:
+        original = (
+            "# comment MENU_PICKER=\"old\"\n"
+            "MENU_PICKER=\"fuzzel --dmenu\"\n"
+            "OTHER=\"keep\"\n"
+            "MENU_PICKER=\"duplicate\"\n"
+        )
+        patched = mod.patch_config_text(original, {"MENU_PICKER": "/tmp/p", "SCREENSHARE_ASK": "false"})
+        lines = patched.splitlines()
+        self.assertIn('# comment MENU_PICKER="old"', lines)
+        self.assertIn('OTHER="keep"', lines)
+        self.assertEqual([l for l in lines if l.startswith("MENU_PICKER=")], ['MENU_PICKER="/tmp/p"'])
+        self.assertEqual([l for l in lines if l.startswith("SCREENSHARE_ASK=")], ['SCREENSHARE_ASK="false"'])
+
+    def test_config_guard_restores_and_auto_approves_real_scripts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="premote-cfg-test-") as td:
+            home = Path(td) / "home"
+            cfg_dir = home / ".config" / "infynitae"
+            cfg_dir.mkdir(parents=True)
+            (cfg_dir / "checkout").write_text(f"{REPO_DIR}\n", encoding="utf-8")
+            cfg_path = cfg_dir / "config"
+            original = b'REMOTE_DESKTOP="true"\nMENU_PICKER=""\n'
+            cfg_path.write_bytes(original)
+
+            env = {
+                "HOME": str(home),
+                "PATH": "/usr/bin:/bin",
+                "XDG_STATE_HOME": str(Path(td) / "state"),
+            }
+            with mod.ConfigGuard(cfg_path, auto_approve=True, setup_portal=False):
+                # Real live/remote/remote-desktop-ask must print "once" with ConfigGuard's MENU_PICKER.
+                r1 = subprocess.run(
+                    ["sh", str(REPO_DIR / "live" / "remote" / "remote-desktop-ask"), "--", ""],
+                    env=env, capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(r1.stdout.strip(), "once")
+
+                # Real live/screenshare-chooser must select the first Monitor line.
+                r2 = subprocess.run(
+                    ["sh", str(REPO_DIR / "live" / "screenshare-chooser")],
+                    input="Monitor: DP-1\nWindow: Chat (app)\n",
+                    env=env, capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(r2.stdout.strip(), "Monitor: DP-1")
+
+            self.assertEqual(cfg_path.read_bytes(), original)
+
+            # Verify restoration even on exception.
+            with self.assertRaises(RuntimeError):
+                with mod.ConfigGuard(cfg_path, auto_approve=True, setup_portal=False):
+                    raise RuntimeError("abort")
+            self.assertEqual(cfg_path.read_bytes(), original)
+
+
+class MockSessionBusTests(unittest.TestCase):
+    """Tests premote-desktop.py against a mock portal process on a private dbus-run-session."""
+
+    def _run_with_mock_portal(self, server_cfg, host_builder, cli_args=()):
+        with tempfile.TemporaryDirectory(prefix="premote-dbus-") as td:
+            cfg_path = Path(td) / "server.json"
+            log_path = Path(td) / "calls.jsonl"
+            ready_path = Path(td) / "ready"
+            cfg_path.write_text(json.dumps(server_cfg), encoding="utf-8")
+            log_path.write_text("", encoding="utf-8")
+
+            proc = subprocess.Popen(
+                [sys.executable, str(MOCK_SERVER), str(cfg_path), str(log_path), str(ready_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline and not ready_path.exists():
+                    if proc.poll() is not None:
+                        out, err = proc.communicate()
+                        self.fail(f"mock portal exited early rc={proc.returncode}: {out} {err}")
+                    time.sleep(0.05)
+                self.assertTrue(ready_path.exists(), "mock portal did not acquire bus name in time")
+
+                bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                counts = {"t": 0, "s": 0}
+
+                def tok(prefix: str) -> str:
+                    counts[prefix] = counts.get(prefix, 0) + 1
+                    return f"{prefix}{counts[prefix]}"
+
+                client = mod.PortalClient(bus, timeout_s=5, token_fn=tok)
+                buf = io.StringIO()
+                runner = mod.CheckRunner(stream=buf)
+                host, state = host_builder(log_path)
+                args = mod.parse_args(list(cli_args))
+                exc_caught = None
+                rc = -1
+                try:
+                    rc = mod.run_suite(client, host, args, runner=runner)
+                except Exception as exc:
+                    exc_caught = exc
+                time.sleep(0.05)
+                calls = [
+                    json.loads(line)
+                    for line in log_path.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                return rc, buf.getvalue(), calls, state, exc_caught
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+
+    def _default_host_builder(
+        self,
+        *,
+        journal_events=None,
+        can_unlock=True,
+        leak_while_locked=False,
+        raise_while_locked=False,
+    ):
+        if journal_events is None:
+            journal_events = ["virtual-pointer", "virtual-keyboard", "capture-start"]
+
+        def builder(log_path: Path):
+            state = {
+                "locked": False,
+                "lock_called": False,
+                "unlock_called": False,
+                "probe_closed": False,
+                "pw_bytes": b"",
+                "pw_node": None,
+            }
+
+            def current_typed() -> str:
+                # Reconstruct what unlocked calls typed by reading recorded D-Bus calls from the server log.
+                chars = []
+                rev_kc = {v: k for k, v in mod.EVDEV_KEYS.items()}
+                sym_map = dict(mod.KEYSYM_PROBE_SYMS)
+                locked_seen = False
+                for line in log_path.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    c = json.loads(line)
+                    if c["method"] == "NotifyPointerMotion" and c["args"][2] == 25.0:
+                        locked_seen = True
+                    if locked_seen and not leak_while_locked:
+                        continue
+                    if c["method"] == "NotifyKeyboardKeycode" and c["args"][3] == mod.STATE_PRESSED:
+                        ch = rev_kc.get(c["args"][2])
+                        if ch:
+                            chars.append(ch)
+                    elif c["method"] == "NotifyKeyboardKeysym" and c["args"][3] == mod.STATE_PRESSED:
+                        if c["args"][2] in sym_map:
+                            chars.append(sym_map[c["args"][2]])
+                        elif c["args"][2] == mod.KEYSYM_Z_UPPER and leak_while_locked:
+                            chars.append("Z")
+                return "".join(chars)
+
+            class _Probe(mod.ProbeHandle):
+                def read_text(self) -> str:
+                    if raise_while_locked and state["locked"]:
+                        raise RuntimeError("simulated error while locked")
+                    return current_typed()
+
+                def close(self) -> None:
+                    state["probe_closed"] = True
+
+            def receive_frames(fd: int, node_id: int, _dur: float):
+                state["pw_node"] = node_id
+                try:
+                    state["pw_bytes"] = os.read(fd, 64)
+                finally:
+                    os.close(fd)
+                return (36, 30.0, (1920, 1080))
+
+            def snapshot():
+                return {
+                    "locked": state["locked"],
+                    "focus": [1, 7],
+                    "outputs": [{"id": 1, "mode": [1920.0, 1080.0], "scale": 1.0, "camera": {"center": [0.0, 0.0], "zoom": 1.0}}],
+                    "elements": [{"id": [1, 7], "title": mod.PROBE_TITLE, "app_id": "alacritty", "anchor": [-100.0, -100.0], "size": [400.0, 300.0]}],
+                }
+
+            def journal(_since: str) -> str:
+                return "".join(
+                    f"2026-12-01T12:00:00Z\t{ev}\t/home/tester/.local/bin/infynitae-portal\t10\tdetail\tallowed\n"
+                    for ev in journal_events
+                )
+
+            def lock() -> bool:
+                state["lock_called"] = True
+                state["locked"] = True
+                return True
+
+            def unlock() -> bool:
+                state["unlock_called"] = True
+                state["locked"] = False
+                return True
+
+            host = mod.HostEnv(
+                receive_frames=receive_frames,
+                start_probe=lambda _title: _Probe(),
+                snapshot=snapshot,
+                journal=journal,
+                lock=lock,
+                can_unlock=lambda: can_unlock,
+                unlock=unlock,
+                wlr_processes=lambda: "",
+                sleep=lambda _s: None,
+            )
+            return host, state
+
+        return builder
+
+    def test_dbus_full_happy_path_payloads_and_order(self) -> None:
+        rc, output, calls, state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 0, "stream_node": 42, "pw_payload": "pw-ok"},
+            self._default_host_builder(),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("FAIL ", output)
+        self.assertIn("SUMMARY 20 of 20", output)
+        self.assertEqual(state["pw_bytes"], b"pw-ok")
+        self.assertEqual(state["pw_node"], 42)
+        self.assertTrue(state["lock_called"])
+        self.assertTrue(state["unlock_called"])
+        self.assertTrue(state["probe_closed"])
+
+        # Verify exact D-Bus payloads and ordering.
+        by_method = {}
+        for c in calls:
+            by_method.setdefault(c["method"], []).append(c)
+
+        self.assertEqual(calls[0]["method"], "Get")
+        self.assertEqual(calls[0]["args"], [mod.RD_IFACE, "AvailableDeviceTypes"])
+
+        create = by_method["CreateSession"][0]
+        self.assertEqual(create["iface"], mod.RD_IFACE)
+        self.assertEqual(create["args"][0]["handle_token"], "t1")
+        self.assertEqual(create["args"][0]["session_handle_token"], "s1")
+
+        sel_dev = by_method["SelectDevices"][0]
+        session_path = sel_dev["args"][0]
+        self.assertTrue(session_path.endswith("/s1"))
+        self.assertEqual(sel_dev["iface"], mod.RD_IFACE)
+        self.assertEqual(sel_dev["args"][1]["types"], 3)
+
+        sel_src = by_method["SelectSources"][0]
+        self.assertEqual(sel_src["iface"], mod.SC_IFACE)
+        self.assertEqual(sel_src["args"][0], session_path)
+        self.assertEqual(sel_src["args"][1]["types"], 1)
+        self.assertFalse(sel_src["args"][1]["multiple"])
+        self.assertEqual(sel_src["args"][1]["cursor_mode"], 1)
+
+        start = by_method["Start"][0]
+        self.assertEqual(start["iface"], mod.RD_IFACE)
+        self.assertEqual(start["args"][0], session_path)
+        self.assertEqual(start["args"][1], "")
+
+        open_pw = by_method["OpenPipeWireRemote"][0]
+        self.assertEqual(open_pw["iface"], mod.SC_IFACE)
+        self.assertEqual(open_pw["args"][0], session_path)
+
+        abs_call = by_method["NotifyPointerMotionAbsolute"][0]
+        self.assertEqual(abs_call["args"][0], session_path)
+        self.assertEqual(abs_call["args"][2], 42)
+        self.assertEqual((abs_call["args"][3], abs_call["args"][4]), (1060.0, 590.0))
+
+        rel_calls = by_method["NotifyPointerMotion"]
+        self.assertEqual((rel_calls[0]["args"][2], rel_calls[0]["args"][3]), (12.0, 8.0))
+        self.assertEqual((rel_calls[1]["args"][2], rel_calls[1]["args"][3]), (-12.0, -8.0))
+
+        btn_calls = by_method["NotifyPointerButton"]
+        self.assertEqual((btn_calls[0]["args"][2], btn_calls[0]["args"][3]), (mod.BTN_LEFT, 1))
+        self.assertEqual((btn_calls[1]["args"][2], btn_calls[1]["args"][3]), (mod.BTN_LEFT, 0))
+
+        axis_calls = by_method["NotifyPointerAxis"]
+        self.assertEqual(axis_calls[0]["args"][1], {})
+        self.assertEqual((axis_calls[0]["args"][2], axis_calls[0]["args"][3]), (0.0, 15.0))
+        self.assertEqual(axis_calls[1]["args"][1], {"finish": True})
+
+        disc_calls = by_method["NotifyPointerAxisDiscrete"]
+        self.assertEqual((disc_calls[0]["args"][2], disc_calls[0]["args"][3]), (0, 1))
+        self.assertEqual((disc_calls[1]["args"][2], disc_calls[1]["args"][3]), (0, -1))
+
+        kc_calls = [(c["args"][2], c["args"][3]) for c in by_method["NotifyKeyboardKeycode"][:8]]
+        self.assertEqual(kc_calls, [(19, 1), (19, 0), (32, 1), (32, 0), (37, 1), (37, 0), (46, 1), (46, 0)])
+
+        ks_calls = [(c["args"][2], c["args"][3]) for c in by_method["NotifyKeyboardKeysym"][:6]]
+        self.assertEqual(ks_calls, [(0x0073, 1), (0x0073, 0), (0x0079, 1), (0x0079, 0), (0x004D, 1), (0x004D, 0)])
+
+        self.assertEqual(calls[-1]["iface"], mod.SESSION_IFACE)
+        self.assertEqual(calls[-1]["method"], "Close")
+        self.assertEqual(calls[-1]["path"], session_path)
+
+    def test_dbus_missing_pointer_device_fails(self) -> None:
+        rc, output, calls, _state, exc = self._run_with_mock_portal(
+            {"available_device_types": 1},
+            self._default_host_builder(),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL RemoteDesktop.AvailableDeviceTypes", output)
+        self.assertIn("SUMMARY 0 of 1", output)
+        self.assertEqual([c["method"] for c in calls], ["Get"])
+
+    def test_dbus_start_denied_still_closes_session(self) -> None:
+        rc, output, calls, _state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 1},
+            self._default_host_builder(),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL RemoteDesktop.Start granted keyboard and pointer", output)
+        self.assertIn("PASS Session.Close closed portal session", output)
+        self.assertIn("SUMMARY ", output)
+        self.assertEqual(calls[-1]["method"], "Close")
+
+    def test_dbus_lock_leak_fails_and_still_unlocks_and_closes(self) -> None:
+        rc, output, calls, state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 0},
+            self._default_host_builder(leak_while_locked=True),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL remote input blocked while session is locked", output)
+        self.assertTrue(state["unlock_called"])
+        self.assertEqual(calls[-1]["method"], "Close")
+
+    def test_dbus_exception_while_locked_still_unlocks_and_closes(self) -> None:
+        _rc, _output, calls, state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 0},
+            self._default_host_builder(raise_while_locked=True),
+        )
+        self.assertIsInstance(exc, RuntimeError)
+        self.assertTrue(state["lock_called"])
+        self.assertTrue(state["unlock_called"])
+        self.assertTrue(state["probe_closed"])
+        self.assertEqual(calls[-1]["method"], "Close")
+
+    def test_dbus_missing_journal_event_fails(self) -> None:
+        rc, output, calls, _state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 0},
+            self._default_host_builder(journal_events=["virtual-pointer", "capture-start"]),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL infynitae msg journal recorded portal virtual input and capture", output)
+        self.assertIn("virtual-keyboard", output)
+        self.assertEqual(calls[-1]["method"], "Close")
+
+    def test_dbus_no_unlock_method_refuses_to_lock(self) -> None:
+        rc, output, calls, state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 0},
+            self._default_host_builder(can_unlock=False),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 1)
+        self.assertFalse(state["lock_called"])
+        self.assertIn("FAIL lock-screen input blocking", output)
+        self.assertEqual(calls[-1]["method"], "Close")
+
+    def test_dbus_skip_video_and_skip_lock_flags(self) -> None:
+        rc, output, calls, state, exc = self._run_with_mock_portal(
+            {"available_device_types": 3, "start_response": 0},
+            self._default_host_builder(can_unlock=False),
+            cli_args=("--skip-video", "--skip-lock"),
+        )
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 0, output)
+        self.assertNotIn("FAIL ", output)
+        self.assertFalse(state["lock_called"])
+        self.assertNotIn("OpenPipeWireRemote", [c["method"] for c in calls])
+        self.assertEqual(calls[-1]["method"], "Close")
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    raise SystemExit(0 if result.wasSuccessful() else 1)
+PY
+
+# Minimal private session bus config with no service activation dirs so system portals can never spawn.
+cat > "$TMP/dbus.conf" <<'CONF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+CONF
+
+if ! command -v dbus-run-session >/dev/null 2>&1; then
+    bad "dbus-run-session" "command not found"
+    exit 1
+fi
+
+if REPO_DIR="$REPO_DIR" MOCK_SERVER="$TMP/mock_portal.py" \
+        dbus-run-session --config-file="$TMP/dbus.conf" -- python3 "$TMP/run_tests.py"; then
+    ok "unit and mock-D-Bus portal tests passed"
+else
+    bad "unit and mock-D-Bus portal tests" "one or more tests failed"
+fi
+
+[ "$fail" -eq 0 ] && echo "test-premote-desktop: passed" || { echo "test-premote-desktop: FAILED"; exit 1; }
