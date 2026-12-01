@@ -27,6 +27,11 @@ printf '#!/bin/sh\necho $$ >> "%s"\nwhile :; do sleep 1; done\n' "$TMP/portal.pi
 # the edge: logs what it was asked
 printf '#!/bin/sh\necho "edge $*" >> "%s"\n' "$LOG" > "$HOMEDIR/.local/bin/infynitae-edge"
 chmod +x "$BIN"/* "$HOMEDIR/.local/bin"/*
+[ "$(PATH="$BIN:/usr/bin:/bin" command -v dbus-update-activation-environment)" = "$BIN/dbus-update-activation-environment" ] \
+    && [ "$(PATH="$BIN:/usr/bin:/bin" command -v systemctl)" = "$BIN/systemctl" ] || {
+    echo "FAIL: host dbus-update-activation-environment or systemctl is reachable" >&2
+    exit 1
+}
 
 fail=0
 press() {
