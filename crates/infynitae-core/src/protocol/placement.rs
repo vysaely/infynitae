@@ -1802,5 +1802,69 @@ mod tests {
                 ids.push(id);
             }
         }
+
+        /// CLUSTER_SORT "app": the spot right of an app's own window is clamped into the usable
+        /// view by `keep_in_range` on both axes (right edge, bottom edge, top edge), without
+        /// covering or moving the existing window.
+        #[test]
+        fn beside_own_app_is_clamped_into_the_usable_view() {
+            let open_app = |c: &mut Core, k: u64, app: &str, w: i32, h: i32| {
+                let id = c.toplevel_created();
+                c.toplevel_metadata(id, None, Some(app)).unwrap();
+                c.toplevel_committed(id, win(k, w, h, false)).unwrap();
+                c.toplevel_committed(id, win(k, w, h, true)).unwrap();
+                let a = c.stage().anchor(id).unwrap();
+                (id, (a.x, a.y, a.x + i64::from(w), a.y + i64::from(h)))
+            };
+            let put_app = |c: &mut Core, k: u64, app: &str, w: i32, h: i32, at: (i64, i64)| {
+                let (id, _) = open_app(c, k, app, w, h);
+                let mut fx = Vec::new();
+                c.place_by_user(id, CanvasPoint { x: at.0, y: at.1 }, &mut fx)
+                    .unwrap();
+                id
+            };
+
+            // 1. Right edge: beside_own_app proposes x = 912 (off the 960 right edge); keep_in_range
+            // clamps x to 560, which overlaps A and falls through to free_spot_near inside the view.
+            {
+                let Desk { mut c, .. } = desk(1.0, (0, 0));
+                c.set_cluster_sort(crate::arrange::ClusterSort::parse("app"));
+                let a = put_app(&mut c, 1, "foot", 400, 300, (500, -150));
+                let (_, b) = open_app(&mut c, 2, "foot", 400, 300);
+                let s = on_screen(&c, b);
+                assert!(
+                    wholly_on(s, 1920.0),
+                    "right-edge beside_own_app window {b:?} (screen {s:?}) must stay in view"
+                );
+                assert!(apart(b, (500, -150, 900, 150)), "B {b:?} covers A");
+                assert_eq!(c.stage().anchor(a), Some(CanvasPoint { x: 500, y: -150 }));
+            }
+
+            // 2. Bottom edge: taller second window at y = 320 would end at y = 620 (> 540);
+            // keep_in_range clamps y directly to 240 without overlapping A.
+            {
+                let Desk { mut c, .. } = desk(1.0, (0, 0));
+                c.set_cluster_sort(crate::arrange::ClusterSort::parse("app"));
+                let a = put_app(&mut c, 1, "foot", 400, 200, (-400, 320));
+                let (_, b) = open_app(&mut c, 2, "foot", 400, 300);
+                assert_eq!(b, (12, 240, 412, 540), "bottom edge clamped to view.3");
+                assert!(wholly_on(on_screen(&c, b), 1920.0));
+                assert!(apart(b, (-400, 320, 0, 520)));
+                assert_eq!(c.stage().anchor(a), Some(CanvasPoint { x: -400, y: 320 }));
+            }
+
+            // 3. Top edge: A starts above view.1 (-640) while still covering the view; keep_in_range
+            // clamps the new window's top edge down to view.1 (-540).
+            {
+                let Desk { mut c, .. } = desk(1.0, (0, 0));
+                c.set_cluster_sort(crate::arrange::ClusterSort::parse("app"));
+                let a = put_app(&mut c, 1, "foot", 400, 300, (-400, -640));
+                let (_, b) = open_app(&mut c, 2, "foot", 400, 300);
+                assert_eq!(b, (12, -540, 412, -240), "top edge clamped to view.1");
+                assert!(wholly_on(on_screen(&c, b), 1920.0));
+                assert!(apart(b, (-400, -640, 0, -340)));
+                assert_eq!(c.stage().anchor(a), Some(CanvasPoint { x: -400, y: -640 }));
+            }
+        }
     }
 }
