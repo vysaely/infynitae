@@ -9,6 +9,21 @@ set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d "/tmp/infynitae-test-firefox-theme.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
+
+STUB_BIN="$TMP/stub-bin"
+mkdir -p "$STUB_BIN"
+for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
+    printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/$cmd"
+    chmod +x "$STUB_BIN/$cmd"
+done
+PATH="$STUB_BIN:$PATH"
+export PATH
+unset DBUS_SESSION_BUS_ADDRESS
+[ "$(command -v dbus-update-activation-environment)" = "$STUB_BIN/dbus-update-activation-environment" ] \
+    && [ "$(command -v systemctl)" = "$STUB_BIN/systemctl" ] || {
+    echo "FAIL: host dbus-update-activation-environment or systemctl is reachable" >&2
+    exit 1
+}
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $2"; fail=1; fi; }
 apply() { HOME="$1" CONFIG_FILE="$1/.config/infynitae/config" sh "$REPO_DIR/live/settings.sh" apply >/dev/null 2>&1 || true; }
