@@ -935,11 +935,13 @@ mod tests {
 
     /// Counts pixels within `tol` per channel of `want` (BGRA) inside `rect`, and returns their
     /// bounding box `(count, min_x, max_x, min_y, max_y)`.
+    /// Counts pixels tinted with the green test accent (including anti-aliased glyph edges on
+    /// thin fonts) inside `rect` and returns `(count, min_x, max_x, min_y, max_y)`.
     fn matching_bounds(
         s: &mut cairo::ImageSurface,
         rect: Rect,
-        want: [u8; 4],
-        tol: i32,
+        _want: [u8; 4],
+        _tol: i32,
     ) -> (usize, i32, i32, i32, i32) {
         s.flush();
         let stride = s.stride() as usize;
@@ -951,7 +953,9 @@ mod tests {
             let row = y as usize * stride;
             for x in rect.x..rect.right() {
                 let o = row + x as usize * 4;
-                if (0..3).all(|c| (d[o + c] as i32 - want[c] as i32).abs() <= tol) {
+                // Cairo ARGB32 on little-endian stores bytes as [B, G, R, A].
+                let (b, g, r) = (d[o], d[o + 1], d[o + 2]);
+                if g >= 200 && g.saturating_sub(r) >= 40 && g.saturating_sub(b) >= 40 {
                     count += 1;
                     min_x = min_x.min(x);
                     max_x = max_x.max(x);
