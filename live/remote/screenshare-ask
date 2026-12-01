@@ -2,7 +2,8 @@
 # Asked by infynitae-portal before an app shares the screen (the ScreenCast portal): prints
 # "once", "always" or nothing (deny). With SCREENSHARE_ASK="false" it allows without asking.
 # "Always" is offered only to an app with a sandbox app id (one outside a sandbox has none, so
-# it is asked each time). The picker is MENU_PICKER (empty: fuzzel --dmenu).
+# it is asked each time). Uses the edge's question card (infynitae-edge ask), or MENU_PICKER
+# when set.
 #   screenshare-ask -- <app id>
 
 # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
@@ -13,16 +14,37 @@ INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
 case "${SCREENSHARE_ASK:-app}" in
     false | 0 | no | off) echo once; exit 0 ;;
 esac
-PICKER="${MENU_PICKER:-fuzzel --dmenu}"
-app=$(printf '%s' "${1:-}" | tr -d '\n\r' | cut -c1-80)
+
+# the id is shown as text only, on one line, without control characters
+app=$(printf '%s' "${1:-}" | tr '\000-\037\177' ' ' | sed 's/^ *//; s/ *$//' | LC_ALL=C cut -c1-80)
+
+ask_choice() {
+    title="$1"
+    shift
+    if [ -n "${MENU_PICKER:-}" ]; then
+        printf '%s\n' "$@" | $MENU_PICKER
+        return
+    fi
+    edge="$HOME/.local/bin/infynitae-edge"
+    [ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
+    [ -n "$edge" ] && [ -x "$edge" ] || return 1
+    printf '%s\n' "$@" | "$edge" ask "$title"
+}
+
 if [ -n "$app" ]; then
-    once="Allow $app to share the screen this time"
-    always="Always allow $app to share the screen"
-    case "$(printf '%s\n' "Deny" "$once" "$always" | $PICKER)" in
+    title="Allow $app to share the screen?"
+    once="Allow this time"
+    always="Always allow $app"
+    answer=$(ask_choice "$title" "Deny" "$once" "$always") || exit 0
+    case "$answer" in
         "$once") echo once ;;
         "$always") echo always ;;
     esac
 else
-    once="Allow an app outside a sandbox to share the screen"
-    [ "$(printf '%s\n' "Deny" "$once" | $PICKER)" = "$once" ] && echo once
+    title="Allow an app outside a sandbox to share the screen?"
+    once="Allow this time"
+    answer=$(ask_choice "$title" "Deny" "$once") || exit 0
+    if [ "$answer" = "$once" ]; then
+        echo once
+    fi
 fi
