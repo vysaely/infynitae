@@ -7,7 +7,7 @@ use crate::model::{
     HealthSnapshot, HistorySample, MemoryInfo, NvmeInfo, PressureInfo, PsiLine, PsiResource, State,
     SwapDeviceInfo, SystemdInfo, UpdatesInfo, SCHEMA_VERSION,
 };
-use crate::sys::{read_file_tail, run_cmd, statvfs_sizes, SysEnv};
+use crate::sys::{run_cmd, statvfs_sizes, SysEnv};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
@@ -17,7 +17,6 @@ use std::time::Duration;
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
-const SESSION_LOG_TAIL_BYTES: usize = 2 * 1024 * 1024;
 /// A slow compositor turn of at least one 60 Hz frame is counted as a noticeable stall.
 pub const STALL_THRESHOLD_MS: f64 = 16.0;
 const UPDATE_CACHE_MAX_AGE_SECS: i64 = 6 * 3600;
@@ -1523,13 +1522,22 @@ fn parse_slow_turn_ms(line: &str) -> Option<f64> {
     ms_s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Parses the latest compositor session inside `session.log`.
-pub fn parse_session_log(text: &str) -> SessionLogParsed {
+/// Parses the latest compositor session inside `session.log`. Reads the whole log, a line at a time: apps write there
+/// too, so any fixed-size end of it can miss the session's start line and its first stalls.
+pub fn parse_session_log(mut log: impl BufRead) -> SessionLogParsed {
     let mut out = SessionLogParsed::default();
     let mut per_output: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut raw = Vec::new();
 
-    for raw in text.lines() {
-        let line = raw.trim();
+    while {
+        raw.clear();
+        log.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0)
+    } {
+        if !raw.starts_with(b"[infynitae") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&raw);
+        let line = text.trim();
         if let Some(rest) = line.strip_prefix("[infynitae-session] ") {
             if rest.ends_with("Starting Infynitae compositor...") && rest.len() >= 19 {
                 let ts = &rest[..19];
@@ -1568,7 +1576,8 @@ pub fn parse_session_log(text: &str) -> SessionLogParsed {
 }
 
 /// Sums positive deltas across a sequence of cumulative counters from the last hour, handling
-/// compositor restarts when `session_start` changes or a counter resets downward.
+/// compositor restarts when `session_start` changes or the frame count falls. A sample without a `session_start` (older
+/// versions lost it in a long log) is not a restart by itself.
 pub fn compute_window_deltas(
     history_counters: &[&CompositorCounters],
     current: &CompositorCounters,
@@ -1581,9 +1590,10 @@ pub fn compute_window_deltas(
 
     let step =
         |prev: &CompositorCounters, next: &CompositorCounters| -> (u64, u64, u64, u64, u64) {
-            let same_session = prev.session_start == next.session_start
-                && next.frames_total >= prev.frames_total
-                && next.stalls_total >= prev.stalls_total;
+            let same_start = prev.session_start == next.session_start
+                || prev.session_start.is_none()
+                || next.session_start.is_none();
+            let same_session = same_start && next.frames_total >= prev.frames_total;
             if same_session {
                 (
                     next.missed_frames_total
@@ -1659,8 +1669,9 @@ fn check_shell_socket(socket: &Path) -> Option<bool> {
 
 pub fn collect_compositor(env: &SysEnv, history_samples: &[HistorySample]) -> CompositorInfo {
     let session_log_path = env.state_dir.join("session.log");
-    let raw = read_file_tail(&session_log_path, SESSION_LOG_TAIL_BYTES).unwrap_or_default();
-    let parsed = parse_session_log(&raw);
+    let parsed = std::fs::File::open(&session_log_path)
+        .map(|f| parse_session_log(BufReader::new(f)))
+        .unwrap_or_default();
     let counters = CompositorCounters {
         session_start: parsed.session_start.clone(),
         missed_frames_total: parsed.missed_frames_total,
