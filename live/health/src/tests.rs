@@ -1,11 +1,11 @@
 use super::*;
 use crate::collect::{
-    collect_snapshot_with, compute_window_deltas, evaluate_btrfs_metadata, evaluate_cpu,
-    evaluate_disk_space, evaluate_gpu, evaluate_nvme, evaluate_pressure, evaluate_ram,
-    evaluate_swap, evaluate_updates, parse_fstab_names, parse_hwmon_temp, parse_loadavg,
-    parse_meminfo, parse_mountinfo, parse_nvme_cli_json, parse_proc_stat, parse_proc_swaps,
-    parse_psi_file, parse_session_log, parse_smartctl_nvme_json, parse_systemctl_failed,
-    parse_update_status, render_now_text,
+    collect_compositor, collect_snapshot_with, compute_window_deltas, evaluate_btrfs_metadata,
+    evaluate_cpu, evaluate_disk_space, evaluate_gpu, evaluate_nvme, evaluate_pressure,
+    evaluate_ram, evaluate_swap, evaluate_updates, parse_fstab_names, parse_hwmon_temp,
+    parse_loadavg, parse_meminfo, parse_mountinfo, parse_nvme_cli_json, parse_proc_stat,
+    parse_proc_swaps, parse_psi_file, parse_session_log, parse_smartctl_nvme_json,
+    parse_systemctl_failed, parse_update_status, render_now_text,
 };
 use crate::history::{
     append_and_rotate, notify_new_problems, parse_jsonl_date, read_latest_sample,
@@ -428,7 +428,7 @@ fn parses_compositor_session_log_and_computes_1h_deltas_across_restarts() {
 [infynitae] Latency OutputId(1): input to screen p50 11.56 ms, p95 12.15 ms, max 12.18 ms (144 frames); budget 1.63 ms, margin 1.50 ms (direct 1.00, composited 1.50), 86 of 22596 frames in a run missed their refresh (1025 of 6115 after pause); paused 1 times (now)
 [infynitae] Slow turn 92.3 ms: screen off 91.2 ms, auto-lock 1.1 ms
 ";
-    let parsed = parse_session_log(log);
+    let parsed = parse_session_log(log.as_bytes());
     assert_eq!(parsed.session_start.as_deref(), Some("2026-11-28 08:15:00"));
     assert!(parsed.latency_stats_enabled);
     assert_eq!(parsed.missed_frames_total, 86);
@@ -467,6 +467,47 @@ fn parses_compositor_session_log_and_computes_1h_deltas_across_restarts() {
         compute_window_deltas(&[&c1, &c2], &cur),
         (15, 3_000, 3, 4, 0)
     );
+}
+
+#[test]
+fn a_long_session_log_does_not_look_like_a_compositor_restart() {
+    let dir = TestDir::new("long-session-log");
+    let env = fixture_env(dir.path(), 1_795_856_400, false);
+    let latency = "[infynitae] Latency OutputId(1): input to screen p50 6.00 ms, p95 8.00 ms, max 9.00 ms (50 frames); budget 2.00 ms, margin 1.50 ms, 6243 of 3146071 frames in a run missed their refresh (0 of 0 after pause); paused 0 times\n";
+    let stall = "[infynitae] Slow turn 20.0 ms: libinput 20.0 ms\n";
+    let mut log =
+        String::from("[infynitae-session] 2026-11-28 00:33:26 Starting Infynitae compositor...\n");
+    log.push_str(&stall.repeat(24));
+    log.push_str(&"2026-11-28 DEBUG some app writes a lot\n".repeat(80_000)); // about 3 MB
+    log.push_str(latency);
+    std::fs::create_dir_all(&env.state_dir).unwrap();
+    std::fs::write(env.state_dir.join("session.log"), log).unwrap();
+
+    let snap = collect_snapshot_with(&env, &[], |_| None);
+    let sample = |start: Option<&str>, missed, stalls| {
+        let mut s = HistorySample::from_snapshot(&snap);
+        s.compositor_counters = CompositorCounters {
+            session_start: start.map(Into::into),
+            missed_frames_total: missed,
+            frames_total: 3_146_000,
+            stalls_total: stalls,
+            slow_turns_total: stalls,
+            gpu_resets_total: 0,
+        };
+        s
+    };
+    let before = sample(Some("2026-11-28 00:33:26"), 6_200, 24);
+    let now = collect_compositor(&env, std::slice::from_ref(&before));
+    assert_eq!(
+        now.counters.session_start.as_deref(),
+        Some("2026-11-28 00:33:26")
+    );
+    assert_eq!((now.missed_frames_1h, now.stalls_1h), (Some(43), 0));
+
+    // Samples an older version already wrote without the start do not raise the alert again after the update; their
+    // too low stall counts (22 of 24) come back as 2.
+    let now = collect_compositor(&env, &[before, sample(None, 6_243, 22)]);
+    assert_eq!((now.missed_frames_1h, now.stalls_1h), (Some(43), 2));
 }
 
 #[test]
