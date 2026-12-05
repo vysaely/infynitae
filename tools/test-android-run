@@ -89,6 +89,15 @@ check "the file is installed" "$(grep -c "^waydroid app install $APK$" "$STATE/c
 check "the new app opens, not the old one" "$(sed -n 's/^waydroid app launch //p' "$STATE/calls")" org.example.notes
 check "first app: no note" "$(cat "$STATE/notes" 2>/dev/null)" ""
 
+# --record: the new package's name for the caller
+reset
+: > "$STATE/running"
+echo true > "$STATE/prop"
+echo org.example.notes > "$STATE/installs"
+status=0; run --record "$TMP/record" "$APK" || status=$?
+check "record: succeeds" "$status" 0
+check "record: names the new package" "$(cat "$TMP/record")" org.example.notes
+
 # running, window mode on: an app installed before (Waydroid shows no new package)
 reset
 : > "$STATE/running"
@@ -101,5 +110,9 @@ check "update: the running session is used" "$(grep -c 'session start\|session s
 check "update: window mode is not set again" "$(grep -c '^waydroid prop set' "$STATE/calls")" 0
 check "update: nothing opened" "$(grep -c '^waydroid app launch' "$STATE/calls")" 0
 check "update: says where the app is" "$(cut -c1-20 "$STATE/notes")" "Installed or updated"
+
+status=0; run --record "$TMP/record" "$APK" || status=$?
+check "record of an update: succeeds" "$status" 0
+check "record of an update: written, empty" "$(wc -c < "$TMP/record")" 0
 
 exit $fail
