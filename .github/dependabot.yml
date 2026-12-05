@@ -26,3 +26,9 @@ updates:
       # pangocairo and smithay-client-toolkit move as one), not one failing PR each
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+  # The workflow's actions are pinned to a commit (a moved tag cannot change what runs); this
+  # proposes the next release's commit, once a week.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
