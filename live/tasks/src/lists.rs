@@ -314,10 +314,17 @@ pub fn read_startup() -> Result<Startup, String> {
     let blame = run("systemd-analyze", &["--user", "blame", "--no-pager"])
         .map(|t| parse_blame(&t))
         .unwrap_or_default();
-    items.extend(units.into_iter().map(|unit| StartItem {
+    let mut off = read_off(&off_file()?)?;
+    // one enabled again elsewhere is simply on
+    off.retain(|u| !units.contains(u));
+    let units = units
+        .into_iter()
+        .map(|u| (u, true))
+        .chain(off.into_iter().map(|u| (u, false)));
+    items.extend(units.map(|(unit, on)| StartItem {
         name: unit.trim_end_matches(".service").to_string(),
         delay: blame.get(&unit).copied(),
-        on: true,
+        on,
         source: Source::Unit(unit),
     }));
     items.sort_by(|a, b| {
@@ -330,6 +337,39 @@ pub fn read_startup() -> Result<Startup, String> {
         .ok()
         .and_then(|t| parse_startup_time(&t));
     Ok(Startup { items, login })
+}
+
+/// The user units turned off here. systemd lists a disabled unit among all the ones never
+/// enabled, so without this file one turned off could not be found to turn it on again.
+fn off_file() -> Result<PathBuf, String> {
+    std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/state")))
+        .map(|d| d.join("infynitae/tasks/turned-off"))
+        .ok_or_else(|| "Neither XDG_STATE_HOME nor HOME is set".to_string())
+}
+
+pub fn read_off(file: &Path) -> Result<Vec<String>, String> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(t.lines().map(str::to_string).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("Could not read {}: {e}", file.display())),
+    }
+}
+
+pub fn remember_off(file: &Path, unit: &str, off: bool) -> Result<(), String> {
+    let mut units = read_off(file)?;
+    units.retain(|u| u != unit);
+    if off {
+        units.push(unit.to_string());
+    }
+    let text: String = units.iter().map(|u| format!("{u}\n")).collect();
+    let fail = |e| format!("Could not write {}: {e}", file.display());
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    std::fs::write(file, text).map_err(fail)
 }
 
 /// Turns a startup entry on or off.
@@ -349,7 +389,8 @@ pub fn set_startup(source: &Source, on: bool) -> Result<(), String> {
         }
         Source::Unit(unit) => {
             let verb = if on { "enable" } else { "disable" };
-            run("systemctl", &["--user", verb, unit]).map(drop)
+            run("systemctl", &["--user", verb, unit])?;
+            remember_off(&off_file()?, unit, !on)
         }
     }
 }
@@ -495,6 +536,21 @@ mod tests {
         );
         assert_eq!(groups.len(), 1);
         assert_eq!(groups["a.service"], "/x/a.service");
+    }
+
+    #[test]
+    fn a_service_turned_off_here_stays_listed() {
+        let dir = std::env::temp_dir().join(format!("infynitae_tasks_off_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("turned-off");
+        assert!(read_off(&file).unwrap().is_empty());
+        remember_off(&file, "a.service", true).unwrap();
+        remember_off(&file, "b.service", true).unwrap();
+        remember_off(&file, "a.service", true).unwrap();
+        assert_eq!(read_off(&file).unwrap(), ["b.service", "a.service"]);
+        remember_off(&file, "b.service", false).unwrap();
+        assert_eq!(read_off(&file).unwrap(), ["a.service"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

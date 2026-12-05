@@ -208,8 +208,9 @@ fn add_u(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
-/// The compositor's process name: its group is never ended from the list.
-pub const COMPOSITOR: &str = "infynitae";
+/// The compositor and the user's service manager, by process name: ending either ends the
+/// session, so their groups are never ended from the list.
+const SESSION: [&str; 2] = ["infynitae", "systemd"];
 
 /// Groups `procs` (sorted by pid, as [`crate::procs::ProcReader`] reads them) into apps and
 /// background groups. `app_names` are the installed apps' names; `uid` the user's.
@@ -304,7 +305,7 @@ pub fn group(procs: &[Proc], app_names: &[String], uid: u32) -> Vec<Group> {
         g.gpu_ns = add_u(g.gpu_ns, p.gpu_ns);
         g.disk = add_u(g.disk, p.disk);
         g.own |= p.uid == uid;
-        g.session |= &*p.name == COMPOSITOR;
+        g.session |= p.uid == uid && SESSION.contains(&&*p.name);
     }
     for g in &mut groups {
         // a GPU is one device: several processes' shares of it add up to at most all of it
@@ -477,6 +478,8 @@ Exec=/usr/bin/flatpak run --branch=stable --command=discord com.discordapp.Disco
         assert_eq!(firefox.mem, 400);
         assert_eq!(firefox.gpu, Some(100.0));
         assert!(groups[4].session && !groups[5].session);
+        // the user's service manager holds the session too
+        assert!(groups[0].session);
         assert!(!groups[2].own && groups[3].own);
     }
 }
