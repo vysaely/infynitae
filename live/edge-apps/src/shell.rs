@@ -329,7 +329,7 @@ impl WindowMenu {
                 },
                 false,
             ),
-            (WindowMenuAction::Fullscreen, "Fullscreen", false),
+            (WindowMenuAction::Fullscreen, "Fullscreen", self.fullscreen),
             (WindowMenuAction::Close, "Close", false),
         ]
     }
@@ -481,6 +481,8 @@ pub struct Shell {
     /// a right click on a free spot: small menu with "Edit panel" at that point (a right click
     /// alone opened edit mode too easily)
     pub edit_menu: Option<(f64, f64)>,
+    /// the keyboard chose the edit menu's item (an arrow or its letter): it is lit
+    pub edit_menu_keyboard: bool,
     /// the compositor's window menu (`xdg_toplevel.show_window_menu` or `BIND_WINDOW_MENU`)
     pub window_menu: Option<WindowMenu>,
     /// the keyboard shortcut help overlay (`Super+/` or `Super+F1`)
@@ -544,6 +546,7 @@ impl Shell {
             apps_mtime: Vec::new(),
             transient: None,
             edit_menu: None,
+            edit_menu_keyboard: false,
             keyboard_held: false,
             window_menu: None,
             shortcuts: Default::default(),
@@ -960,19 +963,11 @@ impl Shell {
         true
     }
 
-    /// The window menu's card rectangle, kept on the screen.
+    /// The window menu's card rectangle, flipped at the screen's edges.
     pub fn window_menu_rect(&self, w: f64, h: f64) -> Option<Rect> {
         let wm = self.window_menu?;
-        let (mw, mh) = (
-            180.0,
-            PAD_TOP + wm.items().len() as f64 * crate::ui::LIST_ROW_H + PAD_BOTTOM,
-        );
-        Some((
-            wm.at.0.min(w - mw - 4.0).max(4.0),
-            wm.at.1.min(h - mh - 4.0).max(4.0),
-            mw,
-            mh,
-        ))
+        let size = (crate::menu::WIDTH, crate::menu::height(wm.items().len()));
+        Some(crate::menu::place(wm.at, size, (w, h)))
     }
 
     /// The config file changed (a Settings card, `settings.sh set`, the owner's editor): read it
@@ -2339,7 +2334,7 @@ mod tests {
         assert!(sh.active());
         frame(&sh);
         let dump = crate::boxes::text(&sh, 1920.0, 1080.0);
-        assert!(dump.contains("windowmenu 320 180 180 186\n"));
+        assert!(dump.contains("windowmenu 320 180 180 172\n"));
         assert!(dump.contains("hit window/menu 0 "));
         assert!(dump.contains("hit window/menu 4 "));
 
@@ -2373,6 +2368,41 @@ mod tests {
         frame(&sh);
         assert!(sh.key(Key::Escape));
         assert!(!sh.active());
+
+        // A letter chooses the next item starting with it; Enter runs it
+        sh.open_window_menu(wm);
+        frame(&sh);
+        assert!(sh.key(Key::Char('m')));
+        assert!(sh.key(Key::Char('M')));
+        assert_eq!(sh.selected, Some((0, 2)));
+        assert!(!sh.key(Key::Char('x')));
+        assert!(sh.key(Key::Char('c')));
+        assert!(sh.key(Key::Enter));
+        assert_eq!(
+            std::mem::take(&mut sh.actions)[0].0,
+            Action::ShellCommand("{\"id\":1,\"cmd\":\"close\",\"element\":[42,7]}\n".into())
+        );
+
+        // A fullscreen window's menu shows Fullscreen checked
+        let wm_full = WindowMenu {
+            fullscreen: true,
+            ..wm
+        };
+        assert_eq!(
+            wm_full.items()[3],
+            (WindowMenuAction::Fullscreen, "Fullscreen", true)
+        );
+
+        // At the screen's bottom right corner the menu opens left of and above the pointer, so
+        // no item is under it
+        sh.open_window_menu(WindowMenu {
+            at: (1910.0, 1070.0),
+            ..wm
+        });
+        assert_eq!(
+            sh.window_menu_rect(1920.0, 1080.0),
+            Some((1730.0, 898.0, 180.0, 172.0))
+        );
     }
 
     #[test]

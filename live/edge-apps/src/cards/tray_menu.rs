@@ -27,6 +27,59 @@ pub struct MenuEntry {
     pub label: String,
     pub enabled: bool,
     pub separator: bool,
+    /// a check or radio item that is on
+    pub checked: bool,
+    /// a submenu's name: its entries follow it one level deeper; a click on it does nothing
+    pub submenu: bool,
+    /// how many submenus deep it is
+    pub depth: u8,
+}
+
+/// One entry of a dbusmenu layout as the app sends it, its submenu's entries in `children`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Node {
+    id: i32,
+    label: String,
+    visible: bool,
+    enabled: bool,
+    separator: bool,
+    checked: bool,
+    children: Vec<Node>,
+}
+
+/// The menu as one list: a submenu's name, then its entries one level deeper. Hidden entries and
+/// ones without a label go, and with them an empty submenu.
+fn flatten(nodes: &[Node], depth: u8, out: &mut Vec<MenuEntry>) {
+    for n in nodes.iter().filter(|n| n.visible) {
+        if n.separator {
+            out.push(MenuEntry {
+                id: n.id,
+                separator: true,
+                depth,
+                ..MenuEntry::default()
+            });
+            continue;
+        }
+        if n.label.is_empty() {
+            continue;
+        }
+        let head = out.len();
+        out.push(MenuEntry {
+            id: n.id,
+            label: n.label.clone(),
+            enabled: n.enabled,
+            separator: false,
+            checked: n.checked,
+            submenu: !n.children.is_empty(),
+            depth,
+        });
+        if !n.children.is_empty() {
+            flatten(&n.children, depth.saturating_add(1), out);
+            if out.len() == head + 1 {
+                out.pop();
+            }
+        }
+    }
 }
 
 /// One tray app's menu and where to send a click.
@@ -110,6 +163,7 @@ pub fn parse_fixture(text: &str) -> MenusData {
             },
             enabled: true,
             separator: f[4] == "-",
+            ..MenuEntry::default()
         });
     }
     d
@@ -129,46 +183,56 @@ type Item = (
     Vec<zbus::OwnedVariant>,
 );
 
+/// One layout entry and its submenu's entries, read from the variants of `GetLayout`.
+fn node(v: zbus::OwnedVariant) -> Option<Node> {
+    let (id, p, children) = Item::try_from(v).ok()?;
+    let text = |k: &str| {
+        p.get(k)
+            .and_then(|v| <&str>::try_from(v).ok())
+            .unwrap_or("")
+            .to_string()
+    };
+    let flag = |k: &str| {
+        p.get(k)
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(true)
+    };
+    let toggle_on = p.get("toggle-state").and_then(|v| i32::try_from(v).ok()) == Some(1);
+    Some(Node {
+        id,
+        label: clean_label(&text("label")),
+        visible: flag("visible"),
+        enabled: flag("enabled"),
+        separator: text("type") == "separator",
+        checked: !text("toggle-type").is_empty() && toggle_on,
+        children: children.into_iter().filter_map(node).collect(),
+    })
+}
+
 fn fetch_menu(conn: &zbus::Connection, bus: &str, path: &str) -> Vec<MenuEntry> {
     zbus::block_on(async {
         let Ok(proxy) = zbus::Proxy::new(conn, bus, path, "com.canonical.dbusmenu").await else {
             return Vec::new();
         };
         let _ = proxy.call::<&str, (i32,), bool>("AboutToShow", &(0,)).await;
-        let props = ["label", "visible", "enabled", "type"];
+        let props = [
+            "label",
+            "visible",
+            "enabled",
+            "type",
+            "toggle-type",
+            "toggle-state",
+        ];
+        // depth -1: the submenus' entries too
         let Ok((_, (_, _, children))) = proxy
-            .call::<_, _, Layout>("GetLayout", &(0i32, 1i32, &props[..]))
+            .call::<_, _, Layout>("GetLayout", &(0i32, -1i32, &props[..]))
             .await
         else {
             return Vec::new();
         };
+        let nodes: Vec<Node> = children.into_iter().filter_map(node).collect();
         let mut out = Vec::new();
-        for child in children {
-            let Ok((id, p, _)) = Item::try_from(child) else {
-                continue;
-            };
-            let text = |k: &str| {
-                p.get(k)
-                    .and_then(|v| <&str>::try_from(v).ok())
-                    .unwrap_or("")
-                    .to_string()
-            };
-            let flag = |k: &str| {
-                p.get(k)
-                    .and_then(|v| bool::try_from(v).ok())
-                    .unwrap_or(true)
-            };
-            let separator = text("type") == "separator";
-            let label = clean_label(&text("label"));
-            if flag("visible") && (separator || !label.is_empty()) {
-                out.push(MenuEntry {
-                    id,
-                    label,
-                    enabled: flag("enabled"),
-                    separator,
-                });
-            }
-        }
+        flatten(&nodes, 0, &mut out);
         out
     })
 }
@@ -230,6 +294,8 @@ impl MenuCard {
 }
 
 const SEP_H: f64 = 9.0;
+/// How far a submenu's entries stand in from its name.
+const SUB_INDENT: f64 = 12.0;
 
 /// Draws one small-menu row (tray menu or window menu), with a check mark when `checked`.
 #[allow(clippy::too_many_arguments)]
@@ -321,7 +387,8 @@ impl Card for MenuCard {
                 y += SEP_H;
                 continue;
             }
-            let r = (body.0, y, body.2, ui::LIST_ROW_H);
+            let indent = f64::from(e.depth) * SUB_INDENT;
+            let r = (body.0 + indent, y, body.2 - indent, ui::LIST_ROW_H);
             draw_menu_row(
                 cr,
                 cx,
@@ -329,8 +396,8 @@ impl Card for MenuCard {
                 ENTRY + i as u32,
                 r,
                 &e.label,
-                e.enabled,
-                false,
+                e.enabled && !e.submenu,
+                e.checked,
             );
             y += ui::LIST_ROW_H;
         }
@@ -348,7 +415,7 @@ impl Card for MenuCard {
         let Some(e) = hit
             .checked_sub(ENTRY)
             .and_then(|i| m.entries.get(i as usize))
-            .filter(|e| e.enabled && !e.separator)
+            .filter(|e| e.enabled && !e.separator && !e.submenu)
         else {
             return false;
         };
@@ -372,6 +439,79 @@ mod tests {
         assert_eq!(clean_label("_Library"), "Library");
         assert_eq!(clean_label("a__b"), "a_b");
         assert_eq!(word_id("chrome_status/icon 1;x"), "chrome_statusicon1x");
+    }
+
+    fn leaf(id: i32, label: &str) -> Node {
+        Node {
+            id,
+            label: label.into(),
+            visible: true,
+            enabled: true,
+            ..Node::default()
+        }
+    }
+
+    #[test]
+    fn submenus_list_their_entries_under_their_name_and_checks_show() {
+        let nodes = vec![
+            Node {
+                checked: true,
+                ..leaf(1, "Show window")
+            },
+            Node {
+                children: vec![leaf(3, "Low"), leaf(4, "High")],
+                ..leaf(2, "Quality")
+            },
+            Node {
+                children: vec![Node {
+                    visible: false,
+                    ..leaf(6, "Hidden")
+                }],
+                ..leaf(5, "Empty")
+            },
+            leaf(7, "Quit"),
+        ];
+        let mut out = Vec::new();
+        flatten(&nodes, 0, &mut out);
+        let got: Vec<(i32, bool, bool, u8)> = out
+            .iter()
+            .map(|e| (e.id, e.checked, e.submenu, e.depth))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1, true, false, 0),
+                (2, false, true, 0),
+                (3, false, false, 1),
+                (4, false, false, 1),
+                (7, false, false, 0)
+            ]
+        );
+
+        // a click on the submenu's name sends nothing; one on its entry sends that entry
+        let th = Theme::from_config(&crate::config::Config::from_text(""));
+        let cx = test_cx(&th);
+        let mut c = MenuCard::new("app");
+        let mut d = MenusData::default();
+        d.menus.insert(
+            "app".into(),
+            Menu {
+                bus: ":1.3".into(),
+                path: "/Menu".into(),
+                entries: out,
+            },
+        );
+        c.apply("traymenu", &d as &dyn Any);
+        let press = |hit| Event::Press {
+            hit,
+            button: Button::Left,
+            at: (0.0, 0.0),
+        };
+        let mut acts = Vec::new();
+        assert!(!c.event(&press(ENTRY + 1), &cx, &mut acts));
+        assert!(acts.is_empty());
+        assert!(c.event(&press(ENTRY + 2), &cx, &mut acts));
+        assert!(matches!(&acts[0], Action::Run(s) if s.contains("int32:3 ")));
     }
 
     #[test]

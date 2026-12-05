@@ -12,6 +12,7 @@ mod draw;
 mod edit;
 mod icons;
 mod locate;
+mod menu;
 mod notify;
 mod notify_server;
 mod panel;

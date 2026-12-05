@@ -1531,6 +1531,9 @@ impl PointerHandler for ManagerApp {
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover_pos = Some(ev.position);
+                    if let Some(menu) = self.state.context_menu.as_mut() {
+                        menu.selected = None;
+                    }
                     self.update_cursor();
                     self.dirty = true;
                 }

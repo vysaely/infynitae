@@ -179,6 +179,19 @@ impl Shell {
                         false
                     }
                 }
+                Key::Char(c) => {
+                    let at = self
+                        .selected
+                        .filter(|_| self.keyboard)
+                        .map(|(_, h)| h as usize);
+                    let items = wm.items();
+                    let Some(i) = crate::menu::by_letter(items.iter().map(|it| it.1), at, c) else {
+                        return false;
+                    };
+                    self.keyboard = true;
+                    self.selected = Some((0, i as u32));
+                    true
+                }
                 _ => false,
             };
         }
@@ -319,8 +332,29 @@ impl Shell {
                 _ => false,
             };
         }
-        if k == Key::Escape && self.edit_menu.take().is_some() {
-            return true;
+        if self.edit_menu.is_some() {
+            // the menu takes the keyboard while it is open: its one item is chosen with an arrow
+            // or its letter, Enter edits, Escape takes the menu away
+            return match k {
+                Key::Escape => {
+                    self.edit_menu = None;
+                    true
+                }
+                Key::Enter => {
+                    self.edit_menu = None;
+                    let (w, h) = self.open_screen();
+                    self.enter_edit(w, h)
+                }
+                Key::Up | Key::Down | Key::Tab | Key::BackTab | Key::Home | Key::End => {
+                    self.edit_menu_keyboard = true;
+                    true
+                }
+                Key::Char(c) if c.eq_ignore_ascii_case(&'e') => {
+                    self.edit_menu_keyboard = true;
+                    true
+                }
+                _ => false,
+            };
         }
         match k {
             Key::Escape => {

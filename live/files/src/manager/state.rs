@@ -162,6 +162,8 @@ pub struct ContextMenuState {
     pub target_paths: Vec<PathBuf>,
     pub target_drive: Option<DrivePlace>,
     pub items: Vec<ContextMenuItem>,
+    /// the item an arrow key or a typed letter chose; pointer motion clears it
+    pub selected: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -2346,7 +2348,7 @@ impl ManagerState {
             });
             if single && !single_is_dir {
                 items.push(ContextMenuItem {
-                    label: "Open with...".to_string(),
+                    label: "Open with".to_string(),
                     action: ContextMenuAction::OpenWith,
                     danger: false,
                     enabled: true,
@@ -2477,6 +2479,7 @@ impl ManagerState {
                 target_paths,
                 target_drive: None,
                 items,
+                selected: None,
             });
         }
         fx
@@ -2515,7 +2518,7 @@ impl ManagerState {
                         });
                         if drive.removable {
                             items.push(ContextMenuItem {
-                                label: "Format...".to_string(),
+                                label: "Format".to_string(),
                                 action: ContextMenuAction::FormatDrive,
                                 danger: true,
                                 enabled: true,
@@ -2567,6 +2570,7 @@ impl ManagerState {
                 target_paths,
                 target_drive,
                 items,
+                selected: None,
             });
         } else {
             self.context_menu = None;
@@ -2728,6 +2732,60 @@ impl ManagerState {
         }
     }
 
+    /// Keys while the context menu is open: it takes them all, so an arrow never moves the file
+    /// cursor under it. Arrows, Tab, Home and End step over the items that can run, a letter
+    /// chooses the next item starting with it, Enter or Space runs the chosen one.
+    fn context_menu_key(&mut self, key: ManagerKey, mods: KeyMods) -> Vec<ManagerEffect> {
+        let Some(menu) = self.context_menu.as_mut() else {
+            return Vec::new();
+        };
+        let usable: Vec<usize> = (0..menu.items.len())
+            .filter(|&i| menu.items[i].enabled)
+            .collect();
+        let Some((&first, &last)) = usable.first().zip(usable.last()) else {
+            return Vec::new();
+        };
+        let at = menu
+            .selected
+            .and_then(|s| usable.iter().position(|&i| i == s));
+        let back = matches!(key, ManagerKey::Up) || (key == ManagerKey::Tab && mods.shift);
+        menu.selected = match key {
+            ManagerKey::Home => Some(first),
+            ManagerKey::End => Some(last),
+            ManagerKey::Up | ManagerKey::Down | ManagerKey::Tab => Some(match (at, back) {
+                (None, false) => first,
+                (None, true) => last,
+                (Some(k), false) => usable[(k + 1) % usable.len()],
+                (Some(k), true) => usable[(k + usable.len() - 1) % usable.len()],
+            }),
+            ManagerKey::Char(c) if !mods.ctrl && !mods.alt => {
+                let c = c.to_lowercase().next();
+                let n = usable.len();
+                let start = at.map_or(0, |k| k + 1);
+                let found = (0..n).map(|k| usable[(start + k) % n]).find(|&i| {
+                    menu.items[i]
+                        .label
+                        .chars()
+                        .next()
+                        .and_then(|f| f.to_lowercase().next())
+                        == c
+                });
+                found.or(menu.selected)
+            }
+            ManagerKey::Enter | ManagerKey::Space => {
+                return match menu.selected {
+                    Some(i) => {
+                        let action = menu.items[i].action;
+                        self.trigger_context_action(action)
+                    }
+                    None => Vec::new(),
+                };
+            }
+            _ => menu.selected,
+        };
+        Vec::new()
+    }
+
     pub fn request_quit(&mut self) -> Vec<ManagerEffect> {
         if self.active_job.is_some() {
             self.notice = Some(StatusNotice {
@@ -2807,6 +2865,10 @@ impl ManagerState {
             }
             self.notice = None;
             return Vec::new();
+        }
+
+        if self.context_menu.is_some() {
+            return self.context_menu_key(key, mods);
         }
 
         // Global manager shortcuts (work even when text boxes aren't intercepting them).
@@ -3570,6 +3632,69 @@ mod tests {
         let fx = st.handle_key(ManagerKey::Enter, KeyMods::default());
         apply_loads_sync(&mut st, fx);
         assert!(!env.home.join("alpha.txt").exists());
+    }
+
+    #[test]
+    fn context_menu_keys_choose_items_and_never_reach_the_file_list() {
+        let env = TestEnv::new("ctx-keys");
+        let mut st = env.make_state();
+        let alpha_vi = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].display_name == "alpha.txt")
+            .unwrap();
+        let _ = st.open_context_menu(PaneId::Left, Some(alpha_vi), (260.0, 180.0));
+        let labels: Vec<&str> = st
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Open",
+                "Open with",
+                "Copy",
+                "Cut",
+                "Paste",
+                "Rename",
+                "Move to trash",
+                "Properties",
+                "Open terminal here"
+            ]
+        );
+        let none = KeyMods::default();
+        let key = |st: &mut ManagerState, k| {
+            let _ = st.handle_key(k, none);
+            st.context_menu.as_ref().map(|m| m.selected)
+        };
+        let cursor = st.active_pane().cursor;
+        assert_eq!(key(&mut st, ManagerKey::Down), Some(Some(0)));
+        assert_eq!(key(&mut st, ManagerKey::Up), Some(Some(8)));
+        assert_eq!(key(&mut st, ManagerKey::Down), Some(Some(0)));
+        // the arrows moved the menu's choice, not the file cursor under it
+        assert_eq!(st.active_pane().cursor, cursor);
+        // a letter: the next item starting with it, wrapping round
+        assert_eq!(key(&mut st, ManagerKey::Char('o')), Some(Some(1)));
+        assert_eq!(key(&mut st, ManagerKey::Char('O')), Some(Some(8)));
+        assert_eq!(key(&mut st, ManagerKey::Char('o')), Some(Some(0)));
+        // Paste is off (nothing copied): letters and arrows step over it
+        assert_eq!(key(&mut st, ManagerKey::Char('p')), Some(Some(7)));
+        assert_eq!(key(&mut st, ManagerKey::Char('c')), Some(Some(2)));
+        assert_eq!(key(&mut st, ManagerKey::Down), Some(Some(3)));
+        assert_eq!(key(&mut st, ManagerKey::Down), Some(Some(5)));
+        assert_eq!(key(&mut st, ManagerKey::Char('x')), Some(Some(5)));
+        assert_eq!(key(&mut st, ManagerKey::End), Some(Some(8)));
+        // other keys do nothing while it is open; Enter runs the chosen item
+        assert_eq!(key(&mut st, ManagerKey::Delete), Some(Some(8)));
+        assert!(env.home.join("alpha.txt").exists());
+        let _ = key(&mut st, ManagerKey::Char('p'));
+        assert_eq!(key(&mut st, ManagerKey::Enter), None);
+        assert!(st.properties.is_some());
     }
 
     #[test]
