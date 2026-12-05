@@ -115,11 +115,6 @@ pub const TABLE: &[Setting] = &[
         "Super+Shift+S; empty: the built-in one",
     ),
     used(
-        "MONITOR_LOG_DIR",
-        "Lab log folder",
-        "lab*.log files for the System monitor's GPU card",
-    ),
-    used(
         "SCREEN_LOCKER",
         "Lock screen command",
         "Super+Shift+L; auto: infynitae-lock",

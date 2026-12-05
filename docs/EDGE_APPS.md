@@ -835,7 +835,7 @@ nothing run.
 | Replay: on and off, save a clip, open the folder | rs/modules/child.rs:127-153, switches.rs:508; c:4328-4339 | ea/cards/quick.rs:224-234 | quick.rs `height_counts_rows_and_the_replay_buttons`; VM `pcards.py` | same commands |
 | Drives: list, eject | rs/modules/drives.rs:25, 466 | ea/cards/files.rs:24, 493 | files.rs `parse_mountinfo_and_fstab_picks_exactly_gvfs_show_and_user_removable_mounts` | same |
 | Memory: RAM, top apps, close background apps | rs/modules/memory.rs:17-379 | ea/cards/monitor.rs:35, 240 | monitor.rs `memory_card_status_and_events_with_cx_windows` | same |
-| System: GPU, the lab's line, Pause | rs/modules/system.rs:15-577 | ea/cards/monitor.rs:44, 1175, 1680 | monitor.rs `parses_real_amd_sysfs_and_lab_outputs` | same |
+| System: GPU | rs/modules/system.rs:15-577 | ea/cards/monitor.rs | monitor.rs `parses_real_amd_sysfs_outputs` | same; the lab's line and Pause removed 2026-12-06 |
 | Tray items, Activate, the app's own menu (dbusmenu) | rs/modules/tray.rs:735-842; c:618-855 | ea/cards/apps.rs:1156, 1352-1392, ea/cards/tray_menu.rs:81, 133 | apps.rs `background_parser_captures_folder_statuses_and_activation`; tray_menu.rs `a_click_sends_the_entry_and_unsafe_names_send_nothing` | same |
 | Tray menu for apps without one: Open, Quit, Force Kill | rs/modules/tray.rs:98-124, 844-880; c:3973-3986 (`control-menu apps-kill`) | none (the app's card instead) | none | missing |
 | Background apps without a tray icon | c:1457 (`control-menu apps-list`) | none (tray items and capture only, ea/cards/apps.rs:1452-1476) | none | missing (C edge only) |

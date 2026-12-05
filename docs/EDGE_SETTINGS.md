@@ -397,7 +397,6 @@ the section differ.
 | Sharper when zoomed in | Pick | `MAX_APP_SCALE` | Never `1`, 2x, 3x | save |
 | When apps redraw sharper | Pick | `ZOOM_SHARPEN` | After the zoom stops `after`, While zooming `live` | save |
 | Screenshot command | Text | `SCREENSHOT_CMD` | empty: the built-in one | use |
-| Lab log folder | Text | `MONITOR_LOG_DIR` | a folder of `lab*.log` files for the System monitor's GPU card | use |
 | Lock screen command | Text | `SCREEN_LOCKER` | `auto`: infynitae-lock | use |
 | Update signing key | Text | `UPDATE_SIGNING_KEY` | a GnuPG fingerprint or an SSH key | use |
 

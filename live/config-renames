@@ -10,3 +10,4 @@ CLIPBOARD_PICKER     -                    # Super+V's picker; MENU_PICKER, or BI
 CONTROL_MENU         -                    # Super+A's command; BIND_CONTROL and EXEC_ since 2026-11-25
 PANELS_SNAP          -                    # the old edges' widget placement; nothing read them since 2026-11-24
 PANELS_OVERLAP       -
+MONITOR_LOG_DIR      -                    # a folder of training logs for the GPU card, and its Pause button; removed 2026-12-06 (not a desktop job)

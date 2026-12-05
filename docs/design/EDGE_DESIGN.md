@@ -54,8 +54,7 @@ brightness can be set). Last line: "Output: Headphones" left, "Change" right (op
 
 ### System (`system`)
 Title "System", hint the GPU's name ("RX 7800 XT"). Three columns: GPU %, VRAM GB, Temp C; each a muted
-11 px label, the value in 22 px semibold, a thin bar under. Optional last line: what runs on the GPU
-("Training V17f · ends 18:20") with an action ("Pause").
+11 px label, the value in 22 px semibold, a thin bar under.
 
 ### Memory (`memory`)
 Title "Memory", hint "19.6 of 32 GB" (the used number in text colour). A thin bar. Then the apps that use the

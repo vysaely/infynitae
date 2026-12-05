@@ -584,8 +584,6 @@ pub struct Config {
     pub opacity: f64,
     /// SWITCH_LOOK
     pub switch_look: String,
-    /// MONITOR_LOG_DIR: optional folder of lab*.log files for the System monitor GPU card
-    pub monitor_log_dir: Option<PathBuf>,
     /// BIND_* and EXEC_* overrides from config (for shortcut help and custom commands)
     pub keys: std::collections::HashMap<String, String>,
     /// PRIVACY_APPS, lowercase, split as the compositor splits it (`parse_list`): their
@@ -642,7 +640,6 @@ impl Config {
             tray_card: "menu".into(),
             opacity: 1.0, // solid since 2026-11-22: readable over any wallpaper
             switch_look: "rows".into(),
-            monitor_log_dir: None,
             keys: std::collections::HashMap::new(),
             privacy_apps: Vec::new(),
         };
@@ -731,11 +728,6 @@ impl Config {
                     }
                 }
                 "SWITCH_LOOK" => c.switch_look = value_text(v).to_ascii_lowercase(),
-                "MONITOR_LOG_DIR" => {
-                    let t = value_text(v);
-                    let t = t.trim();
-                    c.monitor_log_dir = (!t.is_empty()).then(|| crate::paths::expand_home(t));
-                }
                 "CONTROL_MODULES" => {
                     // the control panel's modules before PANEL_CONTROL; "apps" there was the tray
                     let t = value_text(v);
