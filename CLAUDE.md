@@ -20,12 +20,12 @@ history, hidden from search by `.ignore`.
   `infynitae-update`. A script must keep working with the binaries installed
   before an update (e.g. a renamed helper falls back to its old name). Work on branches in a separate worktree.
 - **Builds on the owner's PC pause the lab first** (owner 2026-11-12: "pause the ai training and just continue
-  whenever done"): `~/aevyternae-mind/scripts/lab-pause on` before cargo build/check/test/clippy, `lab-pause off`
+  whenever done"): `lab-pause on` (the lab's own script) before cargo build/check/test/clippy, `lab-pause off`
   after (training resumes from its last checkpoint). Never build beside a running training. Tests still only through
   the sandboxes (`safe-cargo`, `safe-run`): never against the live desktop. GitHub CI runs on every push (fmt,
   check, build, test, clippy, verify-architecture, verify-test-efficacy, foundation docs, C helpers); the test VM
-  (`~/.cache/infynitae-vm/run/`, software rendering, its own CPUs) for what needs a screen. Lab files in
-  `~/aevyternae-mind` are not ours.
+  (`~/.cache/infynitae-vm/run/`, software rendering, its own CPUs) for what needs a screen. The lab's files
+  are not ours.
 - **Flaky test**: `t1_transform inc3_f09_bounded_resource_cycles` counts `/proc/self/fd` while other tests run;
   if it is the only failure, rerun the failed jobs (`gh run rerun <id> --failed`).
 - **Tests**: most are real Wayland clients against the headless backend (`crates/infynitae-backend-headless/tests`,
@@ -36,7 +36,7 @@ history, hidden from search by `.ignore`.
 - **No emoji or status symbols** in anything the system shows or in docs: plain words (maths and arrows are fine).
 - **Merging**: to `main` only when CI is green; commit messages end with the attribution line the session gives.
 - **Another agent works here too** (agy, see `AGENTS.md`): claim work in "Working on now" at the top of
-  `~/.claude/projects/-home-vysaely/memory/open-tasks.md` before starting, and log the result there.
+  the coordination board before starting, and log the result there.
 - Don't restart the owner's replay recorder (`infynitae-reload recorder`, or Super+Shift+BackSpace): it clears
   the last 20 minutes they may want to save.
 

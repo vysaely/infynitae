@@ -1,6 +1,6 @@
 # Infynitae vs Windows 11 for gaming on this PC: performance and latency review (2026-11-12)
 
-Read-only review. Nothing in `~/infynitae` was built, run or edited. Code references are to the low-latency branch `/mnt/II/vysaely/wt-lowlat` (PR #50, head `1c5001d`) unless marked otherwise; `drm` means `crates/infynitae-backend-drm/src/lib.rs` and `wl/` means `crates/infynitae-wayland/src/`. System facts were read from `/sys`, `/proc`, `pacman`, `vulkaninfo`, `modetest`, `edid-decode` and `~/.local/state/infynitae/session.log`. Points already covered by `REVIEW-2026-11-11-window-states.md` are not repeated.
+Read-only review. Nothing in `~/infynitae` was built, run or edited. Code references are to the low-latency branch (PR #50, head `1c5001d`) unless marked otherwise; `drm` means `crates/infynitae-backend-drm/src/lib.rs` and `wl/` means `crates/infynitae-wayland/src/`. System facts were read from `/sys`, `/proc`, `pacman`, `vulkaninfo`, `modetest`, `edid-decode` and `~/.local/state/infynitae/session.log`. Points already covered by `REVIEW-2026-11-11-window-states.md` are not repeated.
 
 Statements marked **(inferred)** come from my knowledge of Xwayland, Mesa or DXVK behaviour and were not confirmed on this machine.
 
