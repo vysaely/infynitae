@@ -838,7 +838,7 @@ const ART = {
 /* Example filesystem shared by both windows */
 function makeFS() {
   return {
-    "/home/vysaely": [
+    "/home/user": [
       { name: "Documents", dir: true, mod: "Today 08:10", ts: 1795853400 },
       { name: "Downloads", dir: true, mod: "Yesterday", ts: 1795760000 },
       { name: "Pictures", dir: true, mod: "25 Nov", ts: 1795500000 },
@@ -849,7 +849,7 @@ function makeFS() {
       { name: ".bashrc", kind: "text", hidden: true, size: 1420, mod: "14 Oct", ts: 1791900000,
         snippet: "# ~/.bashrc\nexport EDITOR=nvim\nalias gs='git status -sb'\n" },
     ],
-    "/home/vysaely/Documents": [
+    "/home/user/Documents": [
       { name: "Notes", dir: true, mod: "Today 08:05", ts: 1795853100 },
       { name: "notes-2026.md", kind: "text", mime: "text/markdown", size: 4280, mod: "Today 08:02", ts: 1795852920,
         snippet: "# Desktop notes\n\n- Check portal FileChooser options\n- Verify drives I to VI in Places\n- Keep 8 px corners from WINDOW_CORNERS\n- Test Firefox Ctrl+O and Ctrl+S in VM\n" },
@@ -859,30 +859,30 @@ function makeFS() {
       { name: ".draft-backup.md", kind: "text", mime: "text/markdown", hidden: true, size: 910, mod: "20 Nov", ts: 1795080000,
         snippet: "Draft notes kept hidden until Ctrl+H is pressed.\n" },
     ],
-    "/home/vysaely/Documents/Notes": [
+    "/home/user/Documents/Notes": [
       { name: "shortcuts.txt", kind: "text", mime: "text/plain", size: 820, mod: "Today 08:05", ts: 1795853100,
         snippet: "Ctrl+L  Edit path\nCtrl+F  Search\nCtrl+H  Hidden files\nAlt+P   Preview pane\n" },
     ],
-    "/home/vysaely/Downloads": [
+    "/home/user/Downloads": [
       { name: "desktop-capture.png", kind: "image", mime: "image/png", size: 618400, dims: "2560 x 1440", art: "canvas", mod: "Today 07:50", ts: 1795852200 },
       { name: "wallpaper-ridge.webp", kind: "image", mime: "image/webp", size: 412900, dims: "3840 x 2160", art: "ridge", mod: "Yesterday", ts: 1795740000 },
       { name: "arch-notes.pdf", kind: "file", mime: "application/pdf", size: 1294000, mod: "23 Nov", ts: 1795350000 },
     ],
-    "/home/vysaely/Pictures": [
+    "/home/user/Pictures": [
       { name: "Wallpapers", dir: true, mod: "25 Nov", ts: 1795500000 },
       { name: "city-night.jpg", kind: "image", mime: "image/jpeg", size: 1840000, dims: "2560 x 1440", art: "night", mod: "25 Nov", ts: 1795500000 },
       { name: "edge-screenshot.png", kind: "image", mime: "image/png", size: 514200, dims: "1920 x 1080", art: "canvas", mod: "22 Nov", ts: 1795240000 },
       { name: "ridge-dark.png", kind: "image", mime: "image/png", size: 932000, dims: "3840 x 2160", art: "ridge", mod: "19 Nov", ts: 1794990000 },
     ],
-    "/home/vysaely/Pictures/Wallpapers": [
+    "/home/user/Pictures/Wallpapers": [
       { name: "ridge-dark.png", kind: "image", mime: "image/png", size: 932000, dims: "3840 x 2160", art: "ridge", mod: "19 Nov", ts: 1794990000 },
       { name: "city-night.jpg", kind: "image", mime: "image/jpeg", size: 1840000, dims: "2560 x 1440", art: "night", mod: "25 Nov", ts: 1795500000 },
     ],
-    "/home/vysaely/Videos": [
+    "/home/user/Videos": [
       { name: "replay-2026-11-27.mp4", kind: "file", mime: "video/mp4", size: 48200000, mod: "Yesterday", ts: 1795730000 },
     ],
-    "/home/vysaely/Music": [],
-    "/home/vysaely/Desktop": [],
+    "/home/user/Music": [],
+    "/home/user/Desktop": [],
     "/": [
       { name: "home", dir: true, mod: "10 Nov", ts: 1794200000 },
       { name: "mnt", dir: true, mod: "Today", ts: 1795850000 },
@@ -911,21 +911,21 @@ function makeFS() {
 }
 
 const RECENT_LIST = [
-  { path: "/home/vysaely/Documents/notes-2026.md", folder: "~/Documents" },
-  { path: "/home/vysaely/Downloads/desktop-capture.png", folder: "~/Downloads" },
-  { path: "/home/vysaely/Pictures/city-night.jpg", folder: "~/Pictures" },
-  { path: "/home/vysaely/Documents/report-q4.pdf", folder: "~/Documents" },
+  { path: "/home/user/Documents/notes-2026.md", folder: "~/Documents" },
+  { path: "/home/user/Downloads/desktop-capture.png", folder: "~/Downloads" },
+  { path: "/home/user/Pictures/city-night.jpg", folder: "~/Pictures" },
+  { path: "/home/user/Documents/report-q4.pdf", folder: "~/Documents" },
   { path: "/mnt/V/transfer-readme.txt", folder: "/mnt/V" },
 ];
 
 const HOME_PLACES = [
-  { label: "Home", path: "/home/vysaely", icon: "home" },
-  { label: "Documents", path: "/home/vysaely/Documents", icon: "folder" },
-  { label: "Downloads", path: "/home/vysaely/Downloads", icon: "folder" },
-  { label: "Pictures", path: "/home/vysaely/Pictures", icon: "folder" },
-  { label: "Videos", path: "/home/vysaely/Videos", icon: "folder" },
-  { label: "Music", path: "/home/vysaely/Music", icon: "folder" },
-  { label: "Desktop", path: "/home/vysaely/Desktop", icon: "folder" },
+  { label: "Home", path: "/home/user", icon: "home" },
+  { label: "Documents", path: "/home/user/Documents", icon: "folder" },
+  { label: "Downloads", path: "/home/user/Downloads", icon: "folder" },
+  { label: "Pictures", path: "/home/user/Pictures", icon: "folder" },
+  { label: "Videos", path: "/home/user/Videos", icon: "folder" },
+  { label: "Music", path: "/home/user/Music", icon: "folder" },
+  { label: "Desktop", path: "/home/user/Desktop", icon: "folder" },
 ];
 
 const FILTERS = [
@@ -1013,7 +1013,7 @@ function createPicker(opts) {
     for (const [d, list] of Object.entries(fs)) {
       for (const e of list) {
         if (e.dir) continue;
-        out.push({ ...e, fullPath: joinPath(d, e.name), folderNote: d.replace("/home/vysaely", "~") });
+        out.push({ ...e, fullPath: joinPath(d, e.name), folderNote: d.replace("/home/user", "~") });
       }
     }
     return out;
@@ -1100,7 +1100,7 @@ function createPicker(opts) {
     }
     const name = S.saveName.trim();
     if (!name || name.includes("/")) return;
-    const targetDir = S.dir === "recent" ? "/home/vysaely/Documents" : S.dir;
+    const targetDir = S.dir === "recent" ? "/home/user/Documents" : S.dir;
     const exists = (fs[targetDir] || []).some(e => !e.dir && e.name === name);
     if (exists && !forceReplace) {
       S.confirmOverwrite = { dir: targetDir, name };
@@ -1127,10 +1127,10 @@ function createPicker(opts) {
   function breadcrumbs() {
     if (S.dir === "recent") return [{ label: "Recent", path: "recent" }];
     if (S.dir === "/") return [{ label: "I (/)", path: "/" }];
-    if (S.dir.startsWith("/home/vysaely")) {
-      const rest = S.dir.slice("/home/vysaely".length).split("/").filter(Boolean);
-      const out = [{ label: "Home", path: "/home/vysaely" }];
-      let acc = "/home/vysaely";
+    if (S.dir.startsWith("/home/user")) {
+      const rest = S.dir.slice("/home/user".length).split("/").filter(Boolean);
+      const out = [{ label: "Home", path: "/home/user" }];
+      let acc = "/home/user";
       for (const part of rest) {
         acc += "/" + part;
         out.push({ label: part, path: acc });
@@ -1253,7 +1253,7 @@ function createPicker(opts) {
 
           <div class="path-wrap ${S.editingPath ? "editing" : ""}">
             ${S.editingPath
-              ? `<input class="path-input" data-role="path" value="${esc(S.dir === "recent" ? "/home/vysaely" : S.dir)}" aria-label="Folder path">`
+              ? `<input class="path-input" data-role="path" value="${esc(S.dir === "recent" ? "/home/user" : S.dir)}" aria-label="Folder path">`
               : `<div class="crumbs">${crumbs.map((c, i) =>
                   `${i > 0 ? `<span class="crumb-sep">/</span>` : ""}<button class="crumb ${i === crumbs.length - 1 ? "current" : ""}" data-go="${esc(c.path)}">${esc(c.label)}</button>`
                 ).join("")}<span class="crumb-spacer" data-act="edit-path" title="Click or press Ctrl+L to type a path"></span></div>`}
@@ -1490,8 +1490,8 @@ function createPicker(opts) {
       if (ev.key === "Enter") {
         ev.preventDefault();
         let val = ev.target.value.trim();
-        if (val === "~") val = "/home/vysaely";
-        else if (val.startsWith("~/")) val = "/home/vysaely/" + val.slice(2);
+        if (val === "~") val = "/home/user";
+        else if (val.startsWith("~/")) val = "/home/user/" + val.slice(2);
         if (val.length > 1) val = val.replace(/\/+$/, "");
         goTo(val);
       } else if (ev.key === "Escape") {
@@ -1560,8 +1560,8 @@ createPicker({
   title: "Open files",
   app: "Firefox",
   multiple: true,
-  startDir: "/home/vysaely/Pictures",
-  startSelected: ["/home/vysaely/Pictures/city-night.jpg"],
+  startDir: "/home/user/Pictures",
+  startSelected: ["/home/user/Pictures/city-night.jpg"],
   startFilter: "images",
   view: "list",
   preview: true,
@@ -1574,8 +1574,8 @@ createPicker({
   title: "Save as",
   app: "Text editor",
   multiple: false,
-  startDir: "/home/vysaely/Documents",
-  startSelected: ["/home/vysaely/Documents/notes-2026.md"],
+  startDir: "/home/user/Documents",
+  startSelected: ["/home/user/Documents/notes-2026.md"],
   startFilter: "docs",
   saveName: "notes-2026.md",
   view: "list",

@@ -1178,14 +1178,14 @@ function baseName(p) {
   if (p === "recent") return "Recent";
   if (p === "trash") return "Trash";
   if (p === "/") return "I (/)";
-  if (p === "/home/vysaely") return "Home";
+  if (p === "/home/user") return "Home";
   const m = p.match(/^\/mnt\/([IVX]+)$/);
   if (m) return "Drive " + m[1];
   return p.slice(p.lastIndexOf("/") + 1) || p;
 }
 
 function shortPath(p) {
-  return p.startsWith("/home/vysaely") ? "~" + p.slice("/home/vysaely".length) : p;
+  return p.startsWith("/home/user") ? "~" + p.slice("/home/user".length) : p;
 }
 
 function fmtSize(n) {
@@ -1203,7 +1203,7 @@ function naturalCompare(a, b) {
 /* Example filesystem data */
 function makeFS() {
   return {
-    "/home/vysaely": [
+    "/home/user": [
       { name: "Documents", dir: true, mod: "Today 09:10", ts: 1795857000 },
       { name: "Downloads", dir: true, mod: "Today 08:40", ts: 1795855200 },
       { name: "Pictures", dir: true, mod: "25 Nov", ts: 1795500000 },
@@ -1214,7 +1214,7 @@ function makeFS() {
       { name: ".bashrc", kind: "text", mime: "text/plain", hidden: true, size: 1420, mod: "14 Oct", ts: 1791900000, app: "Mousepad",
         snippet: "# ~/.bashrc (example)\nexport EDITOR=nvim\nalias gs='git status -sb'\n" },
     ],
-    "/home/vysaely/Music": [
+    "/home/user/Music": [
       { name: "Albums", dir: true, mod: "Today 09:12", ts: 1795857120 },
       { name: "Playlists", dir: true, mod: "24 Nov", ts: 1795430000 },
       { name: "01 - Opening Theme.flac", kind: "audio", mime: "audio/flac", size: 38400000, mod: "Today 08:14", ts: 1795853640, app: "Celluloid" },
@@ -1225,36 +1225,36 @@ function makeFS() {
       { name: ".library-index.json", kind: "text", mime: "application/json", hidden: true, size: 18420, mod: "Today 08:00", ts: 1795852800, app: "Mousepad",
         snippet: '{\n  "example": true,\n  "tracks": 14290,\n  "total_gb": 336\n}\n' },
     ],
-    "/home/vysaely/Music/Albums": [
+    "/home/user/Music/Albums": [
       { name: "track-01.flac", kind: "audio", mime: "audio/flac", size: 44669337, mod: "Today 08:14", ts: 1795853640, app: "Celluloid" },
       { name: "track-02.flac", kind: "audio", mime: "audio/flac", size: 39100000, mod: "Today 08:14", ts: 1795853640, app: "Celluloid" },
     ],
-    "/home/vysaely/Music/Playlists": [
+    "/home/user/Music/Playlists": [
       { name: "late-night.m3u", kind: "text", mime: "audio/x-mpegurl", size: 920, mod: "24 Nov", ts: 1795430000, app: "Mousepad",
         snippet: "#EXTM3U\n../01 - Opening Theme.flac\n../04 - Midnight Signals.flac\n" },
     ],
-    "/home/vysaely/Documents": [
+    "/home/user/Documents": [
       { name: "notes-2026.md", kind: "text", mime: "text/markdown", size: 4280, mod: "Today 09:10", ts: 1795857000, app: "Mousepad",
         snippet: "# Example notes\n\n- Check Drive II free space (97% full)\n- Back up Music library to Drive IV\n- Test trash restore and undo\n" },
       { name: "report-q4.pdf", kind: "file", mime: "application/pdf", size: 842100, mod: "Yesterday", ts: 1795755000, app: "Firefox" },
     ],
-    "/home/vysaely/Downloads": [
+    "/home/user/Downloads": [
       { name: "desktop-capture.png", kind: "image", mime: "image/png", size: 618400, dims: "2560 x 1440", art: "canvas", mod: "Today 08:40", ts: 1795855200, app: "Ristretto" },
       { name: "wallpaper-ridge.webp", kind: "image", mime: "image/webp", size: 412900, dims: "3840 x 2160", art: "ridge", mod: "Yesterday", ts: 1795740000, app: "Ristretto" },
       { name: "sync-script.sh", kind: "text", mime: "application/x-shellscript", size: 680, mod: "23 Nov", ts: 1795350000, exec: true, app: "Mousepad",
         snippet: "#!/bin/sh\n# Example shell script\necho 'sync check'\n" },
     ],
-    "/home/vysaely/Pictures": [
+    "/home/user/Pictures": [
       { name: "Wallpapers", dir: true, mod: "25 Nov", ts: 1795500000 },
       { name: "ridge-dark.png", kind: "image", mime: "image/png", size: 932000, dims: "3840 x 2160", art: "ridge", mod: "19 Nov", ts: 1794990000, app: "Ristretto" },
     ],
-    "/home/vysaely/Pictures/Wallpapers": [
+    "/home/user/Pictures/Wallpapers": [
       { name: "ridge-dark.png", kind: "image", mime: "image/png", size: 932000, dims: "3840 x 2160", art: "ridge", mod: "19 Nov", ts: 1794990000, app: "Ristretto" },
     ],
-    "/home/vysaely/Videos": [
+    "/home/user/Videos": [
       { name: "replay-2026-11-27.mp4", kind: "file", mime: "video/mp4", size: 48200000, mod: "Yesterday", ts: 1795730000, app: "Celluloid" },
     ],
-    "/home/vysaely/Desktop": [],
+    "/home/user/Desktop": [],
     "/": [
       { name: "home", dir: true, mod: "10 Nov", ts: 1794200000 },
       { name: "mnt", dir: true, mod: "Today", ts: 1795850000 },
@@ -1313,27 +1313,27 @@ function makeDrives() {
 
 function makeTrash() {
   return [
-    { id: "t1", name: "draft-playlist.m3u", origDir: "/home/vysaely/Music/Playlists", trashRoot: "~/.local/share/Trash", deleted: "Today 08:55", size: 1420, kind: "text", mime: "audio/x-mpegurl" },
+    { id: "t1", name: "draft-playlist.m3u", origDir: "/home/user/Music/Playlists", trashRoot: "~/.local/share/Trash", deleted: "Today 08:55", size: 1420, kind: "text", mime: "audio/x-mpegurl" },
     { id: "t2", name: "old-export-2025.zip", origDir: "/mnt/II/Archive-2025", trashRoot: "/mnt/II/.Trash-1000", deleted: "Yesterday", size: 2480000000, kind: "file", mime: "application/zip" },
-    { id: "t3", name: "test-capture.png", origDir: "/home/vysaely/Downloads", trashRoot: "~/.local/share/Trash", deleted: "25 Nov", size: 714200, kind: "image", mime: "image/png", art: "canvas" },
-    { id: "t4", name: "Scratch-Notes", origDir: "/home/vysaely/Documents", trashRoot: "~/.local/share/Trash", deleted: "21 Nov", size: null, dir: true, items: 4 },
+    { id: "t3", name: "test-capture.png", origDir: "/home/user/Downloads", trashRoot: "~/.local/share/Trash", deleted: "25 Nov", size: 714200, kind: "image", mime: "image/png", art: "canvas" },
+    { id: "t4", name: "Scratch-Notes", origDir: "/home/user/Documents", trashRoot: "~/.local/share/Trash", deleted: "21 Nov", size: null, dir: true, items: 4 },
   ];
 }
 
 const HOME_PLACES = [
-  { label: "Home", path: "/home/vysaely", icon: "home" },
-  { label: "Documents", path: "/home/vysaely/Documents", icon: "folder" },
-  { label: "Downloads", path: "/home/vysaely/Downloads", icon: "folder" },
-  { label: "Pictures", path: "/home/vysaely/Pictures", icon: "folder" },
-  { label: "Videos", path: "/home/vysaely/Videos", icon: "folder" },
-  { label: "Music", path: "/home/vysaely/Music", icon: "folder" },
-  { label: "Desktop", path: "/home/vysaely/Desktop", icon: "folder" },
+  { label: "Home", path: "/home/user", icon: "home" },
+  { label: "Documents", path: "/home/user/Documents", icon: "folder" },
+  { label: "Downloads", path: "/home/user/Downloads", icon: "folder" },
+  { label: "Pictures", path: "/home/user/Pictures", icon: "folder" },
+  { label: "Videos", path: "/home/user/Videos", icon: "folder" },
+  { label: "Music", path: "/home/user/Music", icon: "folder" },
+  { label: "Desktop", path: "/home/user/Desktop", icon: "folder" },
 ];
 
 const RECENT_LIST = [
-  { path: "/home/vysaely/Music/04 - Midnight Signals.flac", folder: "~/Music" },
-  { path: "/home/vysaely/Downloads/desktop-capture.png", folder: "~/Downloads" },
-  { path: "/home/vysaely/Documents/notes-2026.md", folder: "~/Documents" },
+  { path: "/home/user/Music/04 - Midnight Signals.flac", folder: "~/Music" },
+  { path: "/home/user/Downloads/desktop-capture.png", folder: "~/Downloads" },
+  { path: "/home/user/Documents/notes-2026.md", folder: "~/Documents" },
   { path: "/mnt/II/disk-usage-note.txt", folder: "/mnt/II" },
 ];
 
@@ -1342,7 +1342,7 @@ const fs = makeFS();
 const drives = makeDrives();
 const trashItems = makeTrash();
 const bookmarks = [
-  { label: "Wallpapers", path: "/home/vysaely/Pictures/Wallpapers" },
+  { label: "Wallpapers", path: "/home/user/Pictures/Wallpapers" },
   { label: "Projects", path: "/mnt/II/Projects" },
 ];
 
@@ -1373,10 +1373,10 @@ function breadcrumbsFor(dir) {
   if (dir === "recent") return [{ label: "Recent", path: "recent" }];
   if (dir === "trash") return [{ label: "Trash", path: "trash" }];
   if (dir === "/") return [{ label: "I (/)", path: "/" }];
-  if (dir.startsWith("/home/vysaely")) {
-    const rest = dir.slice("/home/vysaely".length).split("/").filter(Boolean);
-    const out = [{ label: "Home", path: "/home/vysaely" }];
-    let acc = "/home/vysaely";
+  if (dir.startsWith("/home/user")) {
+    const rest = dir.slice("/home/user".length).split("/").filter(Boolean);
+    const out = [{ label: "Home", path: "/home/user" }];
+    let acc = "/home/user";
     for (const part of rest) { acc += "/" + part; out.push({ label: part, path: acc }); }
     return out;
   }
@@ -1407,9 +1407,9 @@ function makePane(dir, selected = []) {
 
   const S = {
     tabs: [
-      { id: 1, left: makePane("/home/vysaely/Music", ["/home/vysaely/Music/04 - Midnight Signals.flac"]), right: makePane("/mnt/IV/Music"), split: false, activeSide: "left" },
-      { id: 2, left: makePane("/mnt/II", ["/mnt/II/disk-usage-note.txt"]), right: makePane("/home/vysaely/Documents"), split: false, activeSide: "left" },
-      { id: 3, left: makePane("/home/vysaely/Downloads", ["/home/vysaely/Downloads/desktop-capture.png"]), right: makePane("/home/vysaely/Pictures"), split: false, activeSide: "left" },
+      { id: 1, left: makePane("/home/user/Music", ["/home/user/Music/04 - Midnight Signals.flac"]), right: makePane("/mnt/IV/Music"), split: false, activeSide: "left" },
+      { id: 2, left: makePane("/mnt/II", ["/mnt/II/disk-usage-note.txt"]), right: makePane("/home/user/Documents"), split: false, activeSide: "left" },
+      { id: 3, left: makePane("/home/user/Downloads", ["/home/user/Downloads/desktop-capture.png"]), right: makePane("/home/user/Pictures"), split: false, activeSide: "left" },
     ],
     activeTabId: 1,
     nextTabId: 4,
@@ -1894,7 +1894,7 @@ function makePane(dir, selected = []) {
           </div>
           <div class="path-wrap ${S.editingPath ? "editing" : ""}">
             ${S.editingPath
-              ? `<input class="path-input" data-role="path" value="${esc(pane.dir === "recent" || pane.dir === "trash" ? "/home/vysaely" : pane.dir)}" aria-label="Folder path">`
+              ? `<input class="path-input" data-role="path" value="${esc(pane.dir === "recent" || pane.dir === "trash" ? "/home/user" : pane.dir)}" aria-label="Folder path">`
               : `<div class="crumbs">${crumbs.map((c, i) =>
                   `${i > 0 ? `<span class="crumb-sep">/</span>` : ""}<button class="crumb ${i === crumbs.length - 1 ? "current" : ""}" data-go="${esc(c.path)}">${esc(c.label)}</button>`
                 ).join("")}<span class="crumb-spacer" data-act="edit-path" title="Click or press Ctrl+L to type a path"></span></div>`}
@@ -2014,7 +2014,7 @@ function makePane(dir, selected = []) {
       const d = drives.find(x => x.name === ejectBtn.dataset.eject);
       if (d) {
         d.mounted = false;
-        if (curPane().dir.startsWith(d.path)) goTo("/home/vysaely");
+        if (curPane().dir.startsWith(d.path)) goTo("/home/user");
         say("Eject", `infynitae-automount eject ${d.dev} — Drive ${d.name} unmounted and powered off.`);
         render();
       }
@@ -2071,7 +2071,7 @@ function makePane(dir, selected = []) {
     switch (actBtn.dataset.act) {
       case "new-tab": {
         const id = S.nextTabId++;
-        S.tabs.push({ id, left: makePane("/home/vysaely"), right: makePane("/mnt/IV"), split: false, activeSide: "left" });
+        S.tabs.push({ id, left: makePane("/home/user"), right: makePane("/mnt/IV"), split: false, activeSide: "left" });
         S.activeTabId = id;
         render();
         break;
@@ -2217,7 +2217,7 @@ function makePane(dir, selected = []) {
       const bPath = bmBtn.dataset.bookmark;
       openContextMenu(ev.clientX, ev.clientY, [
         { label: "Open", run: () => goTo(bPath) },
-        { label: "Open in new tab", run: () => { const id = S.nextTabId++; S.tabs.push({ id, left: makePane(bPath), right: makePane("/home/vysaely"), split: false, activeSide: "left" }); S.activeTabId = id; render(); } },
+        { label: "Open in new tab", run: () => { const id = S.nextTabId++; S.tabs.push({ id, left: makePane(bPath), right: makePane("/home/user"), split: false, activeSide: "left" }); S.activeTabId = id; render(); } },
         "---",
         { label: "Remove from Places", danger: true, run: () => { const i = bookmarks.findIndex(b => b.path === bPath); if (i >= 0) { const [r] = bookmarks.splice(i, 1); say("Bookmark removed", `Removed ${r.label} from ~/.config/gtk-3.0/bookmarks.`); render(); } } },
       ]);
@@ -2231,14 +2231,14 @@ function makePane(dir, selected = []) {
       if (!d) return;
       const items = [
         { label: d.mounted ? "Open" : "Mount and open", run: () => { d.mounted = true; goTo(d.path); } },
-        { label: "Open in new tab", run: () => { d.mounted = true; const id = S.nextTabId++; S.tabs.push({ id, left: makePane(d.path), right: makePane("/home/vysaely"), split: false, activeSide: "left" }); S.activeTabId = id; render(); } },
+        { label: "Open in new tab", run: () => { d.mounted = true; const id = S.nextTabId++; S.tabs.push({ id, left: makePane(d.path), right: makePane("/home/user"), split: false, activeSide: "left" }); S.activeTabId = id; render(); } },
         "---",
       ];
       if (d.mounted && d.removable) {
-        items.push({ label: "Eject", run: () => { d.mounted = false; if (curPane().dir.startsWith(d.path)) goTo("/home/vysaely"); say("Eject", `infynitae-automount eject ${d.dev}`); render(); } });
+        items.push({ label: "Eject", run: () => { d.mounted = false; if (curPane().dir.startsWith(d.path)) goTo("/home/user"); say("Eject", `infynitae-automount eject ${d.dev}`); render(); } });
         items.push({ label: "Format drive...", danger: true, run: () => say("Format drive", `infynitae-format-drive ${d.path} (checked with --can first; asks filesystem, label, and Erase).`) });
       } else if (d.mounted && d.path !== "/") {
-        items.push({ label: "Unmount", run: () => { d.mounted = false; if (curPane().dir.startsWith(d.path)) goTo("/home/vysaely"); say("Unmount", `udisksctl unmount --no-user-interaction -b ${d.dev}`); render(); } });
+        items.push({ label: "Unmount", run: () => { d.mounted = false; if (curPane().dir.startsWith(d.path)) goTo("/home/user"); say("Unmount", `udisksctl unmount --no-user-interaction -b ${d.dev}`); render(); } });
       }
       items.push("---");
       items.push({ label: "Properties", run: () => say("Drive properties", `Drive ${d.name} (${d.dev}, ${d.fs}) at ${d.path}: ${d.used} GB used of ${d.total} GB (${Math.round(d.used / d.total * 100)}%).`) });
@@ -2262,7 +2262,7 @@ function makePane(dir, selected = []) {
       if (!isDir) {
         items.push({ label: "Open with...", run: () => say("Open with", `infynitae-open-with ${full}`) });
       } else {
-        items.push({ label: "Open in new tab", run: () => { const id = S.nextTabId++; S.tabs.push({ id, left: makePane(full), right: makePane("/home/vysaely"), split: false, activeSide: "left" }); S.activeTabId = id; render(); } });
+        items.push({ label: "Open in new tab", run: () => { const id = S.nextTabId++; S.tabs.push({ id, left: makePane(full), right: makePane("/home/user"), split: false, activeSide: "left" }); S.activeTabId = id; render(); } });
         items.push({ label: "Open terminal here", run: () => say("Terminal", `Launching TERMINAL in ${full}`) });
         items.push({ label: "Add to Places", run: () => { if (!bookmarks.some(b => b.path === full)) { bookmarks.push({ label: baseName(full), path: full }); say("Bookmark added", `Saved ${full} to ~/.config/gtk-3.0/bookmarks (shared with picker and edge Folders card).`); render(); } } });
       }
@@ -2295,8 +2295,8 @@ function makePane(dir, selected = []) {
       if (ev.key === "Enter") {
         ev.preventDefault();
         let v = ev.target.value.trim();
-        if (v === "~") v = "/home/vysaely";
-        else if (v.startsWith("~/")) v = "/home/vysaely/" + v.slice(2);
+        if (v === "~") v = "/home/user";
+        else if (v.startsWith("~/")) v = "/home/user/" + v.slice(2);
         if (v.length > 1) v = v.replace(/\/+$/, "");
         goTo(v);
       } else if (ev.key === "Escape") { ev.preventDefault(); S.editingPath = false; render(); }
