@@ -228,3 +228,38 @@ fc_env infynitae
 route="FILE_PICKER=infynitae without binary" check_route 'org.freedesktop.impl.portal.FileChooser=gtk'
 rm -f "$TMP/home4/.local/bin/infynitae-portal"
 echo "ok portal routing: FILE_PICKER switch and binary probe"
+
+# ---- 7. Apps ask the portal for Open and Save dialogs unless FILE_PICKER="gtk": GTK 3 and Firefox
+# through GTK_USE_PORTAL, GTK 4 through GDK_DEBUG=portals (added to the user's own flags once, also
+# when env.sh runs again), Qt without qt6ct through Qt's portal theme.
+app_env() {  # $1 FILE_PICKER, $2 GDK_DEBUG before -> "GTK_USE_PORTAL|GDK_DEBUG|QT_QPA_PLATFORMTHEME"
+    (
+        export HOME="$TMP/home5" XDG_RUNTIME_DIR="$TMP/run5" FILE_PICKER="$1" GDK_DEBUG="$2"
+        unset GTK_USE_PORTAL
+        [ -n "$2" ] || unset GDK_DEBUG
+        mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+        set +eu
+        . "$ENV_SCRIPT" >/dev/null 2>&1
+        . "$ENV_SCRIPT" >/dev/null 2>&1
+        printf '%s|%s|%s\n' "${GTK_USE_PORTAL:-}" "${GDK_DEBUG:-}" "${QT_QPA_PLATFORMTHEME:-}"
+    )
+}
+if command -v qt6ct >/dev/null 2>&1; then qt_theme="qt6ct"; else qt_theme="xdgdesktopportal"; fi
+for picker in infynitae auto; do
+    got=$(app_env "$picker" "")
+    if [ "$got" != "1|portals|$qt_theme" ]; then
+        echo "FAIL app dialogs (FILE_PICKER=$picker): got '$got', expected '1|portals|$qt_theme'"
+        exit 1
+    fi
+done
+got=$(app_env infynitae "events")
+if [ "$got" != "1|events,portals|$qt_theme" ]; then
+    echo "FAIL app dialogs (user's GDK_DEBUG=events): got '$got', expected '1|events,portals|$qt_theme'"
+    exit 1
+fi
+got=$(app_env gtk "")
+if [ "${got%|*}" != "|" ]; then
+    echo "FAIL app dialogs (FILE_PICKER=gtk): got '$got', expected no GTK_USE_PORTAL or GDK_DEBUG"
+    exit 1
+fi
+echo "ok app dialogs: GTK, Firefox and Qt ask the portal unless FILE_PICKER=gtk"

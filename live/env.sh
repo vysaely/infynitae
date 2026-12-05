@@ -135,6 +135,22 @@ export SCREENCOPY_CURSOR="${SCREENCOPY_CURSOR:-false}"
 export SCALING_FILTER="${SCALING_FILTER:-sharp}"
 export OUTPUT_SCALE="${OUTPUT_SCALE:-1.0}"
 export FILE_PICKER="${FILE_PICKER:-infynitae}"
+# Apps ask the FileChooser portal for Open and Save dialogs, so they get the picker the portal
+# routes to (section 7: Infynitae's, or GTK's when it is not installed). Without these, GTK and Qt
+# apps show their own dialogs: GTK 3 apps and Firefox read GTK_USE_PORTAL, GTK 4 apps
+# GDK_DEBUG=portals, Qt apps qt6ct's standard_dialogs (settings.sh) or, without qt6ct, Qt's own
+# portal theme. FILE_PICKER="gtk" leaves every app its own dialog, as before.
+case "$FILE_PICKER" in
+    gtk) ;;
+    *)
+        export GTK_USE_PORTAL="1"
+        case ",${GDK_DEBUG:-}," in
+            *,portals,*) ;;
+            *) export GDK_DEBUG="${GDK_DEBUG:+$GDK_DEBUG,}portals" ;;
+        esac
+        [ -n "$QT_QPA_PLATFORMTHEME" ] || export QT_QPA_PLATFORMTHEME="xdgdesktopportal"
+        ;;
+esac
 
 if [ "${INFYNITAE_SETTINGS_APPLIED:-0}" != "1" ] && [ -f "$INFYNITAE_DIR/live/settings.sh" ]; then
     export INFYNITAE_SETTINGS_APPLIED="1"
