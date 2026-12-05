@@ -4,6 +4,10 @@
 #   git clone https://github.com/vysaely/infynitae.git ~/infynitae && ~/infynitae/install.sh
 #   curl -fsSL https://raw.githubusercontent.com/vysaely/infynitae/main/install.sh | bash
 # Options (through curl: ... | bash -s -- --minimal): ./install.sh --help
+
+# One block, closed on the last line: through curl, bash reads all of it before running any of it,
+# so a download cut off part way runs nothing (without it bash runs each line as it arrives).
+{
 set -eE
 # files it creates are readable by everyone, like any installed file: the session's private
 # umask (077) would make /etc/pam.d/infynitae unreadable to the lock screen, and the session
@@ -292,3 +296,4 @@ fi
 if [ "$AUTOLOGIN_ON" = true ]; then
     echo "    Text login instead: sudo $INSTALL_DIR/live/setup-autologin.sh --off"
 fi
+}
