@@ -42,8 +42,13 @@ pub fn clean_exec(raw: &str) -> String {
     out.trim().to_string()
 }
 
-/// One desktop entry's text as an app; None when it is hidden (NoDisplay, Hidden) or has no name or
-/// command. `id` is its file name without ".desktop".
+/// The file an entry from Files' "Add to apps" runs (live/files/src/added).
+fn added_file(line: &str) -> Option<&Path> {
+    line.strip_prefix("X-Infynitae-File=").map(Path::new)
+}
+
+/// One desktop entry's text as an app; None when it is hidden (NoDisplay, Hidden), has no name or
+/// command, or runs an added file that is not there. `id` is its file name without ".desktop".
 pub fn parse_entry(id: &str, text: &str) -> Option<App> {
     let mut in_entry = false;
     let (mut hidden, mut terminal) = (false, false);
@@ -60,6 +65,10 @@ pub fn parse_entry(id: &str, text: &str) -> Option<App> {
         }
         if !in_entry {
             continue;
+        }
+        // moved or deleted outside Files: shown again if it comes back
+        if added_file(line).is_some_and(|f| !f.is_file()) {
+            hidden = true;
         }
         let Some((k, v)) = line.split_once('=') else {
             continue;
@@ -90,11 +99,34 @@ pub fn parse_entry(id: &str, text: &str) -> Option<App> {
 }
 
 /// Modification time of each folder in `dirs` (`None` when a folder does not exist or cannot be
-/// statted).
+/// statted), then of each file that an added entry in them runs: deleting or moving that file
+/// changes no folder in `dirs`.
 pub fn dir_mtimes(dirs: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
-    dirs.iter()
-        .map(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok())
-        .collect()
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut times: Vec<_> = dirs.iter().map(|d| mtime(d)).collect();
+    for dir in dirs {
+        // a folder that cannot be listed has no entries to load either
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut added: Vec<_> = rd
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("infynitae-added-")
+            })
+            .map(|e| e.path())
+            .collect();
+        added.sort();
+        for entry in added {
+            let Ok(text) = std::fs::read_to_string(entry) else {
+                continue;
+            };
+            times.extend(text.lines().find_map(added_file).map(mtime));
+        }
+    }
+    times
 }
 
 /// The desktop entries in `dirs`, first folder first: a file name seen once (even hidden) hides the
@@ -218,6 +250,36 @@ mod tests {
         assert!(a.terminal);
         assert!(parse_entry("x", "[Desktop Entry]\nName=X\nExec=x\nNoDisplay=true\n").is_none());
         assert!(parse_entry("x", "[Desktop Entry]\nName=X\n").is_none());
+    }
+
+    #[test]
+    fn an_added_entry_is_there_only_while_its_file_is() {
+        let t = std::env::temp_dir().join(format!("edge-added-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let apps = t.join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        let file = t.join("Tool.AppImage");
+        std::fs::write(&file, "").unwrap();
+        std::fs::write(
+            apps.join("infynitae-added-tool.desktop"),
+            format!(
+                "[Desktop Entry]\nName=Tool\nExec=tool\nX-Infynitae-File={}\n",
+                file.display()
+            ),
+        )
+        .unwrap();
+        let dirs = [apps];
+        let there = dir_mtimes(&dirs);
+        assert_eq!(load(&dirs).len(), 1);
+
+        std::fs::rename(&file, t.join("elsewhere")).unwrap();
+        assert_ne!(dir_mtimes(&dirs), there, "the next opening reloads");
+        assert!(load(&dirs).is_empty());
+
+        std::fs::rename(t.join("elsewhere"), &file).unwrap();
+        assert_eq!(dir_mtimes(&dirs), there);
+        assert_eq!(load(&dirs).len(), 1);
+        std::fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]
