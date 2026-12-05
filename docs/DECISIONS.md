@@ -250,7 +250,7 @@ these by date, e.g. "(owner, 2026-10-24)".
   (Super+Shift+Space, the key first suggested, keeps the zoom of Super+Space) arranges the focused
   window's cluster, spiral, tiles or line at each press (2026-11-23, owner, in place of tidy, grid and columns), and `infynitae msg arrange` does one
   layout for the edge. Super+G lost its default on 2026-11-23 (owner: "remove super g and keep
-  only super shift g"): Super+Shift+G sorts by app, the layouts stay on `BIND_CLUSTER_LAYOUT`.
+  only super shift g"): Super+Shift+G sorts by app, the layouts stay on `BIND_CLUSTER_LAYOUT`. 2026-12-05 (owner: "i want the windows to magnet to each other the closes to each others borders"; by app stacked three apps as three rows): Super+Shift+G pulls the cluster together (magnet), by app moves to `BIND_CLUSTER_BY_APP` with no default key.
   2026-11-28 (owner: "make just proper sorting like 1x1 2x2 3x3 4x4", "just the positions, not
   changing the windows themselves", "dont make it auto fill out the lost window place"): one
   square grid in place of spiral, tiles and line, every window at its own size, empty slots left
