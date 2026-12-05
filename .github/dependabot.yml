@@ -9,6 +9,7 @@ updates:
       - "/live/edge-apps"
       - "/live/shot-rs"
       - "/live/files"
+      - "/live/tasks"
       - "/live/sandbox-socket"
       - "/live/health"
       - "/live/winapp"
