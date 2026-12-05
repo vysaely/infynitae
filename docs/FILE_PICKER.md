@@ -16,8 +16,9 @@ colours is in [file-picker.html](mockups/file-picker.html). The portal picker
 (stage 1, below) and the full file manager (stage 2, [FILE_MANAGER.md](FILE_MANAGER.md))
 share one crate (`live/files/`) and one binary (`infynitae-files`): `--portal`
 opens a single picker dialog, and running `infynitae-files` directly opens the
-file manager. Stage 1 is built (#218). GTK, Qt and Firefox apps ask the portal
-for their Open and Save dialogs unless `FILE_PICKER="gtk"` (table below).
+file manager. Stage 1 is built (#218). The session sets GTK, Qt and Firefox apps
+to ask the portal for their Open and Save dialogs unless `FILE_PICKER="gtk"`
+(table below).
 
 ---
 
@@ -160,9 +161,9 @@ cannot intercept them without toolkit settings.
 | App group | Uses our picker right away? | What you see and what can change |
 | :--- | :--- | :--- |
 | **Flatpak apps** | Yes | The Flatpak sandbox routes every file dialog through the portal. |
-| **Firefox (native)** | Yes | Firefox reads `GTK_USE_PORTAL=1`, which `live/env.sh` sets unless `FILE_PICKER="gtk"`; `tools/vm-edge/pfilepicker.py` checks Open and Save. |
-| **Qt 5 / Qt 6 apps (native)** | Yes | `live/settings.sh` writes `standard_dialogs=xdgdesktopportal` in `~/.config/qt6ct/qt6ct.conf` and `qt5ct.conf` (`default` with `FILE_PICKER="gtk"`); without qt6ct, `live/env.sh` sets `QT_QPA_PLATFORMTHEME=xdgdesktopportal`. |
-| **GTK 3 and GTK 4 apps (native)** | Most | `live/env.sh` sets `GTK_USE_PORTAL=1` (GTK 3) and adds `portals` to `GDK_DEBUG` (GTK 4) unless `FILE_PICKER="gtk"`. Older GTK 3 apps that call `GtkFileChooserDialog` directly instead of `GtkFileChooserNative` (such as GIMP 2) still draw GTK's own window, which keeps Infynitae's colours via `gtk.css`. |
+| **Firefox (native)** | Yes | `live/env.sh` sets `GTK_USE_PORTAL=1` unless `FILE_PICKER="gtk"`. Firefox 161 in the test VM asked the portal without it too. |
+| **Qt 5 / Qt 6 apps (native)** | Yes | `live/settings.sh` writes `standard_dialogs=xdgdesktopportal` in `~/.config/qt6ct/qt6ct.conf` and `qt5ct.conf` (`default` with `FILE_PICKER="gtk"`); without qt6ct, `live/env.sh` sets `QT_QPA_PLATFORMTHEME=xdgdesktopportal`. A dialog an app opens before its event loop runs is Qt's own (Qt 6.12.1 in the test VM). Qt 5 is not checked. |
+| **GTK 3 and GTK 4 apps (native)** | Most | `live/env.sh` sets `GTK_USE_PORTAL=1` (GTK 3) and adds `portals` to `GDK_DEBUG` (GTK 4) unless `FILE_PICKER="gtk"`. GTK 4.24's `Gtk.FileDialog` in the test VM asked the portal without it too; GTK 3 did not. Older GTK 3 apps that call `GtkFileChooserDialog` directly instead of `GtkFileChooserNative` (such as GIMP 2) still draw GTK's own window, which keeps Infynitae's colours via `gtk.css`. |
 | **Chromium and Electron apps** (Discord, VS Code, Obsidian) | Mixed | Flatpak builds use the portal. Native builds vary by Chromium/Electron version: newer versions detect `xdg-desktop-portal` or honour `GTK_USE_PORTAL=1`; older Electron builds link GTK 3 directly and ignore the portal. |
 | **Steam** | No | Steam draws its own file dialogs (CEF / VGUI / GTK) and does not call the portal. |
 | **Wine and Proton** (including `live/windows-run`) | No | Windows programs call Win32 `GetOpenFileName` / `IFileOpenDialog`, which Wine draws itself showing `C:\` and `Z:\`. Programs under `live/windows-run` also have no access to the session D-Bus ([SECURITY.md](SECURITY.md)). |
@@ -177,7 +178,8 @@ config key (`FILE_PICKER="gtk"`) switches back to the GTK picker at any time.
 1. **Firefox and Qt wiring:** decided 2026-12-05 with the build task, whose
    check opens and saves from Firefox, a GTK and a Qt app: on with the picker,
    off with `FILE_PICKER="gtk"`.
-   Firefox follows `GTK_USE_PORTAL`, so it needs no `user.js` line.
+   Firefox needs no `user.js` line: Firefox 161 in the test VM asked the
+   portal without one.
 2. **Native GTK apps (`GTK_USE_PORTAL=1` / `GDK_DEBUG=portals`):** decided the
    same way: set in `live/env.sh` unless `FILE_PICKER="gtk"`.
 3. **Preview pane default:** Start hidden (narrower window, `Alt+P` to open)
@@ -598,32 +600,23 @@ file manager modules built on top of this shared crate are sized in
 
 #### Real desktop tests in the test VM (`tools/vm-edge/pfilepicker.py`)
 
-Runs inside `~/.cache/infynitae-vm/run/` with real `/dev/uinput` keyboard and
-mouse input, following `tools/vm-edge/pscreencast.py` and `pask.py`:
+Runs inside the test VM with real `/dev/uinput` keyboard and pointer input and checks the
+window that appears (`infynitae msg snapshot`) and what the app gets back:
 
-- **Direct portal client (Python `Gio`):** calls `org.freedesktop.portal.FileChooser`
-  (`OpenFile` single, multiple, directory, filters, choices; `SaveFile` new
-  and overwrite; `SaveFiles`) and asserts the returned URIs, filter, and
-  choices match the driven clicks/keys.
-- **Zenity:** `GTK_USE_PORTAL=1 GDK_DEBUG=portals zenity --file-selection`
-  (open, `--multiple`, `--directory`, `--save --confirm-overwrite`,
-  `--file-filter='Images | *.png'`; setting both env vars covers GTK 3 and
-  GTK 4 zenity builds), verifying zenity prints the exact path chosen in our
-  window.
-- **KDialog:** `QT_QPA_PLATFORMTHEME=xdgdesktopportal kdialog --getopenfilename`
-  and `--getsavefilename` verifying Qt's portal bridge works end to end.
-- **GTK 4 test app:** small Python `gi` script (`Gtk.FileDialog` with
-  `GDK_DEBUG=portals`, like `tools/vm-edge/ptoolkits.py`), checking via
-  `infynitae msg snapshot` that the picker opens centred over the GTK 4 parent
-  window (`xdg_foreign`).
-- **Firefox:** with `widget.use-xdg-desktop-portal.file-picker = 1`, triggers
-  `Ctrl+O` (Open File) and `Ctrl+S` (Save Page As), picks/saves a real file,
-  and checks the saved file exists on disk.
-- **Flatpak document portal (when a Flatpak runtime is present in the VM):**
-  verifies a sandboxed caller receives a `/run/user/<uid>/doc/...` URI and can
-  read/write the chosen file while still denied access to neighbour files.
-- **Fallback and isolation checks:** verifies `xdg-desktop-portal-gtk` is not
-  spawned during normal runs, then replaces the picker binary with a crashing
-  stub and confirms the GTK fallback dialog appears instead of hanging the app.
-  Saves screenshots of Open and Save for visual inspection (colours, 8 px
-  corners, contrast).
+- **Zenity** (`GTK_USE_PORTAL=1 GDK_DEBUG=portals`): open, cancel with Escape,
+  save.
+- **GTK 3, GTK 4 and Qt 6 test apps** and **Firefox**, started through
+  `live/launch.sh exec` so they get the session's environment: Open and Save
+  each, with the returned path, or for Firefox the loaded page and the saved
+  file.
+- **No GTK file dialog** during those runs, and the GTK fallback dialog once the
+  picker binary is replaced with one that fails.
+
+2026-12-06, software rendering, Firefox 161.0.1, GTK 3.24.52, GTK 4.24.2, Qt
+6.12.1: 24 of 24 with qt6ct and without it. With `live/env.sh` and
+`live/settings.sh` from before this wiring and no qt6ct: 16 of 24 (the GTK 3 and
+Qt 6 checks fail).
+
+Not covered by the script: KDialog, Flatpak and its document portal, `multiple`,
+`directory` and filters through a real app, the picker's position over its
+parent, and how it looks.
