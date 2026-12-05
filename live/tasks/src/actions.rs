@@ -1,0 +1,169 @@
+//! What reaches past the window: signals to processes, a folder opened in the file manager, a
+//! unit's log in the terminal.
+
+use crate::procs::parse_pid_stat;
+use crate::state::Signal;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Sends `signal` to each `(pid, start)` still running as the same process: a pid that a new
+/// process took since the list was read is left alone. Says what failed, if anything did.
+pub fn send(proc_dir: &Path, signal: Signal, name: &str, pids: &[(u32, u64)]) -> Option<String> {
+    let sig = match signal {
+        Signal::End => libc::SIGTERM,
+        Signal::Kill => libc::SIGKILL,
+    };
+    let mut denied = 0;
+    let mut failed = None;
+    for &(pid, start) in pids {
+        let same = std::fs::read_to_string(proc_dir.join(pid.to_string()).join("stat"))
+            .ok()
+            .as_deref()
+            .and_then(parse_pid_stat)
+            .is_some_and(|s| s.start == start);
+        let Ok(raw) = libc::pid_t::try_from(pid) else {
+            continue;
+        };
+        if !same || raw <= 1 {
+            continue;
+        }
+        // SAFETY: kill(2) takes plain integers and touches no memory of ours
+        if unsafe { libc::kill(raw, sig) } != 0 {
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::EPERM) => denied += 1,
+                // it ended on its own in between
+                Some(libc::ESRCH) => {}
+                _ => failed = Some(err),
+            }
+        }
+    }
+    let verb = match signal {
+        Signal::End => "end",
+        Signal::Kill => "kill",
+    };
+    if denied > 0 {
+        Some(format!(
+            "Not allowed to {verb} {name}: it belongs to another user or the system"
+        ))
+    } else {
+        failed.map(|e| format!("Could not {verb} {name}: {e}"))
+    }
+}
+
+/// The folder of the program `pid` runs.
+pub fn program_folder(proc_dir: &Path, pid: u32) -> Result<PathBuf, String> {
+    let exe = std::fs::read_link(proc_dir.join(pid.to_string()).join("exe")).map_err(|_| {
+        "Its program's folder is not readable: it belongs to another user or the system".to_string()
+    })?;
+    exe.parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("{} has no folder", exe.display()))
+}
+
+/// Starts a program and lets it run on its own.
+fn start(mut command: Command, what: &str) -> Result<(), String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not run {what}: {e}"))?;
+    // reaped off the window's thread: it lasts as long as what it opened
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Opens `dir` in the file manager the desktop uses for folders.
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    let mut c = Command::new("xdg-open");
+    c.arg(dir);
+    start(c, "xdg-open")
+}
+
+/// Follows a unit's journal in TERMINAL, through live/launch.sh as the edge does.
+pub fn open_log(unit: &str, system: bool) -> Result<(), String> {
+    let checkout = std::env::var_os("INFYNITAE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join("infynitae")))
+        .ok_or("Neither INFYNITAE_DIR nor HOME is set")?;
+    let launch = checkout.join("live/launch.sh");
+    if !launch.is_file() {
+        return Err(format!(
+            "Could not open the log: {} is not there",
+            launch.display()
+        ));
+    }
+    let scope = if system { "--system" } else { "--user" };
+    let mut c = Command::new("sh");
+    c.arg(launch)
+        .args(["terminal", "journalctl", scope, "-e", "-f", "-u", unit]);
+    start(c, "the terminal")
+}
+
+/// When a process started (clock ticks after boot, and the boot's time in seconds since 1970),
+/// as "07:51 today" or "07:51, 3 Dec" in local time.
+pub fn started_words(boot: i64, start_ticks: u64, clk_tck: f64, now: i64) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let local = |t: i64| {
+        let t = t as libc::time_t;
+        // SAFETY: localtime_r reads `t` and writes the struct we own
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some(tm)
+    };
+    let at = local(boot + (start_ticks as f64 / clk_tck) as i64)?;
+    let today = local(now)?;
+    let clock = format!("{:02}:{:02}", at.tm_hour, at.tm_min);
+    Some(
+        if (at.tm_year, at.tm_yday) == (today.tm_year, today.tm_yday) {
+            format!("{clock} today")
+        } else {
+            let month = MONTHS.get(usize::try_from(at.tm_mon).ok()?)?;
+            format!("{clock}, {} {month}", at.tm_mday)
+        },
+    )
+}
+
+/// The boot's time from `/proc/stat` text.
+pub fn boot_time(stat: &str) -> Option<i64> {
+    stat.lines()
+        .find_map(|l| l.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_when_a_process_started() {
+        let boot = boot_time("cpu 1 2\nbtime 1800000000\n").unwrap();
+        let today = started_words(boot, 6000, 100.0, boot + 61).unwrap();
+        assert!(today.ends_with(" today"), "{today}");
+        let earlier = started_words(boot, 6000, 100.0, boot + 3 * 86400).unwrap();
+        assert!(earlier.contains(", "), "{earlier}");
+    }
+
+    /// A stand-in /proc: a pid whose start differs is another process and gets no signal.
+    #[test]
+    fn signals_only_the_process_that_was_listed() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let start = parse_pid_stat(&stat).unwrap().start;
+        let proc_dir = Path::new("/proc");
+        assert_eq!(
+            send(proc_dir, Signal::Kill, "sleep", &[(pid, start + 1)]),
+            None
+        );
+        assert!(child.try_wait().unwrap().is_none());
+        assert_eq!(send(proc_dir, Signal::Kill, "sleep", &[(pid, start)]), None);
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+}
