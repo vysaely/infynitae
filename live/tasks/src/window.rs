@@ -217,10 +217,16 @@ struct App {
     scale_120: u32,
     configured: bool,
     dirty: bool,
+    /// what the frame on screen showed, on a list tab (`ui::read_view`)
+    drawn: Option<String>,
     quit: bool,
     /// a frame callback was asked for and has not come: the window may not be on screen
     frame_pending: bool,
-    /// the timer stopped because of that; the callback starts it again
+    /// the screens the window is on
+    outputs: Vec<wl_output::WlOutput>,
+    /// it has left the last of them. Infynitae still answers frame callbacks then, once a second.
+    off_screen: bool,
+    /// the timer stopped because the window is hidden; being seen starts it again
     asleep: bool,
 
     keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -242,12 +248,16 @@ struct App {
 fn start_timer(handle: &LoopHandle<'static, App>, first: Duration) -> Result<(), String> {
     handle
         .insert_source(Timer::from_duration(first), |_, _, app| {
-            if app.frame_pending {
+            if app.frame_pending || app.off_screen {
                 app.asleep = true;
                 return TimeoutAction::Drop;
             }
             app.readers.read(&mut app.state);
-            app.dirty = true;
+            let view = app.read_view();
+            app.dirty |= view.is_none() || view != app.drawn;
+            if !app.dirty {
+                app.ask_if_shown();
+            }
             TimeoutAction::ToDuration(TICK)
         })
         .map(drop)
@@ -338,8 +348,11 @@ pub fn run() -> Result<(), String> {
         scale_120: 120,
         configured: false,
         dirty: true,
+        drawn: None,
         quit: false,
         frame_pending: false,
+        outputs: Vec::new(),
+        off_screen: false,
         asleep: false,
         keyboard: None,
         pointer: None,
@@ -433,13 +446,31 @@ impl App {
         wl_surf.commit();
         self.frame_pending = true;
         self.dirty = false;
+        self.drawn = self.read_view();
         Ok(())
     }
 
-    /// The compositor showed the last frame; a window that was hidden reads again at once.
+    /// A frame callback with nothing drawn: without one a hidden window would go on reading.
+    fn ask_if_shown(&mut self) {
+        let wl_surf = self.window.wl_surface();
+        wl_surf.frame(&self.qh, wl_surf.clone());
+        wl_surf.commit();
+        self.frame_pending = true;
+    }
+
+    fn read_view(&self) -> Option<String> {
+        ui::read_view(&self.state, &self.readers.facts(), history::minute_now())
+    }
+
+    /// The compositor showed the last frame.
     fn shown(&mut self) {
         self.frame_pending = false;
-        if std::mem::take(&mut self.asleep) {
+        self.wake();
+    }
+
+    /// A window that was hidden and is seen again reads at once.
+    fn wake(&mut self) {
+        if !self.frame_pending && !self.off_screen && std::mem::take(&mut self.asleep) {
             self.readers.read(&mut self.state);
             self.dirty = true;
             if let Err(e) = start_timer(&self.handle, TICK) {
@@ -607,16 +638,21 @@ impl CompositorHandler for App {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
+        output: &wl_output::WlOutput,
     ) {
+        self.outputs.push(output.clone());
+        self.off_screen = false;
+        self.wake();
     }
     fn surface_leave(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
+        output: &wl_output::WlOutput,
     ) {
+        self.outputs.retain(|o| o != output);
+        self.off_screen = self.outputs.is_empty();
     }
 }
 

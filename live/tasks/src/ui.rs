@@ -19,6 +19,9 @@ const NAV_W: f64 = 180.0;
 const ASIDE_W: f64 = 280.0;
 const INSET_X: f64 = 18.0;
 const INSET_Y: f64 = 16.0;
+/// the list tabs' memory or time column, and the bar in it
+const MEASURE_W: f64 = 220.0;
+const MEASURE_BAR_W: f64 = MEASURE_W - 80.0;
 pub const ROW_H: f64 = 42.0;
 const BIG: f64 = 22.0;
 
@@ -334,6 +337,35 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
         }
         Tab::History => (String::new(), false),
     }
+}
+
+/// All that a one-second read can change on a list tab: the left column's hints, how long
+/// History has counted, and each service's memory as written and as a bar. While it stays the
+/// same the window is not drawn again. None on the tabs whose figures move with every read.
+pub fn read_view(state: &State, facts: &Facts, now: u64) -> Option<String> {
+    if matches!(state.tab, Tab::Processes | Tab::Performance) {
+        return None;
+    }
+    let hints = TABS.map(|t| tab_hint(state, facts, t));
+    let counted = (state.tab == Tab::History).then(|| history_hint(state.history.as_ref(), now));
+    let largest = facts
+        .service_mem
+        .iter()
+        .flatten()
+        .copied()
+        .max()
+        .unwrap_or(0);
+    let memory: Vec<_> = facts
+        .service_mem
+        .iter()
+        .map(|m| {
+            m.map(|m| {
+                let part = m as f64 / largest.max(1) as f64;
+                (bytes(m), (part * MEASURE_BAR_W).round() as u32)
+            })
+        })
+        .collect();
+    Some(format!("{hints:?}{counted:?}{memory:?}"))
 }
 
 fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
@@ -1067,11 +1099,19 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             );
         }
         let actions_w = 190.0;
-        let measure_w = 220.0;
         let right = x + w - INSET_X;
-        let mx = right - actions_w - measure_w;
+        let mx = right - actions_w - MEASURE_W;
         let name_w = mx - x - INSET_X - 20.0;
-        p.text(x + INSET_X, ry + 4.0, name_w, SIZE_BODY, look.text, &e.name);
+        // a name alone sits level with its value
+        let name_y = if e.note.is_empty() { 12.0 } else { 4.0 };
+        p.text(
+            x + INSET_X,
+            ry + name_y,
+            name_w,
+            SIZE_BODY,
+            look.text,
+            &e.name,
+        );
         let note_color = if e.alert {
             look.accent_text
         } else {
@@ -1086,10 +1126,9 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             &e.note,
         );
         if let Some((part, value)) = &e.measure {
-            let bar_w = measure_w - 80.0;
-            draw::bar(p.cr, look, mx, ry + 19.0, bar_w, *part, look.muted);
+            draw::bar(p.cr, look, mx, ry + 19.0, MEASURE_BAR_W, *part, look.muted);
             p.right(
-                mx + measure_w - 10.0,
+                mx + MEASURE_W - 10.0,
                 ry + 12.0,
                 SIZE_BODY,
                 look.text,
@@ -1212,6 +1251,97 @@ mod tests {
         });
         let hits = render(&cr, &look, &state, &facts, 960.0, 620.0, None);
         assert!(hits.center_of(Hit::Tab(Tab::History)).is_some());
+    }
+
+    #[test]
+    fn a_row_with_no_note_has_its_name_level_with_its_value() {
+        let (mut state, procs) = sample();
+        let system = SystemReader::new(
+            "/nonexistent".into(),
+            std::path::Path::new("/nonexistent"),
+            "",
+            std::path::Path::new("/nonexistent"),
+        );
+        let lines = Lines::default();
+        let facts = Facts {
+            procs: &procs,
+            system: &system,
+            lines: &lines,
+            spaces: &[],
+            service_mem: &[],
+            started: None,
+        };
+        state.tab = Tab::History;
+        state.history = Some(History {
+            apps: vec![Use {
+                name: "Firefox".into(),
+                cpu_s: 7200,
+                gpu_s: 0,
+            }],
+            since: Some(0),
+        });
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 960, 620).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        render(&cr, &Look::default(), &state, &facts, 960.0, 620.0, None);
+        drop(cr);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        // the first row, across the start of the name
+        let x = (PAD + NAV_W + PAD + INSET_X) as usize;
+        let top = (PAD + 50.0) as usize;
+        let pixel = |x: usize, y: usize| &data[y * stride + x * 4..y * stride + x * 4 + 4];
+        let card = pixel(x - 4, top);
+        let ink: Vec<usize> = (top..top + ROW_H as usize - 2)
+            .filter(|&y| (x..x + 80).any(|x| pixel(x, y) != card))
+            .collect();
+        let middle = (ink[0] + ink[ink.len() - 1]) as f64 / 2.0 - top as f64;
+        assert!(
+            (middle - (ROW_H - 2.0) / 2.0).abs() <= 4.0,
+            "name centred {middle} px into a {ROW_H} px row"
+        );
+    }
+
+    #[test]
+    fn a_list_tab_reads_as_the_same_view_until_something_it_writes_changes() {
+        let (mut state, procs) = sample();
+        let system = SystemReader::new(
+            "/nonexistent".into(),
+            std::path::Path::new("/nonexistent"),
+            "",
+            std::path::Path::new("/nonexistent"),
+        );
+        let lines = Lines::default();
+        let view = |state: &State, procs: &[Proc], service_mem: &[Option<u64>]| {
+            let facts = Facts {
+                procs,
+                system: &system,
+                lines: &lines,
+                spaces: &[],
+                service_mem,
+                started: None,
+            };
+            read_view(state, &facts, 0)
+        };
+        let mb = 1024 * 1024;
+        assert_eq!(view(&state, &procs, &[]), None);
+        state.tab = Tab::Performance;
+        assert_eq!(view(&state, &procs, &[]), None);
+        state.tab = Tab::Services;
+        let first = view(&state, &procs, &[Some(100 * mb), Some(10 * mb)]);
+        assert!(first.is_some());
+        assert_eq!(
+            view(&state, &procs, &[Some(100 * mb + 1024), Some(10 * mb)]),
+            first
+        );
+        assert_ne!(
+            view(&state, &procs, &[Some(100 * mb), Some(11 * mb)]),
+            first
+        );
+        // the Processes hint counts the processes
+        assert_ne!(
+            view(&state, &procs[1..], &[Some(100 * mb), Some(10 * mb)]),
+            first
+        );
     }
 
     #[test]
