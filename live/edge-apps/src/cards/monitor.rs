@@ -1210,6 +1210,18 @@ impl Card for OverviewCard {
 // ---------------------------------------------------------------------------------------------
 // Memory card
 
+/// What the Memory card's summary opens: the app tied to the card, else the system monitor
+/// SYSTEM_MONITOR names (Infynitae's task manager where installed).
+fn open_monitor(cx: &Cx) -> Action {
+    match cx.app {
+        Some(app) => Action::Launch(app.id.clone()),
+        None => Action::RunBackground(OPEN_MONITOR.to_string()),
+    }
+}
+
+const OPEN_MONITOR: &str =
+    "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/launch.sh\" system-monitor >/dev/null 2>&1";
+
 const H_MEM_LAUNCH: u32 = 0;
 const H_MEM_BG: u32 = 1;
 const H_MEM_ROW: u32 = 10;
@@ -1259,9 +1271,7 @@ impl Card for MemoryCard {
 
         if d.total_kb > 0 {
             let summary_r = (body.0, y, body.2, METER_H);
-            if cx.app.is_some()
-                && (hits.add(H_MEM_LAUNCH, summary_r) || hits.selected(H_MEM_LAUNCH))
-            {
+            if hits.add(H_MEM_LAUNCH, summary_r) || hits.selected(H_MEM_LAUNCH) {
                 ui::light(cr, cx, summary_r);
             }
             let (used, rest, part) = format_used_total_gb(d.used_kb, d.total_kb);
@@ -1389,7 +1399,11 @@ impl Card for MemoryCard {
             }
             return false;
         }
-        if (*hit == H_MEM_LAUNCH || (*hit >= H_MEM_ROW && *hit < H_MEM_CLOSE)) && cx.app.is_some() {
+        if *hit == H_MEM_LAUNCH {
+            out.push(open_monitor(cx));
+            return true;
+        }
+        if (*hit >= H_MEM_ROW && *hit < H_MEM_CLOSE) && cx.app.is_some() {
             if let Some(app) = cx.app {
                 out.push(Action::Launch(app.id.clone()));
                 return true;
@@ -2253,6 +2267,24 @@ LAB A5b DONE
         ));
         assert_eq!(out, vec![Action::Run("pkill -TERM -x code".into())]);
         assert_eq!(card.data.as_ref().unwrap().apps.len(), 3);
+
+        // With no app tied, the summary row opens the system monitor.
+        let press = Event::Press {
+            hit: H_MEM_LAUNCH,
+            button: Button::Left,
+            at: (0.0, 0.0),
+        };
+        let mut out = Vec::new();
+        assert!(card.event(
+            &press,
+            &Cx {
+                app: None,
+                ..cx_no_win
+            },
+            &mut out
+        ));
+        let open = Action::RunBackground(OPEN_MONITOR.to_string());
+        assert_eq!(out, vec![open]);
 
         // Click summary row launches tied app.
         let mut out = Vec::new();
