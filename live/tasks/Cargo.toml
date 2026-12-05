@@ -23,6 +23,11 @@ smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
+# draw.rs comes from live/files by #[path] (src/main.rs) and uses these; cargo-machete reads only
+# this crate's own files, so it does not see that.
+[package.metadata.cargo-machete]
+ignored = ["pango", "pangocairo"]
+
 [profile.release]
 opt-level = "s"
 lto = "thin"
