@@ -12,7 +12,7 @@ mkdir -p "$T/infynitae/live" "$T/infynitae/config" "$T/.config/infynitae" "$T/.l
 cp live/config.sh live/config-renames live/config-check "$T/infynitae/live/"
 cp config/config "$T/infynitae/config/"
 cfg="$T/.config/infynitae/config"
-printf 'ENABLE_ISLAND="false"\nISLAND_EDGE="bottom"\nEDGE_POSITION="top"\nCONTROL_MODULES="x"\nTYPO_SETTING="1"\nEDGE_IMPL="rust"\nMONITOR_LOG_DIR="/tmp/logs"\n' > "$cfg"
+printf 'ENABLE_ISLAND="false"\nISLAND_EDGE="bottom"\nEDGE_POSITION="top"\nCONTROL_MODULES="x"\nTYPO_SETTING="1"\nEDGE_IMPL="rust"\nMONITOR_LOG_DIR="/tmp/logs"\nSWITCH_LOOK="tiles"\n' > "$cfg"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fails=$((fails + 1)); fi; }
 
@@ -24,4 +24,10 @@ HOME=$T bash -c ". \"$REPO/live/install-lib.sh\" >/dev/null 2>&1; install_config
 check "an update renames the old setting, keeping its value" "$(grep -c '^ENABLE_EDGE="false"$' "$cfg")" 1
 check "and comments out an old one whose new name is set" "$(grep -c '^#ISLAND_EDGE="bottom"$' "$cfg")" 1
 check "the new name keeps its own value" "$(grep '^EDGE_POSITION=' "$cfg")" 'EDGE_POSITION="top"'
+
+# a retired name ("-") is gone from config/config, and a config that still has it is not warned about
+retired=$(sed -n 's/^\([A-Z][A-Z0-9_]*\)[[:space:]][[:space:]]*-[[:space:]].*/\1/p' live/config-renames)
+check "config/config has no retired name" "$(for n in $retired; do grep -q "^#*$n=" config/config && echo "$n"; done)" ""
+for n in $retired; do echo "$n=\"1\""; done > "$cfg"
+check "config-check knows every retired name" "$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1)" ""
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }

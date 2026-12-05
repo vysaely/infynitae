@@ -831,7 +831,7 @@ nothing run.
 | Power mode | rs/modules/child.rs:676; c:1455, 4310 | ea/cards/settings.rs:1115, 1211 | settings.rs `power_modes_in_order_and_a_click_sets_one` | same (a list, the C edge cycled) |
 | Do not disturb | rs/modules/switches.rs:457-465; c:4292-4308 | ea/cards/quick.rs:155, 215-219 | quick.rs `clicks_switch_at_once_and_run_todays_commands` | different: no `swaync-client` fallback, `makoctl` only |
 | Night light, keyboard layout, screen keyboard | rs/modules/switches.rs:31-39, 472-482; c:1251 | ea/cards/quick.rs:162-165, 423-432 | quick.rs `quick_source_reads_files_in_rust_without_spawning_shell` | same |
-| `SWITCH_LOOK` (rows, icons, tiles) | rs/modules/switches.rs:538-678 | read at ea/config.rs:728, used nowhere | none | different: always rows |
+| `SWITCH_LOOK` (rows, icons, tiles) | rs/modules/switches.rs:538-678 | none | none | dropped 2026-12-06: always rows (`live/config-renames`) |
 | Replay: on and off, save a clip, open the folder | rs/modules/child.rs:127-153, switches.rs:508; c:4328-4339 | ea/cards/quick.rs:224-234 | quick.rs `height_counts_rows_and_the_replay_buttons`; VM `pcards.py` | same commands |
 | Drives: list, eject | rs/modules/drives.rs:25, 466 | ea/cards/files.rs:24, 493 | files.rs `parse_mountinfo_and_fstab_picks_exactly_gvfs_show_and_user_removable_mounts` | same |
 | Memory: RAM, top apps, close background apps | rs/modules/memory.rs:17-379 | ea/cards/monitor.rs:35, 240 | monitor.rs `memory_card_status_and_events_with_cx_windows` | same |
@@ -875,7 +875,7 @@ The owner deleted the old edges without these; each can be asked for again:
 - Do not disturb through `swaync-client` when mako is not running.
 - The battery level beside the clock.
 - Pinning or unpinning a favorite from the panel.
-- `SWITCH_LOOK` (switches as rows, icons or tiles).
+- `SWITCH_LOOK` (switches as rows, icons or tiles); the setting was dropped 2026-12-06.
 - VPN rows in the Network card.
 - The tray menu for apps without one (Open, Quit, Force Kill).
 - Background apps without a tray icon.

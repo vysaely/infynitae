@@ -173,7 +173,7 @@ from the wallpaper" without `~/.local/bin/infynitae-wallpaper`. Left to the file
 "Yours" uses (`SURFACE_COLOR`, `TEXT_COLOR`, `BORDER_INACTIVE`, `CANVAS_COLOR`, one block under
 `THEME_SCHEME` in `config/config`), `THEME_SYNC`, `BORDER_ACTIVE`, `CORNERS` and `SQUARE_CORNERS`
 (both unset overrides under `WINDOW_CORNERS`: one corner for everything is the rule),
-`BORDER_IGNORE_CSD`, `SWITCH_LOOK`. `CLIP_TO_GEOMETRY`, `WINE_TRANSPARENCY` and
+`BORDER_IGNORE_CSD`. `CLIP_TO_GEOMETRY`, `WINE_TRANSPARENCY` and
 `FORCE_TRANSPARENT_APPS` are on `settings/advanced`. The compositor reads `WINDOW_CORNERS` on save,
 and `settings.sh set` re-applies the look to toolkits and the edge.
 

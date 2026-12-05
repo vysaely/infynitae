@@ -178,7 +178,6 @@ pub const FILE_ONLY: &[&str] = &[
     "CANVAS_COLOR",
     "BORDER_INACTIVE",
     "BORDER_IGNORE_CSD",
-    "SWITCH_LOOK",
     "SURFACE_COLOR",
     "TEXT_COLOR",
     "THEME_SYNC",

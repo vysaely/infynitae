@@ -582,8 +582,6 @@ pub struct Config {
     pub tray_card: String,
     /// CARD_OPACITY, 0..1
     pub opacity: f64,
-    /// SWITCH_LOOK
-    pub switch_look: String,
     /// BIND_* and EXEC_* overrides from config (for shortcut help and custom commands)
     pub keys: std::collections::HashMap<String, String>,
     /// PRIVACY_APPS, lowercase, split as the compositor splits it (`parse_list`): their
@@ -639,7 +637,6 @@ impl Config {
             notifications: "auto".into(),
             tray_card: "menu".into(),
             opacity: 1.0, // solid since 2026-11-22: readable over any wallpaper
-            switch_look: "rows".into(),
             keys: std::collections::HashMap::new(),
             privacy_apps: Vec::new(),
         };
@@ -727,7 +724,6 @@ impl Config {
                         c.opacity = (n / 100.0).clamp(0.2, 1.0);
                     }
                 }
-                "SWITCH_LOOK" => c.switch_look = value_text(v).to_ascii_lowercase(),
                 "CONTROL_MODULES" => {
                     // the control panel's modules before PANEL_CONTROL; "apps" there was the tray
                     let t = value_text(v);

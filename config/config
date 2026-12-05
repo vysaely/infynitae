@@ -246,12 +246,6 @@ CARD_OPACITY="100"
     # default: 100
     # options: 20 to 100
 
-SWITCH_LOOK="rows"
-    # The quick settings in a panel (the current edge always draws rows) [reload]
-    # icons and tiles were for the old edges and currently have no effect
-    # default: rows
-    # options: rows (an icon, its name and state)  · icons  · tiles
-
 
 # ═══ Performance & latency ═════════════════════════════════════════════════════════ [save] ═══
 
