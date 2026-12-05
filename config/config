@@ -985,7 +985,8 @@ SCREENSHOT_CMD=""
     #   ""    infynitae-shot, else grim  · a command (it gets the file path)
 
 MONITOR_LOG_DIR=""
-    # Folder of lab*.log files shown by the System monitor GPU card; empty reads none [use]
+    # Folder of lab*.log files shown by the System monitor GPU card; empty reads none. Its Pause
+    # button creates GAME_PAUSE in this folder [use]
     # default: ""
     # options: ""  · a folder path
 

@@ -1865,7 +1865,7 @@ mod tests {
 
     fn sample_info() -> PcInfo {
         PcInfo {
-            hostname: Some("Aevyternae".into()),
+            hostname: Some("workstation".into()),
             system: Some("Arch Linux, kernel 7.2.15-arch1-1".into()),
             processor: Some("AMD Ryzen 5 7600X3D 6-Core Processor".into()),
             memory: Some("31 GB".into()),
@@ -1902,8 +1902,8 @@ mod tests {
     #[test]
     fn parses_real_looking_inputs_and_temp_folder() {
         assert_eq!(
-            parse_hostname("# comment\nAevyternae\n"),
-            Some("Aevyternae".into())
+            parse_hostname("# comment\nworkstation\n"),
+            Some("workstation".into())
         );
         assert_eq!(parse_hostname("\n   \n"), None);
 
@@ -2108,7 +2108,7 @@ mod tests {
         cx.size = Size::S;
         let s_rows = card.info_rows(Size::S);
         assert_eq!(s_rows.len(), 1);
-        assert_eq!(s_rows[0].left, "Aevyternae");
+        assert_eq!(s_rows[0].left, "workstation");
         assert_eq!(s_rows[0].right, "Arch Linux, kernel 7.2.15-arch1-1");
 
         // Size M shows all populated rows; empty ones are hidden.

@@ -1,6 +1,6 @@
 # Infynitae health and event log (`infynitae-health`)
 
-`infynitae-health` collects a PC health snapshot, condenses recent system and Infynitae events into one timeline, and records a 60-second JSON Lines history. The JSON shapes below are a stable interface for the edge UI (`monitor/health` and Settings > This PC) and for Aevyternae (`~/aevyternae-mind`).
+`infynitae-health` collects a PC health snapshot, condenses recent system and Infynitae events into one timeline, and records a 60-second JSON Lines history. The JSON shapes below are a stable interface for the edge UI (`monitor/health` and Settings > This PC) and for Aevyternae.
 
 ## Commands
 
