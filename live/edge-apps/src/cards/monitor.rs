@@ -75,7 +75,10 @@ impl Provider for Monitor {
         match kind {
             "overview" => Some(Box::new(OverviewCard::default())),
             "memory" => Some(Box::new(MemoryCard::default())),
-            "gpu" => Some(Box::new(GpuCard::default())),
+            "gpu" => Some(Box::new(GpuCard {
+                lab_dir: GpuSource::real().lab_dir,
+                ..Default::default()
+            })),
             "health" => Some(Box::new(crate::cards::health::HealthCard::default())),
             _ => None,
         }
@@ -1677,10 +1680,15 @@ const H_GPU_PAUSE: u32 = 1;
 #[derive(Default)]
 pub struct GpuCard {
     pub data: Option<GpuData>,
+    /// MONITOR_LOG_DIR: the folder the lab reads GAME_PAUSE from, beside its logs
+    pub lab_dir: Option<PathBuf>,
 }
 
-pub fn pause_action() -> String {
-    "touch ~/aevyternae-mind/logs/GAME_PAUSE".to_string()
+pub fn pause_action(lab_dir: &Path) -> String {
+    format!(
+        "touch {}",
+        shell_arg(&lab_dir.join("GAME_PAUSE").to_string_lossy())
+    )
 }
 
 impl Card for GpuCard {
@@ -1856,10 +1864,13 @@ impl Card for GpuCard {
             return false;
         };
         match *hit {
-            H_GPU_PAUSE if d.lab.is_some() => {
-                out.push(Action::Run(pause_action()));
-                true
-            }
+            H_GPU_PAUSE => match (&d.lab, &self.lab_dir) {
+                (Some(_), Some(dir)) => {
+                    out.push(Action::Run(pause_action(dir)));
+                    true
+                }
+                _ => false,
+            },
             H_GPU_LAUNCH if cx.app.is_some() => {
                 if let Some(app) = cx.app {
                     out.push(Action::Launch(app.id.clone()));
@@ -2609,22 +2620,21 @@ LAB A5b DONE
         );
         assert_eq!(card.status(&cx_no_app), Status::Ready);
 
-        // Clicking Pause runs touch GAME_PAUSE.
+        // Without a log folder, Pause has no folder to write in: nothing runs.
+        let pause = Event::Press {
+            hit: H_GPU_PAUSE,
+            button: Button::Left,
+            at: (0.0, 0.0),
+        };
         let mut out = Vec::new();
-        assert!(card.event(
-            &Event::Press {
-                hit: H_GPU_PAUSE,
-                button: Button::Left,
-                at: (0.0, 0.0)
-            },
-            &cx_no_app,
-            &mut out
-        ));
+        assert!(!card.event(&pause, &cx_no_app, &mut out));
+        assert!(out.is_empty());
+        // With one, it creates GAME_PAUSE there, the folder's name quoted for the shell.
+        card.lab_dir = Some(PathBuf::from("/tmp/lab logs"));
+        assert!(card.event(&pause, &cx_no_app, &mut out));
         assert_eq!(
             out,
-            vec![Action::Run(
-                "touch ~/aevyternae-mind/logs/GAME_PAUSE".into()
-            )]
+            vec![Action::Run("touch '/tmp/lab logs/GAME_PAUSE'".into())]
         );
 
         // Clicking metrics with no tied app does nothing; with LACT tied it launches LACT.
