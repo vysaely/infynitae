@@ -1,6 +1,7 @@
 //! Cairo/Pango renderer and hit-test layout for standalone file manager mode.
 //! Every colour, corner radius, and font comes from `Look` (reusing shared widgets from `crate::ui`).
 
+use crate::added;
 use crate::draw::{self, Icon, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
 use crate::fs_list::{format_modified, format_size, SortColumn, SortOrder};
 use crate::look::Look;
@@ -66,6 +67,7 @@ pub enum ManagerHit {
     TrashEmptyBtn,
     InlineInput,
     InlineConfirm,
+    InlineAlternate,
     InlineCancel,
     ConflictChoice(ConflictChoice),
     ConflictApplyAll,
@@ -1172,7 +1174,76 @@ fn draw_inline_bar(
             );
             draw_danger_confirm_bar(cr, look, r, &msg, "Empty trash", hover_pos, hits);
         }
+        InlineBar::AddAppImage { file } => {
+            let msg = format!(
+                "Add \"{}\" to apps. Move and add puts it in ~/Applications.",
+                added::name_of(file)
+            );
+            let buttons = [("Add", 56.0), ("Move and add", 112.0)];
+            draw_choice_bar(cr, look, r, &msg, buttons, hover_pos, hits);
+        }
+        InlineBar::RunOrAdd { file } => {
+            let msg = format!("Run \"{}\", or add it to apps?", added::name_of(file));
+            let buttons = [("Run", 56.0), ("Add to apps", 104.0)];
+            draw_choice_bar(cr, look, r, &msg, buttons, hover_pos, hits);
+        }
     }
+}
+
+/// A question with two answers and Cancel; the first answer is what Enter does.
+fn draw_choice_bar(
+    cr: &Context,
+    look: &Look,
+    r: Rect,
+    msg: &str,
+    [(confirm, confirm_w), (other, other_w)]: [(&str, f64); 2],
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut ManagerLayoutHits,
+) {
+    draw::set(cr, look.box_fill());
+    cr.rectangle(r.x, r.y, r.w, r.h);
+    let _ = cr.fill();
+
+    let btn_y = r.y + (r.h - 28.0) * 0.5;
+    let cancel_r = Rect::new(r.x + r.w - 12.0 - 68.0, btn_y, 68.0, 28.0);
+    let other_r = Rect::new(cancel_r.x - 8.0 - other_w, btn_y, other_w, 28.0);
+    let ok_r = Rect::new(other_r.x - 8.0 - confirm_w, btn_y, confirm_w, 28.0);
+    for (rect, label, style, hit) in [
+        (
+            ok_r,
+            confirm,
+            ButtonStyle::Primary,
+            ManagerHit::InlineConfirm,
+        ),
+        (
+            other_r,
+            other,
+            ButtonStyle::Secondary,
+            ManagerHit::InlineAlternate,
+        ),
+        (
+            cancel_r,
+            "Cancel",
+            ButtonStyle::Secondary,
+            ManagerHit::InlineCancel,
+        ),
+    ] {
+        draw_button(cr, look, rect, label, style, true, false, hover_pos);
+        hits.push(rect, hit, CursorKind::Pointer);
+    }
+
+    draw::text_max(
+        cr,
+        r.x + 12.0,
+        r.y + (r.h - 15.0) * 0.5,
+        (ok_r.x - 12.0 - (r.x + 12.0)).max(40.0),
+        &Text {
+            size: SIZE_SMALL,
+            bold: false,
+            color: look.text,
+            text: msg,
+        },
+    );
 }
 
 fn draw_danger_confirm_bar(
