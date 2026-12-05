@@ -78,6 +78,7 @@ pub const FOUND: &[FoundSetting] = &[
         says: "",
         categories: &["System", "Monitor"],
         auto_order: &[
+            "infynitae-tasks",
             "missioncenter",
             "gnome-system-monitor",
             "plasma-systemmonitor",
