@@ -10,6 +10,10 @@ use crate::provider::{CardKind, Claim, Listed, Provider, Size};
 use crate::theme::Rgba;
 use crate::ui;
 use cairo::Context;
+use infynitae_sysread::{
+    cpu_percent, find_drm_card_device, parse_hwmon_temp, parse_kb_field, parse_meminfo,
+    parse_proc_stat, read_cpu_temp, read_gpu_now,
+};
 use std::any::Any;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -107,64 +111,6 @@ fn render_fixture(key: &str) -> Option<String> {
 pub struct CpuData {
     pub busy_pct: Option<u8>,
     pub temp_c: Option<i32>,
-}
-
-/// Parses aggregate `cpu` totals from `/proc/stat` into `(idle_all, total)`.
-pub fn parse_proc_stat(text: &str) -> Option<(u64, u64)> {
-    let line = text.lines().find(|l| {
-        let t = l.trim_start();
-        t == "cpu" || t.starts_with("cpu ") || t.starts_with("cpu\t")
-    })?;
-    // Linux includes guest and guest_nice in user and nice, so sum only the first 8 columns.
-    let mut nums = line
-        .split_whitespace()
-        .skip(1)
-        .take(8)
-        .map(|s| s.parse::<u64>().ok());
-    let user = nums.next()??;
-    let nice = nums.next()??;
-    let system = nums.next()??;
-    let idle = nums.next()??;
-    let iowait = nums.next().flatten().unwrap_or(0);
-    let irq = nums.next().flatten().unwrap_or(0);
-    let softirq = nums.next().flatten().unwrap_or(0);
-    let steal = nums.next().flatten().unwrap_or(0);
-    let total = user
-        .saturating_add(nice)
-        .saturating_add(system)
-        .saturating_add(idle)
-        .saturating_add(iowait)
-        .saturating_add(irq)
-        .saturating_add(softirq)
-        .saturating_add(steal);
-    let idle_all = idle.saturating_add(iowait);
-    Some((idle_all, total))
-}
-
-/// Computes CPU usage percentage from two `/proc/stat` snapshots `(idle, total)`.
-pub fn cpu_percent(prev: (u64, u64), curr: (u64, u64)) -> Option<u8> {
-    let d_total = curr.1.checked_sub(prev.1).filter(|&d| d > 0)?;
-    let d_idle = curr.0.checked_sub(prev.0)?.min(d_total);
-    let busy = d_total - d_idle;
-    Some(
-        ((busy as f64 / d_total as f64) * 100.0)
-            .round()
-            .clamp(0.0, 100.0) as u8,
-    )
-}
-
-/// Reads the CPU temperature from `k10temp` or `coretemp` inside `hwmon_dir`.
-pub fn read_cpu_temp(hwmon_dir: &Path) -> Option<i32> {
-    for driver in ["k10temp", "coretemp"] {
-        if let Some(file) = find_hwmon_temp_file(hwmon_dir, Some(driver)) {
-            if let Ok(content) = std::fs::read_to_string(file) {
-                if let Some(temp) = parse_hwmon_temp(&content) {
-                    return Some(temp);
-                }
-            }
-        }
-    }
-    None
 }
 
 fn parse_cpu_fixture(text: &str) -> CpuData {
@@ -311,12 +257,6 @@ pub struct MemoryData {
     pub window_app_ids: Vec<String>,
 }
 
-fn parse_kb_field(line: &str) -> Option<u64> {
-    line.split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u64>().ok())
-}
-
 fn is_skipped_process(name: &str) -> bool {
     let n = name.trim();
     n.is_empty()
@@ -329,30 +269,6 @@ fn is_skipped_process(name: &str) -> bool {
         || n.starts_with("infynitae-session")
         || n == "infynitae-edge"
         || n.starts_with("infynitae-edge-")
-}
-
-/// Parses `/proc/meminfo` lines into `(used_kb, total_kb)`.
-pub fn parse_meminfo(out: &str) -> (u64, u64) {
-    let mut total_kb: u64 = 0;
-    let mut avail_kb: Option<u64> = None;
-    let mut free_plus_cache_kb: u64 = 0;
-
-    for raw in out.lines() {
-        let line = raw.trim();
-        if line.starts_with("MemTotal:") {
-            total_kb = parse_kb_field(line).unwrap_or(total_kb);
-        } else if line.starts_with("MemAvailable:") {
-            avail_kb = parse_kb_field(line);
-        } else if line.starts_with("MemFree:")
-            || line.starts_with("Buffers:")
-            || line.starts_with("Cached:")
-        {
-            free_plus_cache_kb += parse_kb_field(line).unwrap_or(0);
-        }
-    }
-    let avail = avail_kb.unwrap_or(free_plus_cache_kb);
-    let used_kb = total_kb.saturating_sub(avail);
-    (used_kb, total_kb)
 }
 
 /// Parses process memory from `/proc/[pid]/status` (`Name:` + `VmRSS:`) or `<name>\t<rss_kb>`
@@ -637,80 +553,6 @@ impl Source for MemorySource {
 // ---------------------------------------------------------------------------------------------
 // GPU (/sys/class/drm + hwmon + amdgpu.ids + lab logs)
 
-/// Parses temperature input (millidegrees C or raw degrees C) from a hwmon `temp*_input` file into integer degrees C.
-pub fn parse_hwmon_temp(temp_input: &str) -> Option<i32> {
-    temp_input
-        .trim()
-        .trim_end_matches("°C")
-        .trim_end_matches('C')
-        .trim()
-        .parse::<i64>()
-        .ok()
-        .map(|n| {
-            if n.abs() >= 1000 {
-                let half = if n >= 0 { 500 } else { -500 };
-                ((n + half) / 1000) as i32
-            } else {
-                n as i32
-            }
-        })
-}
-
-/// Discovers a hwmon directory and temperature file inside `hwmon_parent`, optionally matching `expected_name`.
-pub fn find_hwmon_temp_file(hwmon_parent: &Path, expected_name: Option<&str>) -> Option<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(hwmon_parent) else {
-        return None;
-    };
-    let mut dirs: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|s| s.starts_with("hwmon"))
-        })
-        .collect();
-    dirs.sort();
-
-    for dir in dirs {
-        if let Some(expected) = expected_name {
-            let Ok(name) = std::fs::read_to_string(dir.join("name")) else {
-                continue;
-            };
-            if !name.trim().eq_ignore_ascii_case(expected) {
-                continue;
-            }
-        }
-        let t1 = dir.join("temp1_input");
-        if t1.is_file() {
-            return Some(t1);
-        }
-        if let Ok(files) = std::fs::read_dir(&dir) {
-            let mut temps: Vec<PathBuf> = files
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|s| s.starts_with("temp") && s.ends_with("_input"))
-                })
-                .collect();
-            temps.sort();
-            if let Some(first_temp) = temps.into_iter().next() {
-                return Some(first_temp);
-            }
-        }
-    }
-    None
-}
-
-/// Reads temperature from a hwmon directory tree under `hwmon_parent`.
-pub fn read_hwmon_temp(hwmon_parent: &Path) -> Option<i32> {
-    let file = find_hwmon_temp_file(hwmon_parent, None)?;
-    let content = std::fs::read_to_string(file).ok()?;
-    parse_hwmon_temp(&content)
-}
-
 /// Looks up `dev` and `rev` (hex strings) in `/usr/share/libdrm/amdgpu.ids` text format.
 pub fn lookup_amdgpu_ids(ids_text: &str, dev: &str, rev: &str) -> Option<String> {
     let dev_clean = dev
@@ -737,42 +579,6 @@ pub fn lookup_amdgpu_ids(ids_text: &str, dev: &str, rev: &str) -> Option<String>
             && parts[1].trim().eq_ignore_ascii_case(&rev_clean)
         {
             return Some(trimmed.to_string());
-        }
-    }
-    None
-}
-
-/// Discovers the first DRM card device path with telemetry in `drm_dir` (e.g. `/sys/class/drm`).
-pub fn find_drm_card_device(drm_dir: &Path) -> Option<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(drm_dir) else {
-        return None;
-    };
-    let mut card_paths: Vec<(u32, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(s) = name.to_str() else {
-            continue;
-        };
-        if let Some(num_str) = s.strip_prefix("card") {
-            if !num_str.is_empty() && num_str.chars().all(|c| c.is_ascii_digit()) {
-                if let Ok(num) = num_str.parse::<u32>() {
-                    card_paths.push((num, entry.path()));
-                }
-            }
-        }
-    }
-    card_paths.sort_by_key(|(num, _)| *num);
-
-    for (_, card_path) in card_paths {
-        let d = card_path.join("device");
-        if !d.is_dir() {
-            continue;
-        }
-        let has_busy = d.join("gpu_busy_percent").is_file();
-        let has_vram = d.join("mem_info_vram_used").is_file();
-        let has_temp = find_hwmon_temp_file(&d.join("hwmon"), None).is_some();
-        if has_busy || has_vram || has_temp {
-            return Some(d);
         }
     }
     None
@@ -858,34 +664,15 @@ pub fn fetch_system_from(
     let mut found_gpu_name = false;
 
     if let Some(d) = find_drm_card_device(drm_dir) {
-        if let Ok(busy) = std::fs::read_to_string(d.join("gpu_busy_percent")) {
-            out.push_str("gpu_busy=");
-            out.push_str(busy.trim());
-            out.push('\n');
-        } else {
-            out.push_str("gpu_busy=\n");
-        }
-        if let Ok(vram_used) = std::fs::read_to_string(d.join("mem_info_vram_used")) {
-            out.push_str("vram_used=");
-            out.push_str(vram_used.trim());
-            out.push('\n');
-        } else {
-            out.push_str("vram_used=\n");
-        }
-        if let Ok(vram_total) = std::fs::read_to_string(d.join("mem_info_vram_total")) {
-            out.push_str("vram_total=");
-            out.push_str(vram_total.trim());
-            out.push('\n');
-        } else {
-            out.push_str("vram_total=\n");
-        }
-        if let Some(temp) = read_hwmon_temp(&d.join("hwmon")) {
-            out.push_str("temp=");
-            out.push_str(&temp.to_string());
-            out.push('\n');
-        } else {
-            out.push_str("temp=\n");
-        }
+        let now = read_gpu_now(&d);
+        let text = |v: Option<String>| v.unwrap_or_default();
+        out.push_str(&format!(
+            "gpu_busy={}\nvram_used={}\nvram_total={}\ntemp={}\n",
+            text(now.busy_pct.map(|n| n.to_string())),
+            text(now.vram_used.map(|n| n.to_string())),
+            text(now.vram_total.map(|n| n.to_string())),
+            text(now.temp_c.map(|n| n.to_string())),
+        ));
         if let Ok(prod) = std::fs::read_to_string(d.join("product_name")) {
             let trimmed = prod.trim();
             out.push_str("product_name=");
@@ -1894,6 +1681,7 @@ mod tests {
     use crate::panel;
     use crate::provider;
     use crate::theme::Theme;
+    use infynitae_sysread::read_hwmon_temp;
 
     fn test_cx<'a>(
         th: &'a Theme,
@@ -2024,34 +1812,6 @@ mod tests {
             assert!(app.is_none());
             assert!(prov.card(&c.kind, c.argument.as_deref()).is_some());
         }
-    }
-
-    #[test]
-    fn parses_real_proc_stat_and_computes_two_read_delta() {
-        let s1 = "\
-cpu  1056813 150222 519124 9675566 33200 14459 6853 0 0 9751
-cpu0 18198 11488 15647 908306 3989 1191 2821 0 0 1200
-";
-        let s2 = "\
-cpu  1056913 150222 519174 9676416 33200 14459 6853 0 0 9999
-cpu0 18298 11488 15697 909156 3989 1191 2821 0 0 1200
-";
-        let t1 = parse_proc_stat(s1).unwrap();
-        let t2 = parse_proc_stat(s2).unwrap();
-        assert_eq!(
-            t1,
-            (
-                9675566 + 33200,
-                1056813 + 150222 + 519124 + 9675566 + 33200 + 14459 + 6853
-            )
-        );
-        // delta: +100 user, +50 sys, +850 idle => 150 busy / 1000 total = 15% (guest ignored)
-        assert_eq!(cpu_percent(t1, t2), Some(15));
-        assert_eq!(cpu_percent(t1, t1), None);
-        assert_eq!(cpu_percent(t2, t1), None);
-        assert_eq!(parse_proc_stat(""), None);
-        assert_eq!(parse_proc_stat("cpu broken data here"), None);
-        assert_eq!(parse_proc_stat("cpu0 100 0 50 850"), None);
     }
 
     #[test]
