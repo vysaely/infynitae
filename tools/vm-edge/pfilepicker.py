@@ -66,12 +66,19 @@ def done(dlg, res):
 (d.save if save else d.open)(None, None, done)
 loop.run()
 """,
+    # A dialog opened before Qt's event loop runs is Qt's own (VM, Qt 6.12.1: no OpenFile call on the
+    # bus). Apps open theirs on a click, so this one waits until it has been running for a second.
     "qt6": """import sys
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QFileDialog
 app = QApplication(sys.argv[:1])
-if sys.argv[1] == "save": path, _ = QFileDialog.getSaveFileName(None, "pfc", sys.argv[2] + "/draft.txt")
-else: path, _ = QFileDialog.getOpenFileName(None, "pfc", sys.argv[2])
-print(path)
+def show():
+    if sys.argv[1] == "save": path, _ = QFileDialog.getSaveFileName(None, "pfc", sys.argv[2] + "/draft.txt")
+    else: path, _ = QFileDialog.getOpenFileName(None, "pfc", sys.argv[2])
+    print(path)
+    app.quit()
+QTimer.singleShot(1000, show)
+app.exec()
 """,
 }
 APP_IMPORTS = {"gtk3": "import gi; gi.require_version(\"Gtk\", \"3.0\"); from gi.repository import Gtk",
@@ -184,7 +191,12 @@ try:
         if win is None:
             sh(f"pkill -f /tmp/pfc-{kind}.py; true")
 
-    # 3c. Firefox: Ctrl+O opens alpha.txt in the window, Ctrl+S saves the page as saved-firefox.txt.
+    # 3c. Firefox: Ctrl+O opens page.html (its title shows it loaded; a text file leaves the window
+    # title alone). Ctrl+S saves it as saved-firefox.html: Firefox asks for its Downloads folder, not
+    # the page's.
+    open(f"{WORK}/page.html", "w").write("<!doctype html><title>pfc-page</title><p>infynitae picker page</p>\n")
+    saved_page = "/home/tester/Downloads/saved-firefox.html"
+    sh(f"rm -f {saved_page}")
     in_session("firefox", "firefox --new-window about:blank")
     ff = until(lambda: has("firefox"), 40, 0.5)
     check("Firefox starts", bool(ff), str(ids()))
@@ -196,11 +208,12 @@ try:
         check("Firefox Open File shows infynitae-files window", win is not None, str(win))
         if win is not None:
             chord("ctrl+l"); wait(0.25)
-            text(f"{WORK}/alpha.txt"); wait(0.15)
+            text(f"{WORK}/page.html"); wait(0.15)
             chord("enter"); wait(0.35)
             chord("enter")
-        loaded = until(lambda: any("alpha.txt" in str(e.get("title", "")) for e in els()), 10, 0.3)
-        check("Firefox loads the picked alpha.txt", bool(loaded), str(ids()))
+        titles = lambda: [str(e.get("title", "")) for e in els()]
+        loaded = until(lambda: any(t.startswith("pfc-page") for t in titles()), 10, 0.3)
+        check("Firefox loads the picked page.html", bool(loaded), str(titles()))
         point_at("firefox")
         chord("ctrl+s")
         win = wait_for_window("infynitae-files", timeout=15.0)
@@ -209,9 +222,10 @@ try:
         if win is not None:
             text("saved-firefox"); wait(0.2)
             chord("enter")
-        saved = until(lambda: os.path.exists(f"{WORK}/saved-firefox.txt")
-                      and open(f"{WORK}/saved-firefox.txt").read() == open(f"{WORK}/alpha.txt").read(), 10, 0.3)
-        check("Firefox writes saved-firefox.txt with the page", bool(saved), str(sorted(os.listdir(WORK))))
+        saved = until(lambda: os.path.exists(saved_page) and "infynitae picker page" in open(saved_page).read(), 10, 0.3)
+        check("Firefox writes saved-firefox.html with the page", bool(saved),
+              sh("ls /home/tester/Downloads"))
+        sh(f"rm -rf {saved_page} /home/tester/Downloads/saved-firefox_files")
     sh("pkill -f [f]irefox; true")
     until(lambda: not has("firefox"), 10, 0.3)
 
