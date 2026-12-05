@@ -16,7 +16,8 @@ colours is in [file-picker.html](mockups/file-picker.html). The portal picker
 (stage 1, below) and the full file manager (stage 2, [FILE_MANAGER.md](FILE_MANAGER.md))
 share one crate (`live/files/`) and one binary (`infynitae-files`): `--portal`
 opens a single picker dialog, and running `infynitae-files` directly opens the
-file manager. No code is written yet; the owner reviews this design first.
+file manager. Stage 1 is built (#218). GTK, Qt and Firefox apps ask the portal
+for their Open and Save dialogs unless `FILE_PICKER="gtk"` (table below).
 
 ---
 
@@ -159,9 +160,9 @@ cannot intercept them without toolkit settings.
 | App group | Uses our picker right away? | What you see and what can change |
 | :--- | :--- | :--- |
 | **Flatpak apps** | Yes | The Flatpak sandbox routes every file dialog through the portal. |
-| **Firefox (native)** | Only with a pref | Defaults to GTK's built-in picker. Setting `widget.use-xdg-desktop-portal.file-picker = 1` in Firefox's profile switches it to ours; `live/settings.sh` already manages Firefox theme files per profile and can set this if you want. |
-| **Qt 5 / Qt 6 apps (native)** | Only with a qt6ct option | `live/env.sh:35-39` sets `QT_QPA_PLATFORMTHEME="qt6ct"`. `live/settings.sh:1185` currently writes `standard_dialogs=default` in `~/.config/qt6ct/qt6ct.conf` (and `qt5ct.conf`); changing that line to `standard_dialogs=xdgdesktopportal` routes Qt's `QFileDialog` through the portal. |
-| **GTK 3 and GTK 4 apps (native)** | No by default | Unsandboxed GTK 3 apps use GTK's built-in chooser unless `GTK_USE_PORTAL=1` is set; even then, older GTK 3 apps that call `GtkFileChooserDialog` directly instead of `GtkFileChooserNative` (such as GIMP 2) still draw GTK's own window. GTK 4 dropped `GTK_USE_PORTAL` and only forces the portal outside a sandbox when `GDK_DEBUG=portals` is set. GTK's own windows still keep Infynitae's colours via `gtk.css`. |
+| **Firefox (native)** | Yes | Firefox reads `GTK_USE_PORTAL=1`, which `live/env.sh` sets unless `FILE_PICKER="gtk"`; `tools/vm-edge/pfilepicker.py` checks Open and Save. |
+| **Qt 5 / Qt 6 apps (native)** | Yes | `live/settings.sh` writes `standard_dialogs=xdgdesktopportal` in `~/.config/qt6ct/qt6ct.conf` and `qt5ct.conf` (`default` with `FILE_PICKER="gtk"`); without qt6ct, `live/env.sh` sets `QT_QPA_PLATFORMTHEME=xdgdesktopportal`. |
+| **GTK 3 and GTK 4 apps (native)** | Most | `live/env.sh` sets `GTK_USE_PORTAL=1` (GTK 3) and adds `portals` to `GDK_DEBUG` (GTK 4) unless `FILE_PICKER="gtk"`. Older GTK 3 apps that call `GtkFileChooserDialog` directly instead of `GtkFileChooserNative` (such as GIMP 2) still draw GTK's own window, which keeps Infynitae's colours via `gtk.css`. |
 | **Chromium and Electron apps** (Discord, VS Code, Obsidian) | Mixed | Flatpak builds use the portal. Native builds vary by Chromium/Electron version: newer versions detect `xdg-desktop-portal` or honour `GTK_USE_PORTAL=1`; older Electron builds link GTK 3 directly and ignore the portal. |
 | **Steam** | No | Steam draws its own file dialogs (CEF / VGUI / GTK) and does not call the portal. |
 | **Wine and Proton** (including `live/windows-run`) | No | Windows programs call Win32 `GetOpenFileName` / `IFileOpenDialog`, which Wine draws itself showing `C:\` and `Z:\`. Programs under `live/windows-run` also have no access to the session D-Bus ([SECURITY.md](SECURITY.md)). |
@@ -173,14 +174,12 @@ config key (`FILE_PICKER="gtk"`) switches back to the GTK picker at any time.
 
 ### Questions for the owner before writing code
 
-1. **Firefox and Qt wiring:** Should `live/settings.sh` turn on the portal file
-   picker in Firefox profiles (`user.js`) and `qt6ct.conf` / `qt5ct.conf`
-   (`standard_dialogs=xdgdesktopportal`) automatically once stage 1 is ready,
-   or keep that behind a config option?
-2. **Native GTK apps (`GTK_USE_PORTAL=1` / `GDK_DEBUG=portals`):** Leave unset
-   by default (safer for older GTK 3 apps with custom preview widgets, and
-   avoids setting a GTK debug flag globally) or opt into portal dialogs in
-   `live/env.sh`?
+1. **Firefox and Qt wiring:** decided 2026-12-05 with the build task, whose
+   check opens and saves from Firefox, a GTK and a Qt app: on with the picker,
+   off with `FILE_PICKER="gtk"`.
+   Firefox follows `GTK_USE_PORTAL`, so it needs no `user.js` line.
+2. **Native GTK apps (`GTK_USE_PORTAL=1` / `GDK_DEBUG=portals`):** decided the
+   same way: set in `live/env.sh` unless `FILE_PICKER="gtk"`.
 3. **Preview pane default:** Start hidden (narrower window, `Alt+P` to open)
    or open by default when the window is wide enough (920 px)?
 4. **Pictures folder default view:** Always start in List view, or switch to
@@ -511,9 +510,9 @@ file manager modules built on top of this shared crate are sized in
   `current_folder`).
 - `zwp_text_input_v3` for IME/non-Latin typing, `wp_fractional_scale_v1` +
   `wp_viewporter`, `wp_cursor_shape_v1`, mouse back/forward buttons.
-- Optional wiring for Firefox (`widget.use-xdg-desktop-portal.file-picker`),
-  Qt (`standard_dialogs=xdgdesktopportal` in `qt6ct.conf` / `qt5ct.conf`), and
-  tested `GTK_USE_PORTAL=1` toggle if the owner wants them.
+- Wiring for Firefox and GTK (`GTK_USE_PORTAL=1`, `GDK_DEBUG=portals`) and Qt
+  (`standard_dialogs=xdgdesktopportal`): built 2026-12-05, before the rest of
+  stage 3, and switched off with `FILE_PICKER="gtk"`.
 
 ### 8. Risks
 
@@ -550,8 +549,11 @@ file manager modules built on top of this shared crate are sized in
    `infynitae-reload portal`.
 6. **`GTK_USE_PORTAL=1` regressions.** Some older GTK 3 apps embed custom
    widgets into `GtkFileChooserDialog` or misbehave when forced onto the
-   portal. Mitigation: do not set `GTK_USE_PORTAL=1` globally in stage 1; keep
-   it opt-in until tested across the owner's GTK apps.
+   portal. GTK 3 and Firefox read `GTK_USE_PORTAL` for more than file dialogs
+   (Firefox also has portal settings for opening links and location); which of
+   those it changes is not checked yet. Mitigation: `FILE_PICKER="gtk"`
+   removes it (for apps started after the change); `tools/vm-edge/pfilepicker.py`
+   opens and saves from a GTK 3, a GTK 4, a Qt 6 app and Firefox.
 7. **Theme and drive logic drift.** Copying `look` or `drives` logic from
    `live/edge-apps` risks divergence if `live/settings.sh` or `docs/DRIVES.md`
    changes later. Mitigation: test the `LOOK_*` parser against the exact
