@@ -171,12 +171,12 @@ pub enum KeyAction {
     /// Super+M (2026-11-24): opens the window menu for the window under the pointer (or the
     /// focused window).
     WindowMenu,
-    /// No default key since 2026-11-23 (owner: "remove super g"), bound by `BIND_CLUSTER_LAYOUT`:
+    /// Super+Shift+G (owner, 2026-12-05), also bindable by `BIND_CLUSTER_LAYOUT`:
     /// the focused window's cluster pulled tight, every window at its own size (`arrange`,
     /// `ClusterLayout::Magnet`)
     ArrangeCluster,
-    /// Super+Shift+G (2026-11-22): the focused window's cluster by app, every window at its own
-    /// size, one row per app, as wide as it needs (`arrange`, `ClusterLayout::ByApp`)
+    /// No default key since 2026-12-05 (`infynitae msg arrange`): the focused window's cluster
+    /// by app, every window at its own size, one row per app, as wide as it needs (`arrange`, `ClusterLayout::ByApp`)
     ArrangeClusterByApp,
     /// Super+/ or Super+F1: toggle shortcut help overlay
     ToggleShortcuts,
@@ -554,10 +554,12 @@ pub fn resolve_key_binding(
             return Some(KeyAction::FocusClusterSlot(s));
         }
     }
-    // Super+Shift+G: the focused window's cluster by app; exactly Logo+Shift, never during
-    // interaction. Super+G alone has no default (owner, 2026-11-23): `BIND_CLUSTER_LAYOUT`.
+    // Super+Shift+G: the focused window's cluster pulled together, each window to its nearest
+    // neighbour's edge (owner, 2026-12-05: "i want the windows to magnet to each other"; by app
+    // stacked one row per app). Exactly Logo+Shift, never during interaction. Super+G alone has
+    // no default (owner, 2026-11-23).
     if key == KEY_G && mods.logo && mods.shift && !mods.ctrl && !mods.alt && !interaction_active {
-        return Some(KeyAction::ArrangeClusterByApp);
+        return Some(KeyAction::ArrangeCluster);
     }
     // Super+M: the window menu of the window under the pointer, else of the focused one (owner,
     // 2026-11-24: "we need a keybind for the menu"); exactly Logo, never during interaction
@@ -1317,7 +1319,7 @@ mod tests {
         assert!(ACTION_NAMES.contains(&("WINDOW_MENU", KeyAction::WindowMenu)));
     }
 
-    /// Super+Shift+G sorts the cluster by app, never during an interaction; Super+G alone has no
+    /// Super+Shift+G pulls the cluster together (magnet), never during an interaction; Super+G alone has no
     /// default since 2026-11-23, the layouts stay bindable by `BIND_CLUSTER_LAYOUT`.
     #[test]
     fn super_shift_g_sorts_the_cluster_and_super_g_is_free() {
@@ -1332,8 +1334,8 @@ mod tests {
         );
         assert_eq!(
             resolve_key_binding(KEY_G, mods(true, false, false, true), false),
-            Some(KeyAction::ArrangeClusterByApp),
-            "Super+Shift+G: by app"
+            Some(KeyAction::ArrangeCluster),
+            "Super+Shift+G: magnet"
         );
         for m in [
             mods(false, false, false, false),

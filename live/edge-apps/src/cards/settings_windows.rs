@@ -153,7 +153,7 @@ pub const TABLE: &[Setting] = &[
     Setting {
         key: "CLUSTER_SORT",
         name: "Windows near each other",
-        says: "Super+Shift+G sorts them by hand",
+        says: "Super+Shift+G pulls them together",
         control: Control::Pick(&[
             ("off", "Stay where they are"),
             ("app", "Open beside their app"),

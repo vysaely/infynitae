@@ -132,8 +132,8 @@ PLACEMENT_POLICY="cluster"
 
 CLUSTER_SORT="off"
     # Where a new window of an app opens; nothing moves the windows already open. Windows near
-    # each other (a cluster) are sorted only by hand: BIND_CLUSTER_LAYOUT (pulled together around
-    # the window nearest the cluster's middle, no default key) or Super+Shift+G (by app)
+    # each other (a cluster) are sorted only by hand: Super+Shift+G or BIND_CLUSTER_LAYOUT (pulled
+    # together around the window nearest the cluster's middle) or BIND_CLUSTER_BY_APP (by app)
     # default: off   (beside the windows nearest the pointer, by PLACEMENT_POLICY)
     #   app         a new window opens beside its app's window in view instead of at the pointer
 
@@ -880,7 +880,7 @@ RECORD_AUDIO="desktop"
 #           Super+Shift+BackSpace  reload    Super+/  shortcuts
 #   Windows: Super+Enter  maximize or fit    Super+Shift+Enter  fullscreen
 #           Super+Shift+Space  centre, keep the zoom    Super+Shift+K  keep on top
-#     Super+Shift+G  sort the cluster by app: a row per app, sizes kept    Super+M  window menu
+#     Super+Shift+G  pull the cluster together (magnet), sizes kept         Super+M  window menu
 #   Old keys kept as aliases: Super+Shift+R (region screenshot), Super+Shift+T (tearing),
 #   Super+Alt+R (record).
 # Give an action other keys (all its built-in ones are freed), or free them with "none":

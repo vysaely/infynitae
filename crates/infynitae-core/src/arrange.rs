@@ -8,7 +8,7 @@
 //!   other as close as possible", "fill in places around the free space in the cluster"): the
 //!   window nearest the middle of the cluster's bounding box stays, the others packed around it
 //!   nearest first, the free space between them filled.
-//! - by app (Super+Shift+G): one row per app from the cluster's top-left corner.
+//! - by app (`BIND_CLUSTER_BY_APP`): one row per app from the cluster's top-left corner.
 //!
 //! Both keep every window's size (no configure is sent). Fullscreen, minimized, kept-on-top and
 //! notification windows and children (dialogs) are left out; a child moves with its parent.
@@ -24,7 +24,8 @@ pub(crate) const GAP: i64 = 12;
 pub enum ClusterLayout {
     /// The layout key (`BIND_CLUSTER_LAYOUT`) and `infynitae msg arrange magnet`.
     Magnet,
-    /// Super+Shift+G (owner, 2026-11-22): every window at its own size, one row per app, rows as
+    /// By app (owner, 2026-11-22; `BIND_CLUSTER_BY_APP` since 2026-12-05): every window at its
+    /// own size, one row per app, rows as
     /// wide as they need (not squeezed into one view: an app with a minimum size such as Discord
     /// keeps it).
     ByApp,
@@ -307,7 +308,7 @@ impl Core {
         Some((x0, y0, x1 - x0, y1 - y0))
     }
 
-    /// The layout key (`BIND_CLUSTER_LAYOUT`, no default), Super+Shift+G and `infynitae msg
+    /// The layout key (Super+Shift+G, `BIND_CLUSTER_LAYOUT`), `BIND_CLUSTER_BY_APP` and `infynitae msg
     /// arrange`: `around`'s cluster (its parent's, for a child) arranged by `layout`. With
     /// `proof`, the camera frames the result. False when nothing was arranged, and when `around`
     /// is a window a layout leaves out (a fullscreen game focused: the windows hidden behind it
@@ -670,7 +671,7 @@ mod tests {
         assert_eq!(anchor(&d.c, a), (-700 - 412, -400));
     }
 
-    /// Super+Shift+G (owner, 2026-11-22): sizes kept, nothing asked to resize, one row per app.
+    /// By app (owner, 2026-11-22): sizes kept, nothing asked to resize, one row per app.
     #[test]
     fn by_app_keeps_sizes_and_groups_apps() {
         let mut d = desk();
