@@ -29,7 +29,7 @@ Written from `docs/reviews/2026-12-05-rework-audit.md`; ids in brackets are its 
 
 10. One reader per language for the config, one yes/no word list, one `notify` and one `log` for
     shell scripts, one source for default colours. A second copy needs a test that compares the two.
-    [U1 to U8]
+    [U1 to U8, U12, U13]
 
 ## Tests and documents
 

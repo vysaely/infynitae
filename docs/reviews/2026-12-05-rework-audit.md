@@ -311,9 +311,11 @@ documents and card comments), `docs/mockups`, `docs/knowledge` (`tools/verify-kn
 | U9 | Corner radius | `WINDOW_CORNERS`, `CORNERS`, and `LOOK_CORNERS` in the cached look file (`infynitae-lock.c:484`, `infynitae-polkit.c:367`) | `WINDOW_CORNERS` |
 | U10 | Lock when away | `LOCK_WHEN_AWAY`, `IDLE_AUTO_LOCK`, `SLEEP_LOCK` | `LOCK_WHEN_AWAY` |
 | U11 | Old edge name | Runtime file `infynitae-edge-rs.features` (`launch.sh:335`, `infynitae-automount:371`, `infynitae-format-drive:54`); `infynitae-reload:341` and `session.sh:245` accept both edge names | New name, with the fallback `CLAUDE.md` requires for binaries not yet updated |
+| U12 | The built-in shortcuts | The compositor's `crates/infynitae-core/src/input/keys.rs` (`ACTION_NAMES`, `SHORTCUTS` entry at :410) and a hand-written copy with default chords in the edge, `cards/settings_keys.rs:76` onward; `config/config` lists the action names a third time in a comment. The edge test `defaults_come_from_keys_rs_and_titles_contain_no_key_names` (:1382) compares the copy with literals, and no test reading `keys.rs` was found. Whether the lists differ today was not compared | `keys.rs`, with a test that fails when the edge copy differs |
+| U13 | Default corner radius | 8 written in `W:951`, `W:1345`, `E/config.rs:638`, `live/files/src/look.rs:71`, `infynitae-lock.c:502`, `infynitae-polkit.c:322` (all agree) | With U8 |
 
-Context menus were unified in #240. Keys, fonts and corner radii in drawing code were not audited
-beyond the rows above.
+Context menus were unified in #240. Fonts, spacing and per-widget radii in drawing code were not
+audited.
 
 ## 6. Broken
 
@@ -401,6 +403,8 @@ changes, or each will need a manual rebase.
 | U9 | merge | With the `CORNERS` choice |
 | U10 | merge | With the lock merge |
 | U11 | merge | New name with fallback for one release |
+| U12 | merge | `keys.rs` as the source, with the comparing test |
+| U13 | merge | With U8 |
 | L1 `experiments/` | drop | History stays in git; fix the comments that point there |
 | L2 `docs/archive/` | keep | Already hidden; drop only if checkout size matters |
 | L3 `AUDIT_CONFIG.md` | merge | Move what is still open into this table's follow-up, then archive and update the ignore messages |
