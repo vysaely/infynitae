@@ -2,8 +2,11 @@ import json, os, sys, time
 exec(open("/home/tester/vmlib.py").read())
 # Infynitae portal file picker (infynitae-files --portal via infynitae-portal) end to end in the
 # test VM with real /dev/uinput keys: opens a file, cancels with Escape, saves a file with an
-# inline overwrite check via `zenity --file-selection` through xdg-desktop-portal, verifies no
-# xdg-desktop-portal-gtk runs during normal use, and checks runtime fallback when the picker fails.
+# inline overwrite check via `zenity --file-selection` through xdg-desktop-portal; opens and saves
+# from a GTK 3, a GTK 4 and a Qt 6 app and from Firefox started with the session's environment
+# (launch.sh exec, so env.sh's GTK_USE_PORTAL, GDK_DEBUG and Qt settings apply, not the script's);
+# verifies no GTK file dialog appears during normal use, and checks runtime fallback when the
+# picker fails.
 # Named pfilepicker.py (docs/FILE_PICKER.md section 9) so tools/vm-edge/ppicker.py (the accent
 # colour picker VM test) stays untouched.
 BIN = "/home/tester/.local/bin"
@@ -35,6 +38,60 @@ def run_zenity(tag, args):
         f"echo $? > {rc_file}\n"
     )
     run_bg(f"sh {script}")
+    return out_file, rc_file
+
+# Small apps that show their toolkit's own Open or Save dialog (argv: open|save FOLDER) and print
+# the chosen path. They set nothing about portals: that comes from the session's environment.
+APPS = {
+    "gtk3": """import gi, sys
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+save = sys.argv[1] == "save"
+d = Gtk.FileChooserNative.new("pfc", None, Gtk.FileChooserAction.SAVE if save else Gtk.FileChooserAction.OPEN, None, None)
+d.set_current_folder(sys.argv[2])
+if save: d.set_current_name("draft.txt")
+print(d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else "")
+""",
+    "gtk4": """import gi, sys
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, Gio, GLib
+save = sys.argv[1] == "save"
+loop = GLib.MainLoop()
+d = Gtk.FileDialog(initial_folder=Gio.File.new_for_path(sys.argv[2]))
+if save: d.set_initial_name("draft.txt")
+def done(dlg, res):
+    try: print((dlg.save_finish if save else dlg.open_finish)(res).get_path())
+    except GLib.Error: print("")
+    loop.quit()
+(d.save if save else d.open)(None, None, done)
+loop.run()
+""",
+    "qt6": """import sys
+from PyQt6.QtWidgets import QApplication, QFileDialog
+app = QApplication(sys.argv[:1])
+if sys.argv[1] == "save": path, _ = QFileDialog.getSaveFileName(None, "pfc", sys.argv[2] + "/draft.txt")
+else: path, _ = QFileDialog.getOpenFileName(None, "pfc", sys.argv[2])
+print(path)
+""",
+}
+APP_IMPORTS = {"gtk3": "import gi; gi.require_version(\"Gtk\", \"3.0\"); from gi.repository import Gtk",
+               "gtk4": "import gi; gi.require_version(\"Gtk\", \"4.0\"); from gi.repository import Gtk",
+               "qt6": "import PyQt6.QtWidgets"}
+
+def in_session(tag, cmd):
+    # Through launch.sh exec, as a shortcut or the launcher starts an app: env.sh sets the session's
+    # environment (the script's own E has no portal settings).
+    script = f"/tmp/pfc-{tag}.sh"
+    open(script, "w").write(cmd + "\n")
+    os.chmod(script, 0o755)
+    run_bg(f"sh /home/tester/infynitae/live/launch.sh exec {script}")
+
+def run_app(kind, mode):
+    tag = f"{kind}-{mode}"
+    out_file, rc_file = f"/tmp/pfc-{tag}.out", f"/tmp/pfc-{tag}.rc"
+    sh(f"rm -f {out_file} {rc_file}")
+    open(f"/tmp/pfc-{kind}.py", "w").write(APPS[kind])
+    in_session(tag, f"python3 /tmp/pfc-{kind}.py {mode} {WORK} > {out_file} 2>/tmp/pfc-{tag}.err; echo $? > {rc_file}")
     return out_file, rc_file
 
 def wait_result(out_file, rc_file, timeout=8.0):
@@ -96,7 +153,69 @@ try:
     rc, out = wait_result(out_f, rc_f)
     check("zenity --save returns saved.txt", rc == "0" and out == f"{WORK}/saved.txt", f"rc={rc} out={out!r}")
 
-    # 4. Both dialogs above were Infynitae's own window (checked in 1 and 4 by app_id). The GTK portal process
+    # 3b. GTK 3, GTK 4 and Qt 6 apps: Open returns alpha.txt, Save returns saved-KIND.txt.
+    for kind in ("gtk3", "gtk4", "qt6"):
+        if sh(f"python3 -c '{APP_IMPORTS[kind]}' >/dev/null 2>&1 && echo ok") != "ok":
+            check(f"{kind} test app can run (python bindings installed)", False, "not installed")
+            continue
+        out_f, rc_f = run_app(kind, "open")
+        win = wait_for_window("infynitae-files", timeout=15.0)
+        check(f"{kind} Open shows infynitae-files window", win is not None, str(win))
+        if win is not None:
+            chord("ctrl+l"); wait(0.25)
+            text(f"{WORK}/alpha.txt"); wait(0.15)
+            chord("enter"); wait(0.35)
+            chord("enter")
+        rc, out = wait_result(out_f, rc_f, timeout=10.0)
+        check(f"{kind} Open returns alpha.txt", rc == "0" and out == f"{WORK}/alpha.txt", f"rc={rc} out={out!r}")
+        if win is None:
+            sh(f"pkill -f /tmp/pfc-{kind}.py; true")
+
+        out_f, rc_f = run_app(kind, "save")
+        win = wait_for_window("infynitae-files", timeout=15.0)
+        check(f"{kind} Save shows infynitae-files window", win is not None, str(win))
+        shot(f"pfilepicker-{kind}-save")
+        if win is not None:
+            text(f"saved-{kind}"); wait(0.2)
+            chord("enter")
+        rc, out = wait_result(out_f, rc_f, timeout=10.0)
+        check(f"{kind} Save returns saved-{kind}.txt", rc == "0" and out == f"{WORK}/saved-{kind}.txt",
+              f"rc={rc} out={out!r}")
+        if win is None:
+            sh(f"pkill -f /tmp/pfc-{kind}.py; true")
+
+    # 3c. Firefox: Ctrl+O opens alpha.txt in the window, Ctrl+S saves the page as saved-firefox.txt.
+    in_session("firefox", "firefox --new-window about:blank")
+    ff = until(lambda: has("firefox"), 40, 0.5)
+    check("Firefox starts", bool(ff), str(ids()))
+    if ff:
+        wait(4)
+        point_at("firefox")
+        chord("ctrl+o")
+        win = wait_for_window("infynitae-files", timeout=15.0)
+        check("Firefox Open File shows infynitae-files window", win is not None, str(win))
+        if win is not None:
+            chord("ctrl+l"); wait(0.25)
+            text(f"{WORK}/alpha.txt"); wait(0.15)
+            chord("enter"); wait(0.35)
+            chord("enter")
+        loaded = until(lambda: any("alpha.txt" in str(e.get("title", "")) for e in els()), 10, 0.3)
+        check("Firefox loads the picked alpha.txt", bool(loaded), str(ids()))
+        point_at("firefox")
+        chord("ctrl+s")
+        win = wait_for_window("infynitae-files", timeout=15.0)
+        check("Firefox Save Page As shows infynitae-files window", win is not None, str(win))
+        shot("pfilepicker-firefox-save")
+        if win is not None:
+            text("saved-firefox"); wait(0.2)
+            chord("enter")
+        saved = until(lambda: os.path.exists(f"{WORK}/saved-firefox.txt")
+                      and open(f"{WORK}/saved-firefox.txt").read() == open(f"{WORK}/alpha.txt").read(), 10, 0.3)
+        check("Firefox writes saved-firefox.txt with the page", bool(saved), str(sorted(os.listdir(WORK))))
+    sh("pkill -f [f]irefox; true")
+    until(lambda: not has("firefox"), 10, 0.3)
+
+    # 4. All dialogs above were Infynitae's own window (each checked by app_id). The GTK portal process
     # may run anyway: the portals.conf default routes other interfaces (Settings fallback, Notification) to gtk.
     def gtk_dialog_shown():
         try:
