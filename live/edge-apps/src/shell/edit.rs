@@ -9,19 +9,15 @@ impl Shell {
             return false;
         }
         self.edit_menu = Some((x, y));
+        self.edit_menu_keyboard = false;
         true
     }
 
-    /// The menu's one item, kept on the screen.
+    /// The menu with its one item, flipped at the screen's edges.
     pub fn edit_menu_rect(&self, w: f64, h: f64) -> Option<Rect> {
-        let (x, y) = self.edit_menu?;
-        let (mw, mh) = (150.0, 34.0);
-        Some((
-            (x).min(w - mw - 4.0).max(4.0),
-            (y).min(h - mh - 4.0).max(4.0),
-            mw,
-            mh,
-        ))
+        let at = self.edit_menu?;
+        let size = (crate::menu::WIDTH, crate::menu::height(1));
+        Some(crate::menu::place(at, size, (w, h)))
     }
 
     pub fn enter_edit(&mut self, w: f64, h: f64) -> bool {
@@ -507,6 +503,23 @@ mod tests {
         assert!(sh.edit_menu.is_some());
         assert!(sh.key(Key::Escape));
         assert!(sh.edit_menu.is_none() && !sh.editing() && sh.open.is_some());
+        // its keys: an arrow or its letter lights the item, other keys do nothing to the panel
+        // under it, Enter edits
+        sh.click(
+            1920.0,
+            1080.0,
+            power_r.0 + 4.0,
+            power_r.1 + 4.0,
+            Button::Right,
+        );
+        assert!(!sh.edit_menu_keyboard);
+        assert!(sh.key(Key::Char('E')));
+        assert!(sh.edit_menu_keyboard);
+        assert!(!sh.key(Key::Char('q')));
+        assert!(sh.edit_menu.is_some() && sh.open.is_some());
+        assert!(sh.key(Key::Enter));
+        assert!(sh.editing() && sh.edit_menu.is_none());
+        assert!(sh.cancel_edit());
         sh.click(
             1920.0,
             1080.0,

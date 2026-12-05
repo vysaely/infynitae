@@ -31,28 +31,14 @@ impl Shell {
             return Some(crate::ask::draw(cr, &self.theme, &self.ask.ask, (w, h)));
         }
         if let (Some(wm), Some(r)) = (self.window_menu, self.window_menu_rect(w, h)) {
-            let th = &self.theme;
-            draw::card(cr, th, r.0, r.1, r.2, r.3);
-            let body = (
-                r.0 + PAD_X - 8.0,
-                r.1 + PAD_TOP,
-                r.2 - 2.0 * (PAD_X - 8.0),
-                r.3 - PAD_TOP - PAD_BOTTOM,
-            );
             let cx = self.cx(Size::M, None, false);
             let sel = self
                 .selected
                 .filter(|(c, _)| self.keyboard && *c == 0)
                 .map(|(_, h)| h);
             let mut hits = Hits::new(self.pointer, sel);
-            let mut y = body.1;
-            for (i, (_, label, checked)) in wm.items().into_iter().enumerate() {
-                let row_r = (body.0, y, body.2, crate::ui::LIST_ROW_H);
-                crate::cards::tray_menu::draw_menu_row(
-                    cr, &cx, &mut hits, i as u32, row_r, label, true, checked,
-                );
-                y += crate::ui::LIST_ROW_H;
-            }
+            let rows = wm.items().map(|(_, label, checked)| (label, checked));
+            crate::menu::draw(cr, &cx, &mut hits, r, &rows);
             *self.frame.borrow_mut() = vec![(0, r, hits)];
             return Some(r);
         }
@@ -246,36 +232,9 @@ impl Shell {
         }
         if interactive {
             if let Some(r) = self.edit_menu_rect(w, h) {
-                let th = &self.theme;
-                crate::draw::round_rect(cr, r.0, r.1, r.2, r.3, th.small_radius());
-                crate::draw::set(cr, th.card.alpha(1.0));
-                let _ = cr.fill_preserve();
-                crate::draw::set(cr, th.edge);
-                cr.set_line_width(1.0);
-                let _ = cr.stroke();
-                let lit = pointer.is_some_and(|(px, py)| {
-                    px >= r.0 && px <= r.0 + r.2 && py >= r.1 && py <= r.1 + r.3
-                });
-                if lit {
-                    crate::draw::round_rect(
-                        cr,
-                        r.0 + 3.0,
-                        r.1 + 3.0,
-                        r.2 - 6.0,
-                        r.3 - 6.0,
-                        th.small_radius(),
-                    );
-                    crate::draw::set(cr, th.text.alpha(0.08));
-                    let _ = cr.fill();
-                }
-                let label = crate::draw::Text {
-                    size: 13.0,
-                    bold: false,
-                    color: th.text,
-                    text: "Edit panel",
-                };
-                let (_, lh) = crate::draw::measure(cr, &label);
-                crate::draw::text_max(cr, r.0 + 12.0, r.1 + (r.3 - lh) / 2.0, r.2 - 24.0, &label);
+                let cx = self.cx(Size::M, None, above);
+                let mut hits = Hits::new(pointer, self.edit_menu_keyboard.then_some(0));
+                crate::menu::draw(cr, &cx, &mut hits, r, &[("Edit panel", false)]);
             }
             self.frames.borrow_mut().insert(
                 output,
