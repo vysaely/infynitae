@@ -52,6 +52,7 @@ history, hidden from search by `.ignore`.
 | Settings and their comments | `config/config`; loading `live/config.sh`; checks `live/config-check` |
 | C helpers (lock, wallpaper, polkit, portal, recorder, bus-watch) | `live/<name>/`; built by `live/build-helpers.sh` |
 | The edge (panels, cards, desktop widgets) | `live/edge-apps` (own crate, CI job "Edge (apps)"); design `docs/EDGE_APPS.md`, settings `docs/EDGE_SETTINGS.md`; VM tests `tools/vm-edge/` |
+| Task manager (Super+Shift+Escape) | `live/tasks` (own crate, CI job "Tasks (Rust)"); readers shared with the edge in `live/sysread` |
 | Screenshot helper | `live/shot-rs` (own crate, CI job "Shot (Rust)") |
 | Where windows open, move, grow | `docs/WINDOWS.md` |
 | Install and update | `install.sh`, `update.sh`, `live/install-lib.sh` |

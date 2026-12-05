@@ -485,8 +485,9 @@ FILE_PICKER="infynitae"
 SYSTEM_MONITOR="auto"
     # Super+Shift+Escape
     # default: auto
-    #   auto    missioncenter, gnome-system-monitor, plasma-systemmonitor, else btop, htop or top
-    #           in TERMINAL  · any command
+    #   auto    Infynitae's task manager, else missioncenter, gnome-system-monitor,
+    #           plasma-systemmonitor, btop, htop or top (the last three in TERMINAL)
+    #   infynitae   the same as auto  · any command
 
 BROWSER="auto"
     # Programs open links with it

@@ -400,4 +400,20 @@ check "  a pinned one too" "$(pick OWN_CLIPBOARD=1 PICK_LINE=1)" "clip: msg clip
 check "  an older compositor: cliphist's entry, through wl-copy" "$(pick PICK_LINE=1)" "$(printf 'wl-copy: 3\told entry')"
 rm "$BIN/clip-infynitae" "$BIN/pick-line" "$BIN/cliphist" "$BIN/wl-copy"
 
+# Super+Shift+Escape: Infynitae's task manager when installed, else the list as before
+mkdir -p "$HOMEDIR/.local/bin"
+printf '#!/bin/sh\necho tasks >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infynitae-tasks"
+printf '#!/bin/sh\necho missioncenter >> "$CALL_LOG"\n' > "$BIN/missioncenter"
+chmod +x "$HOMEDIR/.local/bin/infynitae-tasks" "$BIN/missioncenter"
+monitor() {
+    : > "$LOG"
+    run_action system-monitor "" "$@"
+    cat "$LOG"
+}
+check "system monitor: auto is the task manager when installed" "$(monitor SYSTEM_MONITOR=auto)" "tasks"
+check "  and so is infynitae" "$(monitor SYSTEM_MONITOR=infynitae)" "tasks"
+rm "$HOMEDIR/.local/bin/infynitae-tasks"
+check "  not installed: the first other one found" "$(monitor SYSTEM_MONITOR=infynitae)" "missioncenter"
+rm "$BIN/missioncenter"
+
 exit $fail

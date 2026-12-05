@@ -367,6 +367,17 @@ else
     fail=1
 fi
 
+# 9c. The task manager's entry (install_tasks_entry): in the launcher only with its program.
+tasks_entry() {
+    home="$TMP/tasks-entry-$1"
+    mkdir -p "$home/.local/bin"
+    [ "$1" = built ] && install -m 755 /bin/true "$home/.local/bin/infynitae-tasks"
+    HOME="$home" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_tasks_entry "'"$REPO_DIR"'"' 2>&1
+    grep -x 'Exec=.*' "$home/.local/share/applications/infynitae-tasks.desktop" 2>/dev/null || echo none
+}
+check "Tasks built: the launcher has its entry" "$(tasks_entry built)" "Exec=infynitae-tasks"
+check "Tasks not built: no entry" "$(tasks_entry missing)" "none"
+
 # 10. Disk guard install (install_disk_guard / install_btrfs_guard): non-btrfs no-op vs btrfs
 DG_BIN="$TMP/dg-bin"
 mkdir -p "$DG_BIN"

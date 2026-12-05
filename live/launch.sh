@@ -156,7 +156,9 @@ GM_ARGS
         # Super+Shift+Escape: a window of its own if one is installed, else in the terminal
         SM="${SYSTEM_MONITOR:-auto}"
         case "$SM" in
-            auto|"")
+            auto|infynitae|"")
+                # Infynitae's own (live/tasks) when installed; started again it focuses itself
+                [ -x "$HOME/.local/bin/infynitae-tasks" ] && exec "$HOME/.local/bin/infynitae-tasks"
                 for m in missioncenter gnome-system-monitor plasma-systemmonitor; do
                     command -v "$m" >/dev/null 2>&1 && exec "$m"
                 done

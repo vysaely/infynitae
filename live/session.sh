@@ -379,6 +379,14 @@ if [ -n "$WINAPP_BIN" ]; then
     "$WINAPP_BIN" watch >/dev/null 2>&1 &
 fi
 
+# 6f3. The task manager's History tab: each app's CPU and GPU time, read once a minute into
+# $XDG_STATE_HOME/infynitae/tasks/history (at most 5 MB). A Tasks installed before History
+# does not know --sample and ends at once.
+TASKS_BIN=$(infy_bin infynitae-tasks || true)
+if [ -n "$TASKS_BIN" ]; then
+    "$TASKS_BIN" --sample >/dev/null 2>&1 &
+fi
+
 # 6g. RustDesk's service decides X11 or Wayland once per login, while this session is still a
 # text console, and then guesses X11: no Wayland display for its windows (the "someone is
 # connected" window never opens). Restarted now that the session is Wayland, it looks again.

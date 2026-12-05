@@ -658,7 +658,8 @@ the first fetch shows no number), `/proc/meminfo`, `/proc/[pid]/status` for the 
 are what `system.rs:121` looks for), `hwmon*/temp1_input` under the GPU's device and under
 `/sys/class/hwmon` for the CPU (`k10temp`, `coretemp` by the `name` file). A value that cannot be read is
 not shown (no "0", no "N/A"); NVIDIA and Intel GPUs have other files and are not covered until someone can
-test on one. A click on the header or a row: `Action::Launch(cx.app)`. `every`: 2 s.
+test on one. A click on the header or a row: `Action::Launch(cx.app)`; with no app tied, an overview
+row and the memory card's summary row run `live/launch.sh system-monitor`. `every`: 2 s.
 
 **Music** (`cards/music.rs`, provider `music`, `Listed::Never`, claims
 `Categories(["AudioVideo","Player"])`). Kind `playing`, sizes S, M, L as "Music, three sizes" in

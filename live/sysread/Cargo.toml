@@ -1,0 +1,14 @@
+# The /proc and sysfs readers the edge's monitor cards (live/edge-apps) and the task manager
+# (live/tasks) share: a library of their own, std only, outside the compositor workspace.
+[package]
+name = "infynitae-sysread"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "CPU, memory, GPU and temperature readers from /proc and sysfs"
+
+[lib]
+path = "src/lib.rs"
+
+# not a member of the compositor's workspace
+[workspace]
