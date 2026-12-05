@@ -1179,7 +1179,7 @@ impl Card for OverviewCard {
         let meters = self.meters(cx);
         for (i, m) in meters.iter().enumerate() {
             let r = (body.0, body.1 + i as f64 * METER_H, body.2, METER_H);
-            if cx.app.is_some() && (hits.add(i as u32, r) || hits.selected(i as u32)) {
+            if hits.add(i as u32, r) || hits.selected(i as u32) {
                 ui::light(cr, cx, r);
             }
             draw_meter(cr, cx, r, m);
@@ -1187,19 +1187,16 @@ impl Card for OverviewCard {
     }
 
     fn event(&mut self, ev: &Event, cx: &Cx, out: &mut Vec<Action>) -> bool {
-        let (
-            Event::Press {
-                hit,
-                button: Button::Left,
-                ..
-            },
-            Some(app),
-        ) = (ev, cx.app)
+        let Event::Press {
+            hit,
+            button: Button::Left,
+            ..
+        } = ev
         else {
             return false;
         };
         if (*hit as usize) < self.meters(cx).len() {
-            out.push(Action::Launch(app.id.clone()));
+            out.push(open_monitor(cx));
             true
         } else {
             false
@@ -1210,8 +1207,8 @@ impl Card for OverviewCard {
 // ---------------------------------------------------------------------------------------------
 // Memory card
 
-/// What the Memory card's summary opens: the app tied to the card, else the system monitor
-/// SYSTEM_MONITOR names (Infynitae's task manager where installed).
+/// What the Overview card and the Memory card's summary open: the app tied to the card, else the
+/// system monitor SYSTEM_MONITOR names (Infynitae's task manager where installed).
 fn open_monitor(cx: &Cx) -> Action {
     match cx.app {
         Some(app) => Action::Launch(app.id.clone()),
@@ -2202,8 +2199,9 @@ LAB A5b DONE
         ));
         assert_eq!(out, vec![Action::Launch("btop".into())]);
 
+        // With no app tied, a click opens the system monitor (owner 2026-12-05).
         let mut out_no_app = Vec::new();
-        assert!(!card.event(
+        assert!(card.event(
             &Event::Press {
                 hit: 0,
                 button: Button::Left,
@@ -2212,7 +2210,10 @@ LAB A5b DONE
             &cx_no_app,
             &mut out_no_app
         ));
-        assert!(out_no_app.is_empty());
+        assert_eq!(
+            out_no_app,
+            vec![Action::RunBackground(OPEN_MONITOR.to_string())]
+        );
 
         // Missing when all 3 sources report nothing readable.
         let mut empty = OverviewCard::default();
