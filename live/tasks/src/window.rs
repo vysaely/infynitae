@@ -5,6 +5,7 @@
 
 use crate::actions;
 use crate::apps::{application_dirs, group, Desktop};
+use crate::history::{self, History};
 use crate::instance::APP_ID;
 use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
@@ -66,6 +67,7 @@ const FIRST_TICK: Duration = Duration::from_millis(300);
 enum Loaded {
     Startup(Result<Startup, String>, Option<String>),
     Services(Result<Vec<Service>, String>, Option<String>),
+    History(Result<History, String>),
 }
 
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
@@ -78,10 +80,10 @@ fn load(
     let tx = tx.clone();
     std::thread::spawn(move || {
         let failed = change().err();
-        let loaded = if tab == Tab::Services {
-            Loaded::Services(lists::read_services(), failed)
-        } else {
-            Loaded::Startup(lists::read_startup(), failed)
+        let loaded = match tab {
+            Tab::Services => Loaded::Services(lists::read_services(), failed),
+            Tab::History => Loaded::History(history::read()),
+            _ => Loaded::Startup(lists::read_startup(), failed),
         };
         // the window closed while this ran: nobody is left to tell
         let _ = tx.send(loaded);
@@ -456,9 +458,14 @@ impl App {
                 self.state.services = Some(v);
                 failed
             }
+            Loaded::History(Ok(h)) => {
+                self.state.history = Some(h);
+                None
+            }
             Loaded::Startup(Err(e), failed) | Loaded::Services(Err(e), failed) => {
                 Some(failed.unwrap_or(e))
             }
+            Loaded::History(Err(e)) => Some(e),
         };
         if failed.is_some() {
             self.state.message = failed;
@@ -535,7 +542,7 @@ impl App {
             Keysym::BackSpace => Press::Backspace,
             Keysym::Delete | Keysym::KP_Delete => Press::Delete { shift: m.shift },
             Keysym::Tab if m.ctrl => Press::NextTab,
-            Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 if m.ctrl => {
+            Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 | Keysym::_5 if m.ctrl => {
                 Press::TabNumber((event.keysym.raw() - Keysym::_1.raw()) as usize)
             }
             _ => match event.utf8.as_deref().and_then(|s| s.chars().next()) {

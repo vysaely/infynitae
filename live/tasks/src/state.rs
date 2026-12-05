@@ -2,6 +2,7 @@
 //! change that reaches past the window is returned as an [`Effect`].
 
 use crate::apps::{Group, Key, Kind};
+use crate::history::History;
 use crate::lists::{Service, Startup, Verb};
 use crate::procs::Proc;
 use crate::system::Series;
@@ -14,13 +15,15 @@ pub enum Tab {
     Performance,
     Startup,
     Services,
+    History,
 }
 
-pub const TABS: [Tab; 4] = [
+pub const TABS: [Tab; 5] = [
     Tab::Processes,
     Tab::Performance,
     Tab::Startup,
     Tab::Services,
+    Tab::History,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +110,7 @@ pub struct State {
     pub lines: HashMap<Key, Series>,
     pub startup: Option<Startup>,
     pub services: Option<Vec<Service>>,
+    pub history: Option<History>,
     pub uid: u32,
 }
 
@@ -145,6 +149,7 @@ impl State {
             lines: HashMap::new(),
             startup: None,
             services: None,
+            history: None,
             uid,
         }
     }
@@ -240,7 +245,7 @@ impl State {
         self.scroll = 0;
         self.confirm = None;
         match tab {
-            Tab::Startup | Tab::Services => vec![Effect::Load(tab)],
+            Tab::Startup | Tab::Services | Tab::History => vec![Effect::Load(tab)],
             Tab::Processes | Tab::Performance => Vec::new(),
         }
     }
@@ -251,6 +256,7 @@ impl State {
             Tab::Performance => 0,
             Tab::Startup => self.startup.as_ref().map_or(0, |s| s.items.len()),
             Tab::Services => self.services.as_ref().map_or(0, Vec::len),
+            Tab::History => self.history.as_ref().map_or(0, |h| h.apps.len()),
         }
     }
 
@@ -506,6 +512,10 @@ pub mod tests {
             [Effect::Load(Tab::Services)]
         );
         assert!(s.press(Press::TabNumber(3), 10, &procs).is_empty());
+        assert_eq!(
+            s.press(Press::NextTab, 10, &procs),
+            [Effect::Load(Tab::History)]
+        );
         assert!(s.click(Hit::Tab(Tab::Performance), &procs).is_empty());
     }
 }

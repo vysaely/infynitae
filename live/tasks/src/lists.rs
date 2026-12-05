@@ -339,15 +339,20 @@ pub fn read_startup() -> Result<Startup, String> {
     Ok(Startup { items, login })
 }
 
-/// The user units turned off here. systemd lists a disabled unit among all the ones never
-/// enabled, so without this file one turned off could not be found to turn it on again.
-fn off_file() -> Result<PathBuf, String> {
+/// Where Tasks keeps what it remembers.
+pub fn state_dir() -> Result<PathBuf, String> {
     std::env::var_os("XDG_STATE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/state")))
-        .map(|d| d.join("infynitae/tasks/turned-off"))
+        .map(|d| d.join("infynitae/tasks"))
         .ok_or_else(|| "Neither XDG_STATE_HOME nor HOME is set".to_string())
+}
+
+/// The user units turned off here. systemd lists a disabled unit among all the ones never
+/// enabled, so without this file one turned off could not be found to turn it on again.
+fn off_file() -> Result<PathBuf, String> {
+    Ok(state_dir()?.join("turned-off"))
 }
 
 pub fn read_off(file: &Path) -> Result<Vec<String>, String> {

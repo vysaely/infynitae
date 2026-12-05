@@ -3,6 +3,7 @@
 
 use crate::apps::{Group, Kind};
 use crate::draw::{self, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
+use crate::history::{self, History, Use};
 use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
 use crate::procs::Proc;
@@ -255,6 +256,7 @@ fn tab_name(t: Tab) -> &'static str {
         Tab::Performance => "Performance",
         Tab::Startup => "Startup",
         Tab::Services => "Services",
+        Tab::History => "History",
     }
 }
 
@@ -289,6 +291,11 @@ fn tab_icon(cr: &Context, t: Tab, x: f64, y: f64, color: Rgba) {
         Tab::Services => {
             cr.rectangle(4.0, 5.0, 16.0, 6.0);
             cr.rectangle(4.0, 13.0, 16.0, 6.0);
+        }
+        Tab::History => {
+            line(&[(12.0, 7.0), (12.0, 12.0), (15.0, 14.0)]);
+            cr.new_sub_path();
+            cr.arc(12.0, 12.0, 9.0, 0.0, 1.5 * std::f64::consts::PI);
         }
     }
     let _ = cr.stroke();
@@ -325,6 +332,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 (String::new(), false)
             }
         }
+        Tab::History => (String::new(), false),
     }
 }
 
@@ -932,35 +940,86 @@ fn service_entry(i: usize, s: &Service, mem: Option<u64>, largest: u64) -> Entry
     }
 }
 
+/// A length of time as "96 h", "40 min" or "12 s".
+fn duration(s: u64) -> String {
+    if s >= 3600 {
+        format!("{} h", s / 3600)
+    } else if s >= 60 {
+        format!("{} min", s / 60)
+    } else {
+        format!("{s} s")
+    }
+}
+
+/// The History card's hint: how long has been counted, when that is less than the 30 days.
+fn history_hint(h: Option<&History>, now: u64) -> String {
+    match h.and_then(|h| h.since) {
+        Some(since) if now.saturating_sub(since) < (history::DAYS - 1) * 24 * 60 => format!(
+            "CPU time per app, counted for {}",
+            match now.saturating_sub(since) / 60 {
+                0 => "less than an hour".to_string(),
+                h @ 1..24 => count(h as usize, "hour", "hours"),
+                h => count(h as usize / 24, "day", "days"),
+            }
+        ),
+        _ => "CPU time per app".to_string(),
+    }
+}
+
+fn history_entry(u: &Use, most_cpu: u64) -> Entry {
+    Entry {
+        name: u.name.clone(),
+        note: if u.gpu_s > 0 {
+            format!("GPU {}", duration(u.gpu_s))
+        } else {
+            String::new()
+        },
+        alert: false,
+        measure: Some((u.cpu_s as f64 / most_cpu.max(1) as f64, duration(u.cpu_s))),
+        actions: Vec::new(),
+    }
+}
+
 fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
     let look = p.look;
     let y = PAD;
     p.card(x, y, w, h);
-    let services = state.tab == Tab::Services;
-    let (title, hint, loaded) = if services {
-        (
+    let (title, hint, loaded, none) = match state.tab {
+        Tab::Services => (
             "Services",
             "what runs without a window".to_string(),
             state.services.is_some(),
-        )
-    } else {
-        let hint = state
-            .startup
-            .as_ref()
-            .and_then(|s| s.login)
-            .map_or_else(String::new, |s| format!("user services took {s:.1} s"));
-        ("Starts with you", hint, state.startup.is_some())
+            "No services",
+        ),
+        Tab::History => (
+            "Last 30 days",
+            history_hint(state.history.as_ref(), history::minute_now()),
+            state.history.is_some(),
+            "Nothing recorded yet",
+        ),
+        _ => {
+            let hint = state
+                .startup
+                .as_ref()
+                .and_then(|s| s.login)
+                .map_or_else(String::new, |s| format!("user services took {s:.1} s"));
+            (
+                "Starts with you",
+                hint,
+                state.startup.is_some(),
+                "Nothing starts at login",
+            )
+        }
     };
     p.title(x, y, w, title, &hint);
     let top = y + 50.0;
     p.hits.page = (((y + h - 8.0 - top) / ROW_H).floor().max(1.0)) as usize;
     let len = state.list_len();
     if len == 0 {
-        let none = match (loaded, services) {
-            (false, _) if state.message.is_some() => "The list could not be read",
-            (false, _) => "Reading",
-            (true, true) => "No services",
-            (true, false) => "Nothing starts at login",
+        let none = match loaded {
+            false if state.message.is_some() => "The list could not be read",
+            false => "Reading",
+            true => none,
         };
         p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, none);
     }
@@ -974,14 +1033,26 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
         .copied()
         .max()
         .unwrap_or(0);
+    let most_cpu = state
+        .history
+        .as_ref()
+        .and_then(|h| h.apps.first())
+        .map_or(0, |u| u.cpu_s);
     for (n, i) in (state.scroll..len).take(p.hits.page).enumerate() {
-        let e = if services {
-            let Some(list) = &state.services else { break };
-            let mem = facts.service_mem.get(i).copied().flatten();
-            service_entry(i, &list[i], mem, largest)
-        } else {
-            let Some(s) = &state.startup else { break };
-            startup_entry(i, &s.items[i], longest)
+        let e = match state.tab {
+            Tab::Services => {
+                let Some(list) = &state.services else { break };
+                let mem = facts.service_mem.get(i).copied().flatten();
+                service_entry(i, &list[i], mem, largest)
+            }
+            Tab::History => {
+                let Some(h) = &state.history else { break };
+                history_entry(&h.apps[i], most_cpu)
+            }
+            _ => {
+                let Some(s) = &state.startup else { break };
+                startup_entry(i, &s.items[i], longest)
+            }
         };
         let ry = top + n as f64 * ROW_H;
         if p.hovered(x + 8.0, ry, w - 16.0, ROW_H - 2.0) {
@@ -1069,7 +1140,9 @@ pub fn render(
                 aside(&mut p, state, facts, x + list_w + PAD, h);
             }
             Tab::Performance => performance(&mut p, state, facts, x, w),
-            Tab::Startup | Tab::Services => entry_list(&mut p, state, facts, x, w, h),
+            Tab::Startup | Tab::Services | Tab::History => {
+                entry_list(&mut p, state, facts, x, w, h)
+            }
         }
         p.hits
     })
@@ -1128,5 +1201,46 @@ mod tests {
         assert!(hits.center_of(Hit::Toggle(0)).is_some());
         state.tab = Tab::Performance;
         render(&cr, &look, &state, &facts, 960.0, 620.0, None);
+        state.tab = Tab::History;
+        state.history = Some(History {
+            apps: vec![Use {
+                name: "Firefox".into(),
+                cpu_s: 7200,
+                gpu_s: 0,
+            }],
+            since: Some(0),
+        });
+        let hits = render(&cr, &look, &state, &facts, 960.0, 620.0, None);
+        assert!(hits.center_of(Hit::Tab(Tab::History)).is_some());
+    }
+
+    #[test]
+    fn history_says_how_long_it_has_counted_until_it_holds_the_30_days() {
+        assert_eq!(duration(345_600), "96 h");
+        assert_eq!(duration(2_400), "40 min");
+        assert_eq!(duration(12), "12 s");
+        let day = 24 * 60;
+        let h = |since| History {
+            apps: Vec::new(),
+            since: Some(since),
+        };
+        let now = 40 * day;
+        assert_eq!(history_hint(None, now), "CPU time per app");
+        assert_eq!(
+            history_hint(Some(&h(now - 20)), now),
+            "CPU time per app, counted for less than an hour"
+        );
+        assert_eq!(
+            history_hint(Some(&h(now - 60)), now),
+            "CPU time per app, counted for 1 hour"
+        );
+        assert_eq!(
+            history_hint(Some(&h(now - 4 * day - 300)), now),
+            "CPU time per app, counted for 4 days"
+        );
+        assert_eq!(
+            history_hint(Some(&h(now - 29 * day)), now),
+            "CPU time per app"
+        );
     }
 }
