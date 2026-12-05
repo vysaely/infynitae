@@ -119,11 +119,13 @@ inline conflict prompts.
   `infynitae-winapp.desktop`), falling back to `infynitae-winapp run` for
   `.exe`/`.msi` and `infynitae-open-with` when present.
 - Right-click context menu (or `Shift+F10` / Menu key) offers **Open**,
-  **Open with...** (`infynitae-open-with`), **Open in new tab** (folders),
+  **Open with** (`infynitae-open-with`), **Open in new tab** (folders),
   **Copy**, **Cut**, **Paste**, **Rename**, **Move to trash**, **New folder**,
   **New file**, **Properties**, and **Open terminal here** (resolving `TERMINAL`
   from `~/.config/infynitae/config`, `$TERMINAL`, or the `live/launch.sh`
-  fallback list).
+  fallback list). While it is open it takes the keyboard: arrows, `Tab`, `Home`
+  and `End` choose an item, a letter chooses the next item starting with it,
+  `Enter` or `Space` runs it, `Esc` closes it.
 - Clipboard (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`) exchanges
   `x-special/gnome-copied-files`, `text/uri-list`, and plain text paths over
   Wayland `wl_data_device`.
@@ -141,7 +143,7 @@ inline conflict prompts.
   busy-polling) so plugging or ejecting drives updates Places automatically.
   Right-clicking a drive in Places offers **Open**, **Open in new tab**,
   **Eject** / **Unmount** (`infynitae-automount eject`, falling back to
-  `udisksctl` or `umount`), and **Format...** (`infynitae-format-drive` for
+  `udisksctl` or `umount`), and **Format** (`infynitae-format-drive` for
   removable drives).
 - **Global `plocate` search (`live/files/src/manager/search.rs`):** Toggling
   **All** in the search bar runs bounded NUL-delimited `plocate` queries (capped
