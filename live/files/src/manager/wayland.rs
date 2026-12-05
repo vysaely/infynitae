@@ -2,6 +2,7 @@
 //! sharing SCTK 0.20 + `calloop`, live `~/.cache/infynitae/look` reload via `inotify`, live
 //! directory `inotify` refresh, background copy/move jobs, and Wayland file/text clipboard.
 
+use crate::added;
 use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
@@ -59,7 +60,7 @@ use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -102,6 +103,7 @@ enum WorkerMsg {
     PasteFiles(ClipboardMode, Vec<PathBuf>),
     MountsChanged,
     DriveActionDone(DriveActionResult),
+    AppsDone(PathBuf, Result<added::Done, String>),
 }
 
 enum ClipboardPayload {
@@ -622,6 +624,11 @@ impl ManagerApp {
                 self.apply_effects(fx);
                 self.dirty = true;
             }
+            WorkerMsg::AppsDone(file, result) => {
+                let fx = self.state.apply_apps_finished(&file, result);
+                self.apply_effects(fx);
+                self.dirty = true;
+            }
             WorkerMsg::DriveActionDone(res) => {
                 let reload = res.reload_places;
                 self.state.apply_drive_action_result(res);
@@ -633,6 +640,23 @@ impl ManagerApp {
                 self.dirty = true;
             }
         }
+    }
+
+    /// Adding and removing run installers and read files: off the window's thread.
+    fn spawn_apps(
+        &self,
+        file: PathBuf,
+        work: impl FnOnce(&added::Env, &Path) -> Result<added::Done, String> + Send + 'static,
+    ) {
+        let Some(env) = self.state.apps.clone() else {
+            return;
+        };
+        let tx = self.worker_tx.clone();
+        std::thread::spawn(move || {
+            let result = work(&env, &file);
+            // a closed window has nobody to tell
+            let _ = tx.send(WorkerMsg::AppsDone(file, result));
+        });
     }
 
     fn apply_effects(&mut self, effects: Vec<ManagerEffect>) {
@@ -752,6 +776,12 @@ impl ManagerApp {
                     spawn_eject_drive(drive, move |res| {
                         let _ = tx.send(WorkerMsg::DriveActionDone(res));
                     });
+                }
+                ManagerEffect::AddToApps { file, move_it } => {
+                    self.spawn_apps(file, move |env, file| added::add(env, file, move_it));
+                }
+                ManagerEffect::RemoveFromApps(file) => {
+                    self.spawn_apps(file, added::remove);
                 }
                 ManagerEffect::FormatDrive(drive) => {
                     if let Err(e) = spawn_format_drive(&drive) {
@@ -1121,6 +1151,7 @@ impl ManagerApp {
                 Vec::new()
             }
             ManagerHit::InlineConfirm => self.state.confirm_inline_bar(),
+            ManagerHit::InlineAlternate => self.state.alternate_inline_bar(),
             ManagerHit::InlineCancel => {
                 self.state.dismiss_inline_bar();
                 Vec::new()

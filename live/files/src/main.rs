@@ -1,8 +1,14 @@
 //! `infynitae-files`: shared binary for Infynitae's portal file picker (`--portal`, stage 1)
 //! and standalone file manager (stage 2, `docs/FILE_MANAGER.md`).
 
+mod added;
+// winapp's reader of the names and icons in .exe files and its writing of desktop entries
+#[path = "../../winapp/src/desktop.rs"]
+mod desktop;
 mod draw;
 mod fs_list;
+#[path = "../../winapp/src/icon.rs"]
+mod icon;
 mod look;
 mod manager;
 mod mime;
@@ -36,6 +42,10 @@ enum CliAction {
         new_window: bool,
         target: ManagerTarget,
     },
+    RunAdded {
+        file: PathBuf,
+        args: Vec<String>,
+    },
 }
 
 fn parse_path_arg(raw: &str) -> Result<PathBuf, String> {
@@ -67,6 +77,15 @@ fn parse_cli(args: &[String]) -> Result<CliAction, String> {
                 new_window = true;
             }
             "--portal" => return Ok(CliAction::Portal),
+            "--run-added" => {
+                let Some(file) = args.get(i + 1) else {
+                    return Err("--run-added requires a file".to_string());
+                };
+                return Ok(CliAction::RunAdded {
+                    file: PathBuf::from(file),
+                    args: args[i + 2..].to_vec(),
+                });
+            }
             "--tab" => {
                 i += 1;
                 let Some(raw) = args.get(i) else {
@@ -148,11 +167,25 @@ fn main() -> ExitCode {
                  infynitae-files [--new-window] [PATH]  Open the file manager (defaults to $HOME)\n  \
                  infynitae-files --tab PATH             Open PATH in a new tab of a running window (or start one)\n  \
                  infynitae-files --select PATH          Open parent folder and select PATH\n  \
+                 infynitae-files --run-added FILE [ARGS]  Start a program added to the apps\n  \
                  infynitae-files --portal               Read one FileChooser JSON request from stdin and write the reply to stdout"
             );
             ExitCode::SUCCESS
         }
         CliAction::Portal => run_portal_mode(),
+        CliAction::RunAdded { file, args } => {
+            let args: Vec<_> = args.into_iter().map(Into::into).collect();
+            let error = added::run_added(&file, &args);
+            eprintln!("infynitae-files: {error}");
+            // started from the launcher, where nobody reads stderr
+            if let Err(e) = std::process::Command::new("notify-send")
+                .args(["-a", "Infynitae", "The app did not start", &error])
+                .status()
+            {
+                eprintln!("infynitae-files: cannot run notify-send: {e}");
+            }
+            ExitCode::FAILURE
+        }
         CliAction::Manager { new_window, target } => {
             let target = absolutize_target(target);
             let socket_path = default_socket_path();
@@ -256,6 +289,14 @@ mod tests {
     fn cli_dispatches_portal_manager_and_file_uris() {
         assert_eq!(parse_cli(&s(&["--help"])).unwrap(), CliAction::Help);
         assert_eq!(parse_cli(&s(&["--portal"])).unwrap(), CliAction::Portal);
+        assert_eq!(
+            parse_cli(&s(&["--run-added", "/a/b.AppImage", "--tab"])).unwrap(),
+            CliAction::RunAdded {
+                file: PathBuf::from("/a/b.AppImage"),
+                args: s(&["--tab"]),
+            }
+        );
+        assert!(parse_cli(&s(&["--run-added"])).is_err());
         assert_eq!(
             parse_cli(&s(&[])).unwrap(),
             CliAction::Manager {

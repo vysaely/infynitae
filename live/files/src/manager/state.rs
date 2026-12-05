@@ -4,6 +4,7 @@
 //! right-click context menu, Properties card, and background job progress/conflict handling.
 //! Carries no Wayland or Cairo types so every workflow is unit-tested without a display.
 
+use crate::added;
 use crate::fs_list::{
     entry_from_recent, format_size, shorten_home, sort_entries, FileEntry, SortColumn, SortOrder,
 };
@@ -122,6 +123,14 @@ pub enum InlineBar {
         count: usize,
         total_bytes: u64,
     },
+    /// an AppImage may move to ~/Applications as it is added
+    AddAppImage {
+        file: PathBuf,
+    },
+    /// the first time a Windows program is opened
+    RunOrAdd {
+        file: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +155,8 @@ pub enum ContextMenuAction {
     NewFile,
     Properties,
     OpenTerminalHere,
+    AddToApps,
+    RemoveFromApps,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,6 +230,11 @@ pub enum ManagerEffect {
     OpenFile(PathBuf),
     OpenWith(PathBuf),
     OpenTerminal(PathBuf),
+    AddToApps {
+        file: PathBuf,
+        move_it: bool,
+    },
+    RemoveFromApps(PathBuf),
     EjectDrive(DrivePlace),
     FormatDrive(DrivePlace),
     UpdateTitle(String),
@@ -575,6 +591,8 @@ pub struct ManagerState {
     pub home: Option<PathBuf>,
     pub data_home_override: Option<PathBuf>,
     pub xbel_override: Option<PathBuf>,
+    /// "Add to apps"; None without a home folder
+    pub apps: Option<added::Env>,
     pub bookmarks_path: Option<PathBuf>,
     pub places: Places,
     pub mime_db: Arc<MimeDb>,
@@ -634,7 +652,11 @@ impl ManagerState {
         let tab = TabState::new(dir.clone(), home.as_deref());
         let win_title = format!("{} - Files", tab.title(home.as_deref()));
 
+        let apps = home
+            .clone()
+            .map(|h| added::Env::new(h, data_home_override.clone()));
         let state = Self {
+            apps,
             home,
             data_home_override,
             xbel_override: None,
@@ -1303,6 +1325,25 @@ impl ManagerState {
             fx.extend(self.navigate_to(entry.path));
             return fx;
         }
+        if let Some(apps) = &self.apps {
+            match added::should_ask(apps, &entry.path) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.inline_bar = Some(InlineBar::RunOrAdd { file: entry.path });
+                    self.focus = ManagerFocus::FileList;
+                    return fx;
+                }
+                Err(e) => {
+                    self.error_notice(e);
+                    return fx;
+                }
+            }
+        }
+        fx.extend(self.open_file(entry.path));
+        fx
+    }
+
+    fn open_file(&mut self, path: PathBuf) -> Vec<ManagerEffect> {
         // Record opened file in recently-used.xbel (isolated in tests when override set).
         if let Some(xbel) = self
             .xbel_override
@@ -1311,13 +1352,110 @@ impl ManagerState {
         {
             let _ = record_recent_files(
                 &xbel,
-                std::slice::from_ref(&entry.path),
+                std::slice::from_ref(&path),
                 &self.mime_db,
                 "infynitae-files",
             );
         }
-        fx.push(ManagerEffect::OpenFile(entry.path));
-        fx
+        vec![ManagerEffect::OpenFile(path)]
+    }
+
+    fn error_notice(&mut self, message: String) {
+        self.notice = Some(StatusNotice {
+            message,
+            can_undo: false,
+            is_error: true,
+        });
+    }
+
+    /* ---- Add to apps ---- */
+
+    fn add_to_apps(&mut self, file: PathBuf, move_it: bool) -> Vec<ManagerEffect> {
+        self.inline_bar = None;
+        self.focus = ManagerFocus::FileList;
+        self.notice = Some(StatusNotice {
+            message: format!("Adding {} to apps", added::name_of(&file)),
+            can_undo: false,
+            is_error: false,
+        });
+        vec![ManagerEffect::AddToApps { file, move_it }]
+    }
+
+    /// The menu row for a single file that is in the apps, or can be put there.
+    fn apps_menu_row(&self, selected: &[PathBuf]) -> Option<(&'static str, ContextMenuAction)> {
+        let ([file], Some(apps)) = (selected, &self.apps) else {
+            return None;
+        };
+        if file.is_dir() {
+            None
+        } else if apps.is_added(file) {
+            Some(("Remove from apps", ContextMenuAction::RemoveFromApps))
+        } else {
+            added::kind_of(file)
+                .is_some_and(|kind| apps.offers(kind, file))
+                .then_some(("Add to apps", ContextMenuAction::AddToApps))
+        }
+    }
+
+    /// The bar's other answer: "Move and add", or "Add to apps" instead of running.
+    pub fn alternate_inline_bar(&mut self) -> Vec<ManagerEffect> {
+        match self.inline_bar.clone() {
+            Some(InlineBar::AddAppImage { file }) => self.add_to_apps(file, true),
+            Some(InlineBar::RunOrAdd { file }) => {
+                self.remember_asked(&file);
+                self.add_to_apps(file, false)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn remember_asked(&mut self, file: &Path) {
+        if let Some(apps) = &self.apps {
+            if let Err(e) = added::remember_asked(apps, file) {
+                self.error_notice(e);
+            }
+        }
+    }
+
+    /// An add or remove of `file` ended.
+    pub fn apply_apps_finished(
+        &mut self,
+        file: &Path,
+        result: Result<added::Done, String>,
+    ) -> Vec<ManagerEffect> {
+        let mut dirs: Vec<PathBuf> = file.parent().map(Path::to_path_buf).into_iter().collect();
+        match result {
+            Ok(done) => {
+                // moved to ~/Applications
+                dirs.extend(
+                    done.file
+                        .parent()
+                        .filter(|_| done.file != file)
+                        .map(Path::to_path_buf),
+                );
+                self.notice = Some(StatusNotice {
+                    message: done.message,
+                    can_undo: false,
+                    is_error: false,
+                });
+            }
+            Err(e) => self.error_notice(e),
+        }
+        self.refresh_dirs(&dirs)
+    }
+
+    /// Launcher entries follow files Files itself moved.
+    fn follow_apps<'a>(&mut self, moves: impl IntoIterator<Item = (&'a Path, &'a Path)>) {
+        let Some(apps) = &self.apps else {
+            return;
+        };
+        let errors: Vec<String> = moves
+            .into_iter()
+            .filter_map(|(from, to)| added::follow(apps, from, to).err())
+            .collect();
+        if let Some(e) = errors.into_iter().next() {
+            self.error_notice(e);
+        }
     }
 
     pub fn set_sort(&mut self, pane_id: PaneId, col: SortColumn) -> Vec<ManagerEffect> {
@@ -1821,6 +1959,15 @@ impl ManagerState {
             });
         }
 
+        if outcome.kind == JobKind::Move {
+            self.follow_apps(
+                outcome
+                    .items
+                    .iter()
+                    .map(|r| (r.original.as_path(), r.moved_to.as_path())),
+            );
+        }
+
         self.refresh_dirs(&refresh_dirs)
     }
 
@@ -1965,6 +2112,7 @@ impl ManagerState {
                         self.inline_bar = None;
                         self.focus = ManagerFocus::FileList;
                         self.active_pane_mut().pending_select_name = Some(final_name.clone());
+                        let (from, to) = (res.from.clone(), res.to.clone());
                         self.undo.push(UndoEntry::Rename {
                             from: res.from,
                             to: res.to,
@@ -1976,6 +2124,7 @@ impl ManagerState {
                             can_undo: true,
                             is_error: false,
                         });
+                        self.follow_apps([(from.as_path(), to.as_path())]);
                         if let Some(p) = parent {
                             self.refresh_dirs(&[p])
                         } else {
@@ -1992,6 +2141,13 @@ impl ManagerState {
                     }
                 }
             }
+            InlineBar::AddAppImage { file } => self.add_to_apps(file, false),
+            InlineBar::RunOrAdd { file } => {
+                self.inline_bar = None;
+                self.focus = ManagerFocus::FileList;
+                self.remember_asked(&file);
+                self.open_file(file)
+            }
             InlineBar::ConfirmPermanentDelete { paths } => {
                 self.inline_bar = None;
                 self.focus = ManagerFocus::FileList;
@@ -2004,7 +2160,13 @@ impl ManagerState {
                         }
                     }
                 }
-                match delete_permanently(&paths) {
+                let deleted = delete_permanently(&paths);
+                // also after a failure: some of them may be gone
+                let forgotten = self
+                    .apps
+                    .as_ref()
+                    .map_or(Ok(()), |apps| added::forget_deleted(apps, &paths));
+                match deleted.and_then(|n| forgotten.map(|()| n)) {
                     Ok(n) => {
                         self.notice = Some(StatusNotice {
                             message: if n == 1 {
@@ -2224,6 +2386,15 @@ impl ManagerState {
 
     pub fn undo_last(&mut self) -> Vec<ManagerEffect> {
         self.dismiss_popups();
+        // where the files go back from and to
+        let back: Vec<(PathBuf, PathBuf)> = match self.undo.last() {
+            Some(UndoEntry::Rename { from, to, .. }) => vec![(to.clone(), from.clone())],
+            Some(UndoEntry::MoveBatch { items }) => items
+                .iter()
+                .map(|r| (r.moved_to.clone(), r.original.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
         match self.undo.undo_last() {
             Ok(outcome) => {
                 if let Some(ref sel) = outcome.select_path {
@@ -2237,6 +2408,7 @@ impl ManagerState {
                     can_undo: false,
                     is_error: false,
                 });
+                self.follow_apps(back.iter().map(|(a, b)| (a.as_path(), b.as_path())));
                 let mut fx = self.refresh_dirs(&outcome.affected_dirs);
                 if fx.is_empty() {
                     fx = self.refresh_active_tab_panes();
@@ -2395,6 +2567,14 @@ impl ManagerState {
                     action: ContextMenuAction::Paste,
                     danger: false,
                     enabled: has_paste,
+                });
+            }
+            if let Some((label, action)) = self.apps_menu_row(&target_paths) {
+                items.push(ContextMenuItem {
+                    label: label.to_string(),
+                    action,
+                    danger: false,
+                    enabled: true,
                 });
             }
             if single {
@@ -2637,6 +2817,28 @@ impl ManagerState {
                     vec![ManagerEffect::OpenWith(path)]
                 } else {
                     Vec::new()
+                }
+            }
+            ContextMenuAction::AddToApps => {
+                let Some(file) = menu.and_then(|m| m.target_paths.into_iter().next()) else {
+                    return Vec::new();
+                };
+                let movable = self.apps.as_ref().is_some_and(|apps| {
+                    added::kind_of(&file) == Some(added::Kind::AppImage)
+                        && file.parent() != Some(apps.home.join("Applications").as_path())
+                });
+                if movable {
+                    self.inline_bar = Some(InlineBar::AddAppImage { file });
+                    self.focus = ManagerFocus::FileList;
+                    Vec::new()
+                } else {
+                    self.add_to_apps(file, false)
+                }
+            }
+            ContextMenuAction::RemoveFromApps => {
+                match menu.and_then(|m| m.target_paths.into_iter().next()) {
+                    Some(file) => vec![ManagerEffect::RemoveFromApps(file)],
+                    None => Vec::new(),
                 }
             }
             ContextMenuAction::OpenInNewTab => {
@@ -2975,6 +3177,8 @@ impl ManagerState {
                 InlineBar::ConfirmPermanentDelete { .. }
                     | InlineBar::ConfirmPermanentDeleteTrash { .. }
                     | InlineBar::ConfirmEmptyTrash { .. }
+                    | InlineBar::AddAppImage { .. }
+                    | InlineBar::RunOrAdd { .. }
             )
         ) && key == ManagerKey::Enter
         {
@@ -3695,6 +3899,215 @@ mod tests {
         let _ = key(&mut st, ManagerKey::Char('p'));
         assert_eq!(key(&mut st, ManagerKey::Enter), None);
         assert!(st.properties.is_some());
+    }
+
+    fn assert_only(effects: Vec<ManagerEffect>, want: ManagerEffect) {
+        // effects have no equality; their Debug text names every field
+        assert_eq!(format!("{effects:?}"), format!("{:?}", [want]));
+    }
+
+    /// A program to add, and the runners only for Windows programs when `windows`.
+    fn apps_state(env: &TestEnv, windows: bool) -> ManagerState {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = env.root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let tools: &[&str] = if windows {
+            &["infynitae-windows-run", "umu-run", "bwrap"]
+        } else {
+            &[]
+        };
+        for tool in tools {
+            fs::write(bin.join(tool), "#!/bin/sh\n").unwrap();
+            fs::set_permissions(bin.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(env.home.join("run.sh"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(env.home.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(env.home.join("setup.exe"), "MZ").unwrap();
+        fs::write(env.home.join("tool.AppImage"), "x").unwrap();
+        let mut st = env.make_state();
+        st.apps.as_mut().unwrap().search_dirs = vec![bin];
+        st
+    }
+
+    fn row_of(st: &ManagerState, name: &str) -> usize {
+        let pane = st.active_pane();
+        pane.visible
+            .iter()
+            .position(|&ri| pane.raw_entries[ri].display_name == name)
+            .unwrap()
+    }
+
+    fn apps_label(st: &mut ManagerState, name: &str) -> Option<String> {
+        let row = row_of(st, name);
+        let _ = st.open_context_menu(PaneId::Left, Some(row), (260.0, 180.0));
+        let menu = st.context_menu.take().unwrap();
+        menu.items
+            .into_iter()
+            .map(|i| i.label)
+            .find(|l| l.ends_with(" apps"))
+    }
+
+    fn choose(st: &mut ManagerState, name: &str, label: &str) -> Vec<ManagerEffect> {
+        let row = row_of(st, name);
+        let _ = st.open_context_menu(PaneId::Left, Some(row), (260.0, 180.0));
+        let menu = st.context_menu.as_mut().unwrap();
+        menu.selected = menu.items.iter().position(|i| i.label == label);
+        let menu_has_it = menu.selected.is_some();
+        assert!(menu_has_it, "no \"{label}\" for {name}");
+        st.handle_key(ManagerKey::Enter, KeyMods::default())
+    }
+
+    #[test]
+    fn the_menu_offers_apps_only_for_what_can_be_added() {
+        let env = TestEnv::new("apps-menu");
+        let mut st = apps_state(&env, false);
+        assert_eq!(apps_label(&mut st, "alpha.txt"), None);
+        assert_eq!(apps_label(&mut st, "Documents"), None);
+        assert_eq!(apps_label(&mut st, "setup.exe"), None, "no Windows runner");
+        assert_eq!(
+            apps_label(&mut st, "run.sh").as_deref(),
+            Some("Add to apps")
+        );
+        let file = env.home.join("run.sh");
+        assert_only(
+            choose(&mut st, "run.sh", "Add to apps"),
+            ManagerEffect::AddToApps {
+                file: file.clone(),
+                move_it: false,
+            },
+        );
+        added::add(st.apps.as_ref().unwrap(), &file, false).unwrap();
+        assert_only(
+            choose(&mut st, "run.sh", "Remove from apps"),
+            ManagerEffect::RemoveFromApps(file),
+        );
+    }
+
+    #[test]
+    fn an_appimage_asks_whether_to_move_it() {
+        let env = TestEnv::new("apps-appimage");
+        let mut st = apps_state(&env, false);
+        let file = env.home.join("tool.AppImage");
+        for move_it in [false, true] {
+            assert!(choose(&mut st, "tool.AppImage", "Add to apps").is_empty());
+            assert!(matches!(st.inline_bar, Some(InlineBar::AddAppImage { .. })));
+            let fx = if move_it {
+                st.alternate_inline_bar()
+            } else {
+                st.handle_key(ManagerKey::Enter, KeyMods::default())
+            };
+            assert_only(
+                fx,
+                ManagerEffect::AddToApps {
+                    file: file.clone(),
+                    move_it,
+                },
+            );
+            assert!(st.inline_bar.is_none());
+        }
+    }
+
+    #[test]
+    fn opening_a_windows_program_asks_once_whether_to_run_or_add_it() {
+        let env = TestEnv::new("apps-ask");
+        let mut st = apps_state(&env, true);
+        fs::write(env.home.join("other.exe"), "MZ").unwrap();
+        let fx = st.refresh_active_tab_panes();
+        apply_loads_sync(&mut st, fx);
+        let open = |st: &mut ManagerState, name: &str| {
+            let row = row_of(st, name);
+            st.activate_row(PaneId::Left, row)
+        };
+        let file = env.home.join("setup.exe");
+
+        assert!(open(&mut st, "setup.exe").is_empty());
+        assert!(matches!(st.inline_bar, Some(InlineBar::RunOrAdd { .. })));
+        // Escape answers nothing, so it asks again
+        let _ = st.handle_key(ManagerKey::Escape, KeyMods::default());
+        assert!(open(&mut st, "setup.exe").is_empty());
+        let fx = st.handle_key(ManagerKey::Enter, KeyMods::default());
+        assert_only(fx, ManagerEffect::OpenFile(file.clone()));
+        assert_only(open(&mut st, "setup.exe"), ManagerEffect::OpenFile(file));
+
+        assert!(open(&mut st, "other.exe").is_empty());
+        assert_only(
+            st.alternate_inline_bar(),
+            ManagerEffect::AddToApps {
+                file: env.home.join("other.exe"),
+                move_it: false,
+            },
+        );
+    }
+
+    #[test]
+    fn entries_follow_what_files_renames_moves_undoes_and_deletes() {
+        let env = TestEnv::new("apps-follow");
+        let mut st = apps_state(&env, false);
+        added::add(st.apps.as_ref().unwrap(), &env.home.join("run.sh"), false).unwrap();
+        let added_at = |st: &ManagerState, path: &Path| st.apps.as_ref().unwrap().is_added(path);
+        let ctrl = |c| {
+            (
+                ManagerKey::Char(c),
+                KeyMods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            )
+        };
+        let press = |st: &mut ManagerState, (key, mods)| {
+            let fx = st.handle_key(key, mods);
+            apply_loads_sync(st, fx.clone());
+            fx
+        };
+        let select = |st: &mut ManagerState, name: &str| {
+            let row = row_of(st, name);
+            let _ = st.click_row(PaneId::Left, row, KeyMods::default());
+        };
+
+        select(&mut st, "run.sh");
+        press(&mut st, (ManagerKey::F2, KeyMods::default()));
+        let _ = st.handle_text_paste("go");
+        press(&mut st, (ManagerKey::Enter, KeyMods::default()));
+        assert!(added_at(&st, &env.home.join("go.sh")));
+        press(&mut st, ctrl('z'));
+        assert!(added_at(&st, &env.home.join("run.sh")));
+
+        select(&mut st, "run.sh");
+        press(&mut st, ctrl('x'));
+        let fx = st.navigate_to(env.docs.clone());
+        apply_loads_sync(&mut st, fx);
+        let spec = press(&mut st, ctrl('v'))
+            .into_iter()
+            .find_map(|e| match e {
+                ManagerEffect::StartJob(spec) => Some(spec),
+                _ => None,
+            })
+            .unwrap();
+        let outcome = crate::manager::ops::run_job_sync(
+            spec,
+            &Default::default(),
+            crate::manager::ops::ConflictPolicy::Fixed(crate::manager::ops::ConflictChoice::Skip),
+            |_| {},
+        );
+        let fx = st.apply_job_finished(outcome);
+        apply_loads_sync(&mut st, fx);
+        let moved = env.docs.join("run.sh");
+        assert!(added_at(&st, &moved));
+
+        select(&mut st, "run.sh");
+        press(
+            &mut st,
+            (
+                ManagerKey::Delete,
+                KeyMods {
+                    shift: true,
+                    ..Default::default()
+                },
+            ),
+        );
+        press(&mut st, (ManagerKey::Enter, KeyMods::default()));
+        assert!(!moved.exists());
+        assert!(!added_at(&st, &moved));
     }
 
     #[test]

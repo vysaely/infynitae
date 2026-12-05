@@ -63,6 +63,11 @@ impl UndoStack {
         self.entries.push_back(entry);
     }
 
+    /// What `undo_last` would undo.
+    pub fn last(&self) -> Option<&UndoEntry> {
+        self.entries.back()
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
