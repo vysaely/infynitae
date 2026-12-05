@@ -208,6 +208,17 @@ pub fn parse_swap(out: &str) -> (u64, u64) {
     (total_kb.saturating_sub(free_kb), total_kb)
 }
 
+/// Parses `/proc/meminfo` into the kB the kernel keeps as file cache and can give back
+/// (`Buffers` + `Cached` + `SReclaimable`, as `free` counts "buff/cache").
+pub fn parse_mem_cache(out: &str) -> u64 {
+    out.lines()
+        .filter(|l| {
+            l.starts_with("Buffers:") || l.starts_with("Cached:") || l.starts_with("SReclaimable:")
+        })
+        .filter_map(parse_kb_field)
+        .sum()
+}
+
 // ---------------------------------------------------------------------------------------------
 // GPU (/sys/class/drm)
 
@@ -272,6 +283,55 @@ pub fn read_gpu_now(device: &Path) -> GpuNow {
         vram_total: number("mem_info_vram_total"),
         temp_c: read_hwmon_temp(&device.join("hwmon")),
     }
+}
+
+/// Looks up `dev` and `rev` (hex strings) in `/usr/share/libdrm/amdgpu.ids` text format.
+pub fn lookup_amdgpu_ids(ids_text: &str, dev: &str, rev: &str) -> Option<String> {
+    let dev_clean = dev
+        .trim()
+        .strip_prefix("0x")
+        .unwrap_or(dev.trim())
+        .to_ascii_uppercase();
+    let rev_clean = rev
+        .trim()
+        .strip_prefix("0x")
+        .unwrap_or(rev.trim())
+        .to_ascii_uppercase();
+    if dev_clean.is_empty() {
+        return None;
+    }
+    for line in ids_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.splitn(3, ',').collect();
+        if parts.len() == 3
+            && parts[0].trim().eq_ignore_ascii_case(&dev_clean)
+            && parts[1].trim().eq_ignore_ascii_case(&rev_clean)
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+/// The GPU's model name ("Radeon RX 9070 XT"): the driver's `product_name`, else the device's
+/// line in libdrm's `amdgpu.ids` (`/usr/share/libdrm/amdgpu.ids`), without the leading "AMD ".
+/// None when neither names it (Intel and NVIDIA write no `product_name`).
+pub fn gpu_model(device: &Path, amdgpu_ids: &Path) -> Option<String> {
+    let read = |file: &str| std::fs::read_to_string(device.join(file)).unwrap_or_default();
+    let product = read("product_name");
+    let name = match product.trim() {
+        "" => {
+            let ids = std::fs::read_to_string(amdgpu_ids).ok()?;
+            let line = lookup_amdgpu_ids(&ids, &read("device"), &read("revision"))?;
+            line.splitn(3, ',').nth(2)?.trim().to_string()
+        }
+        p => p.to_string(),
+    };
+    let name = name.strip_prefix("AMD ").unwrap_or(&name).trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 #[cfg(test)]
@@ -355,6 +415,13 @@ SwapFree:        8126460 kB
         assert_eq!(parse_meminfo(meminfo), (32453284 - 20688720, 32453284));
         assert_eq!(parse_swap(meminfo), (8388604 - 8126460, 8388604));
         assert_eq!(parse_swap("MemTotal: 100 kB\n"), (0, 0));
+        // SwapCached is not file cache
+        assert_eq!(
+            parse_mem_cache(&format!(
+                "{meminfo}SwapCached: 9 kB\nSReclaimable: 1000 kB\n"
+            )),
+            428 + 20143660 + 1000
+        );
         // without MemAvailable (kernels before 3.14): free, buffers and cache
         assert_eq!(
             parse_meminfo("MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 250 kB\n"),
@@ -389,6 +456,20 @@ SwapFree:        8126460 kB
         );
         assert_eq!(read_gpu_now(&dir.join("card0/device")), GpuNow::default());
         assert_eq!(find_drm_card_device(&dir.join("missing")), None);
+
+        // no product_name: the model comes from amdgpu.ids by device and revision
+        let ids = dir.join("amdgpu.ids");
+        std::fs::write(
+            &ids,
+            "# List of AMDGPU IDs\n1.0.0\n7550,\tC0,\tAMD Radeon RX 9070 XT\n7550,\tC3,\tAMD Radeon RX 9070\n",
+        )
+        .unwrap();
+        std::fs::write(amd.join("device"), "0x7550\n").unwrap();
+        std::fs::write(amd.join("revision"), "0xc0\n").unwrap();
+        assert_eq!(gpu_model(&amd, &ids).as_deref(), Some("Radeon RX 9070 XT"));
+        std::fs::write(amd.join("product_name"), "AMD Radeon Pro W7800\n").unwrap();
+        assert_eq!(gpu_model(&amd, &ids).as_deref(), Some("Radeon Pro W7800"));
+        assert_eq!(gpu_model(&dir.join("card0/device"), &ids), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

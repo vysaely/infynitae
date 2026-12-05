@@ -11,7 +11,7 @@ use crate::theme::Rgba;
 use crate::ui;
 use cairo::Context;
 use infynitae_sysread::{
-    cpu_percent, find_drm_card_device, parse_hwmon_temp, parse_kb_field, parse_meminfo,
+    cpu_percent, find_drm_card_device, gpu_model, parse_hwmon_temp, parse_kb_field, parse_meminfo,
     parse_proc_stat, read_cpu_temp, read_gpu_now,
 };
 use std::any::Any;
@@ -553,37 +553,6 @@ impl Source for MemorySource {
 // ---------------------------------------------------------------------------------------------
 // GPU (/sys/class/drm + hwmon + amdgpu.ids + lab logs)
 
-/// Looks up `dev` and `rev` (hex strings) in `/usr/share/libdrm/amdgpu.ids` text format.
-pub fn lookup_amdgpu_ids(ids_text: &str, dev: &str, rev: &str) -> Option<String> {
-    let dev_clean = dev
-        .trim()
-        .strip_prefix("0x")
-        .unwrap_or(dev.trim())
-        .to_ascii_uppercase();
-    let rev_clean = rev
-        .trim()
-        .strip_prefix("0x")
-        .unwrap_or(rev.trim())
-        .to_ascii_uppercase();
-    if dev_clean.is_empty() {
-        return None;
-    }
-    for line in ids_text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = trimmed.splitn(3, ',').collect();
-        if parts.len() == 3
-            && parts[0].trim().eq_ignore_ascii_case(&dev_clean)
-            && parts[1].trim().eq_ignore_ascii_case(&rev_clean)
-        {
-            return Some(trimmed.to_string());
-        }
-    }
-    None
-}
-
 const LAB_LOG_TAIL_BYTES: usize = 64 * 1024;
 
 fn read_file_tail(path: &Path, max_bytes: usize) -> std::io::Result<String> {
@@ -673,39 +642,11 @@ pub fn fetch_system_from(
             text(now.vram_total.map(|n| n.to_string())),
             text(now.temp_c.map(|n| n.to_string())),
         ));
-        if let Ok(prod) = std::fs::read_to_string(d.join("product_name")) {
-            let trimmed = prod.trim();
-            out.push_str("product_name=");
-            out.push_str(trimmed);
+        if let Some(model) = gpu_model(&d, amdgpu_ids_path) {
+            out.push_str("name=");
+            out.push_str(&model);
             out.push('\n');
-            if !trimmed.is_empty() {
-                found_gpu_name = true;
-            }
-        } else {
-            out.push_str("product_name=\n");
-        }
-
-        let dev_raw = std::fs::read_to_string(d.join("device")).unwrap_or_default();
-        let dev = dev_raw
-            .trim()
-            .strip_prefix("0x")
-            .unwrap_or(dev_raw.trim())
-            .to_ascii_uppercase();
-        let rev_raw = std::fs::read_to_string(d.join("revision")).unwrap_or_default();
-        let rev = rev_raw
-            .trim()
-            .strip_prefix("0x")
-            .unwrap_or(rev_raw.trim())
-            .to_ascii_uppercase();
-
-        if !found_gpu_name && !dev.is_empty() && amdgpu_ids_path.is_file() {
-            if let Ok(ids_text) = std::fs::read_to_string(amdgpu_ids_path) {
-                if let Some(match_line) = lookup_amdgpu_ids(&ids_text, &dev, &rev) {
-                    out.push_str(&match_line);
-                    out.push('\n');
-                    found_gpu_name = true;
-                }
-            }
+            found_gpu_name = true;
         }
     }
 
