@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tasks
+Comment=Processes, load, what starts at login and services
+Exec=infynitae-tasks
+Icon=utilities-system-monitor
+Categories=System;Monitor;
+Terminal=false

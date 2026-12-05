@@ -398,6 +398,15 @@ EOF
 $(infynitae_binary_names)
 EOF
     fi
+    install_tasks_entry "$src"
+}
+
+# The task manager's entry, so the launcher lists it; none where its program was not built.
+install_tasks_entry() {
+    local apps="$HOME/.local/share/applications" id=infynitae-tasks.desktop
+    [ -x "$HOME/.local/bin/infynitae-tasks" ] || return 0
+    mkdir -p "$apps"
+    install -m 644 "$1/live/tasks/$id" "$apps/$id" || warn "Could not install $apps/$id"
 }
 
 # The checkout at $1 is the one Infynitae runs from: the session scripts, the programs in
