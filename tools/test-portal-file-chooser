@@ -2,8 +2,9 @@
 # tools/test-portal-file-chooser: D-Bus integration test for live/portal/file-chooser.c on a
 # private dbus-run-session with a stand-in HOME, XDG_RUNTIME_DIR, and fake infynitae-files stub.
 # Checks: AccessDenied for non-portal callers; OpenFile, SaveFile, and SaveFiles JSON forwarding
-# and reply conversion (uris, writable, choices, current_filter, raw ay paths); cancel (1) without
-# fallback; Request.Close() terminating the child with SIGTERM and returning 2; and runtime
+# and reply conversion (uris, writable, choices, current_filter, raw ay paths), with filters,
+# current_folder and choices on each of the three calls; cancel (1) without fallback;
+# Request.Close() terminating the child with SIGTERM and returning 2; and runtime
 # fallback to org.freedesktop.impl.portal.desktop.gtk on crash, invalid JSON, or missing binary.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -246,10 +247,16 @@ int main(int argc, char **argv) {
         if (!g_variant_lookup(res, "writable", "b", &writable) || !writable)
             fail("OpenFile writable missing/false");
         GVariant *cf = g_variant_lookup_value(res, "current_filter", G_VARIANT_TYPE("(sa(us))"));
+        const gchar *cf_label = NULL;
         if (!cf) fail("OpenFile current_filter missing");
+        g_variant_get(cf, "(&sa(us))", &cf_label, NULL);
+        if (strcmp(cf_label, "Images") != 0) fail("OpenFile current_filter label mismatch");
         g_variant_unref(cf);
         GVariant *ch = g_variant_lookup_value(res, "choices", G_VARIANT_TYPE("a(ss)"));
-        if (!ch) fail("OpenFile choices missing");
+        const gchar *ch_id = NULL, *ch_val = NULL;
+        if (!ch || g_variant_n_children(ch) != 1) fail("OpenFile choices missing");
+        g_variant_get_child(ch, 0, "(&s&s)", &ch_id, &ch_val);
+        if (strcmp(ch_id, "enc") != 0 || strcmp(ch_val, "utf8") != 0) fail("OpenFile choices mismatch");
         g_variant_unref(ch);
         g_variant_unref(res);
         g_variant_unref(r);
@@ -258,8 +265,12 @@ int main(int argc, char **argv) {
         if (!g_file_get_contents(seen_json, &raw_json, NULL, NULL) ||
             !strstr(raw_json, "\"method\":\"OpenFile\"") ||
             !strstr(raw_json, "\"parent_window\":\"wayland:tok\"") ||
-            !strstr(raw_json, "\"current_folder_b64\"") ||
-            !strstr(raw_json, "\"multiple\":true"))
+            !strstr(raw_json, "\"current_folder_b64\":\"L3RtcC9tef9kaXIA\"") ||
+            !strstr(raw_json, "\"multiple\":true") ||
+            !strstr(raw_json, "\"accept_label\":\"_Pick\"") ||
+            !strstr(raw_json, "\"filters\":[{\"label\":\"Images\",\"patterns\":[{\"kind\":0,\"pattern\":\"*.png\"}]}]") ||
+            !strstr(raw_json, "\"choices\":[{\"id\":\"enc\",\"label\":\"Encoding\","
+                              "\"options\":[{\"id\":\"utf8\",\"label\":\"UTF-8\"}],\"initial\":\"utf8\"}]"))
             fail("OpenFile stdin JSON missing expected fields");
         g_free(raw_json);
         if (gtk_calls != 0) fail("GTK fallback ran unexpectedly on OpenFile");
@@ -270,7 +281,8 @@ int main(int argc, char **argv) {
     char *stub_save = g_strdup_printf(
         "#!/bin/sh\n"
         "cat > '%s'\n"
-        "printf '{\"response\":0,\"uris\":[\"file:///tmp/out.txt\"]}\\n'\n",
+        "printf '{\"response\":0,\"uris\":[\"file:///tmp/out.txt\"],\"choices\":[[\"eol\",\"crlf\"]],"
+        "\"current_filter\":{\"label\":\"Text\",\"patterns\":[{\"kind\":1,\"pattern\":\"text/plain\"}]}}\\n'\n",
         seen_json);
     write_stub(stub_bin, stub_save);
     g_free(stub_save);
@@ -281,6 +293,16 @@ int main(int argc, char **argv) {
         const guchar folder[] = "/tmp";
         g_variant_builder_add(&opts, "{sv}", "current_folder",
                               g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, folder, sizeof(folder), 1));
+        GVariantBuilder flts, pats;
+        g_variant_builder_init(&flts, G_VARIANT_TYPE("a(sa(us))"));
+        g_variant_builder_init(&pats, G_VARIANT_TYPE("a(us)"));
+        g_variant_builder_add(&pats, "(us)", 1u, "text/plain");
+        g_variant_builder_add(&flts, "(sa(us))", "Text", &pats);
+        g_variant_builder_add(&opts, "{sv}", "filters", g_variant_builder_end(&flts));
+        g_variant_builder_add(&opts, "{sv}", "current_filter",
+                              g_variant_new_parsed("('Text', [(uint32 1, 'text/plain')])"));
+        g_variant_builder_add(&opts, "{sv}", "choices",
+                              g_variant_new_parsed("[('eol', 'Line endings', [('lf', 'LF'), ('crlf', 'CRLF')], 'lf')]"));
         GVariant *r = call_on_loop(conn, "SaveFile",
             g_variant_new("(osssa{sv})", "/r/save1", "org.test.App", "", "Save File", &opts), &err);
         if (!r) fail("SaveFile failed");
@@ -292,23 +314,41 @@ int main(int argc, char **argv) {
             strcmp(uris[0], "file:///tmp/out.txt") != 0)
             fail("SaveFile reply mismatch");
         g_free(uris);
+        const gchar *ch_id = NULL, *ch_val = NULL, *cf_label = NULL;
+        GVariant *ch = g_variant_lookup_value(res, "choices", G_VARIANT_TYPE("a(ss)"));
+        if (!ch || g_variant_n_children(ch) != 1) fail("SaveFile choices missing");
+        g_variant_get_child(ch, 0, "(&s&s)", &ch_id, &ch_val);
+        if (strcmp(ch_id, "eol") != 0 || strcmp(ch_val, "crlf") != 0) fail("SaveFile choices mismatch");
+        g_variant_unref(ch);
+        GVariant *cf = g_variant_lookup_value(res, "current_filter", G_VARIANT_TYPE("(sa(us))"));
+        if (!cf) fail("SaveFile current_filter missing");
+        g_variant_get(cf, "(&sa(us))", &cf_label, NULL);
+        if (strcmp(cf_label, "Text") != 0) fail("SaveFile current_filter label mismatch");
+        g_variant_unref(cf);
         g_variant_unref(res);
         g_variant_unref(r);
 
         gchar *raw_json = NULL;
         if (!g_file_get_contents(seen_json, &raw_json, NULL, NULL) ||
             !strstr(raw_json, "\"method\":\"SaveFile\"") ||
-            !strstr(raw_json, "\"current_name\":\"out.txt\""))
+            !strstr(raw_json, "\"current_name\":\"out.txt\"") ||
+            !strstr(raw_json, "\"current_folder_b64\":\"L3RtcAA=\"") ||
+            !strstr(raw_json, "\"filters\":[{\"label\":\"Text\",\"patterns\":[{\"kind\":1,\"pattern\":\"text/plain\"}]}]") ||
+            !strstr(raw_json, "\"current_filter\":{\"label\":\"Text\"") ||
+            !strstr(raw_json, "\"choices\":[{\"id\":\"eol\",\"label\":\"Line endings\","
+                              "\"options\":[{\"id\":\"lf\",\"label\":\"LF\"},{\"id\":\"crlf\",\"label\":\"CRLF\"}],"
+                              "\"initial\":\"lf\"}]"))
             fail("SaveFile stdin JSON mismatch");
         g_free(raw_json);
-        printf("ok   SaveFile forwards current_name/current_folder and returns URI\n");
+        printf("ok   SaveFile forwards current_name, current_folder, filters, choices; returns URI, choices, filter\n");
     }
 
     /* 3b. SaveFiles with files (aay) and current_folder. */
     char *stub_save_many = g_strdup_printf(
         "#!/bin/sh\n"
         "cat > '%s'\n"
-        "printf '{\"response\":0,\"uris\":[\"file:///tmp/one.txt\",\"file:///tmp/two.txt\"]}\\n'\n",
+        "printf '{\"response\":0,\"uris\":[\"file:///tmp/one.txt\",\"file:///tmp/two.txt\"],"
+        "\"choices\":[[\"keep\",\"true\"]]}\\n'\n",
         seen_json);
     write_stub(stub_bin, stub_save_many);
     g_free(stub_save_many);
@@ -321,6 +361,11 @@ int main(int argc, char **argv) {
         g_variant_builder_add_value(&files_b, g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, f1, sizeof(f1), 1));
         g_variant_builder_add_value(&files_b, g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, f2, sizeof(f2), 1));
         g_variant_builder_add(&opts, "{sv}", "files", g_variant_builder_end(&files_b));
+        const guchar folder[] = "/tmp";
+        g_variant_builder_add(&opts, "{sv}", "current_folder",
+                              g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, folder, sizeof(folder), 1));
+        g_variant_builder_add(&opts, "{sv}", "choices",
+                              g_variant_new_parsed("[('keep', 'Keep dates', @a(ss) [], 'false')]"));
         GVariant *r = call_on_loop(conn, "SaveFiles",
             g_variant_new("(osssa{sv})", "/r/savefiles1", "org.test.App", "", "Save Files", &opts), &err);
         if (!r) fail("SaveFiles failed");
@@ -332,15 +377,24 @@ int main(int argc, char **argv) {
             strcmp(uris[0], "file:///tmp/one.txt") != 0 || strcmp(uris[1], "file:///tmp/two.txt") != 0)
             fail("SaveFiles reply mismatch");
         g_free(uris);
+        const gchar *ch_id = NULL, *ch_val = NULL;
+        GVariant *ch = g_variant_lookup_value(res, "choices", G_VARIANT_TYPE("a(ss)"));
+        if (!ch || g_variant_n_children(ch) != 1) fail("SaveFiles choices missing");
+        g_variant_get_child(ch, 0, "(&s&s)", &ch_id, &ch_val);
+        if (strcmp(ch_id, "keep") != 0 || strcmp(ch_val, "true") != 0) fail("SaveFiles choices mismatch");
+        g_variant_unref(ch);
         g_variant_unref(res);
         g_variant_unref(r);
         gchar *raw_json = NULL;
         if (!g_file_get_contents(seen_json, &raw_json, NULL, NULL) ||
             !strstr(raw_json, "\"method\":\"SaveFiles\"") ||
-            !strstr(raw_json, "\"files_b64\":["))
+            !strstr(raw_json, "\"files_b64\":[\"b25lLnR4dAA=\",\"dHdvLnR4dAA=\"]") ||
+            !strstr(raw_json, "\"current_folder_b64\":\"L3RtcAA=\"") ||
+            !strstr(raw_json, "\"choices\":[{\"id\":\"keep\",\"label\":\"Keep dates\",\"options\":[],"
+                              "\"initial\":\"false\"}]"))
             fail("SaveFiles stdin JSON mismatch");
         g_free(raw_json);
-        printf("ok   SaveFiles forwards files_b64 and returns URIs\n");
+        printf("ok   SaveFiles forwards files, current_folder, choices; returns URIs and choices\n");
     }
 
     /* 4. User cancel (response 1) must NOT trigger GTK fallback. */
