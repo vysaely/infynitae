@@ -8,6 +8,9 @@
 # says most settings apply from the next session, so the session is restarted that one time.
 # `waydroid app install` prints nothing, not even the app's package name: the new package is the
 # one in `waydroid app list` after the install that was not there before.
+#
+# --record OUT (Files' "Add to apps") writes that package name into OUT, which stays empty when
+# Waydroid shows no single new one, so that "Remove from apps" knows what to remove.
 
 # made by `sudo waydroid init` (Waydroid's tools/actions/initializer.py checks it)
 WAYDROID_ROOTFS=/var/lib/waydroid/rootfs
@@ -41,8 +44,12 @@ start_session() {
 }
 
 main() {
-    [ $# -eq 1 ] || { echo "usage: infynitae-android-run FILE.apk" >&2; exit 2; }
-    local file before after new
+    local record="" file before after new
+    if [ "${1:-}" = --record ] && [ $# -eq 3 ]; then
+        record=$2
+        shift 2
+    fi
+    [ $# -eq 1 ] || { echo "usage: infynitae-android-run [--record OUT] FILE.apk" >&2; exit 2; }
     file=$(realpath -e "$1") || fail "Cannot open" "$1"
 
     command -v waydroid >/dev/null 2>&1 \
@@ -66,7 +73,11 @@ main() {
     waydroid app install "$file" || fail "Waydroid could not install" "${file##*/}"
     after=$(packages)
     new=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | grep .)
-    if [ "$(printf '%s\n' "$new" | grep -c .)" -eq 1 ]; then
+    [ "$(printf '%s\n' "$new" | grep -c .)" -eq 1 ] || new=""
+    if [ -n "$record" ]; then
+        printf '%s' "$new" > "$record" || fail "Installed, but could not write" "$record"
+    fi
+    if [ -n "$new" ]; then
         waydroid app launch "$new"
     else
         # installed before (an update keeps the name), or not installed: Waydroid says neither
