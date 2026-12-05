@@ -57,7 +57,7 @@ fn best(mut p: Vec<Picture>) -> Option<Picture> {
 }
 
 /// A program file's resource section, readable by resource address.
-struct Resources<'a> {
+pub struct Resources<'a> {
     b: &'a [u8],
     /// file offset of the resource directory's root
     root: usize,
@@ -66,7 +66,7 @@ struct Resources<'a> {
 }
 
 impl<'a> Resources<'a> {
-    fn open(b: &'a [u8]) -> Option<Resources<'a>> {
+    pub fn open(b: &'a [u8]) -> Option<Resources<'a>> {
         if b.get(0..2)? != b"MZ" {
             return None;
         }
@@ -118,7 +118,7 @@ impl<'a> Resources<'a> {
 
     /// The entries of the directory at `dir` (an offset from the root): (name or id, is_id,
     /// offset of the child from the root, child is a directory)
-    fn entries(&self, dir: usize) -> Vec<(u32, bool, usize, bool)> {
+    pub fn entries(&self, dir: usize) -> Vec<(u32, bool, usize, bool)> {
         let at = self.root + dir;
         let n = u16_at(self.b, at + 12).unwrap_or(0) as usize
             + u16_at(self.b, at + 14).unwrap_or(0) as usize;
@@ -138,7 +138,7 @@ impl<'a> Resources<'a> {
     }
 
     /// The data of a resource under its name directory: the first language's
-    fn data(&self, name_dir: usize, is_dir: bool) -> Option<&'a [u8]> {
+    pub fn data(&self, name_dir: usize, is_dir: bool) -> Option<&'a [u8]> {
         let leaf = if is_dir {
             let (_, _, child, child_dir) = *self.entries(name_dir).first()?;
             if child_dir {
@@ -154,7 +154,7 @@ impl<'a> Resources<'a> {
         self.b.get(off..off.checked_add(len)?)
     }
 
-    fn type_dir(&self, kind: u32) -> Option<usize> {
+    pub fn type_dir(&self, kind: u32) -> Option<usize> {
         self.entries(0)
             .into_iter()
             .find(|&(id, is_id, _, d)| is_id && id == kind && d)
@@ -293,10 +293,17 @@ pub mod tests {
     /// A program (PE32) with one icon group (id 101) holding `pictures` (width, bits, data) as
     /// icons 1, 2, ...
     pub fn program(pictures: &[(u8, u16, Vec<u8>)]) -> Vec<u8> {
+        program_with(pictures, None)
+    }
+
+    /// `program` with a version resource (type 16, id 1) when `version` holds one.
+    pub fn program_with(pictures: &[(u8, u16, Vec<u8>)], version: Option<&[u8]>) -> Vec<u8> {
         const SEC_VA: u32 = 0x1000;
         const SEC_OFF: usize = 0x200;
-        // resource section: root (2 types), RT_ICON dir, its name dirs and leaves, RT_GROUP_ICON
+        // resource section: root (2 or 3 types), RT_ICON dir, its name dirs and leaves,
+        // RT_GROUP_ICON, the version resource
         let n = pictures.len();
+        let v = usize::from(version.is_some());
         let mut res = Vec::new();
         let dir = |res: &mut Vec<u8>, entries: &[(u32, u32)]| {
             res.extend([0u8; 12]);
@@ -310,20 +317,23 @@ pub mod tests {
         let dir_len = |k: usize| 16 + 8 * k;
         // layout offsets
         let root = 0;
-        let icon_dir = root + dir_len(2);
+        let icon_dir = root + dir_len(2 + v);
         let icon_langs = icon_dir + dir_len(n);
         let group_dir = icon_langs + n * dir_len(1);
         let group_lang = group_dir + dir_len(1);
-        let leaves = group_lang + dir_len(1);
-        let data_start = leaves + (n + 1) * 16;
+        let version_dir = group_lang + dir_len(1);
+        let version_lang = version_dir + v * dir_len(1);
+        let leaves = version_lang + v * dir_len(1);
+        let data_start = leaves + (n + 1 + v) * 16;
         const D: u32 = 0x8000_0000;
-        dir(
-            &mut res,
-            &[
-                (RT_ICON, D | icon_dir as u32),
-                (RT_GROUP_ICON, D | group_dir as u32),
-            ],
-        );
+        let mut types = vec![
+            (RT_ICON, D | icon_dir as u32),
+            (RT_GROUP_ICON, D | group_dir as u32),
+        ];
+        if version.is_some() {
+            types.push((16, D | version_dir as u32));
+        }
+        dir(&mut res, &types);
         dir(
             &mut res,
             &(0..n)
@@ -335,6 +345,10 @@ pub mod tests {
         }
         dir(&mut res, &[(101, D | group_lang as u32)]);
         dir(&mut res, &[(0, (leaves + n * 16) as u32)]);
+        if version.is_some() {
+            dir(&mut res, &[(1, D | version_lang as u32)]);
+            dir(&mut res, &[(0, (leaves + (n + 1) * 16) as u32)]);
+        }
         // group data
         let mut group = vec![0, 0, 1, 0];
         group.extend((n as u16).to_le_bytes());
@@ -353,6 +367,10 @@ pub mod tests {
         }
         leaf.push((data_start + data.len(), group.len()));
         data.extend(&group);
+        if let Some(version) = version {
+            leaf.push((data_start + data.len(), version.len()));
+            data.extend(version);
+        }
         for (off, len) in leaf {
             res.extend((SEC_VA + off as u32).to_le_bytes());
             res.extend((len as u32).to_le_bytes());

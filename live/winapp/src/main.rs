@@ -5,6 +5,7 @@
 //!   infynitae-winapp watch                            the same, again after each change
 
 mod config;
+mod desktop;
 mod entries;
 mod icon;
 mod lnk;
