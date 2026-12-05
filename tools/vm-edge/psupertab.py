@@ -27,7 +27,8 @@ def move_to(t, x, y):
 
 close_all()
 for t in ("st-A", "st-B", "st-C"):
-    run_bg(f"xterm -T {t}"); until(lambda: any(e.get("title") == t for e in els()), 10); wait(0.8)
+    # no shell in it: the VM's prompt would overwrite the title the windows are told apart by
+    run_bg(f"xterm -T {t} -e sleep 600"); until(lambda: any(e.get("title") == t for e in els()), 10); wait(0.8)
 # far apart, so the camera has to move to each; used A, B, C in that order
 for i, t in enumerate(("st-A", "st-B", "st-C")):
     move_to(t, i * 3000, 0)
