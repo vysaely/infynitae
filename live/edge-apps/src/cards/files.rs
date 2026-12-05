@@ -1363,14 +1363,14 @@ UUID=data3-uuid /mnt/III btrfs rw,x-gvfs-show 0 0
 64 32 0:29 /@home /home rw,noatime shared:119 - btrfs /dev/nvme1n1p3 rw,subvol=/@home
 66 32 0:48 / /mnt/II rw,noatime shared:121 - btrfs /dev/nvme0n1p3 rw
 164 32 0:50 / /mnt/III rw,noatime shared:268 - btrfs /dev/sda1 rw
-254 29 8:35 / /run/media/vysaely/FlashDrive rw,nosuid shared:276 - ntfs3 /dev/sdc1 rw
+254 29 8:35 / /run/media/user/FlashDrive rw,nosuid shared:276 - ntfs3 /dev/sdc1 rw
 255 29 8:36 / /run/media/otheruser/SecretDisk rw,nosuid shared:277 - ext4 /dev/sdd1 rw
 300 58 0:107 / /tmp/.mount_AppImage ro shared:542 - fuse.AppImage AppImage ro
 ";
         let mut labels = HashMap::new();
         labels.insert("/dev/sda1".to_string(), "III".to_string());
 
-        let parsed = parse_mountinfo_and_fstab(mountinfo, fstab, "vysaely", &labels);
+        let parsed = parse_mountinfo_and_fstab(mountinfo, fstab, "user", &labels);
         assert_eq!(parsed.len(), 4);
 
         assert_eq!(parsed[0].name, "I");
@@ -1387,7 +1387,7 @@ UUID=data3-uuid /mnt/III btrfs rw,x-gvfs-show 0 0
         assert!(!parsed[2].removable);
 
         assert_eq!(parsed[3].name, "FlashDrive");
-        assert_eq!(parsed[3].mount_point, "/run/media/vysaely/FlashDrive");
+        assert_eq!(parsed[3].mount_point, "/run/media/user/FlashDrive");
         assert_eq!(parsed[3].device, "/dev/sdc1");
         assert!(parsed[3].removable);
     }
@@ -1554,7 +1554,7 @@ UUID=dev3 /mnt/three ext4 rw,x-gvfs-show 0 0
             "drives",
             &parse_drives(
                 "I\t/\t/dev/nvme0n1p1\t0\t1000000000000\t300000000000\tnormal\n\
-                 Flash\t/run/media/vysaely/Flash\t/dev/sdc1\t1\t64000000000\t20000000000\tnormal\n",
+                 Flash\t/run/media/user/Flash\t/dev/sdc1\t1\t64000000000\t20000000000\tnormal\n",
             ) as &dyn Any,
         );
 
@@ -1610,16 +1610,16 @@ UUID=dev3 /mnt/three ext4 rw,x-gvfs-show 0 0
     fn apply_preserves_busy_and_ejecting_statuses() {
         let mut c = DrivesCard {
             data: Some(parse_drives(
-                "Flash\t/run/media/vysaely/Flash\t/dev/sdc1\t1\t64000000000\t20000000000\tnormal\n\
-                 Card\t/run/media/vysaely/Card\t/dev/sdd1\t1\t64000000000\t20000000000\tnormal\n",
+                "Flash\t/run/media/user/Flash\t/dev/sdc1\t1\t64000000000\t20000000000\tnormal\n\
+                 Card\t/run/media/user/Card\t/dev/sdd1\t1\t64000000000\t20000000000\tnormal\n",
             )),
         };
         c.data.as_mut().unwrap().drives[0].status = DriveStatus::Ejecting;
         c.data.as_mut().unwrap().drives[1].status = DriveStatus::Busy;
 
         let refresh = parse_drives(
-            "Flash\t/run/media/vysaely/Flash\t/dev/sdc1\t1\t64000000000\t20000000000\tnormal\n\
-             Card\t/run/media/vysaely/Card\t/dev/sdd1\t1\t64000000000\t20000000000\tnormal\n",
+            "Flash\t/run/media/user/Flash\t/dev/sdc1\t1\t64000000000\t20000000000\tnormal\n\
+             Card\t/run/media/user/Card\t/dev/sdd1\t1\t64000000000\t20000000000\tnormal\n",
         );
         assert!(!c.apply("drives", &refresh as &dyn Any));
         let drives = &c.data.as_ref().unwrap().drives;
@@ -1641,7 +1641,7 @@ UUID=dev3 /mnt/three ext4 rw,x-gvfs-show 0 0
             "drives",
             &parse_drives(
                 "I\t/\t/dev/nvme0n1p1\t0\t1000755998720\t322122547200\tnormal\n\
-                 USB\t/run/media/vysaely/USB\t/dev/sdc1\t1\t64000000000\t25000000000\tbusy\n",
+                 USB\t/run/media/user/USB\t/dev/sdc1\t1\t64000000000\t25000000000\tbusy\n",
             ) as &dyn Any,
         );
         let h = c.height(&cx, 360.0);
@@ -1670,23 +1670,20 @@ UUID=dev3 /mnt/three ext4 rw,x-gvfs-show 0 0
 
     #[test]
     fn drives_parsing_empty_and_broken_inputs() {
-        assert!(parse_mountinfo_and_fstab("", "", "vysaely", &HashMap::new()).is_empty());
+        assert!(parse_mountinfo_and_fstab("", "", "user", &HashMap::new()).is_empty());
         assert!(parse_drives("").drives.is_empty());
 
         let broken_fstab = "not enough fields\n# comment\nUUID=1 /mnt/bad ext4 x-gvfs-show\n";
         let broken_mountinfo = "short line\n1 2 3 4 /mnt/ok rw shared:1 no_dash /dev/sda1 rw\n";
-        assert!(parse_mountinfo_and_fstab(
-            broken_mountinfo,
-            broken_fstab,
-            "vysaely",
-            &HashMap::new()
-        )
-        .is_empty());
+        assert!(
+            parse_mountinfo_and_fstab(broken_mountinfo, broken_fstab, "user", &HashMap::new())
+                .is_empty()
+        );
 
         let octal = parse_mountinfo_and_fstab(
             "10 1 8:1 / /mnt/My\\040Drive rw - ext4 /dev/sda1 rw\n",
             "UUID=1 /mnt/My\\040Drive ext4 rw,x-gvfs-show 0 0\n",
-            "vysaely",
+            "user",
             &HashMap::new(),
         );
         assert_eq!(octal.len(), 1);
@@ -1702,7 +1699,7 @@ UUID=dev3 /mnt/three ext4 rw,x-gvfs-show 0 0
         std::fs::create_dir_all(root.join("dev/disk/by-label")).unwrap();
         std::fs::create_dir_all(root.join("mnt/II")).unwrap();
         std::fs::create_dir_all(root.join("mnt/III")).unwrap();
-        std::fs::create_dir_all(root.join("run/media/vysaely/Thumb")).unwrap();
+        std::fs::create_dir_all(root.join("run/media/user/Thumb")).unwrap();
         std::fs::write(root.join("dev/sda1"), b"").unwrap();
         std::os::unix::fs::symlink("../../sda1", root.join("dev/disk/by-label/III")).unwrap();
 
@@ -1722,14 +1719,14 @@ UUID=4 /mnt/IV btrfs noatime,x-gvfs-show,x-gvfs-name=IV 0 0
 32 2 0:29 /@ / rw - btrfs /dev/nvme1n1p3 rw
 62 32 0:47 / /mnt/II rw - btrfs /dev/nvme0n1p3 rw
 246 32 0:49 / /mnt/III rw - btrfs /dev/sda1 rw
-254 29 8:35 / /run/media/vysaely/Thumb rw - vfat /dev/sdc1 rw
+254 29 8:35 / /run/media/user/Thumb rw - vfat /dev/sdc1 rw
 ",
         )
         .unwrap();
 
         let mut src = DrivesSource {
             root: root.clone(),
-            user: "vysaely".into(),
+            user: "user".into(),
         };
         let boxed = src.fetch();
         let data = boxed.downcast_ref::<DrivesData>().unwrap();
@@ -1934,11 +1931,11 @@ UUID=4 /mnt/IV btrfs noatime,x-gvfs-show,x-gvfs-name=IV 0 0
                 folders: vec![
                     FolderItem {
                         name: "Music".into(),
-                        path: "/home/vysaely/Music".into(),
+                        path: "/home/user/Music".into(),
                     },
                     FolderItem {
                         name: "Downloads".into(),
-                        path: "/home/vysaely/Downloads".into(),
+                        path: "/home/user/Downloads".into(),
                     },
                     FolderItem {
                         name: "Music".into(),
@@ -1946,15 +1943,15 @@ UUID=4 /mnt/IV btrfs noatime,x-gvfs-show,x-gvfs-name=IV 0 0
                     },
                     FolderItem {
                         name: "Projects".into(),
-                        path: "/home/vysaely/Projects".into(),
+                        path: "/home/user/Projects".into(),
                     },
                     FolderItem {
                         name: "Videos".into(),
-                        path: "/home/vysaely/Videos".into(),
+                        path: "/home/user/Videos".into(),
                     },
                     FolderItem {
                         name: "Desktop".into(),
-                        path: "/home/vysaely/Desktop".into(),
+                        path: "/home/user/Desktop".into(),
                     },
                 ],
             } as &dyn Any,
