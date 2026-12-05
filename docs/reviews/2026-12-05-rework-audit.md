@@ -5,7 +5,7 @@ item in the table at the end (section 8). Line numbers are those of commit a64e8
 
 ## 1. In plain words
 
-- Of 144 settings, 137 reach code that uses them. 3 are read and change nothing as shipped, 3 repeat
+- Of 144 settings, 137 have code that reads them and no fault found in whether they act at all. 3 are read and change nothing as shipped, 3 repeat
   another setting, and 1 was meant to be dropped and is still there (`SWITCH_LOOK`, which the
   Settings app still lists under "In the file").
 - The installed config on this PC was compared by key name only: its 134 keys all exist in
@@ -17,8 +17,9 @@ item in the table at the end (section 8). Line numbers are those of commit a64e8
 
 ## 2. Settings
 
-"Works" means a reader was found and followed to a use by reading the code. It was not tried on a
-running desktop. A proof in code quotes is the cited line, cut at 60 characters. The last column is
+"Works" means a reader was found and no reason was seen for the value to be ignored. This is from
+reading code: the compositor's fields were spot-checked for a use, not every setting was followed to
+its effect, and none was tried on a running desktop. A row noting B1 to B9 works only in part. A proof in code quotes is the cited line, cut at 60 characters. The last column is
 a test whose source names the setting; it does not show that the test checks the setting's effect.
 
 Short paths: `W` is `crates/infynitae-wayland/src/lib.rs`, `D` is `crates/infynitae-backend-drm/src`,
@@ -263,7 +264,7 @@ upper-case spelling. "Upper-case lines" of 0 means every match is the ordinary w
 
 ## 3. Method limits
 
-- Readers were found by name search and then read. A reader that builds a key name from parts would
+- Readers were found by name search; the cited lines were checked to contain the name. A reader that builds a key name from parts would
   be missed.
 - Only unit tests of `infynitae-core`, `infynitae-wayland`, `infynitae-backend-drm`, `infynitae` and
   the edge, plus shell tests, were run. Tests that start the headless compositor were not.
