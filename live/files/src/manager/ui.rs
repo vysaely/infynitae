@@ -2028,6 +2028,35 @@ fn draw_status_bar(
     }
 }
 
+/// Item height and inner padding, the edge's menus' numbers (`ui::LIST_ROW_H`, `menu::PAD` in
+/// live/edge-apps), so every menu on the desktop has the same rows.
+const MENU_ITEM_H: f64 = 32.0;
+const MENU_PAD: f64 = 6.0;
+const MENU_MIN_W: f64 = 180.0;
+const MENU_MAX_W: f64 = 280.0;
+/// How far a menu stays from the window's edges.
+const MENU_MARGIN: f64 = 4.0;
+
+/// Where a `size` menu opens for a click at `at` in a `win` window: right of and below the
+/// point, flipped to its left or above it where it would leave the window (so it never lands
+/// under the pointer), then kept inside. The same rule as live/edge-apps `menu::place`.
+fn place_menu(at: (f64, f64), size: (f64, f64), win: (f64, f64)) -> Rect {
+    let axis = |p: f64, len: f64, room: f64| {
+        let p = if p + len > room - MENU_MARGIN && p - len >= MENU_MARGIN {
+            p - len
+        } else {
+            p
+        };
+        p.min(room - len - MENU_MARGIN).max(MENU_MARGIN)
+    };
+    Rect::new(
+        axis(at.0, size.0, win.0),
+        axis(at.1, size.1, win.1),
+        size.0,
+        size.1,
+    )
+}
+
 fn draw_context_menu(
     cr: &Context,
     look: &Look,
@@ -2040,47 +2069,37 @@ fn draw_context_menu(
     if menu.items.is_empty() {
         return;
     }
-    let item_h = 28.0;
-    let pad = 4.0;
-    let menu_h = menu.items.len() as f64 * item_h + pad * 2.0;
-    let mut menu_w: f64 = 188.0;
+    let text = |label, color| Text {
+        size: SIZE_BODY,
+        bold: false,
+        color,
+        text: label,
+    };
+    let menu_h = menu.items.len() as f64 * MENU_ITEM_H + MENU_PAD * 2.0;
+    let mut menu_w = MENU_MIN_W;
     for item in &menu.items {
-        let tw = draw::measure(
-            cr,
-            &Text {
-                size: SIZE_SMALL,
-                bold: false,
-                color: look.text,
-                text: &item.label,
-            },
-        )
-        .0;
-        menu_w = menu_w.max((tw + 32.0).min(280.0));
+        let tw = draw::measure(cr, &text(&item.label, look.text)).0;
+        menu_w = menu_w.max((tw + 2.0 * MENU_PAD + 20.0).min(MENU_MAX_W));
     }
-    let mx = menu.pos.0.min(win_w - menu_w - 8.0).max(8.0);
-    let my = menu.pos.1.min(win_h - menu_h - 8.0).max(8.0);
-    let mr = Rect::new(mx, my, menu_w, menu_h);
+    let mr = place_menu(menu.pos, (menu_w, menu_h), (win_w, win_h));
 
-    draw::fill_round_rect(
-        cr,
-        mr.x,
-        mr.y,
-        mr.w,
-        mr.h,
-        look.small_radius,
-        look.window_bg(),
-    );
-    draw::stroke_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.small_radius, look.edge);
+    draw::fill_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.corners, look.window_bg());
+    draw::stroke_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.corners, look.edge);
 
     for (i, item) in menu.items.iter().enumerate() {
         let ir = Rect::new(
-            mr.x + pad,
-            mr.y + pad + i as f64 * item_h,
-            mr.w - pad * 2.0,
-            item_h,
+            mr.x + MENU_PAD,
+            mr.y + MENU_PAD + i as f64 * MENU_ITEM_H,
+            mr.w - MENU_PAD * 2.0,
+            MENU_ITEM_H,
         );
-        let hov = item.enabled && hover_pos.is_some_and(|(px, py)| ir.contains(px, py));
-        if hov {
+        // a keyboard choice is the one lit until the pointer moves
+        let lit = item.enabled
+            && match menu.selected {
+                Some(s) => s == i,
+                None => hover_pos.is_some_and(|(px, py)| ir.contains(px, py)),
+            };
+        if lit {
             draw::fill_round_rect(
                 cr,
                 ir.x,
@@ -2092,24 +2111,15 @@ fn draw_context_menu(
             );
         }
         let col = if !item.enabled {
-            look.muted.alpha(look.muted.3 * 0.45)
+            look.muted
         } else if item.danger {
             look.alert
         } else {
             look.text
         };
-        draw::text_max(
-            cr,
-            ir.x + 10.0,
-            ir.y + 6.0,
-            ir.w - 20.0,
-            &Text {
-                size: SIZE_SMALL,
-                bold: false,
-                color: col,
-                text: &item.label,
-            },
-        );
+        let t = text(&item.label, col);
+        let th = draw::measure(cr, &t).1;
+        draw::text_max(cr, ir.x + 10.0, ir.y + (ir.h - th) / 2.0, ir.w - 20.0, &t);
         if item.enabled {
             hits.push(
                 ir,
@@ -2264,6 +2274,25 @@ mod tests {
     use std::sync::Arc;
 
     static TEST_ID: AtomicUsize = AtomicUsize::new(1);
+
+    #[test]
+    fn a_context_menu_flips_at_the_window_edges_and_stays_inside() {
+        let win = (1000.0, 600.0);
+        assert_eq!(
+            place_menu((100.0, 100.0), (180.0, 300.0), win),
+            Rect::new(100.0, 100.0, 180.0, 300.0)
+        );
+        // near the bottom right corner: left of and above the pointer, not under it
+        assert_eq!(
+            place_menu((950.0, 500.0), (180.0, 300.0), win),
+            Rect::new(770.0, 200.0, 180.0, 300.0)
+        );
+        // no room either side: kept inside
+        assert_eq!(
+            place_menu((100.0, 300.0), (180.0, 500.0), win),
+            Rect::new(100.0, 96.0, 180.0, 500.0)
+        );
+    }
 
     #[test]
     fn renders_tabs_split_view_trash_and_live_theme_reload() {
