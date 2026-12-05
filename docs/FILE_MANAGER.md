@@ -120,7 +120,8 @@ inline conflict prompts.
   `.exe`/`.msi` and `infynitae-open-with` when present.
 - Right-click context menu (or `Shift+F10` / Menu key) offers **Open**,
   **Open with** (`infynitae-open-with`), **Open in new tab** (folders),
-  **Copy**, **Cut**, **Paste**, **Rename**, **Move to trash**, **New folder**,
+  **Copy**, **Cut**, **Paste**, **Add to apps** / **Remove from apps** (below),
+  **Rename**, **Move to trash**, **New folder**,
   **New file**, **Properties**, and **Open terminal here** (resolving `TERMINAL`
   from `~/.config/infynitae/config`, `$TERMINAL`, or the `live/launch.sh`
   fallback list). While it is open it takes the keyboard: arrows, `Tab`, `Home`
@@ -129,6 +130,30 @@ inline conflict prompts.
 - Clipboard (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`) exchanges
   `x-special/gnome-copied-files`, `text/uri-list`, and plain text paths over
   Wayland `wl_data_device`.
+
+### Add to apps (`live/files/src/added/`)
+
+One file selected: **Add to apps** puts it in the launcher as
+`~/.local/share/applications/infynitae-added-<name>.desktop`, and **Remove from
+apps** takes it out. The file stays where it is.
+
+| File | What happens | Row shown when |
+|---|---|---|
+| `.AppImage` (type 2) | gets the exec bit; name and icon come from its own `.desktop` and icon, read by running its `--appimage-extract` inside bubblewrap (no network, no home folder); a bar offers **Move and add** (to `~/Applications`) | always (reading needs `bwrap`) |
+| `.exe` | name from its version info, icon from its resources (else the file name and a generic icon); runs with `infynitae-windows-run` in a C: drive of its own | `infynitae-windows-run`, `umu-run`, `bwrap` |
+| `.msi` | the installer runs; the shortcuts it makes are the apps | as `.exe` |
+| `.lnk` inside such a C: drive | runs in that drive | as `.exe` |
+| `.apk` | installed with `infynitae-android-run`; Waydroid makes the launcher entry | `infynitae-android-run`, `waydroid` |
+| `.flatpak`, `.flatpakref` | installed for the user; Flatpak makes the launcher entry | `flatpak` |
+| program or script with the exec bit | runs as it is (a script in a terminal) | always |
+
+Opening a `.exe` that is not added asks once: **Run** or **Add to apps**.
+
+An AppImage entry runs `infynitae-files --run-added FILE`, which sets the exec
+bit again (a new version saved over the file may lack it) and then becomes the
+AppImage. Renames, moves, their undo and permanent deletes done in Files update
+or delete the entry. After a change made elsewhere the launcher leaves the entry
+out until the file is back at its path.
 
 ### Single-instance IPC, live mounts, global search, and bookmarks (Stage 2b)
 
