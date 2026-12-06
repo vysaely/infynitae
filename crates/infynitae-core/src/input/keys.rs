@@ -697,6 +697,79 @@ pub fn resolve_key_binding(
 mod tests {
     use super::*;
 
+    /// The edge's Shortcuts card keeps its own list of these actions with their default chords
+    /// (`live/edge-apps/src/cards/settings_keys.rs`, `ACTIONS`). This reads that file and fails
+    /// when it names an action or a chord this module does not have (audit U12).
+    #[test]
+    fn edge_shortcut_list_matches_the_built_in_chords() {
+        let edge = include_str!("../../../../live/edge-apps/src/cards/settings_keys.rs");
+        let mut listed = Vec::new();
+        let mut action = None;
+        for line in edge.lines().map(str::trim) {
+            if let Some(rest) = line.strip_prefix("action: \"") {
+                action = rest.split('"').next();
+            } else if let Some(rest) = line.strip_prefix("defaults: &[") {
+                let name = action
+                    .take()
+                    .expect("an action line before each defaults line");
+                let chords: Vec<&str> = rest.split('"').skip(1).step_by(2).collect();
+                listed.push((name, chords));
+            }
+        }
+        for (name, chords) in &listed {
+            let (_, want) = ACTION_NAMES
+                .iter()
+                .find(|(n, _)| n == name)
+                .unwrap_or_else(|| panic!("the edge lists {name}, which ACTION_NAMES lacks"));
+            for text in chords {
+                let c =
+                    parse_chord(text).unwrap_or_else(|| panic!("{name}: {text} does not parse"));
+                assert_eq!(
+                    resolve_key_binding(c.key, c.mods, false),
+                    Some(*want),
+                    "the edge shows {text} for {name}"
+                );
+            }
+        }
+        for (name, _) in ACTION_NAMES {
+            assert!(
+                listed.iter().any(|(n, _)| n == name),
+                "the edge's list lacks {name}"
+            );
+        }
+        // and every chord this module binds to a named action is shown for it; a key that does the
+        // same with any modifiers held (Print) is shown once, bare
+        let mut missing = Vec::new();
+        for key in 0..0x300 {
+            for bits in 0..16u8 {
+                let m = mods(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+                let Some(action) = resolve_key_binding(key, m, false) else {
+                    continue;
+                };
+                let Some((name, _)) = ACTION_NAMES.iter().find(|(_, a)| *a == action) else {
+                    continue;
+                };
+                let (_, chords) = listed.iter().find(|(n, _)| n == name).unwrap();
+                let shown = |c: Chord| chords.iter().any(|t| parse_chord(t) == Some(c));
+                let any_mods = (0..16u8).all(|b| {
+                    let mb = mods(b & 1 != 0, b & 2 != 0, b & 4 != 0, b & 8 != 0);
+                    resolve_key_binding(key, mb, false) == Some(action)
+                });
+                let bare = Chord {
+                    key,
+                    mods: Modifiers::default(),
+                };
+                if !shown(Chord { key, mods: m }) && !(any_mods && shown(bare)) {
+                    missing.push(format!("{name} {:?}", format_chord(Chord { key, mods: m })));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "bound here, not shown by the edge: {missing:?}"
+        );
+    }
+
     fn mods(logo: bool, ctrl: bool, alt: bool, shift: bool) -> Modifiers {
         Modifiers {
             logo,
