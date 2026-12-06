@@ -2378,7 +2378,7 @@ pub fn config_line(line: &str) -> Option<(String, String)> {
             c => out.push(c),
         }
     }
-    Some((key.to_string(), out.trim().to_string()))
+    Some((key.to_string(), out))
 }
 
 /// Reads a yes/no config value (`1`/`true`/`yes`/`on` vs `0`/`false`/`off`/`no`).
@@ -3112,7 +3112,6 @@ mod key_binding_config_tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: config_line trims quoted leading/trailing whitespace"]
     fn audit_config_line_preserves_quoted_whitespace() {
         assert_eq!(
             super::config_line("WALLPAPER=\"  leading.png  \"\n"),
