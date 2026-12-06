@@ -476,10 +476,11 @@ FILE_MANAGER="auto"
     #   auto    yazi, lf, thunar, nemo, dolphin or pcmanfm-qt  · any command
 
 FILE_PICKER="infynitae"
-    # Open and Save file dialogs through xdg-desktop-portal [reload]
+    # Open and Save file dialogs through xdg-desktop-portal, also in GTK, Qt and Firefox
+    # (apps started after the change) [reload]
     # default: infynitae
     #   infynitae   Infynitae's own picker (falls back to gtk on error)
-    #   gtk         xdg-desktop-portal-gtk
+    #   gtk         xdg-desktop-portal-gtk; GTK 3 and Qt apps keep their own dialogs
     #   auto        Infynitae's picker when installed, else gtk
 
 SYSTEM_MONITOR="auto"
