@@ -5,26 +5,48 @@ use crate::apps::{Group, Key, Kind};
 use crate::history::History;
 use crate::lists::{Service, Startup, Verb};
 use crate::procs::Proc;
+use crate::settings::{self, Change};
 use crate::system::Series;
+use infynitae_settings::config::{ConfigData, FileEntry};
+use infynitae_settings::pages::{self, Page};
+use infynitae_settings::search::{self, Doc, Found, Group as Heading, Static};
+use infynitae_settings::After;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    Processes,
-    Performance,
-    Startup,
-    Services,
-    History,
+/// The Tasks pages, Ctrl+1 to Ctrl+5.
+pub const TABS: [Page; 5] = [
+    Page::Processes,
+    Page::Performance,
+    Page::Startup,
+    Page::Services,
+    Page::History,
+];
+
+/// What a search result opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// a Settings row, by its page and key
+    Setting(Page, &'static str),
+    Page(Page),
+    /// an index into [`State::file_keys`]: opened in the config file
+    File(usize),
+    App(Key),
+    /// an index into the services
+    Service(usize),
+    /// an index into the startup list
+    Start(usize),
 }
 
-pub const TABS: [Tab; 5] = [
-    Tab::Processes,
-    Tab::Performance,
-    Tab::Startup,
-    Tab::Services,
-    Tab::History,
-];
+/// A line of a Settings page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    Heading(&'static str),
+    /// an index into [`State::shown`]
+    Setting(usize),
+    /// a choice of the open pick: the row, then the choice
+    Choice(usize, usize),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
@@ -53,7 +75,12 @@ pub enum Effect {
     Signal(Signal, String, Vec<(u32, u64)>),
     OpenFolder(u32),
     /// read the list of the tab just opened
-    Load(Tab),
+    Load(Page),
+    /// read the config, for a Settings page or the search
+    ReadConfig,
+    Change(Change),
+    /// open the config file at this key's line
+    OpenFile(String),
     /// an index into the startup list: turn it the other way
     Toggle(usize),
     /// an index into the services
@@ -64,7 +91,7 @@ pub enum Effect {
 /// What a click lands on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
-    Tab(Tab),
+    Tab(Page),
     Sort(Column),
     /// an index into [`State::rows`]
     Row(usize),
@@ -76,6 +103,16 @@ pub enum Hit {
     Toggle(usize),
     Service(usize, Verb),
     Log(usize),
+    /// an index into [`State::found`]
+    Found(usize),
+    /// a Settings row's control, by the row's key
+    Switch(&'static str),
+    Pick(&'static str),
+    Choice(&'static str, usize),
+    /// where along the slider the window works out from the pointer: [`State::slide`]
+    Slide(&'static str),
+    Step(&'static str, i64),
+    Type(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,9 +131,13 @@ pub enum Press {
 }
 
 pub struct State {
-    pub tab: Tab,
+    pub tab: Page,
     pub sort: Column,
+    /// the sidebar's search; while it holds a word the results show in place of the page
     pub search: String,
+    pub found: Vec<Found<Answer>>,
+    /// the result Enter opens
+    pub found_at: usize,
     pub selected: Option<Key>,
     /// the first row shown of the tab's list
     pub scroll: usize,
@@ -112,6 +153,19 @@ pub struct State {
     pub services: Option<Vec<Service>>,
     pub history: Option<History>,
     pub uid: u32,
+    /// read when a Settings page or the search first needs it
+    pub config: Option<ConfigData>,
+    /// the Settings rows this machine shows, of every page
+    pub shown: Vec<pages::Row>,
+    /// the config file's keys no page shows
+    pub file_keys: Vec<FileEntry>,
+    /// the row a search result opened
+    pub marked: Option<&'static str>,
+    /// the text row being typed in, and what is typed
+    pub typing: Option<(&'static str, String)>,
+    pub open_pick: Option<&'static str>,
+    /// rows changed here that take effect at the next start or login
+    pub waiting: Vec<&'static str>,
 }
 
 fn by(column: Column, a: &Group, b: &Group) -> Ordering {
@@ -130,16 +184,14 @@ fn by(column: Column, a: &Group, b: &Group) -> Ordering {
     })
 }
 
-fn contains(haystack: &str, needle: &str) -> bool {
-    haystack.to_lowercase().contains(needle)
-}
-
 impl State {
     pub fn new(uid: u32) -> Self {
         Self {
-            tab: Tab::Processes,
+            tab: Page::Processes,
             sort: Column::Cpu,
             search: String::new(),
+            found: Vec::new(),
+            found_at: 0,
             selected: None,
             scroll: 0,
             confirm: None,
@@ -151,6 +203,13 @@ impl State {
             services: None,
             history: None,
             uid,
+            config: None,
+            shown: Vec::new(),
+            file_keys: Vec::new(),
+            marked: None,
+            typing: None,
+            open_pick: None,
+            waiting: Vec::new(),
         }
     }
 
@@ -164,23 +223,18 @@ impl State {
             self.lines.retain(|k, _| live.contains(k));
         }
         self.groups = groups;
-        self.arrange(procs);
+        self.arrange();
+        if !self.search.is_empty() {
+            self.find(procs);
+        }
     }
 
-    /// The rows: apps, then background, each sorted, only those the search finds (by the
-    /// group's name or a process's).
-    pub fn arrange(&mut self, procs: &[Proc]) {
-        let needle = self.search.to_lowercase();
+    /// The rows: apps, then background, each sorted.
+    pub fn arrange(&mut self) {
         self.rows.clear();
         for kind in [Kind::App, Kind::Background] {
             let mut found: Vec<usize> = (0..self.groups.len())
-                .filter(|&i| {
-                    let g = &self.groups[i];
-                    g.kind == kind
-                        && (needle.is_empty()
-                            || contains(&g.name, &needle)
-                            || g.procs.iter().any(|&p| contains(&procs[p].name, &needle)))
-                })
+                .filter(|&i| self.groups[i].kind == kind)
                 .collect();
             if found.is_empty() {
                 continue;
@@ -237,27 +291,223 @@ impl State {
             .map(|g| g.key.clone());
     }
 
-    fn open_tab(&mut self, tab: Tab) -> Vec<Effect> {
+    fn open_tab(&mut self, tab: Page) -> Vec<Effect> {
         if tab == self.tab {
             return Vec::new();
         }
         self.tab = tab;
         self.scroll = 0;
         self.confirm = None;
+        self.marked = None;
+        self.typing = None;
+        self.open_pick = None;
         match tab {
-            Tab::Startup | Tab::Services | Tab::History => vec![Effect::Load(tab)],
-            Tab::Processes | Tab::Performance => Vec::new(),
+            Page::Startup | Page::Services | Page::History => vec![Effect::Load(tab)],
+            Page::Processes | Page::Performance => Vec::new(),
+            _ if self.config.is_none() => vec![Effect::ReadConfig],
+            _ => Vec::new(),
         }
     }
 
     pub fn list_len(&self) -> usize {
-        match self.tab {
-            Tab::Processes => self.rows.len(),
-            Tab::Performance => 0,
-            Tab::Startup => self.startup.as_ref().map_or(0, |s| s.items.len()),
-            Tab::Services => self.services.as_ref().map_or(0, Vec::len),
-            Tab::History => self.history.as_ref().map_or(0, |h| h.apps.len()),
+        if !self.search.is_empty() {
+            return self.found.len();
         }
+        match self.tab {
+            Page::Processes => self.rows.len(),
+            Page::Performance => 0,
+            Page::Startup => self.startup.as_ref().map_or(0, |s| s.items.len()),
+            Page::Services => self.services.as_ref().map_or(0, Vec::len),
+            Page::History => self.history.as_ref().map_or(0, |h| h.apps.len()),
+            _ => self.lines().len(),
+        }
+    }
+
+    /// The config just read, the rows this machine shows of it, and the keys only the file has.
+    pub fn set_config(
+        &mut self,
+        config: ConfigData,
+        shown: Vec<pages::Row>,
+        file_keys: Vec<FileEntry>,
+        procs: &[Proc],
+    ) {
+        self.config = Some(config);
+        self.shown = shown;
+        self.file_keys = file_keys;
+        self.find(procs);
+    }
+
+    /// The open Settings page's lines: its rows under their headings, then those the table
+    /// marks as more under "More", each open pick followed by its choices.
+    pub fn lines(&self) -> Vec<Line> {
+        let mut out = Vec::new();
+        for more in [false, true] {
+            let rows = self
+                .shown
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.page == self.tab && r.more == more);
+            for (i, r) in rows {
+                // a table's rows come in heading order, the unheaded ones first
+                let h = if more { "More" } else { r.heading };
+                if !h.is_empty() && !out.contains(&Line::Heading(h)) {
+                    out.push(Line::Heading(h));
+                }
+                out.push(Line::Setting(i));
+                if self.open_pick == Some(r.key) {
+                    out.extend((0..r.choices().len()).map(|c| Line::Choice(i, c)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The results for the words typed: Settings rows this machine shows and the config's other
+    /// keys, the Tasks pages, then the running apps, services and startup items the tabs read.
+    fn find(&mut self, procs: &[Proc]) {
+        let typed = search::words(&self.search);
+        let names: Vec<Vec<&str>> = self
+            .groups
+            .iter()
+            .map(|g| g.procs.iter().map(|&i| &*procs[i].name).collect())
+            .collect();
+        let units: Vec<[&str; 1]> = self
+            .services
+            .iter()
+            .flatten()
+            .map(|s| [s.unit.as_str()])
+            .collect();
+        let mut docs: Vec<(Heading, (Answer, Doc))> = Vec::new();
+        for (heading, item) in search::index() {
+            let answer = match item {
+                Static::Setting(r) if self.shown.iter().any(|s| s.key == r.key) => {
+                    Answer::Setting(r.page, r.key)
+                }
+                Static::Setting(_) => continue,
+                Static::Page(p) => Answer::Page(p),
+            };
+            docs.push((heading, (answer, item.doc())));
+        }
+        for (i, e) in self.file_keys.iter().enumerate() {
+            let label = if e.comment.is_empty() {
+                &e.key
+            } else {
+                &e.comment
+            };
+            let doc = Doc {
+                label,
+                key: &e.key,
+                ..Doc::default()
+            };
+            docs.push((Heading::Settings, (Answer::File(i), doc)));
+        }
+        for (g, names) in self.groups.iter().zip(&names) {
+            let doc = Doc {
+                label: &g.name,
+                also: names,
+                ..Doc::default()
+            };
+            docs.push((Heading::Running, (Answer::App(g.key.clone()), doc)));
+        }
+        for (i, (s, unit)) in self.services.iter().flatten().zip(&units).enumerate() {
+            let doc = Doc {
+                label: &s.name,
+                also: unit,
+                ..Doc::default()
+            };
+            docs.push((Heading::Running, (Answer::Service(i), doc)));
+        }
+        for (i, item) in self.startup.iter().flat_map(|s| &s.items).enumerate() {
+            let doc = Doc {
+                label: &item.name,
+                ..Doc::default()
+            };
+            docs.push((Heading::Running, (Answer::Start(i), doc)));
+        }
+        let found = search::rank(&typed, docs, |(_, doc)| *doc)
+            .into_iter()
+            .map(|f| Found {
+                group: f.group,
+                score: f.score,
+                item: f.item.0,
+            })
+            .collect();
+        self.found = found;
+        self.found_at = self.found_at.min(self.found.len().saturating_sub(1));
+    }
+
+    fn searched(&mut self, procs: &[Proc]) -> Vec<Effect> {
+        self.found_at = 0;
+        self.find(procs);
+        if self.config.is_none() && !self.search.is_empty() {
+            vec![Effect::ReadConfig]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Opens a result's page, with its row marked and in sight, and empties the search.
+    fn open_answer(&mut self, at: usize) -> Vec<Effect> {
+        let Some(answer) = self.found.get(at).map(|f| f.item.clone()) else {
+            return Vec::new();
+        };
+        self.search.clear();
+        self.found.clear();
+        self.found_at = 0;
+        match answer {
+            Answer::Setting(page, key) => {
+                let fx = self.open_tab(page);
+                self.marked = Some(key);
+                self.scroll = self
+                    .lines()
+                    .iter()
+                    .position(|l| matches!(l, Line::Setting(i) if self.shown[*i].key == key))
+                    .map_or(0, |n| n.saturating_sub(1));
+                fx
+            }
+            Answer::Page(page) => self.open_tab(page),
+            Answer::File(i) => vec![Effect::OpenFile(self.file_keys[i].key.clone())],
+            Answer::App(key) => {
+                let fx = self.open_tab(Page::Processes);
+                self.selected = Some(key);
+                self.scroll = self.selected_row().map_or(0, |r| r.saturating_sub(1));
+                fx
+            }
+            Answer::Service(i) => {
+                let fx = self.open_tab(Page::Services);
+                self.scroll = i;
+                fx
+            }
+            Answer::Start(i) => {
+                let fx = self.open_tab(Page::Startup);
+                self.scroll = i;
+                fx
+            }
+        }
+    }
+
+    /// A Settings row changed as `make` changes it: shown at once, written by the window.
+    fn write(
+        &mut self,
+        key: &str,
+        make: impl Fn(&pages::Row, &ConfigData) -> Option<Change>,
+    ) -> Option<Effect> {
+        let r = *self.shown.iter().find(|r| r.key == key)?;
+        let config = self.config.as_mut()?;
+        let change = make(&r, config)?;
+        config.now.insert(r.key.to_string(), change.new.clone());
+        if matches!(change.after, After::Restart | After::Login) && !self.waiting.contains(&r.key) {
+            self.waiting.push(r.key);
+        }
+        Some(Effect::Change(change))
+    }
+
+    /// A click on a slider, `part` of the way along it.
+    pub fn slide(&mut self, key: &str, part: f64) -> Vec<Effect> {
+        self.message = None;
+        self.write(key, |r, c| settings::slid(r, c, part))
+            .into_iter()
+            .collect()
     }
 
     pub fn scroll_by(&mut self, rows: isize, page: usize) {
@@ -266,7 +516,7 @@ impl State {
     }
 
     fn move_selection(&mut self, by: isize, page: usize) {
-        if self.tab != Tab::Processes {
+        if self.tab != Page::Processes {
             self.scroll_by(by, page);
             return;
         }
@@ -296,7 +546,28 @@ impl State {
 
     pub fn press(&mut self, press: Press, page: usize, procs: &[Proc]) -> Vec<Effect> {
         self.message = None;
-        let processes = self.tab == Tab::Processes;
+        if let Some((key, text)) = &mut self.typing {
+            let key = *key;
+            match press {
+                Press::Char(c) => text.push(c),
+                Press::Backspace => {
+                    text.pop();
+                }
+                Press::Enter => {
+                    let text = std::mem::take(text);
+                    self.typing = None;
+                    return self
+                        .write(key, |r, c| settings::typed(r, c, &text))
+                        .into_iter()
+                        .collect();
+                }
+                Press::Escape => self.typing = None,
+                _ => {}
+            }
+            return Vec::new();
+        }
+        let searching = !self.search.is_empty();
+        let processes = self.tab == Page::Processes && !searching;
         if let Some(key) = self.confirm.clone() {
             match press {
                 Press::Enter => {
@@ -311,6 +582,24 @@ impl State {
             }
         }
         match press {
+            Press::Char(c) => {
+                self.search.push(c);
+                return self.searched(procs);
+            }
+            Press::Backspace if searching => {
+                self.search.pop();
+                return self.searched(procs);
+            }
+            Press::Escape if searching => {
+                self.search.clear();
+                return self.searched(procs);
+            }
+            Press::Up if searching => self.found_at = self.found_at.saturating_sub(1),
+            Press::Down if searching => {
+                self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
+            }
+            Press::Enter if searching => return self.open_answer(self.found_at),
+            Press::Escape if self.open_pick.is_some() => self.open_pick = None,
             Press::Up => self.move_selection(-1, page),
             Press::Down => self.move_selection(1, page),
             Press::PageUp => self.move_selection(-(page as isize), page),
@@ -324,35 +613,16 @@ impl State {
                     .into_iter()
                     .collect();
             }
-            Press::Char(c) if processes => {
-                self.search.push(c);
-                self.scroll = 0;
-                self.arrange(procs);
-            }
-            Press::Backspace if processes => {
-                self.search.pop();
-                self.scroll = 0;
-                self.arrange(procs);
-            }
-            Press::Escape if processes => {
-                self.search.clear();
-                self.scroll = 0;
-                self.arrange(procs);
-            }
             Press::NextTab => {
-                let at = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
-                return self.open_tab(TABS[(at + 1) % TABS.len()]);
+                let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
+                return self.open_tab(Page::ALL[(at + 1) % Page::ALL.len()]);
             }
             Press::TabNumber(n) => {
                 if let Some(&t) = TABS.get(n) {
                     return self.open_tab(t);
                 }
             }
-            Press::Delete { .. }
-            | Press::Char(_)
-            | Press::Backspace
-            | Press::Escape
-            | Press::Enter => {}
+            Press::Delete { .. } | Press::Backspace | Press::Escape | Press::Enter => {}
         }
         Vec::new()
     }
@@ -360,12 +630,15 @@ impl State {
     pub fn click(&mut self, hit: Hit, procs: &[Proc]) -> Vec<Effect> {
         self.message = None;
         let confirm = self.confirm.take();
+        if !matches!(hit, Hit::Type(_)) {
+            self.typing = None;
+        }
         let effect = match hit {
             Hit::Tab(t) => return self.open_tab(t),
             Hit::Sort(c) => {
                 self.sort = c;
                 self.scroll = 0;
-                self.arrange(procs);
+                self.arrange();
                 None
             }
             Hit::Row(r) => {
@@ -391,6 +664,24 @@ impl State {
             Hit::Toggle(i) => Some(Effect::Toggle(i)),
             Hit::Service(i, v) => Some(Effect::Service(i, v)),
             Hit::Log(i) => Some(Effect::Log(i)),
+            Hit::Found(i) => return self.open_answer(i),
+            Hit::Switch(key) => self.write(key, settings::toggled),
+            Hit::Pick(key) => {
+                self.open_pick = (self.open_pick != Some(key)).then_some(key);
+                None
+            }
+            Hit::Choice(key, i) => {
+                self.open_pick = None;
+                self.write(key, |r, c| settings::picked(r, c, i))
+            }
+            Hit::Step(key, by) => self.write(key, |r, c| settings::stepped(r, c, by)),
+            // the window takes it to `slide`, with where the pointer is
+            Hit::Slide(_) => None,
+            Hit::Type(key) => {
+                let now = self.config.as_ref().map(|c| c.value(key).to_string());
+                self.typing = now.map(|v| (key, v));
+                None
+            }
         };
         effect.into_iter().collect()
     }
@@ -449,7 +740,7 @@ pub mod tests {
     }
 
     #[test]
-    fn lists_apps_then_background_sorted_and_searched() {
+    fn lists_apps_then_background_sorted() {
         let (mut s, procs) = sample();
         assert_eq!(
             names(&s),
@@ -464,13 +755,206 @@ pub mod tests {
         );
         s.click(Hit::Sort(Column::Memory), &procs);
         assert_eq!(names(&s)[1..3], ["Firefox", "kitty"]);
-        for c in "content".chars() {
-            s.press(Press::Char(c), 10, &procs);
-        }
-        assert_eq!(names(&s), ["[apps]", "Firefox"]);
+    }
+
+    fn typed(s: &mut State, text: &str, procs: &[Proc]) -> Vec<Effect> {
+        text.chars()
+            .flat_map(|c| s.press(Press::Char(c), 10, procs))
+            .collect()
+    }
+
+    /// The state with the shipped defaults read and every table's rows shown.
+    fn with_config() -> (State, Vec<Proc>) {
+        let (mut s, procs) = sample();
+        let defaults = include_str!("../../../config/config");
+        let shown: Vec<pages::Row> = pages::rows().collect();
+        let file_keys = infynitae_settings::config::file_entries(defaults, |k| {
+            !shown.iter().any(|r| r.key == k)
+        });
+        let config = ConfigData {
+            default: infynitae_settings::config::parse_config(defaults),
+            ..ConfigData::default()
+        };
+        s.set_config(config, shown, file_keys, &procs);
+        (s, procs)
+    }
+
+    #[test]
+    fn a_process_name_finds_its_app_under_running_now() {
+        let (mut s, procs) = sample();
+        typed(&mut s, "content", &procs);
+        let at = s
+            .found
+            .iter()
+            .position(|f| f.group == Heading::Running)
+            .unwrap();
+        assert!(
+            matches!(&s.found[at].item, Answer::App(k) if s.group_of(k).unwrap().name.as_ref() == "Firefox")
+        );
+        s.tab = Page::Display;
+        s.found_at = at;
+        s.press(Press::Enter, 10, &procs);
+        assert_eq!(s.tab, Page::Processes);
         assert_eq!(s.selected_group().unwrap().name.as_ref(), "Firefox");
+        assert!(s.search.is_empty() && s.found.is_empty());
+    }
+
+    #[test]
+    fn the_first_word_typed_asks_for_the_config_once() {
+        let (mut s, procs) = sample();
+        assert_eq!(s.press(Press::Char('n'), 10, &procs), [Effect::ReadConfig]);
+        let (mut s, procs) = with_config();
+        assert!(typed(&mut s, "n", &procs).is_empty());
+    }
+
+    #[test]
+    fn escape_empties_the_search_and_backspace_takes_a_letter() {
+        let (mut s, procs) = with_config();
+        typed(&mut s, "nigt", &procs);
+        assert!(!s.found.is_empty());
+        s.press(Press::Backspace, 10, &procs);
+        assert_eq!(s.search, "nig");
         s.press(Press::Escape, 10, &procs);
-        assert_eq!(s.rows.len(), 6);
+        assert!(s.search.is_empty() && s.found.is_empty());
+        assert_eq!(s.list_len(), s.rows.len());
+    }
+
+    #[test]
+    fn enter_on_a_setting_opens_its_page_with_the_row_marked() {
+        let (mut s, procs) = with_config();
+        typed(&mut s, "wallpaer", &procs);
+        assert_eq!(
+            s.found[0].item,
+            Answer::Setting(Page::Appearance, "WALLPAPER")
+        );
+        s.press(Press::Enter, 10, &procs);
+        assert_eq!(s.tab, Page::Appearance);
+        assert_eq!(s.marked, Some("WALLPAPER"));
+        let line = s.lines()[s.scroll + 1];
+        assert!(matches!(line, Line::Setting(i) if s.shown[i].key == "WALLPAPER"));
+    }
+
+    #[test]
+    fn down_moves_through_the_results_and_stops_at_the_last() {
+        let (mut s, procs) = with_config();
+        typed(&mut s, "light", &procs);
+        let n = s.found.len();
+        assert!(n > 1);
+        for _ in 0..n + 3 {
+            s.press(Press::Down, 10, &procs);
+        }
+        assert_eq!(s.found_at, n - 1);
+        s.press(Press::Up, 10, &procs);
+        assert_eq!(s.found_at, n - 2);
+    }
+
+    #[test]
+    fn a_key_no_page_shows_opens_the_config_file() {
+        let (mut s, procs) = with_config();
+        let key = s.file_keys[0].key.clone();
+        typed(&mut s, &key, &procs);
+        let at = s
+            .found
+            .iter()
+            .position(|f| matches!(f.item, Answer::File(i) if s.file_keys[i].key == key))
+            .unwrap();
+        assert_eq!(s.click(Hit::Found(at), &procs), [Effect::OpenFile(key)]);
+    }
+
+    #[test]
+    fn a_settings_page_lists_its_rows_under_their_headings_and_more_last() {
+        let (mut s, procs) = with_config();
+        s.click(Hit::Tab(Page::Appearance), &procs);
+        let lines = s.lines();
+        let more = lines.iter().position(|l| *l == Line::Heading("More"));
+        let wallpaper = lines.iter().position(|l| *l == Line::Heading("Wallpaper"));
+        assert!(wallpaper.is_some());
+        if let Some(more) = more {
+            assert!(lines[more + 1..]
+                .iter()
+                .all(|l| matches!(l, Line::Setting(i) if s.shown[*i].more)));
+        }
+        let rows = lines
+            .iter()
+            .filter(|l| matches!(l, Line::Setting(_)))
+            .count();
+        assert_eq!(rows, pages::rows_of(Page::Appearance).count());
+    }
+
+    #[test]
+    fn a_switch_writes_the_other_value_and_shows_it_at_once() {
+        let (mut s, procs) = with_config();
+        let was = s
+            .config
+            .as_ref()
+            .unwrap()
+            .value("FOCUS_CYCLE_NAVIGATE")
+            .to_string();
+        let fx = s.click(Hit::Switch("FOCUS_CYCLE_NAVIGATE"), &procs);
+        let [Effect::Change(c)] = &fx[..] else {
+            panic!("{fx:?}");
+        };
+        assert_eq!(c.key, "FOCUS_CYCLE_NAVIGATE");
+        assert_ne!(c.new, was);
+        assert_eq!(
+            s.config.as_ref().unwrap().value("FOCUS_CYCLE_NAVIGATE"),
+            c.new
+        );
+    }
+
+    #[test]
+    fn a_pick_opens_its_choices_and_a_choice_writes_it() {
+        let (mut s, procs) = with_config();
+        s.click(Hit::Tab(Page::Windows), &procs);
+        assert!(s.click(Hit::Pick("FOCUS_FOLLOWS_MOUSE"), &procs).is_empty());
+        let choices = s
+            .lines()
+            .iter()
+            .filter(|l| matches!(l, Line::Choice(..)))
+            .count();
+        let row = pages::rows()
+            .find(|r| r.key == "FOCUS_FOLLOWS_MOUSE")
+            .unwrap();
+        assert_eq!(choices, row.choices().len());
+        let other = row
+            .choices()
+            .iter()
+            .position(|(v, _)| *v != s.config.as_ref().unwrap().value(row.key))
+            .unwrap();
+        let fx = s.click(Hit::Choice("FOCUS_FOLLOWS_MOUSE", other), &procs);
+        assert!(matches!(&fx[..], [Effect::Change(c)] if c.new == row.choices()[other].0));
+        assert_eq!(s.open_pick, None);
+    }
+
+    #[test]
+    fn a_text_row_takes_the_keys_until_enter_writes_it() {
+        let (mut s, procs) = with_config();
+        s.click(Hit::Tab(Page::Input), &procs);
+        s.click(Hit::Type("XKB_DEFAULT_LAYOUT"), &procs);
+        s.typing.as_mut().unwrap().1.clear();
+        typed(&mut s, "us,de", &procs);
+        assert!(s.search.is_empty());
+        let fx = s.press(Press::Enter, 10, &procs);
+        assert!(
+            matches!(&fx[..], [Effect::Change(c)] if c.key == "XKB_DEFAULT_LAYOUT" && c.new == "us,de")
+        );
+        assert_eq!(s.typing, None);
+    }
+
+    #[test]
+    fn a_row_that_waits_for_a_restart_is_remembered() {
+        let (mut s, procs) = with_config();
+        let row = s
+            .shown
+            .iter()
+            .find(|r| {
+                r.after == After::Restart
+                    && matches!(settings::edit(r), settings::Edit::Switch { .. })
+            })
+            .copied()
+            .unwrap();
+        s.click(Hit::Switch(row.key), &procs);
+        assert_eq!(s.waiting, [row.key]);
     }
 
     #[test]
@@ -509,13 +993,13 @@ pub mod tests {
         let (mut s, procs) = sample();
         assert_eq!(
             s.press(Press::TabNumber(3), 10, &procs),
-            [Effect::Load(Tab::Services)]
+            [Effect::Load(Page::Services)]
         );
         assert!(s.press(Press::TabNumber(3), 10, &procs).is_empty());
         assert_eq!(
             s.press(Press::NextTab, 10, &procs),
-            [Effect::Load(Tab::History)]
+            [Effect::Load(Page::History)]
         );
-        assert!(s.click(Hit::Tab(Tab::Performance), &procs).is_empty());
+        assert!(s.click(Hit::Tab(Page::Performance), &procs).is_empty());
     }
 }

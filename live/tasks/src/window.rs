@@ -10,9 +10,14 @@ use crate::instance::APP_ID;
 use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
 use crate::procs::{Machine, ProcReader};
-use crate::state::{Effect, Hit, Press, State, Tab};
+use crate::settings;
+use crate::state::{Effect, Hit, Press, State};
 use crate::system::{space, Lines, SystemReader};
 use crate::ui::{self, Facts, Hits, MIN_H, MIN_W};
+use infynitae_settings::config::{
+    change_command, checkout_dir, file_entries, open_file_command, parse_user_lines, ConfigData,
+};
+use infynitae_settings::pages::Page;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{channel, Event, Sender};
@@ -68,26 +73,65 @@ enum Loaded {
     Startup(Result<Startup, String>, Option<String>),
     Services(Result<Vec<Service>, String>, Option<String>),
     History(Result<History, String>),
+    /// a Settings change ran: what failed, if it did
+    Changed(Option<String>),
 }
 
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
 /// while, and a system unit waits for the password.
 fn load(
     tx: &Sender<Loaded>,
-    tab: Tab,
+    tab: Page,
     change: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) {
     let tx = tx.clone();
     std::thread::spawn(move || {
         let failed = change().err();
         let loaded = match tab {
-            Tab::Services => Loaded::Services(lists::read_services(), failed),
-            Tab::History => Loaded::History(history::read()),
+            Page::Services => Loaded::Services(lists::read_services(), failed),
+            Page::History => Loaded::History(history::read()),
             _ => Loaded::Startup(lists::read_startup(), failed),
         };
         // the window closed while this ran: nobody is left to tell
         let _ = tx.send(loaded);
     });
+}
+
+/// The owner's config file, and the checkout's `config/config` with the shipped defaults.
+fn config_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+    let defaults = checkout_dir(&home).join("config/config");
+    Ok((home.join(".config/infynitae/config"), defaults, home))
+}
+
+/// The config, the Settings rows this machine shows and the keys only the file has.
+fn read_config(state: &mut State, procs: &[crate::procs::Proc]) -> Result<(), String> {
+    let (config, defaults, home) = config_paths()?;
+    let path = std::env::var("PATH").unwrap_or_default();
+    let cfg = ConfigData::read(&config, &defaults, &path);
+    let shown: Vec<_> = Page::ALL
+        .into_iter()
+        .filter(|p| !p.is_task())
+        .flat_map(|p| settings::shown(p, &cfg, &home))
+        .collect();
+    let text = std::fs::read_to_string(&defaults)
+        .map_err(|e| format!("Could not read {}: {e}", defaults.display()))?;
+    let file_keys = file_entries(&text, |k| !shown.iter().any(|r| r.key == k));
+    state.set_config(cfg, shown, file_keys, procs);
+    Ok(())
+}
+
+/// Opens the owner's config file in EDITOR, at `key`'s line when the file has one.
+fn open_config_at(key: &str) -> Result<(), String> {
+    let (config, _, _) = config_paths()?;
+    let line = std::fs::read_to_string(&config)
+        .ok()
+        .and_then(|t| parse_user_lines(&t).get(key).copied());
+    let editor = std::env::var("EDITOR").ok();
+    actions::open_shell(
+        &open_file_command(editor.as_deref(), &config, line),
+        "the editor",
+    )
 }
 
 /// Everything read from the system, and the clock between reads.
@@ -138,7 +182,7 @@ impl Readers {
         self.last = Some(now);
         // disk use is a file more a process: read only for the app the right card shows
         let io_for: Vec<u32> = match state.selected_group() {
-            Some(g) if state.tab == Tab::Processes => g
+            Some(g) if state.tab == Page::Processes => g
                 .procs
                 .iter()
                 .filter_map(|&i| self.procs.procs.get(i).map(|p| p.pid))
@@ -155,14 +199,14 @@ impl Readers {
 
     /// What only the open tab shows, read again when the tab or the selection changes.
     fn read_shown(&mut self, state: &State) {
-        self.system.read_cpu_details(state.tab == Tab::Performance);
+        self.system.read_cpu_details(state.tab == Page::Performance);
         self.spaces.clear();
-        if state.tab == Tab::Performance {
+        if state.tab == Page::Performance {
             self.spaces
                 .extend(self.system.drives.iter().map(|d| space(&d.mount)));
         }
         self.service_mem.clear();
-        if let (Tab::Services, Some(list)) = (state.tab, &state.services) {
+        if let (Page::Services, Some(list)) = (state.tab, &state.services) {
             self.service_mem.extend(list.iter().map(|s| {
                 let group = s.cgroup.as_ref()?;
                 std::fs::read_to_string(format!("/sys/fs/cgroup{group}/memory.current"))
@@ -248,7 +292,8 @@ struct App {
 fn start_timer(handle: &LoopHandle<'static, App>, first: Duration) -> Result<(), String> {
     handle
         .insert_source(Timer::from_duration(first), |_, _, app| {
-            if app.frame_pending || app.off_screen {
+            // a Settings page shows nothing the timer reads
+            if app.frame_pending || app.off_screen || !app.state.tab.is_task() {
                 app.asleep = true;
                 return TimeoutAction::Drop;
             }
@@ -376,8 +421,8 @@ pub fn run() -> Result<(), String> {
             app.draw()?;
             if !listed {
                 listed = true;
-                load(&app.loads, Tab::Startup, || Ok(()));
-                load(&app.loads, Tab::Services, || Ok(()));
+                load(&app.loads, Page::Startup, || Ok(()));
+                load(&app.loads, Page::Services, || Ok(()));
             }
         }
         event_loop
@@ -468,9 +513,13 @@ impl App {
         self.wake();
     }
 
-    /// A window that was hidden and is seen again reads at once.
+    /// A window that was hidden, or on a Settings page, reads at once when a Tasks page is seen.
     fn wake(&mut self) {
-        if !self.frame_pending && !self.off_screen && std::mem::take(&mut self.asleep) {
+        if !self.frame_pending
+            && !self.off_screen
+            && self.state.tab.is_task()
+            && std::mem::take(&mut self.asleep)
+        {
             self.readers.read(&mut self.state);
             self.dirty = true;
             if let Err(e) = start_timer(&self.handle, TICK) {
@@ -497,6 +546,10 @@ impl App {
                 Some(failed.unwrap_or(e))
             }
             Loaded::History(Err(e)) => Some(e),
+            // the file is read again: what was shown at once is now what it holds
+            Loaded::Changed(failed) => read_config(&mut self.state, &self.readers.procs.procs)
+                .err()
+                .or(failed),
         };
         if failed.is_some() {
             self.state.message = failed;
@@ -522,7 +575,7 @@ impl App {
                 Effect::Toggle(i) => {
                     if let Some(item) = self.state.startup.as_ref().and_then(|s| s.items.get(i)) {
                         let (source, on) = (item.source.clone(), !item.on);
-                        load(&self.loads, Tab::Startup, move || {
+                        load(&self.loads, Page::Startup, move || {
                             lists::set_startup(&source, on)
                         });
                     }
@@ -531,12 +584,24 @@ impl App {
                 Effect::Service(i, verb) => {
                     if let Some(s) = self.state.services.as_ref().and_then(|v| v.get(i)) {
                         let (unit, system) = (s.unit.clone(), s.system);
-                        load(&self.loads, Tab::Services, move || {
+                        load(&self.loads, Page::Services, move || {
                             lists::change_service(&unit, system, verb)
                         });
                     }
                     None
                 }
+                Effect::ReadConfig => read_config(&mut self.state, &self.readers.procs.procs).err(),
+                Effect::Change(c) => {
+                    let line = change_command(c.key, c.old.as_deref(), &c.new, c.after);
+                    let tx = self.loads.clone();
+                    std::thread::spawn(move || {
+                        let failed = actions::change_setting(c.key, &line).err();
+                        // the window closed while this ran: nobody is left to tell
+                        let _ = tx.send(Loaded::Changed(failed));
+                    });
+                    None
+                }
+                Effect::OpenFile(key) => open_config_at(&key).err(),
                 Effect::Log(i) => self
                     .state
                     .services
@@ -555,6 +620,7 @@ impl App {
         self.apply(effects);
         self.readers.read_shown(&self.state);
         self.dirty = true;
+        self.wake();
     }
 
     fn key(&mut self, event: KeyEvent) {
@@ -591,7 +657,10 @@ impl App {
         let Some(hit) = self.hits.at(pos.0, pos.1) else {
             return;
         };
-        let fx = self.state.click(hit, &self.readers.procs.procs);
+        let fx = match hit {
+            Hit::Slide(key) => self.state.slide(key, self.hits.along(pos.0, pos.1)),
+            _ => self.state.click(hit, &self.readers.procs.procs),
+        };
         self.changed(fx);
     }
 

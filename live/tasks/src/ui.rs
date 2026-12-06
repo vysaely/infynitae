@@ -1,5 +1,6 @@
-//! Draws the window (docs/design/EDGE_DESIGN.md, "One style for every module"): the tabs on the
-//! left, then the tab's cards. Returns where each control is, for the pointer.
+//! Draws the window (docs/design/EDGE_DESIGN.md, "One style for every module"): the search and
+//! the pages on the left, then the page's cards, or the search's results. Returns where each
+//! control is, for the pointer.
 
 use crate::apps::{Group, Kind};
 use crate::draw::{self, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
@@ -7,9 +8,13 @@ use crate::history::{self, History, Use};
 use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
 use crate::procs::Proc;
-use crate::state::{Column, Hit, Row, State, Tab, TABS};
+use crate::settings::{self as edits, Edit};
+use crate::state::{Answer, Column, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
+use infynitae_settings::pages::{self, Page};
+use infynitae_settings::search::Group as Heading;
+use infynitae_settings::After;
 
 pub const MIN_W: u32 = 960;
 pub const MIN_H: u32 = 620;
@@ -24,6 +29,15 @@ const MEASURE_W: f64 = 220.0;
 const MEASURE_BAR_W: f64 = MEASURE_W - 80.0;
 pub const ROW_H: f64 = 42.0;
 const BIG: f64 = 22.0;
+/// a sidebar entry, a choice under an open pick, a heading over Settings rows
+const LINE_H: f64 = 32.0;
+/// a Settings row and a search result (the edge's row height)
+const SETTING_H: f64 = 40.0;
+const SWITCH_W: f64 = 30.0;
+const SWITCH_H: f64 = 16.0;
+/// a slider's track, left of its value
+const SLIDER_W: f64 = 180.0;
+const VALUE_W: f64 = 70.0;
 
 /// What is drawn besides the window's own state.
 pub struct Facts<'a> {
@@ -57,6 +71,15 @@ impl Hits {
             .rev()
             .find(|(x, y, w, h, _)| px >= *x && px < x + w && py >= *y && py < y + h)
             .map(|r| r.4)
+    }
+
+    /// How far along the control at a point the point is, 0 to 1: where a slider was clicked.
+    pub fn along(&self, px: f64, py: f64) -> f64 {
+        self.rects
+            .iter()
+            .rev()
+            .find(|(x, y, w, h, _)| px >= *x && px < x + w && py >= *y && py < y + h)
+            .map_or(0.0, |(x, _, w, _, _)| ((px - x) / w).clamp(0.0, 1.0))
     }
 
     #[cfg(test)]
@@ -253,62 +276,10 @@ impl Paint<'_> {
     }
 }
 
-fn tab_name(t: Tab) -> &'static str {
-    match t {
-        Tab::Processes => "Processes",
-        Tab::Performance => "Performance",
-        Tab::Startup => "Startup",
-        Tab::Services => "Services",
-        Tab::History => "History",
-    }
-}
-
-/// The tabs' 16 px line icons, as in the design's mock-up.
-fn tab_icon(cr: &Context, t: Tab, x: f64, y: f64, color: Rgba) {
-    let _ = cr.save();
-    cr.translate(x, y);
-    cr.scale(16.0 / 24.0, 16.0 / 24.0);
-    draw::set(cr, color);
-    cr.set_line_width(2.0);
-    cr.set_line_cap(cairo::LineCap::Round);
-    cr.set_line_join(cairo::LineJoin::Round);
-    cr.new_path();
-    let line = |points: &[(f64, f64)]| {
-        cr.move_to(points[0].0, points[0].1);
-        for p in &points[1..] {
-            cr.line_to(p.0, p.1);
-        }
-    };
-    match t {
-        Tab::Processes => {
-            line(&[(4.0, 6.0), (20.0, 6.0)]);
-            line(&[(4.0, 12.0), (20.0, 12.0)]);
-            line(&[(4.0, 18.0), (14.0, 18.0)]);
-        }
-        Tab::Performance => line(&[(3.0, 17.0), (8.0, 11.0), (12.0, 15.0), (20.0, 6.0)]),
-        Tab::Startup => {
-            line(&[(12.0, 3.0), (12.0, 12.0)]);
-            cr.new_sub_path();
-            cr.arc(12.0, 13.0, 8.0, -0.85, std::f64::consts::PI + 0.85);
-        }
-        Tab::Services => {
-            cr.rectangle(4.0, 5.0, 16.0, 6.0);
-            cr.rectangle(4.0, 13.0, 16.0, 6.0);
-        }
-        Tab::History => {
-            line(&[(12.0, 7.0), (12.0, 12.0), (15.0, 14.0)]);
-            cr.new_sub_path();
-            cr.arc(12.0, 12.0, 9.0, 0.0, 1.5 * std::f64::consts::PI);
-        }
-    }
-    let _ = cr.stroke();
-    let _ = cr.restore();
-}
-
-fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
+fn tab_hint(state: &State, facts: &Facts, tab: Page) -> (String, bool) {
     match tab {
-        Tab::Processes => (facts.procs.len().to_string(), false),
-        Tab::Performance => (
+        Page::Processes => (facts.procs.len().to_string(), false),
+        Page::Performance => (
             facts
                 .system
                 .now
@@ -316,7 +287,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 .map_or_else(String::new, |c| format!("{c}%")),
             false,
         ),
-        Tab::Startup => (
+        Page::Startup => (
             state
                 .startup
                 .as_ref()
@@ -324,7 +295,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 .map_or_else(String::new, |s| format!("{s:.1} s")),
             false,
         ),
-        Tab::Services => {
+        Page::Services => {
             let failed = state
                 .services
                 .as_ref()
@@ -335,7 +306,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 (String::new(), false)
             }
         }
-        Tab::History => (String::new(), false),
+        _ => (String::new(), false),
     }
 }
 
@@ -343,11 +314,11 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
 /// History has counted, and each service's memory as written and as a bar. While it stays the
 /// same the window is not drawn again. None on the tabs whose figures move with every read.
 pub fn read_view(state: &State, facts: &Facts, now: u64) -> Option<String> {
-    if matches!(state.tab, Tab::Processes | Tab::Performance) {
+    if matches!(state.tab, Page::Processes | Page::Performance) || !state.search.is_empty() {
         return None;
     }
     let hints = TABS.map(|t| tab_hint(state, facts, t));
-    let counted = (state.tab == Tab::History).then(|| history_hint(state.history.as_ref(), now));
+    let counted = (state.tab == Page::History).then(|| history_hint(state.history.as_ref(), now));
     let largest = facts
         .service_mem
         .iter()
@@ -368,42 +339,52 @@ pub fn read_view(state: &State, facts: &Facts, now: u64) -> Option<String> {
     Some(format!("{hints:?}{counted:?}{memory:?}"))
 }
 
+/// The search box, then the Tasks and the Settings pages under their headings.
 fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
     let look = p.look;
-    p.bold(
-        PAD + 12.0,
-        PAD + 12.0,
-        NAV_W,
-        SIZE_TITLE,
-        look.text,
-        "Tasks",
-    );
-    let mut y = PAD + 50.0;
-    for tab in TABS {
-        let on = state.tab == tab;
-        if on || p.hovered(PAD, y, NAV_W, 36.0) {
-            let fill = if on {
-                look.box_fill()
-            } else {
-                look.hover_fill()
-            };
-            draw::fill_round_rect(p.cr, PAD, y, NAV_W, 36.0, look.corners, fill);
+    let (sy, sh) = (PAD, 30.0);
+    let edge = if state.search.is_empty() {
+        look.edge
+    } else {
+        look.accent
+    };
+    draw::stroke_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, edge);
+    draw::icon(p.cr, draw::Icon::Search, PAD + 10.0, sy + 7.0, look.muted);
+    let (shown, color) = if state.search.is_empty() {
+        ("Search", look.muted)
+    } else {
+        (state.search.as_str(), look.text)
+    };
+    p.text(PAD + 34.0, sy + 6.0, NAV_W - 44.0, SIZE_BODY, color, shown);
+    let mut y = sy + sh + 10.0;
+    for (heading, task) in [("Tasks", true), ("Settings", false)] {
+        p.text(PAD + 12.0, y + 12.0, NAV_W, SIZE_SMALL, look.muted, heading);
+        y += LINE_H;
+        for tab in Page::ALL.into_iter().filter(|t| t.is_task() == task) {
+            let on = state.tab == tab && state.search.is_empty();
+            if on || p.hovered(PAD, y, NAV_W, LINE_H) {
+                let fill = if on {
+                    look.chosen_fill()
+                } else {
+                    look.hover_fill()
+                };
+                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.corners, fill);
+            }
+            let color = if on { look.accent_text } else { look.text };
+            p.text(
+                PAD + 12.0,
+                y + 7.0,
+                NAV_W - 60.0,
+                SIZE_BODY,
+                color,
+                tab.title(),
+            );
+            let (hint, alert) = tab_hint(state, facts, tab);
+            let hint_color = if alert { look.accent_text } else { look.muted };
+            p.right(PAD + NAV_W - 12.0, y + 8.0, SIZE_SMALL, hint_color, &hint);
+            p.hits.add(PAD, y, NAV_W, LINE_H, Hit::Tab(tab));
+            y += LINE_H;
         }
-        let color = if on { look.accent_text } else { look.text };
-        tab_icon(p.cr, tab, PAD + 12.0, y + 10.0, color);
-        p.text(
-            PAD + 38.0,
-            y + 9.0,
-            NAV_W - 40.0,
-            SIZE_BODY,
-            color,
-            tab_name(tab),
-        );
-        let (hint, alert) = tab_hint(state, facts, tab);
-        let hint_color = if alert { look.accent_text } else { look.muted };
-        p.right(PAD + NAV_W - 12.0, y + 10.0, SIZE_SMALL, hint_color, &hint);
-        p.hits.add(PAD, y, NAV_W, 36.0, Hit::Tab(tab));
-        y += 38.0;
     }
     if let Some(m) = &state.message {
         draw::text_wrapped_clipped(
@@ -451,15 +432,6 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         look.muted,
         sorted,
     );
-    let (sx, sw) = (x + w - INSET_X - 200.0, 200.0);
-    draw::stroke_round_rect(p.cr, sx, y + 11.0, sw, 30.0, look.corners, look.edge);
-    draw::icon(p.cr, draw::Icon::Search, sx + 10.0, y + 18.0, look.muted);
-    let (shown, color) = if state.search.is_empty() {
-        ("Search", look.muted)
-    } else {
-        (state.search.as_str(), look.text)
-    };
-    p.text(sx + 34.0, y + 17.0, sw - 44.0, SIZE_BODY, color, shown);
 
     let has_gpu = facts.system.now.gpu.is_some();
     let narrow = w < 560.0;
@@ -492,11 +464,7 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
     let top = head_y + 22.0;
     p.hits.page = (((y + h - 8.0 - top) / ROW_H).floor().max(1.0)) as usize;
     if state.rows.is_empty() {
-        let none = if state.search.is_empty() {
-            "No processes could be read"
-        } else {
-            "Nothing matches the search"
-        };
+        let none = "No processes could be read";
         p.text(name_x, top + 12.0, w, SIZE_BODY, look.muted, none);
     }
     let total_mem = facts.system.now.mem.2.saturating_mul(1024);
@@ -1017,13 +985,13 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
     let y = PAD;
     p.card(x, y, w, h);
     let (title, hint, loaded, none) = match state.tab {
-        Tab::Services => (
+        Page::Services => (
             "Services",
             "what runs without a window".to_string(),
             state.services.is_some(),
             "No services",
         ),
-        Tab::History => (
+        Page::History => (
             "Last 30 days",
             history_hint(state.history.as_ref(), history::minute_now()),
             state.history.is_some(),
@@ -1072,12 +1040,12 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
         .map_or(0, |u| u.cpu_s);
     for (n, i) in (state.scroll..len).take(p.hits.page).enumerate() {
         let e = match state.tab {
-            Tab::Services => {
+            Page::Services => {
                 let Some(list) = &state.services else { break };
                 let mem = facts.service_mem.get(i).copied().flatten();
                 service_entry(i, &list[i], mem, largest)
             }
-            Tab::History => {
+            Page::History => {
                 let Some(h) = &state.history else { break };
                 history_entry(&h.apps[i], most_cpu)
             }
@@ -1147,6 +1115,322 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
     }
 }
 
+/// A row's name with its note under it, or alone level with the control.
+fn name_and_note(p: &Paint, x: f64, y: f64, w: f64, name: &str, note: &str, color: Rgba) {
+    let name_y = if note.is_empty() { 12.0 } else { 4.0 };
+    p.text(x, y + name_y, w, SIZE_BODY, color, name);
+    p.text(x, y + 22.0, w, SIZE_NOTE, p.look.muted, note);
+}
+
+/// A row's light: the chosen tint when `on`, the hover light under the pointer.
+fn row_light(p: &Paint, x: f64, y: f64, w: f64, h: f64, on: bool) {
+    let look = p.look;
+    if on {
+        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.chosen_fill());
+    } else if p.hovered(x, y, w, h) {
+        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.hover_fill());
+    }
+}
+
+fn switch(p: &Paint, right: f64, y: f64, on: bool) {
+    let look = p.look;
+    let (x, y) = (right - SWITCH_W, y + (SETTING_H - SWITCH_H) / 2.0);
+    let track = if on { look.accent } else { look.track };
+    draw::fill_round_rect(p.cr, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2.0, track);
+    let kx = if on { x + SWITCH_W - 8.0 } else { x + 8.0 };
+    p.cr.new_sub_path();
+    p.cr.arc(kx, y + SWITCH_H / 2.0, 5.5, 0.0, std::f64::consts::TAU);
+    draw::set(p.cr, if on { look.on_accent } else { look.text });
+    let _ = p.cr.fill();
+}
+
+/// A value in a tinted box, its right edge at `right`.
+fn value_box(p: &Paint, right: f64, y: f64, word: &str, color: Rgba) {
+    let look = p.look;
+    let t = Text {
+        size: SIZE_SMALL,
+        bold: false,
+        color,
+        text: word,
+    };
+    let w = (draw::measure(p.cr, &t).0 + 20.0).min(260.0);
+    let (bx, by) = (right - w, y + (SETTING_H - 26.0) / 2.0);
+    draw::fill_round_rect(p.cr, bx, by, w, 26.0, look.small_radius, look.chosen_fill());
+    draw::text_max(p.cr, bx + 10.0, by + 5.0, w - 20.0, &t);
+}
+
+/// What a Settings row says under its name: that a change waits for a restart or a login, or
+/// the table's words.
+fn row_note(state: &State, r: &pages::Row) -> &'static str {
+    if state.waiting.contains(&r.key) {
+        match r.after {
+            After::Login => return "At the next login",
+            After::Restart => return "At the next start",
+            _ => {}
+        }
+    }
+    r.says
+}
+
+/// The open Settings page: its rows under their headings, each with its control at the right.
+fn settings_page(p: &mut Paint, state: &State, x: f64, w: f64, h: f64) {
+    let look = p.look;
+    let y = PAD;
+    p.card(x, y, w, h);
+    p.title(x, y, w, state.tab.title(), "");
+    let top = y + 50.0;
+    let bottom = y + h - 8.0;
+    p.hits.page = ((bottom - top) / SETTING_H).floor().max(1.0) as usize;
+    let Some(cfg) = &state.config else {
+        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        return;
+    };
+    let lines = state.lines();
+    if lines.is_empty() {
+        let none = "Nothing on this page applies to this computer";
+        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, none);
+    }
+    let (lx, lw) = (x + 8.0, w - 16.0);
+    let right = x + w - INSET_X;
+    let mut ly = top;
+    for line in lines.iter().skip(state.scroll) {
+        let lh = match line {
+            Line::Setting(_) => SETTING_H,
+            _ => LINE_H,
+        };
+        if ly + lh > bottom {
+            break;
+        }
+        match *line {
+            Line::Heading(hd) => {
+                p.text(x + INSET_X, ly + 14.0, w, SIZE_SMALL, look.muted, hd);
+            }
+            Line::Choice(i, c) => {
+                let r = &state.shown[i];
+                let (value, word) = r.choices()[c];
+                let on = cfg.value(r.key) == value;
+                row_light(p, lx + 24.0, ly, lw - 24.0, LINE_H - 2.0, on);
+                let color = if on { look.accent_text } else { look.text };
+                p.text(x + INSET_X + 24.0, ly + 7.0, w, SIZE_BODY, color, word);
+                p.hits
+                    .add(lx + 24.0, ly, lw - 24.0, LINE_H, Hit::Choice(r.key, c));
+            }
+            Line::Setting(i) => {
+                let r = &state.shown[i];
+                row_light(p, lx, ly, lw, SETTING_H - 2.0, state.marked == Some(r.key));
+                let edit = edits::edit(r);
+                let value = edits::shown_value(r, cfg);
+                let control_w = match edit {
+                    Edit::Switch { .. } => SWITCH_W,
+                    Edit::Slide { .. } => SLIDER_W + VALUE_W,
+                    _ => 270.0,
+                };
+                let name_w = right - control_w - 20.0 - (x + INSET_X);
+                name_and_note(
+                    p,
+                    x + INSET_X,
+                    ly,
+                    name_w,
+                    r.name,
+                    row_note(state, r),
+                    look.text,
+                );
+                let row = (lx, ly, lw, SETTING_H);
+                match edit {
+                    Edit::Switch { .. } => {
+                        switch(p, right, ly, edits::is_switched_on(r, cfg));
+                        p.hits.add(row.0, row.1, row.2, row.3, Hit::Switch(r.key));
+                    }
+                    Edit::Pick(_) => {
+                        value_box(p, right, ly, &value, look.accent_text);
+                        p.hits.add(row.0, row.1, row.2, row.3, Hit::Pick(r.key));
+                    }
+                    Edit::Slide { .. } => {
+                        let tx = right - VALUE_W - SLIDER_W;
+                        let mid = ly + SETTING_H / 2.0;
+                        let part = edits::slide_part(r, cfg);
+                        draw::fill_round_rect(p.cr, tx, mid - 2.0, SLIDER_W, 4.0, 2.0, look.track);
+                        let filled = (SLIDER_W * part).max(4.0);
+                        draw::fill_round_rect(p.cr, tx, mid - 2.0, filled, 4.0, 2.0, look.accent);
+                        p.cr.new_sub_path();
+                        p.cr.arc(tx + SLIDER_W * part, mid, 6.0, 0.0, std::f64::consts::TAU);
+                        draw::set(p.cr, look.text);
+                        let _ = p.cr.fill();
+                        p.right(right, ly + 12.0, SIZE_BODY, look.text, &value);
+                        p.hits.add(tx, ly, SLIDER_W, SETTING_H, Hit::Slide(r.key));
+                    }
+                    Edit::Step { .. } => {
+                        let mut bx = right;
+                        bx -= p.button(
+                            bx,
+                            ly + 12.0,
+                            Side::Right,
+                            quiet("+", look.text),
+                            Hit::Step(r.key, 1),
+                        ) + 14.0;
+                        bx -= p.right(bx, ly + 12.0, SIZE_BODY, look.text, &value) + 14.0;
+                        p.button(
+                            bx,
+                            ly + 12.0,
+                            Side::Right,
+                            quiet("−", look.text),
+                            Hit::Step(r.key, -1),
+                        );
+                    }
+                    Edit::Text => match &state.typing {
+                        Some((key, text)) if *key == r.key => {
+                            let (bw, by) = (260.0, ly + (SETTING_H - 26.0) / 2.0);
+                            let bx = right - bw;
+                            draw::stroke_round_rect(
+                                p.cr,
+                                bx,
+                                by,
+                                bw,
+                                26.0,
+                                look.small_radius,
+                                look.accent,
+                            );
+                            let used =
+                                p.text(bx + 10.0, by + 5.0, bw - 24.0, SIZE_SMALL, look.text, text);
+                            draw::vline(p.cr, bx + 11.0 + used, by + 5.0, 16.0, look.text);
+                            p.hits.add(row.0, row.1, row.2, row.3, Hit::Type(r.key));
+                        }
+                        _ => {
+                            let (word, color) = if value.is_empty() {
+                                ("Not set", look.muted)
+                            } else {
+                                (value.as_str(), look.accent_text)
+                            };
+                            value_box(p, right, ly, word, color);
+                            p.hits.add(row.0, row.1, row.2, row.3, Hit::Type(r.key));
+                        }
+                    },
+                }
+            }
+        }
+        ly += lh;
+    }
+}
+
+/// What a result says: its name, the line under it, and its value at the right.
+fn answer_words(state: &State, facts: &Facts, a: &Answer) -> (String, String, String) {
+    match a {
+        Answer::Setting(page, key) => {
+            let Some(r) = state.shown.iter().find(|r| r.key == *key) else {
+                return (key.to_string(), String::new(), String::new());
+            };
+            let section = if r.heading.is_empty() {
+                page.title().to_string()
+            } else {
+                format!("{}, {}", page.title(), r.heading)
+            };
+            let value = match (&state.config, edits::edit(r)) {
+                (Some(cfg), Edit::Switch { .. }) if edits::is_switched_on(r, cfg) => "On".into(),
+                (Some(_), Edit::Switch { .. }) => "Off".into(),
+                (Some(cfg), _) => edits::shown_value(r, cfg),
+                (None, _) => String::new(),
+            };
+            (r.name.to_string(), section, value)
+        }
+        Answer::Page(page) => (page.title().to_string(), String::new(), String::new()),
+        Answer::File(i) => {
+            let e = &state.file_keys[*i];
+            let value = state
+                .config
+                .as_ref()
+                .map_or(String::new(), |c| c.value(&e.key).to_string());
+            let name = if e.comment.is_empty() {
+                &e.key
+            } else {
+                &e.comment
+            };
+            (
+                name.clone(),
+                format!("In the config file as {}", e.key),
+                value,
+            )
+        }
+        Answer::App(key) => match state.group_of(key) {
+            Some(g) => (
+                g.name.to_string(),
+                group_note(g, facts.procs),
+                percent(g.cpu),
+            ),
+            None => (String::new(), String::new(), String::new()),
+        },
+        Answer::Service(i) => match state.services.as_ref().and_then(|v| v.get(*i)) {
+            Some(s) => (s.name.clone(), s.unit.clone(), String::new()),
+            None => (String::new(), String::new(), String::new()),
+        },
+        Answer::Start(i) => match state.startup.as_ref().and_then(|s| s.items.get(*i)) {
+            Some(item) => (item.name.clone(), "Starts at login".into(), String::new()),
+            None => (String::new(), String::new(), String::new()),
+        },
+    }
+}
+
+/// The search's results under Settings, Tasks and Running now, the one Enter opens tinted.
+fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
+    let look = p.look;
+    let y = PAD;
+    p.card(x, y, w, h);
+    p.title(x, y, w, "Search", "Enter opens, Escape clears");
+    let top = y + 50.0;
+    let bottom = y + h - 8.0;
+    if state.found.is_empty() {
+        let none = if state.config.is_none() {
+            "Reading"
+        } else {
+            "Nothing matches"
+        };
+        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, none);
+        return;
+    }
+    // each result's top, with a heading line where its group starts
+    let mut tops = Vec::with_capacity(state.found.len());
+    let mut ly = 0.0;
+    for (n, f) in state.found.iter().enumerate() {
+        if n == 0 || state.found[n - 1].group != f.group {
+            ly += LINE_H;
+        }
+        tops.push(ly);
+        ly += SETTING_H;
+    }
+    // the result Enter opens stays in sight
+    let shift = (tops[state.found_at] + SETTING_H - (bottom - top)).max(0.0);
+    let right = x + w - INSET_X;
+    for (n, f) in state.found.iter().enumerate() {
+        let ry = top + tops[n] - shift;
+        if n == 0 || state.found[n - 1].group != f.group {
+            let hy = ry - LINE_H;
+            if hy >= top {
+                let heading = match f.group {
+                    Heading::Settings => "Settings",
+                    Heading::Tasks => "Tasks",
+                    Heading::Running => "Running now",
+                };
+                p.text(x + INSET_X, hy + 14.0, w, SIZE_SMALL, look.muted, heading);
+            }
+        }
+        if ry < top || ry + SETTING_H > bottom {
+            continue;
+        }
+        row_light(
+            p,
+            x + 8.0,
+            ry,
+            w - 16.0,
+            SETTING_H - 2.0,
+            n == state.found_at,
+        );
+        let (name, note, value) = answer_words(state, facts, &f.item);
+        let value_w = p.right(right, ry + 12.0, SIZE_BODY, look.muted, &value);
+        let name_w = right - value_w - 20.0 - (x + INSET_X);
+        name_and_note(p, x + INSET_X, ry, name_w, &name, &note, look.text);
+        p.hits.add(x + 8.0, ry, w - 16.0, SETTING_H, Hit::Found(n));
+    }
+}
+
 pub fn render(
     cr: &Context,
     look: &Look,
@@ -1172,16 +1456,21 @@ pub fn render(
         let x = PAD + NAV_W + PAD;
         let w = width - x - PAD;
         let h = height - 2.0 * PAD;
+        if !state.search.is_empty() {
+            results(&mut p, state, facts, x, w, h);
+            return p.hits;
+        }
         match state.tab {
-            Tab::Processes => {
+            Page::Processes => {
                 let list_w = w - ASIDE_W - PAD;
                 process_list(&mut p, state, facts, x, list_w, h);
                 aside(&mut p, state, facts, x + list_w + PAD, h);
             }
-            Tab::Performance => performance(&mut p, state, facts, x, w),
-            Tab::Startup | Tab::Services | Tab::History => {
+            Page::Performance => performance(&mut p, state, facts, x, w),
+            Page::Startup | Page::Services | Page::History => {
                 entry_list(&mut p, state, facts, x, w, h)
             }
+            _ => settings_page(&mut p, state, x, w, h),
         }
         p.hits
     })
@@ -1224,9 +1513,9 @@ mod tests {
         let hits = render(&cr, &look, &state, &facts, 1280.0, 820.0, None);
         let (x, y) = hits.center_of(Hit::End).unwrap();
         assert_eq!(hits.at(x, y), Some(Hit::End));
-        assert!(hits.center_of(Hit::Tab(Tab::Services)).is_some());
+        assert!(hits.center_of(Hit::Tab(Page::Services)).is_some());
 
-        state.tab = Tab::Startup;
+        state.tab = Page::Startup;
         state.startup = Some(Startup {
             items: vec![StartItem {
                 name: "Discord".into(),
@@ -1238,9 +1527,9 @@ mod tests {
         });
         let hits = render(&cr, &look, &state, &facts, 960.0, 620.0, None);
         assert!(hits.center_of(Hit::Toggle(0)).is_some());
-        state.tab = Tab::Performance;
+        state.tab = Page::Performance;
         render(&cr, &look, &state, &facts, 960.0, 620.0, None);
-        state.tab = Tab::History;
+        state.tab = Page::History;
         state.history = Some(History {
             apps: vec![Use {
                 name: "Firefox".into(),
@@ -1250,7 +1539,7 @@ mod tests {
             since: Some(0),
         });
         let hits = render(&cr, &look, &state, &facts, 960.0, 620.0, None);
-        assert!(hits.center_of(Hit::Tab(Tab::History)).is_some());
+        assert!(hits.center_of(Hit::Tab(Page::History)).is_some());
     }
 
     #[test]
@@ -1271,7 +1560,7 @@ mod tests {
             service_mem: &[],
             started: None,
         };
-        state.tab = Tab::History;
+        state.tab = Page::History;
         state.history = Some(History {
             apps: vec![Use {
                 name: "Firefox".into(),
@@ -1324,9 +1613,9 @@ mod tests {
         };
         let mb = 1024 * 1024;
         assert_eq!(view(&state, &procs, &[]), None);
-        state.tab = Tab::Performance;
+        state.tab = Page::Performance;
         assert_eq!(view(&state, &procs, &[]), None);
-        state.tab = Tab::Services;
+        state.tab = Page::Services;
         let first = view(&state, &procs, &[Some(100 * mb), Some(10 * mb)]);
         assert!(first.is_some());
         assert_eq!(

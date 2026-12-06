@@ -74,6 +74,31 @@ fn start(mut command: Command, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Starts a shell command line and lets it run on its own.
+pub fn open_shell(line: &str, what: &str) -> Result<(), String> {
+    let mut c = Command::new("sh");
+    c.arg("-c").arg(line);
+    start(c, what)
+}
+
+/// Runs a Settings change (`config::change_command`) and waits for it: call it off the window's
+/// thread.
+pub fn change_setting(key: &str, line: &str) -> Result<(), String> {
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg(line)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("Could not change {key}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not change {key}: live/settings.sh or the reload after it ended with {status}"
+        ))
+    }
+}
+
 /// Opens `dir` in the file manager the desktop uses for folders.
 pub fn open_folder(dir: &Path) -> Result<(), String> {
     let mut c = Command::new("xdg-open");

@@ -18,10 +18,20 @@ pub struct Change {
 /// How a row is changed in this window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Edit {
-    Switch { on: &'static str, off: &'static str },
+    Switch {
+        on: &'static str,
+        off: &'static str,
+    },
     Pick(&'static [(&'static str, &'static str)]),
-    Slide { min: f64, max: f64, step: f64 },
-    Step { min: i64, max: i64 },
+    Slide {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Step {
+        min: i64,
+        max: i64,
+    },
     /// typed in place: text, a colour, a font or theme name, a picture's path, a command
     Text,
 }
@@ -227,7 +237,10 @@ mod tests {
     #[test]
     fn a_pick_shows_the_word_of_its_value() {
         let r = row("VRR_ENABLED");
-        assert_eq!(shown_value(&r, &cfg(&[("VRR_ENABLED", "auto")])), "In fullscreen");
+        assert_eq!(
+            shown_value(&r, &cfg(&[("VRR_ENABLED", "auto")])),
+            "In fullscreen"
+        );
     }
 
     #[test]
@@ -246,14 +259,20 @@ mod tests {
     #[test]
     fn a_slider_shows_its_number_with_the_unit() {
         let r = row("NIGHT_LIGHT_TEMP");
-        assert_eq!(shown_value(&r, &cfg(&[("NIGHT_LIGHT_TEMP", "4000")])), "4000 K");
+        assert_eq!(
+            shown_value(&r, &cfg(&[("NIGHT_LIGHT_TEMP", "4000")])),
+            "4000 K"
+        );
     }
 
     #[test]
     fn a_step_stops_at_its_end() {
         let r = row("FONT_SIZE");
         assert_eq!(stepped(&r, &cfg(&[("FONT_SIZE", "24")]), 1), None);
-        assert_eq!(stepped(&r, &cfg(&[("FONT_SIZE", "11")]), 1).unwrap().new, "12");
+        assert_eq!(
+            stepped(&r, &cfg(&[("FONT_SIZE", "11")]), 1).unwrap().new,
+            "12"
+        );
     }
 
     #[test]
@@ -261,7 +280,9 @@ mod tests {
         let needs: Vec<Row> = pages::rows().filter(|r| !r.needs.is_empty()).collect();
         let r = needs.first().expect("a row that needs a program");
         let home = Path::new("/nonexistent");
-        assert!(!shown(r.page, &cfg(&[]), home).iter().any(|s| s.key == r.key));
+        assert!(!shown(r.page, &cfg(&[]), home)
+            .iter()
+            .any(|s| s.key == r.key));
     }
 
     /// Some change of the row away from its default, made the way a click or typed answer makes it.
@@ -283,7 +304,8 @@ mod tests {
     fn every_row_writes_its_line_and_asks_its_reload() {
         use infynitae_settings::config::{change_command, parse_config};
         let live = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let root = std::env::temp_dir().join(format!("infynitae_tasks_rows_{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("infynitae_tasks_rows_{}", std::process::id()));
         let home = root.join("home");
         let checkout = home.join("infynitae");
         let bin = root.join("bin");
@@ -335,10 +357,7 @@ mod tests {
                 After::Reload(part) => format!("{part}\n"),
                 _ => String::new(),
             };
-            if !out.status.success()
-                || written.get(c.key) != Some(&c.new)
-                || reloads != asked
-            {
+            if !out.status.success() || written.get(c.key) != Some(&c.new) || reloads != asked {
                 failed.push(format!(
                     "{}: wrote {:?} (wanted {:?}), reloads {reloads:?} (wanted {asked:?}), {}",
                     c.key,
