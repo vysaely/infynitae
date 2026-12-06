@@ -1408,8 +1408,6 @@ impl WaylandState {
                 // the edge has a Settings panel of its own: Super+I unless a PANEL_SETTINGS line
                 // says otherwise
                 let mut settings_panel_line = false;
-                let mut accent_color = None;
-                let mut border_active_color = None;
                 for line in content.lines() {
                     if let Some((key, val)) = config_line(line) {
                         let (key, val) = (key.as_str(), val.as_str());
@@ -1621,12 +1619,7 @@ impl WaylandState {
                             }
                             "ACCENT" => {
                                 if let Some(c) = crate::parse_color_hex(val) {
-                                    accent_color = Some(c);
-                                }
-                            }
-                            "BORDER_ACTIVE" => {
-                                if let Some(c) = crate::parse_color_hex(val) {
-                                    border_active_color = Some(c);
+                                    self.border_active = c;
                                 }
                             }
                             "BORDER_INACTIVE" => {
@@ -1788,9 +1781,6 @@ impl WaylandState {
                     window_corners = c.clamp(0.0, 24.0);
                 }
                 self.window_corners = window_corners;
-                if let Some(c) = accent_color.or(border_active_color) {
-                    self.border_active = c;
-                }
                 if !background_priority {
                     self.background_restore_all();
                 }
@@ -3075,7 +3065,7 @@ mod key_binding_config_tests {
     }
 
     #[test]
-    fn reload_config_prefers_accent_over_border_active_and_falls_back() {
+    fn reload_config_reads_the_accent_and_not_border_active() {
         use smithay::reexports::wayland_server::Display;
         let temp = super::cursor::TestTempDir::new("wl_accent_reload");
         let cfg_dir = temp.path().join(".config/infynitae");
@@ -3088,27 +3078,22 @@ mod key_binding_config_tests {
         let mut state = super::WaylandState::new(&display.handle(), core);
         state.set_config_home(temp.path().to_path_buf());
 
-        let old_col = super::parse_color_hex("#cc70a9").unwrap();
-        let new_col = super::parse_color_hex("#1188ee").unwrap();
+        let accent = super::parse_color_hex("#1188ee").unwrap();
 
-        // Old key alone behaves identically.
+        // BORDER_ACTIVE is ACCENT's old name: an update converts it (live/config-renames), the
+        // compositor reads only ACCENT
         std::fs::write(&cfg, "BORDER_ACTIVE=\"#cc70a9\"\n").unwrap();
         state.reload_config();
-        assert_eq!(state.border_active, old_col);
+        assert_eq!(state.border_active, super::DEFAULT_BORDER_ACTIVE);
 
-        // Both present (ACCENT first or BORDER_ACTIVE first): ACCENT wins.
         std::fs::write(&cfg, "ACCENT=\"#1188ee\"\nBORDER_ACTIVE=\"#cc70a9\"\n").unwrap();
         state.reload_config();
-        assert_eq!(state.border_active, new_col);
+        assert_eq!(state.border_active, accent);
 
-        std::fs::write(&cfg, "BORDER_ACTIVE=\"#cc70a9\"\nACCENT=\"#1188ee\"\n").unwrap();
+        // the line removed: the default again
+        std::fs::write(&cfg, "ACCENT=\"\"\n").unwrap();
         state.reload_config();
-        assert_eq!(state.border_active, new_col);
-
-        // Empty ACCENT falls back to BORDER_ACTIVE.
-        std::fs::write(&cfg, "ACCENT=\"\"\nBORDER_ACTIVE=\"#cc70a9\"\n").unwrap();
-        state.reload_config();
-        assert_eq!(state.border_active, old_col);
+        assert_eq!(state.border_active, super::DEFAULT_BORDER_ACTIVE);
     }
 
     #[test]
