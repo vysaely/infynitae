@@ -23,7 +23,7 @@ const ON_OFF: Control = Control::Switch {
 };
 
 const SCREENS_OFF: Setting = Setting {
-    key: "IDLE_SLEEP_TIMEOUT_MIN",
+    key: "SCREENS_OFF_MIN",
     name: "Screens off after",
     says: "",
     control: Control::Pick(&[
@@ -444,7 +444,7 @@ mod tests {
             "config",
             &data(
                 &[
-                    ("IDLE_SLEEP_TIMEOUT_MIN", "15"),
+                    ("SCREENS_OFF_MIN", "15"),
                     ("LOCK_WHEN_AWAY", "true"),
                     ("BATTERY_LIMIT", "off"),
                 ],
@@ -457,7 +457,7 @@ mod tests {
             ) as &dyn Any,
         );
 
-        // Pick (row 0: IDLE_SLEEP_TIMEOUT_MIN -> "5")
+        // Pick (row 0: SCREENS_OFF_MIN -> "5")
         let mut out = Vec::new();
         assert!(c.event(&press(ROW), &cx, &mut out));
         assert!(out.is_empty());
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(
             out,
             vec![Action::Run(
-                "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" log IDLE_SLEEP_TIMEOUT_MIN '15' && sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" set IDLE_SLEEP_TIMEOUT_MIN '5' >/dev/null 2>&1".into()
+                "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" log SCREENS_OFF_MIN '15' && sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" set SCREENS_OFF_MIN '5' >/dev/null 2>&1".into()
             )]
         );
 
@@ -540,7 +540,7 @@ mod tests {
             c.apply("battery_limit", &supported(bat) as &dyn Any);
             c.apply(
                 "config",
-                &data(&[("IDLE_SLEEP_TIMEOUT_MIN", "20")], &[], &[]) as &dyn Any,
+                &data(&[("SCREENS_OFF_MIN", "20")], &[], &[]) as &dyn Any,
             );
 
             for cx in [&cx_s, &cx_m] {

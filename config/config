@@ -641,9 +641,9 @@ FAVORITES=""
 
 # ═══ Lock & idle ═══════════════════════════════════════════════════════════════════ [save] ═══
 
-IDLE_SLEEP_TIMEOUT_MIN="15"
-    # Screens turn off after this many minutes without input; the PC keeps running (it does not
-    # sleep, whatever the name says)
+SCREENS_OFF_MIN="15"
+    # Screens turn off after this many minutes without input; the PC keeps running. Called
+    # IDLE_SLEEP_TIMEOUT_MIN until 2026-12-06, renamed at update
     # default: 15
     # options: 15  · 0 never  · any number
 

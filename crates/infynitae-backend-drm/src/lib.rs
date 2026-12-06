@@ -26,7 +26,10 @@ mod screens;
 mod smooth;
 mod timing;
 
-pub use input::{calculate_abs_pointer_delta_scale, parse_lock_when_away, resolve_touchpad_tap};
+pub use input::{
+    calculate_abs_pointer_delta_scale, parse_lock_when_away, parse_screens_off_min,
+    resolve_touchpad_tap,
+};
 pub use screens::{VIRTUAL_SCREEN_SIZE, virtual_screen_change};
 
 use capture::{
@@ -702,6 +705,9 @@ pub fn run_console_with(
         let config_path = format!("{home}/.config/infynitae/config");
         if let Ok(content) = std::fs::read_to_string(&config_path) {
             idle_auto_lock = parse_lock_when_away(&content);
+            if let Some(m) = parse_screens_off_min(&content) {
+                idle_timeout_min = m;
+            }
             for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
                 let key = k.trim();
                 let val = v.trim();
@@ -709,10 +715,6 @@ pub fn run_console_with(
                     output_order = infynitae_wayland::parse_list(val);
                 } else if key == "OUTPUT_LAYOUT" && val.eq_ignore_ascii_case("right-to-left") {
                     output_layout_reverse = true;
-                } else if key == "IDLE_SLEEP_TIMEOUT_MIN" {
-                    if let Ok(m) = val.parse::<u32>() {
-                        idle_timeout_min = m;
-                    }
                 } else if key.starts_with("OUTPUT_") && key.ends_with("_SCALE") {
                     let conn_name = key
                         .trim_start_matches("OUTPUT_")
@@ -1277,14 +1279,8 @@ pub fn run_console_with(
                     }
                     if let Ok(content) = std::fs::read_to_string(path) {
                         data.idle_auto_lock = parse_lock_when_away(&content);
-                        for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
-                            let key = k.trim();
-                            let val = v.trim();
-                            if key == "IDLE_SLEEP_TIMEOUT_MIN"
-                                && let Ok(m) = val.parse::<u32>()
-                            {
-                                data.idle_sleep_timeout_min = m;
-                            }
+                        if let Some(m) = parse_screens_off_min(&content) {
+                            data.idle_sleep_timeout_min = m;
                         }
                     }
                     let input_cfg = data.state.input_config().clone();

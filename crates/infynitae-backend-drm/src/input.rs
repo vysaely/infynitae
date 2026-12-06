@@ -988,6 +988,17 @@ pub fn parse_lock_when_away(content: &str) -> bool {
     lock_when_away.unwrap_or(true)
 }
 
+/// SCREENS_OFF_MIN: the last line that is a number. The old IDLE_SLEEP_TIMEOUT_MIN is renamed
+/// at update (`live/config-renames`), so it is not read here.
+pub fn parse_screens_off_min(content: &str) -> Option<u32> {
+    content
+        .lines()
+        .filter_map(infynitae_wayland::config_line)
+        .filter(|(k, _)| k.trim() == "SCREENS_OFF_MIN")
+        .filter_map(|(_, v)| v.trim().parse::<u32>().ok())
+        .last()
+}
+
 pub fn resolve_touchpad_tap(configured: Option<bool>, env_val: Option<&str>) -> bool {
     configured
         .or_else(|| env_val.map(|t| infynitae_wayland::parse_bool(t).unwrap_or(false)))
@@ -1106,6 +1117,25 @@ mod tests {
         // LOCK_WHEN_AWAY alone (audit B2: they used to read different old names).
         assert!(parse_lock_when_away("IDLE_AUTO_LOCK=\"false\"\n"));
         assert!(parse_lock_when_away("SLEEP_LOCK=\"false\"\n"));
+    }
+
+    #[test]
+    fn parse_screens_off_min_reads_the_last_number_under_the_new_name() {
+        use super::parse_screens_off_min;
+        assert_eq!(parse_screens_off_min(""), None);
+        assert_eq!(
+            parse_screens_off_min("SCREENS_OFF_MIN=\"5\"\nSCREENS_OFF_MIN=\"30\"\n"),
+            Some(30)
+        );
+        assert_eq!(
+            parse_screens_off_min("SCREENS_OFF_MIN=\"30\"\nSCREENS_OFF_MIN=\"soon\"\n"),
+            Some(30)
+        );
+        // Converted at update (`live/config-renames`), so the old name is not read.
+        assert_eq!(
+            parse_screens_off_min("IDLE_SLEEP_TIMEOUT_MIN=\"20\"\n"),
+            None
+        );
     }
 
     #[test]

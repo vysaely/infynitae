@@ -21,3 +21,4 @@ BORDER_ACTIVE        ACCENT               # the accent's name before ACCENT; dro
 CORNERS              WINDOW_CORNERS       # the interface's own corner; one corner for windows and the interface since 2026-12-06 (WINDOW_CORNERS won when both were set)
 VRR                  VRR_ENABLED last     # read as VRR_ENABLED until 2026-12-06; the compositor took the last line of the three
 ADAPTIVE_SYNC        VRR_ENABLED last     # as VRR
+IDLE_SLEEP_TIMEOUT_MIN SCREENS_OFF_MIN     # it turned the screens off and never slept; renamed 2026-12-06

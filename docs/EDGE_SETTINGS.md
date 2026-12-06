@@ -329,7 +329,7 @@ and `OVERLAY_PLANES` are on `settings/advanced`.
 
 | Row | Control | Key | Values | After |
 |---|---|---|---|---|
-| Screens off after | Pick | `IDLE_SLEEP_TIMEOUT_MIN` | 5, 10, 15, 30, 60 minutes, Never `0`; another number shows as it is | save |
+| Screens off after | Pick | `SCREENS_OFF_MIN` | 5, 10, 15, 30, 60 minutes, Never `0`; another number shows as it is | save |
 | Lock when away | Switch | `LOCK_WHEN_AWAY` | When the screens go off or before sleep | Reload(`sleep-lock`) |
 | Stop charging at | Pick | `BATTERY_LIMIT` | Full `off`, 80 %, 90 % | save, then `sh "${INFYNITAE_DIR:-$HOME/infynitae}/live/battery-limit" VALUE` |
 | M Start at the lock screen | Switch | `START_LOCKED` | | at login |

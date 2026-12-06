@@ -96,4 +96,12 @@ check "an update keeps the last line's value: VRR_ENABLED" "$(grep '^VRR_ENABLED
 update 'ADAPTIVE_SYNC="on"\n'
 check "ADAPTIVE_SYNC alone becomes VRR_ENABLED" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='on'"
 
+# IDLE_SLEEP_TIMEOUT_MIN turned the screens off and never slept; renamed SCREENS_OFF_MIN 2026-12-06
+printf 'IDLE_SLEEP_TIMEOUT_MIN="20"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$SCREENS_OFF_MIN\"")
+check "IDLE_SLEEP_TIMEOUT_MIN gives SCREENS_OFF_MIN at run time" "$got" "20"
+update 'IDLE_SLEEP_TIMEOUT_MIN="20"\n'
+check "an update renames IDLE_SLEEP_TIMEOUT_MIN to SCREENS_OFF_MIN" "$(grep '^SCREENS_OFF_MIN=' "$cfg")" 'SCREENS_OFF_MIN="20"'
+check "and leaves no IDLE_SLEEP_TIMEOUT_MIN line" "$(grep -c '^IDLE_SLEEP_TIMEOUT_MIN=' "$cfg")" 0
+
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }

@@ -505,9 +505,9 @@ impl SettingsAllCard {
                 vec![mode, lat, tear]
             }
             "lock" => {
-                let sleep = match cfg.value("IDLE_SLEEP_TIMEOUT_MIN").trim() {
-                    "" | "0" => "Never sleeps".to_string(),
-                    m => format!("{m} min sleep"),
+                let sleep = match cfg.value("SCREENS_OFF_MIN").trim() {
+                    "" | "0" => "Screens stay on".to_string(),
+                    m => format!("Screens off after {m} min"),
                 };
                 let lock = if lock_when_away_on(cfg) {
                     "lock when away".to_string()
