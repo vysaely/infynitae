@@ -91,19 +91,19 @@ apply_defaults() {
     XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-}"
 }
 
-# The look shared by everything Infynitae draws (CORNERS, THEME_SCHEME, CARD_OPACITY), as the edge
+# The look shared by everything Infynitae draws (WINDOW_CORNERS, THEME_SCHEME, CARD_OPACITY), as the edge
 # resolves it (infynitae-edge-apps --print-theme): LOOK_CORNERS, LOOK_CARD, LOOK_CARD_AA, LOOK_EDGE,
 # LOOK_EDGE_AA, LOOK_TEXT, LOOK_ACCENT... Without the edge, today's values from the colours and
-# CORNERS. Its lines are checked, never run as code.
+# WINDOW_CORNERS. Its lines are checked, never run as code.
 look_load() {
-    # CORNERS, else WINDOW_CORNERS (one corner for windows and the interface, owner 2026-11-13),
-    # else 8; SQUARE_CORNERS only tells apps to draw square
+    # WINDOW_CORNERS (one corner for windows and the interface, owner 2026-11-13), else 8;
+    # SQUARE_CORNERS only tells apps to draw square
     LOOK_CORNERS=8
-    case "${CORNERS:-${WINDOW_CORNERS:-}}" in
+    case "${WINDOW_CORNERS:-}" in
         '' | *[!0-9]*) ;;
         *)
             # as a number (a leading 0 is not octal here), at most 24 as the compositor draws them
-            look_c=${CORNERS:-${WINDOW_CORNERS:-}}
+            look_c=$WINDOW_CORNERS
             LOOK_CORNERS=${look_c#"${look_c%%[!0]*}"}
             LOOK_CORNERS=${LOOK_CORNERS:-0}
             [ "${#LOOK_CORNERS}" -le 2 ] && [ "$LOOK_CORNERS" -le 24 ] || LOOK_CORNERS=24
@@ -1281,7 +1281,7 @@ key_needs_apply() {
         FONT_NAME|TERMINAL_FONT|FONT_SIZE|ICON_THEME|FOLDER_COLOR|\
         COLOR_SCHEME|THEME_SCHEME|THEME_SYNC|THEME_FROM_WALLPAPER|WALLPAPER|\
         CANVAS_COLOR|SURFACE_COLOR|ACCENT|BORDER_INACTIVE|TEXT_COLOR|\
-        CORNERS|WINDOW_CORNERS|CARD_OPACITY)
+        WINDOW_CORNERS|CARD_OPACITY)
             return 0
             ;;
         *)

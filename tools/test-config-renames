@@ -68,4 +68,14 @@ check "and BORDER_ACTIVE is commented out" "$(grep -c '^#BORDER_ACTIVE="#cc70a9"
 update 'ACCENT=""\nBORDER_ACTIVE="#cc70a9"\n'
 check "ACCENT empty: BORDER_ACTIVE's colour becomes ACCENT" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#cc70a9"'
 
+# CORNERS, the interface's own corner, merged into WINDOW_CORNERS (one corner, owner 2026-11-13)
+printf 'CORNERS="4"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$WINDOW_CORNERS\"")
+check "CORNERS alone gives WINDOW_CORNERS at run time" "$got" "4"
+update 'CORNERS="4"\n'
+check "an update renames CORNERS to WINDOW_CORNERS" "$(grep '^WINDOW_CORNERS=' "$cfg")" 'WINDOW_CORNERS="4"'
+update 'WINDOW_CORNERS="14"\nCORNERS="4"\n'
+check "WINDOW_CORNERS set: it stays" "$(grep '^WINDOW_CORNERS=' "$cfg")" 'WINDOW_CORNERS="14"'
+check "and CORNERS is commented out" "$(grep -c '^#CORNERS="4"$' "$cfg")" 1
+
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }

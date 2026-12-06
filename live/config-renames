@@ -17,3 +17,4 @@ MONITOR_LOG_DIR      -                    # a folder of training logs for the GP
 IDLE_AUTO_LOCK       LOCK_WHEN_AWAY or    # lock when idle screens go off, and before sleep: one switch since 2026-12-06
 SLEEP_LOCK           LOCK_WHEN_AWAY or
 BORDER_ACTIVE        ACCENT               # the accent's name before ACCENT; dropped as an override 2026-12-06 (ACCENT won when both were set)
+CORNERS              WINDOW_CORNERS       # the interface's own corner; one corner for windows and the interface since 2026-12-06 (WINDOW_CORNERS won when both were set)

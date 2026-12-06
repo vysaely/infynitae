@@ -171,8 +171,8 @@ its own. Hidden: "Folders in the accent" unless `ICON_THEME` starts with `Papiru
 the Papirus set it picks (Papirus-Dark, Papirus with prefer-light) is in the `icons` source. "Colours
 from the wallpaper" without `~/.local/bin/infynitae-wallpaper`. Left to the file: the four colours
 "Yours" uses (`SURFACE_COLOR`, `TEXT_COLOR`, `BORDER_INACTIVE`, `CANVAS_COLOR`, one block under
-`THEME_SCHEME` in `config/config`), `THEME_SYNC`, `CORNERS` and `SQUARE_CORNERS`
-(both unset overrides under `WINDOW_CORNERS`: one corner for everything is the rule),
+`THEME_SCHEME` in `config/config`), `THEME_SYNC`, `SQUARE_CORNERS`
+(an unset override under `WINDOW_CORNERS`: one corner for everything is the rule),
 `BORDER_IGNORE_CSD`. `CLIP_TO_GEOMETRY`, `WINE_TRANSPARENCY` and
 `FORCE_TRANSPARENT_APPS` are on `settings/advanced`. The compositor reads `WINDOW_CORNERS` on save,
 and `settings.sh set` re-applies the look to toolkits and the edge.

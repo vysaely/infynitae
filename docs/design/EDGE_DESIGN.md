@@ -18,7 +18,7 @@ The pictures are drawn at twice the screen's size; the numbers below are screen 
 ## One style for every module
 
 - **A card per module**: a dark see-through card (the theme's surface colour, about 75-90% opaque, the
-  wallpaper showing through), a 1 px outline a little lighter than the card, corners from `CORNERS`
+  wallpaper showing through), a 1 px outline a little lighter than the card, corners from `WINDOW_CORNERS`
   (8 px in the pictures). Padding 18 px left and right, 16 px top and bottom. 12 px between cards.
 - **A title in 15 px semibold** at the top left. On the same line, right-aligned, at most one quiet hint in
   12 px muted text: a key ("Super+L"), a count ("Queue 12"), a total ("19.6 of 32 GB"), a state ("On"), or
@@ -32,7 +32,7 @@ The pictures are drawn at twice the screen's size; the numbers below are screen 
   playing song, today in the calendar, the selected row, the play/pause button, a running count ("2 new").
   Everything else is text colour or muted. **No filled blocks**: no tiles, no coloured squares behind
   switches.
-- Colours, corners and the scheme come from the theme (`CORNERS`, `THEME_SCHEME`, `CARD_OPACITY` in `config/config`);
+- Colours, corners and the scheme come from the theme (`WINDOW_CORNERS`, `THEME_SCHEME`, `CARD_OPACITY` in `config/config`);
   nothing hard-coded, the accent is whatever the system theme says.
 - Every number and name is real (no placeholders in the running edge). A module with nothing to show hides
   itself; a module whose data is still loading shows its title and one muted line ("Loading"), never "...".

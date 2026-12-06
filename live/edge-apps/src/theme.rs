@@ -1,4 +1,4 @@
-//! One look for everything the edge draws (CORNERS, THEME_SCHEME, CARD_OPACITY in config/config):
+//! One look for everything the edge draws (WINDOW_CORNERS, THEME_SCHEME, CARD_OPACITY in config/config):
 //! the colours from the system (SURFACE_COLOR, TEXT_COLOR, ACCENT) or a scheme
 //! built from the accent, light/dark polarity, the corners, the cards' opacity.
 
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn the_look_prints_as_shell_lines() {
         let c = Config::from_text(
-            "SURFACE_COLOR=\"#171013\"\nTEXT_COLOR=\"#ffffff\"\nACCENT=\"#cc70a9\"\nCORNERS=\"12\"\nCARD_OPACITY=\"80\"\nFONT_NAME=\"Inter\"\n",
+            "SURFACE_COLOR=\"#171013\"\nTEXT_COLOR=\"#ffffff\"\nACCENT=\"#cc70a9\"\nWINDOW_CORNERS=\"12\"\nCARD_OPACITY=\"80\"\nFONT_NAME=\"Inter\"\n",
         );
         let out = Theme::from_config(&c).shell_lines();
         assert!(

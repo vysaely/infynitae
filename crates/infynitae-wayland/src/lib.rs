@@ -1400,11 +1400,8 @@ impl WaylandState {
                 let (mut clipboard_persist, mut clipboard_history) = (true, true);
                 let mut frame_guard = DEFAULT_FRAME_GUARD;
                 let mut night_light_temp = desk::DEFAULT_NIGHT_TEMP;
+                // one corner for windows and the interface (owner 2026-11-13): WINDOW_CORNERS, else 8
                 let mut window_corners = 8.0f32;
-                // one corner for windows and the interface (owner 2026-11-13): WINDOW_CORNERS, else
-                // CORNERS, else 8
-                let mut window_corners_given = false;
-                let mut corners: Option<f32> = None;
                 // the edge has a Settings panel of its own: Super+I unless a PANEL_SETTINGS line
                 // says otherwise
                 let mut settings_panel_line = false;
@@ -1586,11 +1583,7 @@ impl WaylandState {
                             "WINDOW_CORNERS" => {
                                 if let Ok(r) = val.parse::<f32>() {
                                     window_corners = r.clamp(0.0, 24.0);
-                                    window_corners_given = true;
                                 }
-                            }
-                            "CORNERS" => {
-                                corners = val.parse::<f32>().ok();
                             }
                             "BORDER_WIDTH" => {
                                 if let Ok(w) = val.parse::<i32>() {
@@ -1776,9 +1769,6 @@ impl WaylandState {
                     if self.night_light {
                         self.set_night_light(true);
                     }
-                }
-                if let (false, Some(c)) = (window_corners_given, corners) {
-                    window_corners = c.clamp(0.0, 24.0);
                 }
                 self.window_corners = window_corners;
                 if !background_priority {
@@ -3094,6 +3084,30 @@ mod key_binding_config_tests {
         std::fs::write(&cfg, "ACCENT=\"\"\n").unwrap();
         state.reload_config();
         assert_eq!(state.border_active, super::DEFAULT_BORDER_ACTIVE);
+    }
+
+    #[test]
+    fn reload_config_takes_window_corners_and_not_corners() {
+        use smithay::reexports::wayland_server::Display;
+        let temp = super::cursor::TestTempDir::new("wl_corners_reload");
+        let cfg_dir = temp.path().join(".config/infynitae");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg = cfg_dir.join("config");
+
+        let (core, _, _, _) =
+            infynitae_core::Core::new(infynitae_core::navigation::PersistedCameras::default());
+        let display: Display<super::WaylandState> = Display::new().unwrap();
+        let mut state = super::WaylandState::new(&display.handle(), core);
+        state.set_config_home(temp.path().to_path_buf());
+
+        // CORNERS was merged into WINDOW_CORNERS: an update converts it (live/config-renames)
+        std::fs::write(&cfg, "CORNERS=\"4\"\n").unwrap();
+        state.reload_config();
+        assert_eq!(state.window_corners, 8.0);
+
+        std::fs::write(&cfg, "WINDOW_CORNERS=\"14\"\nCORNERS=\"4\"\n").unwrap();
+        state.reload_config();
+        assert_eq!(state.window_corners, 14.0);
     }
 
     #[test]

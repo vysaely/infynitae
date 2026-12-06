@@ -573,11 +573,9 @@ pub struct Config {
     pub light: bool,
     /// FONT_NAME, defaults to sans-serif
     pub font: String,
-    /// CORNERS, else WINDOW_CORNERS, else 8: shared corner radius for windows and panels;
+    /// WINDOW_CORNERS, else 8: shared corner radius for windows and panels;
     /// SQUARE_CORNERS only squares apps
     pub corners: f64,
-    /// CORNERS was given (WINDOW_CORNERS then does not change the interface's corners)
-    corners_given: bool,
     /// THEME_SCHEME
     pub scheme: String,
     /// NOTIFICATIONS: "auto" or "edge" make the edge the notification server (another daemon
@@ -638,7 +636,6 @@ impl Config {
             light: false,
             font: "sans-serif".into(),
             corners: 8.0,
-            corners_given: false,
             scheme: "yours".into(),
             notifications: "auto".into(),
             tray_card: "menu".into(),
@@ -705,13 +702,7 @@ impl Config {
                         c.font = t.to_string();
                     }
                 }
-                "CORNERS" => {
-                    if let Ok(n) = value_text(v).parse::<f64>() {
-                        c.corners = n.clamp(0.0, 24.0);
-                        c.corners_given = true;
-                    }
-                }
-                "WINDOW_CORNERS" if !c.corners_given => {
+                "WINDOW_CORNERS" => {
                     if let Ok(n) = value_text(v).parse::<f64>() {
                         c.corners = n.clamp(0.0, 24.0);
                     }
@@ -919,20 +910,21 @@ mod tests {
             "SQUARE_CORNERS squares apps only, not the edge"
         );
         assert!((c.opacity - 0.55).abs() < 1e-9);
-        let c = Config::from_text("CORNERS=\"12\"\nSQUARE_CORNERS=\"true\"\n");
+        let c = Config::from_text("WINDOW_CORNERS=\"12\"\nSQUARE_CORNERS=\"true\"\n");
         assert_eq!(c.corners, 12.0);
     }
 
-    /// One corner for windows and the interface: WINDOW_CORNERS shapes the edge too unless
-    /// CORNERS is given, in either order.
+    /// One corner for windows and the interface: WINDOW_CORNERS. CORNERS, its old override for
+    /// the interface, is converted at update (live/config-renames) and not read.
     #[test]
-    fn window_corners_shape_the_interface_unless_corners_is_given() {
+    fn window_corners_shape_the_interface() {
         assert_eq!(Config::from_text("WINDOW_CORNERS=\"14\"\n").corners, 14.0);
         assert_eq!(Config::from_text("WINDOW_CORNERS=\"0\"\n").corners, 0.0);
+        assert_eq!(Config::from_text("CORNERS=\"4\"\n").corners, 8.0);
         let c = Config::from_text("CORNERS=\"4\"\nWINDOW_CORNERS=\"14\"\n");
-        assert_eq!(c.corners, 4.0);
+        assert_eq!(c.corners, 14.0);
         let c = Config::from_text("WINDOW_CORNERS=\"14\"\nCORNERS=\"4\"\n");
-        assert_eq!(c.corners, 4.0);
+        assert_eq!(c.corners, 14.0);
     }
 
     #[test]

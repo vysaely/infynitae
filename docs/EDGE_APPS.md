@@ -759,7 +759,7 @@ A fix to a card comes with a test that failed before it.
 | The body | the card, with `ui.rs` parts |
 | Panel layout, halves, scrolling a panel taller than the screen, edit mode, "Add a card" | the core |
 | What a click does outside the edge | the core, from the card's `Action`s |
-| Colours and corners | `Theme` only (`theme.rs:65`, from `THEME_SCHEME`, `CORNERS`, `CARD_OPACITY`); a card has no colour of its own |
+| Colours and corners | `Theme` only (`theme.rs:65`, from `THEME_SCHEME`, `WINDOW_CORNERS`, `CARD_OPACITY`); a card has no colour of its own |
 
 ## 9. Compatibility
 

@@ -1,6 +1,6 @@
 //! Settings: Look (`docs/EDGE_SETTINGS.md` section 4): `settings/appearance`, `settings/wallpaper`,
 //! and `settings/fonts`. Left to the file: `SURFACE_COLOR`, `TEXT_COLOR`,
-//! `BORDER_INACTIVE`, `CANVAS_COLOR`, `THEME_SYNC`, `CORNERS`, `SQUARE_CORNERS`,
+//! `BORDER_INACTIVE`, `CANVAS_COLOR`, `THEME_SYNC`, `SQUARE_CORNERS`,
 //! `BORDER_IGNORE_CSD`.
 
 use super::settings::sq;
