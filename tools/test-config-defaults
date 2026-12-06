@@ -130,6 +130,12 @@ got=$(HOME="$TMP_YN/home" sh -c ". $TMP_YN/eo.sh; ENABLE_EDGE=OFF; edge_on && ec
 check "launch.sh: ENABLE_EDGE=OFF is off" "$got" "off"
 rm -rf "$TMP_YN"
 
+# 8d. settings.sh get: a key written twice reads as its last line, as the shell loads it (audit B4)
+mkdir -p "$HOME/.config/infynitae"
+printf 'ACCENT="#111111"\nACCENT='"'"'#222222'"'"'\n' > "$HOME/.config/infynitae/config"
+check "settings.sh get takes the last line" "$(sh live/settings.sh get ACCENT 2>/dev/null)" "#222222"
+rm -f "$HOME/.config/infynitae/config"
+
 # 9. A reload starts the on-screen keyboard when OSK is not off and it is not running
 osk_check() {
     TMP_RL=$(mktemp -d)

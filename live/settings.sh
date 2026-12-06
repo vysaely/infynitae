@@ -1364,7 +1364,8 @@ cmd_get() {
     esac
 
     # Safe retrieval without eval
-    RAW=$(grep "^${KEY}=" "$CONFIG_FILE" 2>/dev/null | head -1 | cut -d'=' -f2-)
+    # the last line wins, as when the shell loads the file
+    RAW=$(grep "^${KEY}=" "$CONFIG_FILE" 2>/dev/null | tail -n 1 | cut -d'=' -f2-)
     case "$RAW" in
         \'*\')
             RAW="${RAW#\'}"
