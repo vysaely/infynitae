@@ -315,9 +315,11 @@ check "the choice is saved and read back" "$(XDG_STATE_HOME="$TMP/state" bash -c
 
 # 9b. Windows apps in one folder (install_winapp), with GLib's own gio in a fake home: nothing
 # without umu-run; with Faugus's umu-run, .exe and .msi open with infynitae-winapp, taken over from
-# another launcher the first time only.
+# another launcher the first time only; nothing either without the extra "foreign-apps".
 winapp() {
     home="$TMP/winapp-$1"
+    with=foreign-apps
+    [ "$1" != not-chosen ] || with=""
     [ "${2:-}" = again ] || {
         rm -rf "$home"
         mkdir -p "$home/sys/applications" "$home/home/.config" "$home/home/.local/bin" "$home/bin"
@@ -342,7 +344,7 @@ winapp() {
         env -i PATH="$home/bin:$PATH" HOME="$home/home" XDG_DATA_DIRS="$home/sys" \
             gio mime application/x-ms-dos-executable other-launcher.desktop >/dev/null
     fi
-    env -i PATH="$home/bin:$PATH" HOME="$home/home" XDG_DATA_DIRS="$home/sys" bash -c '
+    env -i PATH="$home/bin:$PATH" HOME="$home/home" XDG_DATA_DIRS="$home/sys" WITH="$with" bash -c '
         . "'"$REPO_DIR"'/live/install-lib.sh"
         install_winapp "'"$REPO_DIR"'"
         PATH="$HOME/.local/bin:$PATH"
@@ -358,6 +360,10 @@ if command -v gio >/dev/null 2>&1; then
         "other-launcher.desktop other-launcher.desktop other-launcher.desktop "
     check "no umu-run: no handler installed" \
         "$([ -e "$TMP/winapp-no-umu/home/.local/share/applications/infynitae-winapp.desktop" ] && echo yes || echo no)" no
+    check "not chosen: the other launcher keeps .exe and .msi" "$(winapp not-chosen)" \
+        "other-launcher.desktop other-launcher.desktop other-launcher.desktop "
+    check "not chosen: no handler installed" \
+        "$([ -e "$TMP/winapp-not-chosen/home/.local/share/applications/infynitae-winapp.desktop" ] && echo yes || echo no)" no
     check "Faugus's umu-run: .exe and .msi open with infynitae-winapp" "$(winapp faugus)" \
         "infynitae-winapp.desktop infynitae-winapp.desktop infynitae-winapp.desktop "
     check "a default chosen afterwards is kept at the next update" "$(winapp faugus again)" \
@@ -806,6 +812,56 @@ HOME="$ht_home" PATH="$ht_bin:/usr/bin:/bin" HT_ACTIVE_EXIT=0 bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_health_timer "'"$REPO_DIR"'"'
 check "install_health_timer is idempotent when units match and timer active" \
     "$(grep -c 'daemon-reload\|enable --now' "$ht_log" || true)" "0"
+# 14. The extras (live/packages-extra.txt): out of a new install unless chosen with --with-<group>;
+# an install from before the list keeps every extra it did not leave out, and its first update
+# records that. pacman is the stand-in that has nothing installed (section 9).
+extra_pkgs_wanted() {
+    PATH="$TMP/nopacman:$PATH" WITH="$1" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null \
+        | grep -x 'ffmpeg\|celluloid\|gamemode' | tr '\n' ' '
+}
+check "a new install: no extra's packages" "$(extra_pkgs_wanted "")" ""
+check "--with-recorder --with-viewers: their packages" "$(extra_pkgs_wanted "recorder viewers")" "ffmpeg celluloid "
+mkdir -p "$TMP/ex-legacy/infynitae"
+printf 'SKIP="fonts recorder"\nFOREIGN_APPS=false\n' > "$TMP/ex-legacy/infynitae/install-choices"
+check "an install from before: every extra it did not leave out" "$(XDG_STATE_HOME="$TMP/ex-legacy" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    load_install_choices
+    echo "$WITH"')" "files viewers gamemode games music chat foreign-apps"
+check "its first update records them" "$(XDG_STATE_HOME="$TMP/ex-legacy" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    load_install_choices
+    save_install_choices'
+    grep '^WITH=' "$TMP/ex-legacy/infynitae/install-choices")" 'WITH="files viewers gamemode games music chat foreign-apps"'
+check "an install with no choices file: every extra" "$(XDG_STATE_HOME="$TMP/ex-none" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    load_install_choices
+    echo "$WITH"')" "recorder files viewers gamemode games music chat foreign-apps"
+check "a new install with no extras stays without them" "$(XDG_STATE_HOME="$TMP/ex-new" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    WITH="" save_install_choices
+    WITH="recorder"
+    load_install_choices
+    echo "[$WITH]"')" "[]"
+extra_scripts() {
+    rm -rf "$TMP/ex-bin"
+    WITH="$1" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_scripts "'"$REPO_DIR"'" "'"$TMP"'/ex-bin"' >/dev/null 2>&1
+    for s in infynitae-recorder infynitae-windows-run infynitae-android-run infynitae-settings; do
+        [ -x "$TMP/ex-bin/$s" ] && printf '%s ' "$s"
+    done
+}
+check "a new install: the system's scripts, no extra's" "$(extra_scripts "")" "infynitae-settings "
+check "--with-recorder --with-foreign-apps: their scripts" "$(extra_scripts "recorder foreign-apps")" \
+    "infynitae-recorder infynitae-windows-run infynitae-android-run infynitae-settings "
+check "--with-all --with-music: every extra, each once" "$(WITH="music all" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras; echo "$WITH"')" \
+    "music recorder files viewers gamemode games chat foreign-apps"
+check "--with-musik: refused" "$(WITH="musik" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras 2>/dev/null || echo refused')" refused
+check "infynitae-update --help lists the extras" \
+    "$(HOME="$TMP/ex-home" bash "$REPO_DIR/update.sh" --help | grep -c 'The extras: recorder files' || true)" "1"
+check "install.sh --help lists --with-all" \
+    "$("$REPO_DIR/install.sh" --help | grep -c -- '--with-all' || true)" "1"
+
 check "no unstubbed systemctl call escaped to default PATH" \
     "$([ -s "$TMP/guard-systemctl.calls" ] && echo yes || echo no)" "no"
 

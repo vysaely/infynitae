@@ -44,12 +44,16 @@ missing_pkgs() {
     done
 }
 
-# the optional parts: "group package…" lines of packages-optional.txt
+# the optional parts: "group package…" lines of packages-optional.txt (in unless left out) and
+# packages-extra.txt (out unless chosen)
 optional_groups() {
     grep -v '^[[:space:]]*\(#\|$\)' "$INFY_LIVE/packages-optional.txt" | awk '{print $1}'
 }
-optional_pkgs() {
-    grep -v '^[[:space:]]*\(#\|$\)' "$INFY_LIVE/packages-optional.txt" \
+extra_groups() {
+    grep -v '^[[:space:]]*\(#\|$\)' "$INFY_LIVE/packages-extra.txt" | awk '{print $1}'
+}
+group_pkgs() {
+    cat "$INFY_LIVE/packages-optional.txt" "$INFY_LIVE/packages-extra.txt" | grep -v '^[[:space:]]*\(#\|$\)' \
         | awk -v g="$1" '$1 == g { for (i = 2; i <= NF; i++) print $i }'
 }
 # a touchscreen (the Steam Deck, a convertible): udev marks it ID_INPUT_TOUCHSCREEN
@@ -113,17 +117,49 @@ is_skipped() {
     case " ${SKIP:-} " in *" $1 "*) return 0 ;; esac
     return 1
 }
+# an extra chosen (WITH="recorder music")
+is_chosen() {
+    case " ${WITH:-} " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+# WITH as the --with-<group> options of install.sh and infynitae-update give it: "all" is every
+# extra, each once; a word that names no extra stops it
+expand_extras() {
+    local group out=""
+    for group in ${WITH:-}; do
+        if [ "$group" = all ]; then
+            out="$out $(extra_groups)"
+        elif extra_groups | grep -qx -- "$group"; then
+            out="$out $group"
+        else
+            echo "==> --with-$group: there is no such extra. The extras: $(extra_groups | paste -sd ' ')" >&2
+            return 1
+        fi
+    done
+    WITH=$(printf '%s\n' $out | awk 'NF && !seen[$0]++' | paste -sd ' ')
+}
 load_install_choices() {
     # an install from before these were saved: nothing added that it may have left out
     SKIP="" BLUETOOTH=false POWER_PROFILES=false TERMINAL_PKG=false FOREIGN_APPS=false DISK_GUARD=true SNAP_PAC=false
+    unset WITH
     # shellcheck disable=SC1090
     [ -f "$INSTALL_CHOICES" ] && . "$INSTALL_CHOICES"
+    # an install from before the extras were out by default had each one it did not leave out
+    # (the extras keep their old --no-<group> names): it keeps them
+    if [ -z "${WITH+set}" ]; then
+        local group
+        WITH=""
+        for group in $(extra_groups); do
+            is_skipped "$group" || WITH="$WITH $group"
+        done
+        WITH="${WITH# }"
+    fi
     return 0
 }
 save_install_choices() {
     mkdir -p "$INFY_STATE"
-    printf 'SKIP="%s"\nBLUETOOTH=%s\nPOWER_PROFILES=%s\nTERMINAL_PKG=%s\nFOREIGN_APPS=%s\nDISK_GUARD=%s\nSNAP_PAC=%s\n' "${SKIP:-}" \
-        "${BLUETOOTH:-false}" "${POWER_PROFILES:-false}" "${TERMINAL_PKG:-false}" \
+    printf 'SKIP="%s"\nWITH="%s"\nBLUETOOTH=%s\nPOWER_PROFILES=%s\nTERMINAL_PKG=%s\nFOREIGN_APPS=%s\nDISK_GUARD=%s\nSNAP_PAC=%s\n' "${SKIP:-}" \
+        "${WITH:-}" "${BLUETOOTH:-false}" "${POWER_PROFILES:-false}" "${TERMINAL_PKG:-false}" \
         "${FOREIGN_APPS:-false}" "${DISK_GUARD:-true}" "${SNAP_PAC:-false}" > "$INSTALL_CHOICES"
 }
 
@@ -160,7 +196,12 @@ wanted_pkgs() {
     for group in $(optional_groups); do
         is_skipped "$group" && continue
         group_applies "$group" || continue
-        missing_pkgs $(optional_pkgs "$group")
+        missing_pkgs $(group_pkgs "$group")
+    done
+    for group in $(extra_groups); do
+        is_chosen "$group" || continue
+        group_applies "$group" || continue
+        missing_pkgs $(group_pkgs "$group")
     done
     want_terminal && echo alacritty
     want_bluetooth && missing_pkgs bluez bluez-utils
@@ -263,15 +304,18 @@ infynitae_binary_names() {
         infynitae-health infynitae-winapp
 }
 
-# Scripts from the source into ~/.local/bin ($1 source, $2 bin dir).
+# Scripts from the source into ~/.local/bin ($1 source, $2 bin dir); a third word names the extra
+# a script belongs to, installed only when chosen.
 install_scripts() {
-    local src="$1" bin="${2:-$HOME/.local/bin}" from to
+    local src="$1" bin="${2:-$HOME/.local/bin}" from to group
     mkdir -p "$bin"
     put() {
         install -m 755 "$1" "$2.new" && mv -f "$2.new" "$2" || warn "Could not install $2"
     }
-    while read -r from to; do
-        [ -n "$from" ] && put "$src/$from" "$bin/$to"
+    while read -r from to group; do
+        [ -n "$from" ] || continue
+        [ -z "$group" ] || is_chosen "$group" || continue
+        put "$src/$from" "$bin/$to"
     done <<'LIST'
 live/dev.sh infynitae-dev
 live/settings.sh infynitae-settings
@@ -279,7 +323,7 @@ live/setup-drivers.sh infynitae-drivers
 update.sh infynitae-update
 live/infynitae-reload infynitae-reload
 live/infynitae-restore infynitae-restore
-live/record/infynitae-recorder infynitae-recorder
+live/record/infynitae-recorder infynitae-recorder recorder
 live/infynitae-session infynitae-session
 live/xdg-open xdg-open
 live/xdg-terminal-exec xdg-terminal-exec
@@ -291,8 +335,8 @@ live/infynitae-automount infynitae-automount
 live/infynitae-format-drive infynitae-format-drive
 live/infynitae-disk-guard infynitae-disk-guard
 live/infynitae-update-check infynitae-update-check
-live/windows-run infynitae-windows-run
-live/android-run infynitae-android-run
+live/windows-run infynitae-windows-run foreign-apps
+live/android-run infynitae-android-run foreign-apps
 live/greeter/infynitae-login-screen infynitae-login-screen
 live/greeter/infynitae-greeter infynitae-greeter
 live/greeter/infynitae-greeter-screen infynitae-greeter-screen
@@ -371,7 +415,7 @@ EOF
     # xwayland-satellite with our patch; a failed build keeps the copy already installed
     sh "$src/live/build-satellite.sh" "$src" "$bin"
     # the C helpers (portal, bus watcher, polkit agent, lock screen, wallpaper, recorder stream, X11 window process)
-    sh "$src/live/build-helpers.sh" "$src" "$bin" \
+    sh "$src/live/build-helpers.sh" "$src" "$bin" "${WITH:-}" \
         || warn "Some helpers were not built (see above); Infynitae runs without them"
     while IFS= read -r b; do
         if [ -e "$bin/$b" ]; then
@@ -849,6 +893,7 @@ install_winapp() {
     local src="$1" apps="$HOME/.local/share/applications" id=infynitae-winapp.desktop t ok=true
     local done_mark="$INFY_STATE/winapp-default"
     local PATH="$HOME/.local/bin:$PATH"
+    is_chosen foreign-apps || return 0
     if ! command -v umu-run >/dev/null 2>&1 && [ ! -x "$HOME/.local/share/faugus-launcher/umu-run" ]; then
         return 0
     fi

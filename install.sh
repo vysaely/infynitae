@@ -29,6 +29,7 @@ Usage: install.sh [options]
 
 Installs Infynitae on Arch Linux. In a terminal with no options, menus ask what to install;
 with any option it runs by itself. Asks for your password once; reboot when it is done.
+The system is installed; the extras below only when chosen (docs/DEFAULT_BUILD.md).
 
   --defaults           no menus: what fits this machine (as the menus would tick it)
   --timezone=AREA/CITY the time zone, e.g. --timezone=Europe/Kyiv (the menus ask while the
@@ -40,29 +41,37 @@ Leave out a part:
   --no-automount       USB drives mounted when plugged in (udisks2)
   --no-clipboard       clipboard history, Super+V (cliphist)
   --no-fonts           fonts for other languages and emoji (Noto)
-  --no-recorder        screen recording and replay clips (ffmpeg)
-  --no-files           a file manager (thunar) with previews, archives and phones, unless one
-                       is in use
   --no-terminal        a terminal when none is installed (alacritty)
   --no-bluetooth       Bluetooth, even with an adapter
   --no-power-profiles  power modes on a laptop (power-profiles-daemon)
   --no-autorotate      screen rotation on convertibles (iio-sensor-proxy)
   --no-osk             an on-screen keyboard on convertibles and touchscreens (squeekboard)
-  --no-gamemode        the CPU at full speed while a fullscreen game runs (gamemode)
   --no-realtime        real-time audio and desktop priority (rtkit, realtime-privileges)
   --no-thermal         Intel's thermal manager on Intel laptops (thermald)
-  --no-viewers         apps for videos and music (celluloid), pictures (ristretto) and text
-                       (mousepad)
   --no-disk-guard      btrfs cleanup/reserve and alerts when systemd-oomd closes an app
   --minimal            all of the above
 
-Turn on:
-  --replay-buffer      keep the last minutes of the screen, saved with Super+Alt+C
-  --gaming             32-bit graphics drivers for Steam, Wine and 32-bit games (~400 MB);
-                       later: infynitae-drivers --gaming. Automatic when Steam or Wine is installed
-  --foreign-apps       Windows programs (.exe, .msi) and Android apps (.apk), each in a sandbox
+Add an extra (later too: infynitae-update --with-<extra>):
+  --with-recorder      screen recording and replay clips (ffmpeg, gpu-screen-recorder)
+  --with-files         a file manager (thunar) with previews, archives and phones, unless one
+                       is in use
+  --with-viewers       apps for videos and music (celluloid), pictures (ristretto) and text
+                       (mousepad)
+  --with-gamemode      the CPU at full speed while a fullscreen game runs (gamemode)
+  --with-games         the edge's Steam card
+  --with-music         the edge's music card
+  --with-chat          the edge's chat card
+  --with-foreign-apps  Windows programs (.exe, .msi) and Android apps (.apk), each in a sandbox
                        (umu-launcher, bubblewrap, waydroid; turns on --gaming). Android needs
                        `sudo waydroid init` once afterwards: it downloads Android (~1 GB)
+  --with-all           every extra above
+  --gaming             32-bit graphics drivers for Steam, Wine and 32-bit games (~400 MB), with
+                       the games and gamemode extras; later: infynitae-drivers --gaming.
+                       The drivers are automatic when Steam or Wine is installed
+
+Turn on:
+  --replay-buffer      keep the last minutes of the screen, saved with Super+Alt+C (adds the
+                       recorder)
   --snap-pac           pre/post btrfs snapshots around pacman transactions (snap-pac; needs
                        snapper configured for /)
 
@@ -87,26 +96,34 @@ POWER_PROFILES=true
 DISK_GUARD=true
 SNAP_PAC=false
 SKIP=""
+# the extras chosen (live/packages-extra.txt); "all" is read once the source is here
+WITH=""
 # menus: a person at a terminal, who gave no options
 MENU=false
 # (and a terminal that can draw them: without TERM, whiptail fails as if cancelled)
 [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && MENU=true
 for arg in "$@"; do
     case "$arg" in
-        --no-notifications | --no-keyring | --no-automount | --no-clipboard | --no-fonts | --no-recorder | --no-autorotate | --no-files | --no-osk | --no-gamemode | --no-realtime | --no-thermal | --no-viewers)
+        --no-notifications | --no-keyring | --no-automount | --no-clipboard | --no-fonts | --no-autorotate | --no-osk | --no-realtime | --no-thermal)
             SKIP="$SKIP ${arg#--no-}" ;;
+        # extras now, out unless chosen: the options of older install commands still run
+        --no-recorder | --no-files | --no-gamemode | --no-viewers) ;;
         --no-terminal) TERMINAL_PKG=false ;;
         --no-bluetooth) BLUETOOTH=false ;;
         --no-power-profiles) POWER_PROFILES=false ;;
         --no-disk-guard) DISK_GUARD=false ;;
         --minimal)
-            SKIP="notifications keyring automount clipboard fonts recorder autorotate files osk gamemode realtime thermal viewers"
+            SKIP="notifications keyring automount clipboard fonts autorotate osk realtime thermal"
             TERMINAL_PKG=false BLUETOOTH=false POWER_PROFILES=false ;;
         --no-autologin) AUTOLOGIN=false ;;
-        --replay-buffer) REPLAY_BUFFER=true ;;
-        --gaming) GAMING=true ;;
-        # umu-launcher is in [multilib], which --gaming turns on; Wine needs the 32-bit drivers
-        --foreign-apps) FOREIGN_APPS=true GAMING=true ;;
+        # the replay buffer records with the recorder
+        --replay-buffer) REPLAY_BUFFER=true WITH="$WITH recorder" ;;
+        --gaming) GAMING=true WITH="$WITH games gamemode" ;;
+        # umu-launcher is in [multilib], which --gaming turns on; Wine needs the 32-bit drivers.
+        # --foreign-apps: the name before the extras
+        --with-foreign-apps | --foreign-apps) FOREIGN_APPS=true GAMING=true WITH="$WITH foreign-apps" ;;
+        --with-all) FOREIGN_APPS=true GAMING=true WITH="$WITH all" ;;
+        --with-*) WITH="$WITH ${arg#--with-}" ;;
         --snap-pac) SNAP_PAC=true ;;
         --timezone=*) TIMEZONE="${arg#--timezone=}" ;;
         --defaults) ;;
@@ -115,9 +132,6 @@ for arg in "$@"; do
     esac
 done
 SKIP="$(echo $SKIP)"
-case " $SKIP " in
-    *" recorder "*) [ "$REPLAY_BUFFER" = true ] && { echo "--replay-buffer needs the recorder: drop --no-recorder (or --minimal)" >&2; exit 2; } ;;
-esac
 
 # ---- checks before anything is changed -------------------------------------------------------
 fail() { echo "==> $*" >&2; exit 1; }
@@ -186,6 +200,7 @@ fi
 cd "$INSTALL_DIR"
 . "$INSTALL_DIR/live/install-lib.sh"
 [ -n "${SUDO_KEEPER:-}" ] || sudo_once
+expand_extras || exit 2
 
 # ---- 3. the menus (a person at a terminal, no options) ------------------------------------------
 if [ "$MENU" = true ]; then
@@ -203,7 +218,7 @@ fi
 mkdir -p "$INFY_STATE"
 LOG="$INFY_STATE/install.log"
 exec > >(tee -a "$LOG") 2>&1
-echo "==> $(date '+%F %T') Infynitae install${SKIP:+, leaving out: $SKIP}$([ "$GAMING" = true ] && echo ', gaming')$([ "$FOREIGN_APPS" = true ] && echo ', Windows and Android programs')"
+echo "==> $(date '+%F %T') Infynitae install${SKIP:+, leaving out: $SKIP}${WITH:+, with: $WITH}$([ "$GAMING" = true ] && echo ', gaming')$([ "$FOREIGN_APPS" = true ] && echo ', Windows and Android programs')"
 trap 'echo "==> The install stopped (install.sh line $LINENO). Log: $LOG" >&2' ERR
 
 [ "${SYSTEM_UPDATED:-false}" = true ] || update_system
