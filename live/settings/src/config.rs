@@ -166,3 +166,78 @@ pub fn open_file_command(editor: Option<&str>, path: &Path, line: Option<usize>)
         )
     }
 }
+
+/// A key of `config/config`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEntry {
+    pub key: String,
+    pub default_val: String,
+    pub comment: String,
+}
+
+fn parse_key_value(line: &str) -> Option<(&str, String)> {
+    let l = line.trim_start();
+    if l.starts_with('#') {
+        return None;
+    }
+    let (k, v) = l.split_once('=')?;
+    let first = k.chars().next()?;
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return None;
+    }
+    Some((k, value_text(v)))
+}
+
+/// The keys of `config/config` that `keep` takes, in file order, each with its default and the
+/// first comment line under it; a key set twice keeps its place and takes the later value.
+pub fn file_entries(defaults_text: &str, keep: impl Fn(&str) -> bool) -> Vec<FileEntry> {
+    let lines: Vec<&str> = defaults_text.lines().collect();
+    let mut out: Vec<FileEntry> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+
+    for (i, line) in lines.iter().enumerate() {
+        let Some((key, default_val)) = parse_key_value(line) else {
+            continue;
+        };
+        if !keep(key) {
+            continue;
+        }
+        let mut comment = String::new();
+        for next in lines.iter().skip(i + 1) {
+            let trimmed = next.trim();
+            let Some(after_hash) = trimmed.strip_prefix('#') else {
+                break;
+            };
+            let text = after_hash.trim();
+            if !text.is_empty() {
+                comment = text.to_string();
+                break;
+            }
+        }
+        if let Some(&pos) = positions.get(key) {
+            out[pos].default_val = default_val;
+            out[pos].comment = comment;
+        } else {
+            positions.insert(key.to_string(), out.len());
+            out.push(FileEntry {
+                key: key.to_string(),
+                default_val,
+                comment,
+            });
+        }
+    }
+    out
+}
+
+/// Maps each active `KEY=...` in the owner's config file to its 1-based line number.
+pub fn parse_user_lines(user_text: &str) -> HashMap<String, usize> {
+    let mut map = HashMap::new();
+    for (idx, line) in user_text.lines().enumerate() {
+        if let Some((key, _)) = parse_key_value(line) {
+            map.insert(key.to_string(), idx + 1);
+        }
+    }
+    map
+}
