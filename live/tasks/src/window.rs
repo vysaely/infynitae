@@ -111,7 +111,7 @@ impl Readers {
         // a system without an fstab names no drive there; /mnt/<numeral> mounts still show
         let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
         Self {
-            procs: ProcReader::new(proc_dir, machine),
+            procs: ProcReader::new(proc_dir, Path::new(crate::procs::KFD_DIR), machine),
             system: SystemReader::new(
                 PathBuf::from("/proc"),
                 Path::new("/sys"),

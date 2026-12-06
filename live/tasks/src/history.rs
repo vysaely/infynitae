@@ -5,7 +5,7 @@
 //! minute; past 5 MB the file is cut back to its newest 4 MB.
 
 use crate::apps::{self, Desktop, Group};
-use crate::procs::{Machine, Proc, ProcReader};
+use crate::procs::{Machine, Proc, ProcReader, KFD_DIR};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -235,7 +235,7 @@ pub fn run() -> Result<std::convert::Infallible, String> {
     let dirs = apps::application_dirs();
     let mut stamps = changed(&dirs);
     let mut desktop = Desktop::load(&dirs);
-    let mut reader = ProcReader::new(Path::new("/proc"), machine);
+    let mut reader = ProcReader::new(Path::new("/proc"), Path::new(KFD_DIR), machine);
     let mut sampler = Sampler::default();
     let mut lines = String::new();
     let mut last: Option<Instant> = None;
@@ -246,7 +246,7 @@ pub fn run() -> Result<std::convert::Infallible, String> {
             desktop = Desktop::load(&dirs);
             // a process keeps the app index it was first read with: those of the old list
             // would name the wrong apps. The sampler's own last read is by pid, so no use is lost.
-            reader = ProcReader::new(Path::new("/proc"), machine);
+            reader = ProcReader::new(Path::new("/proc"), Path::new(KFD_DIR), machine);
         }
         let elapsed = last.map_or(Duration::ZERO, |l| l.elapsed());
         last = Some(Instant::now());

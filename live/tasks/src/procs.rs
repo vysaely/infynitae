@@ -123,6 +123,87 @@ pub fn parse_drm_fdinfo(text: &str) -> Option<DrmClient> {
     })
 }
 
+pub const KFD_DIR: &str = "/sys/class/kfd/kfd";
+
+/// GPU compute through AMD's KFD (`/dev/kfd`, what ROCm uses): its queues run past the DRM
+/// scheduler, so such a process's fdinfo holds no `drm-engine-*` time at all (the test's recorded
+/// sample is a training run with the card busy). The kernel says instead how many compute units
+/// its waves fill now: `proc/<pid>/stats_<gpu_id>/cu_occupancy` under `/sys/class/kfd/kfd`.
+struct Kfd {
+    dir: String,
+    /// each GPU's id and its number of compute units, from the topology
+    gpus: Vec<(u32, u32)>,
+    /// the pids with KFD queues, from the last read
+    pids: Vec<u32>,
+}
+
+/// A topology node's compute units: `simd_count` over `simd_per_cu`; None for a CPU node.
+fn kfd_cus(properties: &str) -> Option<u32> {
+    let field = |name: &str| {
+        properties.lines().find_map(|l| {
+            let (k, v) = l.split_once(' ')?;
+            (k == name).then(|| v.trim().parse::<u32>().ok()).flatten()
+        })
+    };
+    field("simd_count")?
+        .checked_div(field("simd_per_cu")?)
+        .filter(|&n| n > 0)
+}
+
+impl Kfd {
+    fn new(dir: &Path) -> Self {
+        let mut gpus = Vec::new();
+        if let Ok(nodes) = std::fs::read_dir(dir.join("topology/nodes")) {
+            for n in nodes.flatten() {
+                let read = |f: &str| std::fs::read_to_string(n.path().join(f)).unwrap_or_default();
+                let id: u32 = read("gpu_id").trim().parse().unwrap_or(0);
+                if let Some(cus) = kfd_cus(&read("properties")).filter(|_| id != 0) {
+                    gpus.push((id, cus));
+                }
+            }
+        }
+        Self {
+            dir: dir.to_string_lossy().into_owned(),
+            gpus,
+            pids: Vec::new(),
+        }
+    }
+
+    fn list(&mut self) {
+        self.pids.clear();
+        if self.gpus.is_empty() {
+            return;
+        }
+        if let Ok(entries) = std::fs::read_dir(format!("{}/proc", self.dir)) {
+            self.pids.extend(
+                entries
+                    .flatten()
+                    .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()),
+            );
+        }
+        self.pids.sort_unstable();
+    }
+
+    /// The share of the GPUs' compute units the process fills now, 0 to 100; None when it has
+    /// no KFD queues.
+    fn share(&self, pid: u32, path: &mut String, buf: &mut String) -> Option<f32> {
+        self.pids.binary_search(&pid).ok()?;
+        let (mut used, mut all) = (0u32, 0u32);
+        for &(id, cus) in &self.gpus {
+            path.clear();
+            let _ = write!(path, "{}/proc/{pid}/stats_{id}/cu_occupancy", self.dir);
+            if let Some(n) = read_once(path, buf)
+                .then(|| buf.trim().parse::<u32>().ok())
+                .flatten()
+            {
+                used += n.min(cus);
+                all += cus;
+            }
+        }
+        (all > 0).then(|| used as f32 / all as f32 * 100.0)
+    }
+}
+
 /// The name a process is shown by: its `comm`, unless the kernel cut it at 15 characters,
 /// then the program's file name from the command line (`argv[0]`).
 pub fn display_name(comm: &str, cmdline: &[u8]) -> String {
@@ -157,7 +238,8 @@ pub struct Proc {
     pub cpu: Option<f32>,
     /// resident memory, bytes
     pub mem: u64,
-    /// GPU engines' busy time since it opened the GPU, and its share of one GPU now (0 to 100)
+    /// GPU engines' busy time since it opened the GPU, and its share of one GPU now (0 to 100):
+    /// the engines' time, plus the compute units its KFD queues fill
     pub gpu_ns: Option<u64>,
     pub gpu: Option<f32>,
     pub vram: Option<u64>,
@@ -225,10 +307,12 @@ pub struct ProcReader {
     seen: Vec<(u64, u64)>,
     /// the clients of the process being read
     mine: Vec<(u64, u64)>,
+    kfd: Kfd,
 }
 
 impl ProcReader {
-    pub fn new(proc_dir: &Path, machine: Machine) -> Self {
+    /// `kfd_dir` is `/sys/class/kfd/kfd`; a machine without it shows no KFD compute.
+    pub fn new(proc_dir: &Path, kfd_dir: &Path, machine: Machine) -> Self {
         Self {
             proc_dir: proc_dir.to_string_lossy().into_owned(),
             machine,
@@ -242,6 +326,7 @@ impl ProcReader {
             buf: String::new(),
             seen: Vec::new(),
             mine: Vec::new(),
+            kfd: Kfd::new(kfd_dir),
         }
     }
 
@@ -277,6 +362,7 @@ impl ProcReader {
         // in pid order: the old list is walked beside it, and a GPU client shared through
         // fork counts for the older process
         pids.sort_unstable();
+        self.kfd.list();
         let mut old = std::mem::take(&mut self.procs);
         let mut new = std::mem::take(&mut self.spare);
         new.clear();
@@ -394,6 +480,9 @@ impl ProcReader {
                     list_drm_fds(Path::new(&self.path), &mut p.drm_fds);
                 }
                 self.read_gpu(&mut p, elapsed_s);
+                if let Some(c) = self.kfd.share(pid, &mut self.path, &mut self.buf) {
+                    p.gpu = Some((p.gpu.unwrap_or(0.0) + c).min(100.0));
+                }
             }
             new.push(p);
         }
@@ -493,5 +582,104 @@ fn list_drm_fds(fd_dir: &Path, out: &mut Vec<u32>) {
         if let Some(fd) = gpu.then(|| e.file_name().to_str()?.parse().ok()).flatten() {
             out.push(fd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// `/proc/99547/fdinfo/7` of a ROCm training run (PyTorch) on a Radeon RX 7900 GRE while
+    /// the card was 100 % busy (gpu_busy_percent), recorded 2026-12-06; the size lines of other
+    /// memory kinds left out.
+    const ROCM_FDINFO: &str = "pos:\t0
+flags:\t02100002
+mnt_id:\t30
+ino:\t653
+drm-driver:\tamdgpu
+drm-client-id:\t2794
+drm-pdev:\t0000:03:00.0
+pasid:\t2793
+drm-total-gtt:\t2097152 KiB
+drm-resident-gtt:\t2097152 KiB
+drm-total-vram:\t10414000 KiB
+drm-shared-vram:\t0
+drm-resident-vram:\t10414000 KiB
+drm-purgeable-vram:\t0
+drm-memory-vram:\t10414000 KiB
+drm-memory-gtt: \t2097152 KiB
+amd-evicted-vram:\t0 KiB
+amd-requested-vram:\t10414000 KiB
+";
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("infynitae-tasks-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A `/proc` with one process of ours holding the GPU, and a KFD folder where its waves fill
+    /// `cus` of the card's 64 compute units (the 7900 GRE's topology numbers).
+    fn rocm_machine(name: &str, cus: &str) -> (PathBuf, PathBuf) {
+        let root = temp_dir(name);
+        let pid = root.join("proc/99547");
+        fs::create_dir_all(pid.join("fd")).unwrap();
+        fs::create_dir_all(pid.join("fdinfo")).unwrap();
+        fs::write(
+            pid.join("stat"),
+            "99547 (python) R 99540 99540 99540 0 -1 4194304 534004 921 18458 4 133367 93193 0 0 \
+             20 0 31 0 1897820 97031114752 1361309 18446744073709551615\n",
+        )
+        .unwrap();
+        fs::write(pid.join("cmdline"), "python\0train.py\0").unwrap();
+        std::os::unix::fs::symlink("/dev/dri/renderD128", pid.join("fd/7")).unwrap();
+        fs::write(pid.join("fdinfo/7"), ROCM_FDINFO).unwrap();
+        let kfd = root.join("kfd");
+        let node = kfd.join("topology/nodes/1");
+        fs::create_dir_all(&node).unwrap();
+        fs::write(node.join("gpu_id"), "28946\n").unwrap();
+        fs::write(
+            node.join("properties"),
+            "simd_count 128\nmax_waves_per_simd 16\nsimd_per_cu 2\n",
+        )
+        .unwrap();
+        let cpu = kfd.join("topology/nodes/0");
+        fs::create_dir_all(&cpu).unwrap();
+        fs::write(cpu.join("gpu_id"), "0\n").unwrap();
+        fs::write(cpu.join("properties"), "simd_count 0\nsimd_per_cu 0\n").unwrap();
+        let stats = kfd.join("proc/99547/stats_28946");
+        fs::create_dir_all(&stats).unwrap();
+        fs::write(stats.join("cu_occupancy"), cus).unwrap();
+        (root.join("proc"), kfd)
+    }
+
+    #[test]
+    fn a_rocm_process_fdinfo_has_no_engine_time_but_its_vram() {
+        let c = parse_drm_fdinfo(ROCM_FDINFO).unwrap();
+        assert_eq!(c.engine_ns, None);
+        assert_eq!(c.vram, Some(10_414_000 * 1024));
+    }
+
+    #[test]
+    fn a_rocm_process_gpu_share_is_the_compute_units_it_fills() {
+        let (proc_dir, kfd) = rocm_machine("kfd-share", "16\n");
+        let mut r = ProcReader::new(&proc_dir, &kfd, Machine::this());
+        let p = &r.read(1.0, &crate::apps::Desktop::default(), &[])[0];
+        assert_eq!(p.gpu, Some(25.0));
+        assert_eq!(p.vram, Some(10_414_000 * 1024));
+        let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn without_kfd_a_rocm_process_shows_no_gpu_share() {
+        let (proc_dir, kfd) = rocm_machine("kfd-none", "16\n");
+        fs::remove_dir_all(&kfd).unwrap();
+        let mut r = ProcReader::new(&proc_dir, &kfd, Machine::this());
+        let p = &r.read(1.0, &crate::apps::Desktop::default(), &[])[0];
+        assert_eq!(p.gpu, None);
+        let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
     }
 }
