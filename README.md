@@ -49,7 +49,7 @@ Windows and Android programs) come only when chosen: in the menu, or with `--wit
 | `--with-all` | Add every extra |
 | `--replay-buffer` | Keep the last minutes of the screen, saved with `Super + Alt + C` (adds the recorder) |
 | `--gaming` | 32-bit graphics drivers for Steam, Wine and 32-bit games (automatic when Steam or Wine is installed; later: `infynitae-drivers --gaming`); adds the Steam card and game mode |
-| `--with-foreign-apps` | Windows programs (`.exe`, `.msi`) and Android apps (`.apk`), each in a sandbox (umu-launcher, bubblewrap, waydroid; turns on `--gaming`). Android needs `sudo waydroid init` once afterwards (downloads ~1 GB). See docs/SECURITY.md, "Windows and Android programs" |
+| `--with-foreign-apps` | Windows programs (`.exe`, `.msi`), Android apps (`.apk`) and Flatpak apps, each in a sandbox (umu-launcher, bubblewrap, waydroid, flatpak with Flathub; turns on `--gaming`). Android needs `sudo waydroid init` once afterwards (downloads ~1 GB). See docs/SECURITY.md, "Windows and Android programs" |
 | `--snap-pac` | Pre/post btrfs snapshots around pacman runs (`snap-pac`; needs snapper set up for `/`; see [docs/RECOVERY.md](docs/RECOVERY.md)) |
 | `--no-autologin` | Log in on tty1 instead of booting to the lock screen |
 
