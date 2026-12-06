@@ -1263,7 +1263,7 @@ pub fn run_console_with(
                 && let Ok(meta) = std::fs::metadata(path)
                 && let Ok(mtime) = meta.modified()
             {
-                if data.last_config_mtime.is_some() && data.last_config_mtime != Some(mtime) {
+                if config_reload_due(data.last_config_mtime, mtime) {
                     data.last_config_mtime = Some(mtime);
                     log_line!(
                         "[infynitae] Config change detected (~/.config/infynitae/config). Live reloading..."
@@ -1294,8 +1294,6 @@ pub fn run_console_with(
                     sync_scaling_filter(&mut data);
                     data.session.request_frame();
                     turn.mark("config second read");
-                } else if data.last_config_mtime.is_none() {
-                    data.last_config_mtime = Some(mtime);
                 }
             }
             turn.mark("config watch");
@@ -1692,9 +1690,26 @@ pub fn run_console_with(
     Ok(())
 }
 
+/// Whether the config file, last modified at `mtime`, is to be loaded: it changed since the last
+/// look (`last`), or it did not exist at the start (`last` is `None`).
+fn config_reload_due(last: Option<std::time::SystemTime>, mtime: std::time::SystemTime) -> bool {
+    last != Some(mtime)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A config written after the start is loaded at its first sighting, as a changed one is
+    /// (audit B13); an unchanged one is not loaded again.
+    #[test]
+    fn a_config_that_appears_after_the_start_is_loaded() {
+        let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let later = t + Duration::from_secs(1);
+        assert!(config_reload_due(None, t));
+        assert!(config_reload_due(Some(t), later));
+        assert!(!config_reload_due(Some(t), t));
+    }
 
     /// On the GPU (the first render node; skipped without one): the console renderer's context
     /// is made to be lost, not aborted, on a GPU reset (the display offers the extension), and a
