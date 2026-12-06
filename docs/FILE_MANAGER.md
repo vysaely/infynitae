@@ -147,6 +147,13 @@ apps** takes it out. The file stays where it is.
 | `.flatpak`, `.flatpakref` | installed for the user; Flatpak makes the launcher entry | `flatpak` |
 | program or script with the exec bit | runs as it is (a script in a terminal) | always |
 
+A program started from a `.exe` or `.msi` sees only the file, so a portable
+program that needs DLLs or data beside it gets its whole folder (read and
+write) as well. The folder is left out when it is a broad one: the home folder,
+Downloads, Desktop, Documents, `/tmp`, any XDG user folder, `/` or the top of a
+mounted drive. A program in one of those sees only its own file; move it into a
+folder of its own to give it its neighbours.
+
 Opening a `.exe` that is not added asks once: **Run** or **Add to apps**.
 
 An AppImage entry runs `infynitae-files --run-added FILE`, which sets the exec

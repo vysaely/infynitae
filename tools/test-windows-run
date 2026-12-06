@@ -50,7 +50,7 @@ NAME="Setup-Tool"
 PREFIX="$WINDOWS_PREFIXES/$NAME"
 SOCKET="$XDG_RUNTIME_DIR/infynitae-windows/$NAME.1"
 PROTON=$(pick_proton)
-FILE="$HOME/Downloads/Setup Tool.exe"
+FILE="$HOME/Downloads/Setup Tool.exe" FILE_DIR=""
 OFFLINE=false X11=false
 
 # The paths each argument mounts, one "OPTION SRC DEST" per line.
@@ -110,6 +110,24 @@ OFFLINE=true
 sandbox_args run
 check "--offline unshares the network" "$(has --unshare-net && echo yes)" "yes"
 OFFLINE=false
+
+# a portable program: its own folder is bound read-write, unless the folder is a broad one
+mkdir -p "$HOME/games/tool" "$HOME/Pictures" "$HOME/.config"
+printf 'XDG_PICTURES_DIR="$HOME/Pictures"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n' > "$HOME/.config/user-dirs.dirs"
+for dir in "$HOME" "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" /tmp / "$HOME/Pictures"; do
+    broad_folder "$dir" && r=broad || r=own
+    check "$dir is a broad folder" "$r" "broad"
+done
+broad_folder "$HOME/games/tool" && r=broad || r=own
+check "a program's own folder is not broad" "$r" "own"
+FILE="$HOME/games/tool/tool.exe" FILE_DIR="$HOME/games/tool"
+sandbox_args run
+check "a program's own folder is bound read-write" \
+    "$(mounts | grep -cxF -- "--bind $FILE_DIR -> $FILE_DIR")" "1"
+FILE="$HOME/Downloads/Setup Tool.exe" FILE_DIR=""
+sandbox_args run
+check "a broad folder is not bound, only the file" \
+    "$(mounts | grep -cF -- "--bind $HOME/Downloads ->" || true)" "0"
 
 # the first run makes the C: drive: no file of the user's, no ~/Windows, the runtime writable
 FILE=""
