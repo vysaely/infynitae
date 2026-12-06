@@ -120,6 +120,11 @@ jobs:
       - run: sh tools/test-portal-settings
       - run: sh tools/test-portal-screencast
       - run: sh tools/test-portal-remote-desktop
+      - run: sh tools/test-portal-file-chooser
+      - run: sh tools/test-premote-desktop
+      - run: sh tools/test-journal
+      - run: sh tools/test-settings-export
+      - run: sh tools/test-vm-matrix
       - run: sh tools/test-env
       - run: sh tools/test-session
       - run: sh tools/test-install-lib
