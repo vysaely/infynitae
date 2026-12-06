@@ -277,7 +277,7 @@ reload_edge() {
 reload_restore() {
     stop_matching infynitae "watch"
     stop_helper infynitae-restore
-    if infy_on "${SESSION_RESTORE:-restart}" || [ "${SESSION_RESTORE:-restart}" = restart ]; then
+    if infy_on "${SESSION_RESTORE:-false}" || [ "${SESSION_RESTORE:-false}" = restart ]; then
         r=$(first "$BIN_DIR/infynitae-restore" "$LIVE/infynitae-restore")
         if [ -n "$r" ]; then
             "$r" save >/dev/null 2>&1 || true

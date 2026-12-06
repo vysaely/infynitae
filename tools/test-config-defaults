@@ -101,6 +101,14 @@ reload_check 'LOCK_WHEN_AWAY=false; SLEEP_LOCK=true'
 check "reload sleep-lock reads only LOCK_WHEN_AWAY" "$got" "sleep-lock: stopped (LOCK_WHEN_AWAY is off) "
 check "session.sh reads only LOCK_WHEN_AWAY" "$(grep -c 'infy_on "${LOCK_WHEN_AWAY:-true}"' live/session.sh)" 1
 
+# 8b. SESSION_RESTORE left out is off in a reload, as in session.sh and config/config (audit B3)
+TMP_RS=$(mktemp -d)
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_restore() {/,/^}/p' live/infynitae-reload; } > "$TMP_RS/fn.sh"
+got=$(sh -c "STATE_DIR=$TMP_RS; stop_matching() { :; }; stop_helper() { :; }; first() { echo dummy; }; spawn() { :; }; . $TMP_RS/fn.sh; unset SESSION_RESTORE; reload_restore" 2>/dev/null)
+rm -rf "$TMP_RS"
+check "reload: SESSION_RESTORE left out is off" "$got" "restore: stopped (SESSION_RESTORE is off)"
+check "session.sh: SESSION_RESTORE left out is off" "$(grep -c 'infy_on "${SESSION_RESTORE:-false}"' live/session.sh)" 1
+
 # 9. A reload starts the on-screen keyboard when OSK is not off and it is not running
 osk_check() {
     TMP_RL=$(mktemp -d)
