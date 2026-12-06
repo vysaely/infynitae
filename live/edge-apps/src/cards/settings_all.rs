@@ -1404,17 +1404,7 @@ fn appearance_look_and_accent(cfg: &ConfigData) -> (String, String) {
     {
         "from wallpaper".to_string()
     } else {
-        // Explicit ACCENT wins; when only BORDER_ACTIVE is in the user's file, let it
-        // win over config/config's default ACCENT (same migration rule as LookCard::apply).
-        let now_or = |k: &str| {
-            cfg.now
-                .get(k)
-                .map(|v| non_empty(v))
-                .filter(|v| !v.is_empty())
-        };
-        now_or("ACCENT")
-            .or_else(|| now_or("BORDER_ACTIVE"))
-            .unwrap_or_else(|| non_empty(cfg.value("ACCENT")))
+        non_empty(cfg.value("ACCENT"))
     };
     (look, accent)
 }
@@ -2033,7 +2023,7 @@ mod tests {
         cfg.now.insert("COLOR_SCHEME".into(), "prefer-dark".into());
         cfg.now
             .insert("THEME_FROM_WALLPAPER".into(), "false".into());
-        cfg.now.insert("BORDER_ACTIVE".into(), "#cc70a9".into());
+        cfg.now.insert("ACCENT".into(), "#cc70a9".into());
         cfg.now.insert(
             "WALLPAPER".into(),
             "~/Pictures/Wallpapers/aurora.jpg".into(),
@@ -2268,17 +2258,19 @@ mod tests {
         let th = Theme::from_config(&Config::from_text(""));
         let cx = test_cx(&th);
 
-        // ACCENT wins over BORDER_ACTIVE; shuffle counts as from wallpaper.
+        // BORDER_ACTIVE, ACCENT's old name, is converted at update and not read; shuffle counts
+        // as from wallpaper.
         let mut cfg = full_config_data();
         // the accent typed in, not taken from the wallpaper (the shipped default since 2026-11-22)
         cfg.now
             .insert("THEME_FROM_WALLPAPER".into(), "false".into());
-        cfg.now.insert("ACCENT".into(), "#1188ee".into());
         cfg.now.insert("BORDER_ACTIVE".into(), "#cc70a9".into());
         let mut card = SettingsAllCard::with_paths(dir.join("missing"), dir.join("missing_cfg"));
         apply_all_sources(&mut card, &dir, &cfg);
-        assert!(card.summary(0, &cx).contains("#1188ee"));
         assert!(!card.summary(0, &cx).contains("#cc70a9"));
+        cfg.now.insert("ACCENT".into(), "#1188ee".into());
+        apply_all_sources(&mut card, &dir, &cfg);
+        assert!(card.summary(0, &cx).contains("#1188ee"));
 
         cfg.now
             .insert("THEME_FROM_WALLPAPER".into(), "shuffle".into());

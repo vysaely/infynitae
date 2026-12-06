@@ -568,8 +568,6 @@ pub struct Config {
     pub surface: [u8; 3],
     pub text: [u8; 3],
     pub accent: [u8; 3],
-    /// ACCENT was given (BORDER_ACTIVE then does not change the accent)
-    accent_given: bool,
     pub hair: Option<[u8; 3]>,
     /// COLOR_SCHEME: true for prefer-light / light
     pub light: bool,
@@ -636,7 +634,6 @@ impl Config {
             surface: [0x11, 0x13, 0x17],
             text: [0xee, 0xf2, 0xf8],
             accent: [0x7a, 0xa2, 0xf7], // config/config ACCENT
-            accent_given: false,
             hair: None,
             light: false,
             font: "sans-serif".into(),
@@ -695,13 +692,7 @@ impl Config {
                 }
                 "SURFACE_COLOR" => c.surface = parse_hex(v).unwrap_or(c.surface),
                 "BORDER_INACTIVE" => c.hair = parse_hex(v).or(c.hair),
-                "ACCENT" => {
-                    if let Some(rgb) = parse_hex(v) {
-                        c.accent = rgb;
-                        c.accent_given = true;
-                    }
-                }
-                "BORDER_ACTIVE" if !c.accent_given => c.accent = parse_hex(v).unwrap_or(c.accent),
+                "ACCENT" => c.accent = parse_hex(v).unwrap_or(c.accent),
                 "TEXT_COLOR" => c.text = parse_hex(v).unwrap_or(c.text),
                 "COLOR_SCHEME" => {
                     let t = value_text(v).trim().to_ascii_lowercase();
@@ -922,14 +913,11 @@ mod tests {
 
     #[test]
     fn theme_settings_with_their_older_names() {
-        let c = Config::from_text(
-            "SQUARE_CORNERS=\"true\"\nBORDER_ACTIVE=\"#cc70a9\"\nCARD_OPACITY=\"55\"\n",
-        );
+        let c = Config::from_text("SQUARE_CORNERS=\"true\"\nCARD_OPACITY=\"55\"\n");
         assert_eq!(
             c.corners, 8.0,
             "SQUARE_CORNERS squares apps only, not the edge"
         );
-        assert_eq!(c.accent, [0xcc, 0x70, 0xa9]);
         assert!((c.opacity - 0.55).abs() < 1e-9);
         let c = Config::from_text("CORNERS=\"12\"\nSQUARE_CORNERS=\"true\"\n");
         assert_eq!(c.corners, 12.0);
@@ -949,18 +937,14 @@ mod tests {
 
     #[test]
     fn accent_color_scheme_and_font_parse_cleanly() {
-        // ACCENT wins over BORDER_ACTIVE in either order; empty ACCENT still falls back
+        // BORDER_ACTIVE, ACCENT's old name, is converted at update (live/config-renames)
         assert_eq!(
-            Config::from_text("ACCENT=\"#7aa2f7\"\nBORDER_ACTIVE=\"#cc70a9\"\n").accent,
+            Config::from_text("BORDER_ACTIVE=\"#cc70a9\"\n").accent,
             [0x7a, 0xa2, 0xf7]
         );
         assert_eq!(
-            Config::from_text("BORDER_ACTIVE=\"#cc70a9\"\nACCENT=\"#7aa2f7\"\n").accent,
-            [0x7a, 0xa2, 0xf7]
-        );
-        assert_eq!(
-            Config::from_text("ACCENT=\"\"\nBORDER_ACTIVE=\"#cc70a9\"\n").accent,
-            [0xcc, 0x70, 0xa9]
+            Config::from_text("ACCENT=\"#1188ee\"\nBORDER_ACTIVE=\"#cc70a9\"\n").accent,
+            [0x11, 0x88, 0xee]
         );
 
         assert!(!Config::from_text("").light);
