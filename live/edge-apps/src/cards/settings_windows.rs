@@ -1,7 +1,6 @@
 //! Settings: Windows (docs/EDGE_SETTINGS.md, `settings/windows`): the behaviour keys of "Windows
 //! & canvas" in config/config.
 
-use super::settings_rows::{After, Control, Setting};
 use crate::provider::{CardKind, Size};
 
 pub const KIND: CardKind = CardKind {
@@ -14,155 +13,7 @@ pub const KIND: CardKind = CardKind {
     sources: &["config"],
 };
 
-pub const TABLE: &[Setting] = &[
-    Setting {
-        key: "FOCUS_FOLLOWS_MOUSE",
-        name: "Focus",
-        says: "",
-        control: Control::Pick(&[
-            ("strict", "Under the pointer"),
-            ("sloppy", "Under the pointer, kept over empty space"),
-            ("click", "On a click"),
-        ]),
-        after: After::Save,
-        more: false,
-        needs: &[],
-    },
-    Setting {
-        key: "FOCUS_ON_OPEN",
-        name: "A new window takes the focus",
-        says: "",
-        control: Control::Pick(&[
-            ("priority", "Unless you are busy"),
-            ("user", "Only ones you opened"),
-            ("1", "Always"),
-            ("0", "Never"),
-        ]),
-        after: After::Save,
-        more: false,
-        needs: &[],
-    },
-    Setting {
-        key: "PLACEMENT_POLICY",
-        name: "A new window opens",
-        says: "",
-        control: Control::Pick(&[
-            ("cluster", "Beside the others"),
-            ("center", "In the middle"),
-            ("origin", "At the origin"),
-        ]),
-        after: After::Save,
-        more: false,
-        needs: &[],
-    },
-    Setting {
-        key: "SUPER_ENTER_ACTION",
-        name: "Super+Enter",
-        says: "",
-        control: Control::Pick(&[("maximize", "Maximize"), ("fit", "Fit")]),
-        after: After::Save,
-        more: false,
-        needs: &[],
-    },
-    Setting {
-        key: "TELEPORT_ON_OPEN",
-        name: "The view follows a new window",
-        says: "",
-        control: Control::Pick(&[
-            ("user", "Only ones you opened"),
-            ("1", "Always"),
-            ("0", "Never"),
-        ]),
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "FOCUS_ON_ACTIVATE",
-        name: "An app asks for the focus",
-        says: "",
-        control: Control::Pick(&[
-            ("user", "From you"),
-            ("always", "Always"),
-            ("never", "Never"),
-        ]),
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "FOCUS_CYCLE_NAVIGATE",
-        name: "Super+Tab moves the view",
-        says: "Always on a window asking for attention",
-        control: Control::Switch {
-            on: "true",
-            off: "false",
-        },
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "PAN_MODE",
-        name: "Dragging the canvas",
-        says: "Super+Middle drag",
-        control: Control::Pick(&[
-            ("free", "Pointer moves with it"),
-            ("grab", "Pointer stays"),
-            ("rts", "Grip"),
-        ]),
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "FULLSCREEN_PAN",
-        name: "Pan out of fullscreen",
-        says: "Super+Middle drag and Super+1…9",
-        control: Control::Switch {
-            on: "true",
-            off: "false",
-        },
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "ZOOM_FEEL",
-        name: "Zoom feel",
-        says: "Wheel, fit and overview",
-        control: Control::Pick(&[
-            ("smooth", "Smooth"),
-            ("quick", "Quick"),
-            ("floaty", "Floaty"),
-            ("instant", "Instant"),
-        ]),
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "KEEP_ON_TOP",
-        name: "Keep on top",
-        says: "Titles or apps, with commas",
-        control: Control::Text,
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-    Setting {
-        key: "CLUSTER_SORT",
-        name: "Windows near each other",
-        says: "Super+Shift+G pulls them together",
-        control: Control::Pick(&[
-            ("off", "Stay where they are"),
-            ("app", "Open beside their app"),
-        ]),
-        after: After::Save,
-        more: true,
-        needs: &[],
-    },
-];
+pub use infynitae_settings::pages::windows::TABLE;
 
 #[cfg(test)]
 mod tests {
@@ -172,6 +23,7 @@ mod tests {
     use crate::cards::settings_rows::{
         change_command, parse_config, ConfigData, ConfigSource, TableCard,
     };
+    use crate::cards::settings_rows::{After, Control};
     use crate::provider::Size;
     use crate::theme::Theme;
     use std::any::Any;

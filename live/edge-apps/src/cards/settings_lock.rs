@@ -1,7 +1,7 @@
 //! Settings: Lock and sleep (docs/EDGE_SETTINGS.md, `settings/lock`): the "Lock & idle" keys
 //! and BATTERY_LIMIT. SCREEN_LOCKER is on `settings/advanced`.
 
-use super::settings_rows::{After, Control, Setting, TableCard};
+use super::settings_rows::TableCard;
 use crate::card::{render_value, Action, Card, Cx, Data, Event, Hits, Rect, Source, Status};
 use crate::provider::{CardKind, Size};
 use std::any::Any;
@@ -17,79 +17,7 @@ pub const KIND: CardKind = CardKind {
     sources: &["config", "battery_limit"],
 };
 
-const ON_OFF: Control = Control::Switch {
-    on: "true",
-    off: "false",
-};
-
-const SCREENS_OFF: Setting = Setting {
-    key: "SCREENS_OFF_MIN",
-    name: "Screens off after",
-    says: "",
-    control: Control::Pick(&[
-        ("5", "5 minutes"),
-        ("10", "10 minutes"),
-        ("15", "15 minutes"),
-        ("30", "30 minutes"),
-        ("60", "60 minutes"),
-        ("0", "Never"),
-    ]),
-    after: After::Save,
-    more: false,
-    needs: &[],
-};
-
-const LOCK_WHEN_AWAY: Setting = Setting {
-    key: "LOCK_WHEN_AWAY",
-    name: "Lock when away",
-    says: "When the screens go off or before sleep",
-    control: ON_OFF,
-    after: After::Reload("sleep-lock"),
-    more: false,
-    needs: &[],
-};
-
-const BATTERY_LIMIT: Setting = Setting {
-    key: "BATTERY_LIMIT",
-    name: "Stop charging at",
-    says: "Below full wears the battery more slowly",
-    control: Control::Pick(&[("off", "Full"), ("80", "80 %"), ("90", "90 %")]),
-    after: After::Save,
-    more: false,
-    needs: &[],
-};
-
-const START_LOCKED: Setting = Setting {
-    key: "START_LOCKED",
-    name: "Start at the lock screen",
-    says: "",
-    control: ON_OFF,
-    after: After::Login,
-    more: true,
-    needs: &[],
-};
-
-const SHUTDOWN_SCREEN: Setting = Setting {
-    key: "SHUTDOWN_SCREEN",
-    name: "Show \"Shutting down\"",
-    says: "On reboot or power off",
-    control: ON_OFF,
-    after: After::Use,
-    more: true,
-    needs: &[],
-};
-
-pub const TABLE: &[Setting] = &[
-    SCREENS_OFF,
-    LOCK_WHEN_AWAY,
-    BATTERY_LIMIT,
-    START_LOCKED,
-    SHUTDOWN_SCREEN,
-];
-
-// `Setting::needs` checks PATH programs only, so `LockCard` swaps between the full table and this
-// slice without `BATTERY_LIMIT` when sysfs has no `BAT*/charge_control_end_threshold`.
-const TABLE_NO_BATTERY: &[Setting] = &[SCREENS_OFF, LOCK_WHEN_AWAY, START_LOCKED, SHUTDOWN_SCREEN];
+pub use infynitae_settings::pages::lock::{TABLE, TABLE_NO_BATTERY};
 
 /// Whether any battery on this PC exposes `charge_control_end_threshold`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -236,6 +164,7 @@ mod tests {
     use crate::cards::settings::Settings;
     use crate::cards::settings_rows::parse_config;
     use crate::cards::settings_rows::tests::data;
+    use crate::cards::settings_rows::Control;
     use crate::provider::Provider;
     use crate::theme::Theme;
     use cairo::{Context, Format, ImageSurface};

@@ -4,9 +4,7 @@
 //! `BORDER_IGNORE_CSD`.
 
 use super::settings::sq;
-#[cfg(test)]
-use super::settings_rows::Control;
-use super::settings_rows::{change_command, After, ConfigData};
+use super::settings_rows::{change_command, ConfigData};
 use crate::card::{
     render_value, run_sh, Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status,
 };
@@ -117,296 +115,15 @@ const THUMB_NAME_H: f64 = 24.0;
 const THUMB_S: (i32, i32) = (192, 108);
 const THUMB_M: (i32, i32) = (129, 73);
 
-#[derive(Clone, Copy, Debug)]
-pub enum LookControl {
-    Switch {
-        on: &'static str,
-        off: &'static str,
-    },
-    Pick(&'static [(&'static str, &'static str)]),
-    Slide {
-        min: f64,
-        max: f64,
-        step: f64,
-        unit: &'static str,
-    },
-    Step {
-        min: i64,
-        max: i64,
-    },
-    Accent,
-    Found {
-        source: &'static str,
-        first: Option<(&'static str, &'static str)>,
-        other_file: bool,
-        file_name: bool,
-    },
-    Wallpapers,
-}
+pub use infynitae_settings::{HideRule, LookControl, LookRow};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HideRule {
-    None,
-    WallpaperBin,
-    PapirusIcons,
-    FcList,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct LookRow {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub says: &'static str,
-    pub control: LookControl,
-    pub after: After,
-    pub more: bool,
-    pub hide: HideRule,
-}
-
-impl LookRow {
-    /// Converts standard controls into `settings_rows::Control` for config verification tests.
-    #[cfg(test)]
-    pub fn as_control(&self) -> Option<Control> {
-        match self.control {
-            LookControl::Switch { on, off } => Some(Control::Switch { on, off }),
-            LookControl::Pick(o) => Some(Control::Pick(o)),
-            LookControl::Slide {
-                min,
-                max,
-                step,
-                unit,
-            } => Some(Control::Slide {
-                min,
-                max,
-                step,
-                unit,
-            }),
-            LookControl::Accent => Some(Control::Text),
-            LookControl::Step { .. } | LookControl::Found { .. } | LookControl::Wallpapers => None,
-        }
-    }
-}
-
-const WP_MODE_OPTS: &[(&str, &str)] = &[
-    ("false", "Off"),
-    ("accent", "The accent"),
-    ("all", "Everything"),
-    ("shuffle", "A new accent each time"),
-];
-
-const SCHEME_OPTS: &[(&str, &str)] = &[
-    ("yours", "Yours"),
-    ("monochrome", "Monochrome"),
-    ("neutral", "Neutral"),
-    ("tonal", "Tonal"),
-    ("vibrant", "Vibrant"),
-    ("expressive", "Expressive"),
-];
+pub use infynitae_settings::pages::look::{
+    SCHEME_OPTS, TABLE_APPEARANCE, TABLE_FONTS, TABLE_WALLPAPER, WP_MODE_OPTS,
+};
 
 const ACCENT_ROW: usize = 1;
 const WP_MODE_ROW: usize = 2;
 const SCHEME_ROW: usize = 4;
-
-pub const TABLE_APPEARANCE: &[LookRow] = &[
-    LookRow {
-        key: "COLOR_SCHEME",
-        name: "Dark or light",
-        says: "",
-        control: LookControl::Pick(&[("prefer-dark", "Dark"), ("prefer-light", "Light")]),
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "ACCENT",
-        name: "Accent",
-        says: "",
-        control: LookControl::Accent,
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "THEME_FROM_WALLPAPER",
-        name: "Colours from the wallpaper",
-        says: "",
-        control: LookControl::Pick(WP_MODE_OPTS),
-        after: After::Save,
-        more: false,
-        hide: HideRule::WallpaperBin,
-    },
-    LookRow {
-        key: "WINDOW_CORNERS",
-        name: "Corners",
-        says: "",
-        control: LookControl::Slide {
-            min: 0.0,
-            max: 24.0,
-            step: 1.0,
-            unit: " px",
-        },
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "THEME_SCHEME",
-        name: "Colours",
-        says: "",
-        control: LookControl::Pick(SCHEME_OPTS),
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "CARD_OPACITY",
-        name: "Card opacity",
-        says: "",
-        control: LookControl::Slide {
-            min: 20.0,
-            max: 100.0,
-            step: 1.0,
-            unit: " %",
-        },
-        after: After::Save,
-        more: true,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "BORDER_WIDTH",
-        name: "Window border",
-        says: "",
-        control: LookControl::Step { min: 0, max: 8 },
-        after: After::Save,
-        more: true,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "FOLDER_COLOR",
-        name: "Folders in the accent",
-        says: "",
-        control: LookControl::Switch {
-            on: "accent",
-            off: "theme",
-        },
-        after: After::Save,
-        more: true,
-        hide: HideRule::PapirusIcons,
-    },
-];
-
-pub const TABLE_WALLPAPER: &[LookRow] = &[
-    LookRow {
-        key: "WALLPAPER",
-        name: "Picture",
-        says: "",
-        control: LookControl::Wallpapers,
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "WALLPAPER_MODE",
-        name: "Placement",
-        says: "",
-        control: LookControl::Pick(&[
-            ("fill", "Fill"),
-            ("fit", "Fit"),
-            ("stretch", "Stretch"),
-            ("center", "Center"),
-            ("tile", "Tile"),
-        ]),
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "WALLPAPER_PARALLAX",
-        name: "Depth",
-        says: "",
-        control: LookControl::Pick(&[("off", "Off"), ("subtle", "Subtle"), ("strong", "Strong")]),
-        after: After::Save,
-        more: true,
-        hide: HideRule::None,
-    },
-];
-
-pub const TABLE_FONTS: &[LookRow] = &[
-    LookRow {
-        key: "FONT_NAME",
-        name: "Font",
-        says: "Apps take a new font at their next start",
-        control: LookControl::Found {
-            source: "fonts",
-            first: None,
-            other_file: false,
-            file_name: false,
-        },
-        after: After::Save,
-        more: false,
-        hide: HideRule::FcList,
-    },
-    LookRow {
-        key: "FONT_SIZE",
-        name: "Size",
-        says: "",
-        control: LookControl::Step { min: 6, max: 24 },
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "ICON_THEME",
-        name: "Icons",
-        says: "",
-        control: LookControl::Found {
-            source: "icons",
-            first: Some(("auto", "Automatic")),
-            other_file: false,
-            file_name: false,
-        },
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "CURSOR_THEME",
-        name: "Cursor",
-        says: "Apps take a new cursor at their next start",
-        control: LookControl::Found {
-            source: "cursors",
-            first: None,
-            other_file: false,
-            file_name: false,
-        },
-        after: After::Save,
-        more: false,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "CURSOR_SIZE",
-        name: "Cursor size",
-        says: "Apps take a new cursor at their next start",
-        control: LookControl::Pick(&[("16", "16"), ("24", "24"), ("32", "32"), ("48", "48")]),
-        after: After::Save,
-        more: true,
-        hide: HideRule::None,
-    },
-    LookRow {
-        key: "TERMINAL_FONT",
-        name: "Terminal font",
-        says: "",
-        control: LookControl::Found {
-            source: "fonts-mono",
-            first: Some(("", "Same as Font")),
-            other_file: false,
-            file_name: false,
-        },
-        after: After::Save,
-        more: true,
-        hide: HideRule::FcList,
-    },
-];
 
 pub const KEYS: &[&str] = &[
     TABLE_APPEARANCE[0].key,
@@ -1885,19 +1602,16 @@ mod tests {
                         let n: i64 = v.parse().unwrap_or_else(|_| panic!("{} = {v}", r.key));
                         assert!((min..=max).contains(&n), "{} = {n}", r.key);
                     }
-                    _ => match r.as_control().unwrap() {
-                        Control::Switch { on, off } => {
-                            assert!(v == on || v == off, "{} = {v}", r.key)
-                        }
-                        Control::Pick(o) => {
-                            assert!(o.iter().any(|(x, _)| x == v), "{} = {v}", r.key)
-                        }
-                        Control::Slide { min, max, .. } => {
-                            let n: f64 = v.parse().unwrap_or_else(|_| panic!("{} = {v}", r.key));
-                            assert!((min..=max).contains(&n), "{} = {n}", r.key);
-                        }
-                        Control::Text => unreachable!(),
-                    },
+                    LookControl::Switch { on, off } => {
+                        assert!(v == on || v == off, "{} = {v}", r.key)
+                    }
+                    LookControl::Pick(o) => {
+                        assert!(o.iter().any(|(x, _)| x == v), "{} = {v}", r.key)
+                    }
+                    LookControl::Slide { min, max, .. } => {
+                        let n: f64 = v.parse().unwrap_or_else(|_| panic!("{} = {v}", r.key));
+                        assert!((min..=max).contains(&n), "{} = {n}", r.key);
+                    }
                 }
             }
         }

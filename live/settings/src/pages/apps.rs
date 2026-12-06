@@ -1,0 +1,125 @@
+use crate::{After, Control, FoundSetting, Setting};
+
+pub const FOUND: &[FoundSetting] = &[
+    FoundSetting {
+        key: "TERMINAL",
+        name: "Terminal",
+        says: "",
+        categories: &["TerminalEmulator"],
+        auto_order: &[
+            "kitty",
+            "alacritty",
+            "foot",
+            "wezterm",
+            "ghostty",
+            "konsole",
+            "xfce4-terminal",
+            "gnome-terminal",
+            "urxvt",
+            "xterm",
+        ],
+        after: After::Use,
+        also: &[],
+    },
+    FoundSetting {
+        key: "FILE_MANAGER",
+        name: "Files",
+        says: "",
+        categories: &["FileManager"],
+        auto_order: &["yazi", "lf", "thunar", "nemo", "dolphin", "pcmanfm-qt"],
+        after: After::Use,
+        also: &[],
+    },
+    FoundSetting {
+        key: "BROWSER",
+        name: "Browser",
+        says: "Links from every app open in it",
+        categories: &["WebBrowser"],
+        // launch.sh queries xdg-settings at launch; not cheap to resolve from PATH alone.
+        auto_order: &[],
+        after: After::Use,
+        also: &[],
+    },
+    FoundSetting {
+        key: "SYSTEM_MONITOR",
+        name: "System monitor",
+        says: "",
+        categories: &["System", "Monitor"],
+        auto_order: &[
+            "infynitae-tasks",
+            "missioncenter",
+            "gnome-system-monitor",
+            "plasma-systemmonitor",
+            "btop",
+            "htop",
+            "top",
+        ],
+        after: After::Use,
+        also: &[],
+    },
+];
+
+const ON_OFF: Control = Control::Switch {
+    on: "true",
+    off: "false",
+};
+
+pub const TABLE: &[Setting] = &[
+    Setting {
+        key: "SESSION_RESTORE",
+        name: "Reopen apps",
+        says: "After a restart: of the desktop, not of the PC",
+        control: Control::Pick(&[
+            ("false", "Off"),
+            ("restart", "After a restart"),
+            ("true", "Always"),
+        ]),
+        after: After::Reload("restore"),
+        more: false,
+        needs: &[],
+        also: &[],
+    },
+    Setting {
+        key: "START_TERMINAL",
+        name: "Open a terminal when nothing was reopened",
+        says: "",
+        control: ON_OFF,
+        after: After::Login,
+        more: true,
+        needs: &[],
+        also: &[],
+    },
+    Setting {
+        key: "AUTOMOUNT",
+        name: "Mount USB drives when plugged in",
+        says: "",
+        control: ON_OFF,
+        after: After::Reload("automount"),
+        more: true,
+        needs: &["udisksctl"],
+        also: &[],
+    },
+    Setting {
+        key: "DRIVE_NAMES",
+        name: "Name drives by Roman numeral",
+        says: "Off: by label, under /run/media",
+        control: Control::Switch {
+            on: "roman",
+            off: "label",
+        },
+        after: After::Reload("automount"),
+        more: true,
+        needs: &["udisksctl"],
+        also: &[],
+    },
+    Setting {
+        key: "XWAYLAND",
+        name: "X11 apps and games",
+        says: "",
+        control: ON_OFF,
+        after: After::Restart,
+        more: true,
+        needs: &[],
+        also: &[],
+    },
+];

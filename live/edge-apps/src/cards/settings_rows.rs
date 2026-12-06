@@ -16,52 +16,7 @@ use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-/// How a setting is changed.
-#[derive(Clone, Copy, Debug)]
-pub enum Control {
-    /// a switch: the values written when on and off
-    Switch { on: &'static str, off: &'static str },
-    /// (value, word): the word at the row's right, the list opening in place
-    Pick(&'static [(&'static str, &'static str)]),
-    /// a number on a slider, written when let go
-    Slide {
-        min: f64,
-        max: f64,
-        step: f64,
-        unit: &'static str,
-    },
-    /// a line of text, asked with the edge's own question
-    Text,
-}
-
-/// What a change needs after `settings.sh set` (the key's tag in config/config).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum After {
-    /// [save]: the compositor reads the file by itself
-    Save,
-    /// [use]: read where it is used
-    Use,
-    /// [restart]: at the compositor's next start
-    Restart,
-    /// [at login]: when the session starts (it does nothing while one runs)
-    Login,
-    /// [reload] of a helper: `infynitae-reload PART`
-    Reload(&'static str),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Setting {
-    pub key: &'static str,
-    pub name: &'static str,
-    /// one plain line under the name (what it does); "" for none
-    pub says: &'static str,
-    pub control: Control,
-    pub after: After,
-    /// shown only under More (or at size M)
-    pub more: bool,
-    /// programs that must be on PATH for the row to show ("gamemoded")
-    pub needs: &'static [&'static str],
-}
+pub use infynitae_settings::{After, Control, Setting};
 
 /// The config as the cards read it: the owner's lines, and the shipped defaults.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -753,6 +708,7 @@ pub(crate) mod tests {
             after: After::Save,
             more: false,
             needs: &["gamemoded"],
+            also: &[],
         },
         Setting {
             key: "TEARING",
@@ -762,6 +718,7 @@ pub(crate) mod tests {
             after: After::Save,
             more: false,
             needs: &[],
+            also: &[],
         },
         Setting {
             key: "FONT_SIZE",
@@ -776,6 +733,7 @@ pub(crate) mod tests {
             after: After::Reload("fonts"),
             more: true,
             needs: &[],
+            also: &[],
         },
     ];
 
@@ -886,6 +844,7 @@ pub(crate) mod tests {
                 after: After::Restart,
                 more: false,
                 needs: &[],
+                also: &[],
             },
             Setting {
                 key: "START_LOCKED",
@@ -895,6 +854,7 @@ pub(crate) mod tests {
                 after: After::Login,
                 more: false,
                 needs: &[],
+                also: &[],
             },
         ];
         let th = Theme::from_config(&crate::config::Config::from_text(""));
@@ -961,6 +921,7 @@ pub(crate) mod tests {
             after: After::Use,
             more: false,
             needs: &[],
+            also: &[],
         }];
         let th = Theme::from_config(&crate::config::Config::from_text(""));
         let cx = test_cx(&th);

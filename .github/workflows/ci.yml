@@ -254,7 +254,8 @@ jobs:
           name: infynitae-files
           path: live/files/target/debug/infynitae-files
 
-  # The task manager (live/tasks) and the readers it shares with the edge (live/sysread).
+  # The task manager (live/tasks) and what it shares with the edge: the readers (live/sysread) and
+  # the settings' tables (live/settings).
   tasks:
     name: Tasks (Rust)
     runs-on: ubuntu-24.04
@@ -271,6 +272,9 @@ jobs:
       - run: cd live/sysread && cargo fmt -- --check
       - run: cd live/sysread && cargo clippy --locked --all-targets -- -D warnings
       - run: cd live/sysread && cargo test --locked
+      - run: cd live/settings && cargo fmt -- --check
+      - run: cd live/settings && cargo clippy --locked --all-targets -- -D warnings
+      - run: cd live/settings && cargo test --locked
       - run: cd live/tasks && cargo fmt -- --check
       - run: cd live/tasks && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)

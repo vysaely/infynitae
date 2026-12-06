@@ -438,6 +438,7 @@ dependencies = [
  "cairo-rs",
  "chrono",
  "futures-core",
+ "infynitae-settings",
  "infynitae-sysread",
  "libc",
  "pango",
@@ -446,6 +447,10 @@ dependencies = [
  "smithay-client-toolkit",
  "zbus",
 ]
+
+[[package]]
+name = "infynitae-settings"
+version = "0.1.0"
 
 [[package]]
 name = "infynitae-sysread"
