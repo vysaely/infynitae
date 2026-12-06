@@ -720,6 +720,8 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
     snprintf(path, sizeof(path), "%s/.config/infynitae/config", home);
     FILE *f = fopen(path, "r");
     if (!f) return;
+    /* given on the command line: kept; else the last line of each key wins, as in the shell */
+    const int target_given = target[0] != '\0', mode_given = mode[0] != '\0';
 
     char line[1024];
     while (fgets(line, sizeof(line), f)) {
@@ -749,7 +751,7 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
         }
         val[strcspn(val, "\r\n")] = '\0';
 
-        if (strcmp(key, "WALLPAPER") == 0 && target[0] == '\0') {
+        if (strcmp(key, "WALLPAPER") == 0 && !target_given) {
             // the config is a shell file: "$HOME/..." and "~/..." mean the home directory
             if (strncmp(val, "$HOME/", 6) == 0) {
                 snprintf(target, target_sz, "%s/%s", home, val + 6);
@@ -760,7 +762,7 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
             } else {
                 snprintf(target, target_sz, "%s", val);
             }
-        } else if (strcmp(key, "WALLPAPER_MODE") == 0 && mode[0] == '\0') {
+        } else if (strcmp(key, "WALLPAPER_MODE") == 0 && !mode_given) {
             snprintf(mode, mode_sz, "%s", val);
         } else if (strcmp(key, "WALLPAPER_PARALLAX") == 0) {
             g_parallax = !strcasecmp(val, "strong") ? 2 : (!strcasecmp(val, "subtle") || cfg_on(val)) ? 1 : 0;
