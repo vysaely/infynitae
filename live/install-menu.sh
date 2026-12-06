@@ -42,6 +42,9 @@ part_label() {
         realtime) echo "Real-time audio and desktop: no sound crackle or stutter under load" ;;
         thermal) echo "Intel's thermal manager (thermald)" ;;
         viewers) echo "Video, picture and text apps" ;;
+        games) echo "Steam card on the edge" ;;
+        music) echo "Music card on the edge" ;;
+        chat) echo "Chat card on the edge" ;;
         terminal) echo "A terminal (alacritty)" ;;
         bluetooth) echo "Bluetooth" ;;
         power-profiles) echo "Power modes (power-profiles-daemon)" ;;
@@ -71,7 +74,7 @@ app_name() {
     echo "$1"
 }
 
-# The menus; they set SKIP, TERMINAL_PKG, BLUETOOTH, POWER_PROFILES, GAMING, REPLAY_BUFFER,
+# The menus; they set SKIP, WITH, TERMINAL_PKG, BLUETOOTH, POWER_PROFILES, GAMING, REPLAY_BUFFER,
 # FOREIGN_APPS, FOREIGN_DEFAULTS, DISK_GUARD, SNAP_PAC and AUTOLOGIN as the options would. Cancel ends the install before anything changed.
 install_menu() {
     local items=() group chosen status startup others android_line=""
@@ -100,12 +103,16 @@ Next: what to install. Nothing is changed before the last screen." "$MENU_H" "$M
     fi
     if pacman -Qq steam wine wine-staging lutris 2>/dev/null | grep -q .; then status=ON; else status=OFF; fi
     items+=(gaming "$(part_label gaming)" "$status")
-    items+=(replay-buffer "$(part_label replay-buffer)" OFF)
-    items+=(foreign-apps "$(part_label foreign-apps)" ON)
     items+=(disk-guard "$(part_label disk-guard)" ON)
     if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ]; then
         items+=(snap-pac "$(part_label snap-pac)" OFF)
     fi
+    # the extras, not ticked
+    for group in $(extra_groups); do
+        group_applies "$group" || continue
+        items+=("$group" "$(part_label "$group")" "OFF")
+    done
+    items+=(replay-buffer "$(part_label replay-buffer)" OFF)
 
     chosen=$(whiptail --title "Parts to install" --separate-output --ok-button "Next" \
         --cancel-button "Cancel" --checklist "Space ticks a part, Enter goes on." \
@@ -118,6 +125,11 @@ Next: what to install. Nothing is changed before the last screen." "$MENU_H" "$M
         has "$group" || SKIP="$SKIP $group"
     done
     SKIP="$(echo $SKIP)"
+    WITH=""
+    for group in $(extra_groups); do
+        has "$group" && WITH="$WITH $group"
+    done
+    WITH="$(echo $WITH)"
     has terminal || TERMINAL_PKG=false
     has bluetooth || BLUETOOTH=false
     has power-profiles || POWER_PROFILES=false
@@ -142,10 +154,9 @@ Keep: they still open with $others; \"Open with\" offers the sandbox." "$MENU_H"
         android_line="
 Android:  needs sudo waydroid init once afterwards (downloads ~1 GB)"
     fi
-    # the replay buffer records with the recorder: it stays, and the summary says so
-    if [ "$REPLAY_BUFFER" = true ] && is_skipped recorder; then
-        SKIP=$(printf '%s\n' $SKIP | grep -vx recorder | tr '\n' ' ')
-        SKIP="$(echo $SKIP)"
+    # the replay buffer records with the recorder: it is added, and the summary says so
+    if [ "$REPLAY_BUFFER" = true ] && ! is_chosen recorder; then
+        WITH="$WITH recorder"
         chosen="$chosen
 recorder"
     fi

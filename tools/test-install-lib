@@ -859,6 +859,27 @@ check "--with-musik: refused" "$(WITH="musik" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras 2>/dev/null || echo refused')" refused
 check "infynitae-update --help lists the extras" \
     "$(HOME="$TMP/ex-home" bash "$REPO_DIR/update.sh" --help | grep -c 'The extras: recorder files' || true)" "1"
+# the installer's menu, with a stand-in whiptail that ticks music and the replay buffer: the
+# extras are offered unticked, and the ticked ones (the recorder with the replay) go to WITH
+menu_bin="$TMP/menu-bin"
+mkdir -p "$menu_bin"
+cat > "$menu_bin/whiptail" <<EOF
+#!/bin/sh
+case " \$* " in
+    *" --checklist "*) printf '%s\n' "\$*" > "$TMP/menu-checklist"; printf 'music\nreplay-buffer\n' >&2 ;;
+    *" --menu "*) printf 'lock\n' >&2 ;;
+esac
+exit 0
+EOF
+# no display manager (the startup question is asked), no time zone to pick
+printf '#!/bin/sh\nexit 1\n' > "$menu_bin/timedatectl"
+printf '#!/bin/sh\nexit 1\n' > "$menu_bin/systemctl"
+chmod +x "$menu_bin/whiptail" "$menu_bin/timedatectl" "$menu_bin/systemctl"
+check "the menu: the ticked extras, with the recorder for the replay" "$(PATH="$menu_bin:$TMP/nopacman:$PATH" FOREIGN_APPS=false bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"; . "'"$REPO_DIR"'/live/install-menu.sh"
+    install_menu >/dev/null 2>&1; echo "$WITH / $REPLAY_BUFFER / $FOREIGN_APPS"')" "music recorder / true / false"
+check "the menu: the extras unticked" \
+    "$(grep -o 'recorder Screen recording (ffmpeg) OFF\|music Music card on the edge OFF\|foreign-apps Windows and Android programs, in a sandbox OFF' "$TMP/menu-checklist" | wc -l)" "3"
 check "install.sh --help lists --with-all" \
     "$("$REPO_DIR/install.sh" --help | grep -c -- '--with-all' || true)" "1"
 
