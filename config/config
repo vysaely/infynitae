@@ -392,7 +392,6 @@ VRR_ENABLED="auto"
     # default: auto
     #   auto    while a window is fullscreen  · on  · off
     #   (display tools can switch it per screen: wlr-randr --adaptive-sync)
-    # VRR="..." and ADAPTIVE_SYNC="..." are read as this setting too
 
 VIRTUAL_SCREEN="auto"
     # With no screen connected (monitor off or unplugged), a virtual 1920x1080 one stands in,

@@ -78,4 +78,22 @@ update 'WINDOW_CORNERS="14"\nCORNERS="4"\n'
 check "WINDOW_CORNERS set: it stays" "$(grep '^WINDOW_CORNERS=' "$cfg")" 'WINDOW_CORNERS="14"'
 check "and CORNERS is commented out" "$(grep -c '^#CORNERS="4"$' "$cfg")" 1
 
+# VRR and ADAPTIVE_SYNC, read as VRR_ENABLED until 2026-12-06. The compositor took the last line
+# among the three, so the conversion keeps that line's value ("last" in config-renames)
+printf 'VRR_ENABLED="auto"\nVRR="on"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$VRR_ENABLED\"")
+check "a VRR line after VRR_ENABLED wins at run time" "$got" "on"
+printf 'VRR="on"\nVRR_ENABLED="off"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$VRR_ENABLED\"")
+check "a VRR_ENABLED line after VRR wins at run time" "$got" "off"
+update 'VRR_ENABLED="auto"\nADAPTIVE_SYNC="off"\nVRR="on"\n'
+check "an update keeps the last line's value: VRR" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='on'"
+check "and leaves no VRR or ADAPTIVE_SYNC line" "$(grep -c '^\(VRR\|ADAPTIVE_SYNC\)=' "$cfg")" 0
+update 'VRR_ENABLED="auto"\nVRR="on"\nADAPTIVE_SYNC="off"\n'
+check "an update keeps the last line's value: ADAPTIVE_SYNC" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='off'"
+update 'VRR="on"\nVRR_ENABLED="off"\n'
+check "an update keeps the last line's value: VRR_ENABLED" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='off'"
+update 'ADAPTIVE_SYNC="on"\n'
+check "ADAPTIVE_SYNC alone becomes VRR_ENABLED" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='on'"
+
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }

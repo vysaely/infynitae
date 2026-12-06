@@ -877,14 +877,18 @@ install_config() {
             grep -q "^$old_name=" "$cfg" || continue
             [ -n "$renamed" ] || cp -f "$cfg" "$cfg.bak-$(date +%F)-rename"
             # an empty new one is not set, as in live/config.sh: the old value takes its place
-            sed -i "/^$new_name=\(\"\"\|''\)\{0,1\}[[:space:]]*\$/d" "$cfg"
-            if grep -q "^$new_name=" "$cfg"; then
+            # ("last" takes an empty line as it is, the value of a reader that took the last line)
+            [ "$how" = last ] || sed -i "/^$new_name=\(\"\"\|''\)\{0,1\}[[:space:]]*\$/d" "$cfg"
+            if [ "$how" != last ] && grep -q "^$new_name=" "$cfg"; then
                 sed -i "s/^$old_name=/#$old_name=/" "$cfg" # both: the new one is the one read
-            elif [ "$how" = or ] || [ "${how#*=}" != "$how" ]; then
-                # merged or with a word changed: the value live/config.sh gives the new name
+            elif [ "$how" = or ] || [ "$how" = last ] || [ "${how#*=}" != "$how" ]; then
+                # merged, with a word changed or the last line: the value live/config.sh gives the
+                # new name. For "last" it goes at the old line's place, so a later old name still
+                # comes after it, and the new name's own lines are commented out
                 value=$(CONFIG_FILE="$cfg" _infy_renames="$src/live/config-renames" \
                     sh -c '. "$1"; eval "printf %s \"\${$2:-}\""' sh "$src/live/config.sh" "$new_name")
                 value=$(printf '%s' "$value" | sed "s/'/'\\\\''/g; s/[\\/&]/\\\\&/g")
+                [ "$how" != last ] || sed -i "s/^$new_name=/#$new_name=/" "$cfg"
                 sed -i "s/^$old_name=.*/$new_name='$value'/" "$cfg"
             else
                 sed -i "s/^$old_name=/$new_name=/" "$cfg"

@@ -41,8 +41,9 @@ infy_on() {
 
 # settings renamed (live/config-renames): the old name still works where the new one is not set.
 # A third column "or": several old switches into one new one, on when any of them is on. "A=B":
-# the word A in the old value is B in the new one. An update writes the result into the config
-# (install_config in live/install-lib.sh asks this loop for it).
+# the word A in the old value is B in the new one. "last": the last line in the config among the new
+# name and the old ones merged into it with "last" gives the value, whichever name it has. An update
+# writes the result into the config (install_config in live/install-lib.sh asks this loop for it).
 _infy_renames_file="${_infy_renames:-$INFYNITAE_DIR/live/config-renames}"
 if [ -f "$_infy_renames_file" ]; then
     _infy_merged=" "
@@ -60,6 +61,11 @@ if [ -f "$_infy_renames_file" ]; then
                 esac
                 ! infy_on "$_infy_v" || _infy_v=true
                 _infy_merged="$_infy_merged$_infy_new "
+                ;;
+            last)
+                _infy_w=$(awk -v n="$_infy_new" '$2 == n && $3 == "last" { printf "|%s", $1 }' "$_infy_renames_file")
+                _infy_w=$(grep -E "^($_infy_new$_infy_w)=" "${CONFIG_FILE:-$HOME/.config/infynitae/config}" | tail -n 1)
+                [ "${_infy_w%%=*}" = "$_infy_old" ] || continue
                 ;;
             *=*)
                 [ -z "$_infy_n" ] || continue

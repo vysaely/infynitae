@@ -2,7 +2,8 @@
 # not set (live/config.sh), config-check knows it, and an update rewrites it to the new name in the
 # user's config, keeping its value (live/install-lib.sh). NEW "-": retired, only known. A third
 # column "or": old switches merged into one, on when any of them was on. "A=B": the word A in the
-# old value is B in the new one.
+# old value is B in the new one. "last": the last line among the new name and its "last" old names
+# gives the value, as one reader that took all of them did.
 ENABLE_ISLAND        ENABLE_EDGE          # the island became the edge, 2026-10-31
 ISLAND_EDGE          EDGE_POSITION
 ISLAND_CONTROL_SIDE  EDGE_CONTROL_SIDE
@@ -18,3 +19,5 @@ IDLE_AUTO_LOCK       LOCK_WHEN_AWAY or    # lock when idle screens go off, and b
 SLEEP_LOCK           LOCK_WHEN_AWAY or
 BORDER_ACTIVE        ACCENT               # the accent's name before ACCENT; dropped as an override 2026-12-06 (ACCENT won when both were set)
 CORNERS              WINDOW_CORNERS       # the interface's own corner; one corner for windows and the interface since 2026-12-06 (WINDOW_CORNERS won when both were set)
+VRR                  VRR_ENABLED last     # read as VRR_ENABLED until 2026-12-06; the compositor took the last line of the three
+ADAPTIVE_SYNC        VRR_ENABLED last     # as VRR

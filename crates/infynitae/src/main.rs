@@ -485,8 +485,6 @@ fn run() -> ExitCode {
     }
     if vrr.is_none()
         && let Ok(val) = std::env::var("VRR_ENABLED")
-            .or_else(|_| std::env::var("VRR"))
-            .or_else(|_| std::env::var("ADAPTIVE_SYNC"))
         && let Some(enabled) = infynitae_wayland::parse_bool(&val)
     {
         vrr = Some(enabled);
@@ -667,7 +665,7 @@ fn display_start(content: &str) -> DisplayStart {
             "DIRECT_SCANOUT" => {
                 d.direct_scanout = Some(infynitae_wayland::parse_bool(val) != Some(false))
             }
-            "VRR_ENABLED" | "VRR" | "ADAPTIVE_SYNC" => d.vrr = infynitae_wayland::parse_bool(val),
+            "VRR_ENABLED" => d.vrr = infynitae_wayland::parse_bool(val),
             _ => {}
         }
     }
@@ -693,6 +691,13 @@ mod tests {
                 vrr: None,
             }
         );
+    }
+
+    #[test]
+    fn display_start_reads_vrr_only_as_vrr_enabled() {
+        // VRR and ADAPTIVE_SYNC are converted to VRR_ENABLED at update (live/config-renames)
+        let d = display_start("VRR_ENABLED=\"off\"\nVRR=\"on\"\nADAPTIVE_SYNC=\"on\"\n");
+        assert_eq!(d.vrr, Some(false));
     }
 
     #[test]
