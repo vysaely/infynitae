@@ -1167,6 +1167,8 @@ EOF
     qt_row() {  # $1 text, $2 highlight
         echo "$1, $q_btn, $q_light, $q_mid_light, $q_dark, $q_mid, $1, #ffffffff, $1, $q_base, $q_win, $q_shadow, $2, $q_on_acc, $q_link, $q_visited, $q_alt, $q_win, $q_btn, $q_text, $q_dim, $2"
     }
+    # Open and Save dialogs from the FileChooser portal unless FILE_PICKER="gtk" (env.sh)
+    case "${FILE_PICKER:-infynitae}" in gtk) qt_dialogs=default ;; *) qt_dialogs=xdgdesktopportal ;; esac
     for qt in qt6ct qt5ct; do
         mkdir -p "$HOME/.config/$qt/colors"
         put_file "$HOME/.config/$qt/colors/infynitae.conf" << EOF
@@ -1183,7 +1185,7 @@ color_scheme_path=$HOME/.config/$qt/colors/infynitae.conf
 custom_palette=true
 icon_theme=$ICON_THEME
 infynitae_managed=true
-standard_dialogs=default
+standard_dialogs=$qt_dialogs
 style=Fusion
 
 [Fonts]
@@ -1281,7 +1283,7 @@ key_needs_apply() {
         FONT_NAME|TERMINAL_FONT|FONT_SIZE|ICON_THEME|FOLDER_COLOR|\
         COLOR_SCHEME|THEME_SCHEME|THEME_SYNC|THEME_FROM_WALLPAPER|WALLPAPER|\
         CANVAS_COLOR|SURFACE_COLOR|ACCENT|BORDER_INACTIVE|TEXT_COLOR|\
-        WINDOW_CORNERS|CARD_OPACITY)
+        WINDOW_CORNERS|CARD_OPACITY|FILE_PICKER)
             return 0
             ;;
         *)

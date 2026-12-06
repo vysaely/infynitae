@@ -3,8 +3,9 @@
 # and 4a). In a
 # stand-in home it checks: the qt6ct and qt5ct palettes are written, 22 colours a row, the window
 # colour is SURFACE_COLOR, the selection ACCENT, the text TEXT_COLOR; qt6ct.conf points at
-# the palette and the icon theme; a qt6ct.conf the user saved (no infynitae_managed) is kept; a
-# colour change rewrites the palette; THEME_SYNC=false writes none. Run from the repository root.
+# the palette and the icon theme; Open and Save dialogs come from the portal unless
+# FILE_PICKER="gtk"; a qt6ct.conf the user saved (no infynitae_managed) is kept; a colour change
+# rewrites the palette; THEME_SYNC=false writes none. Run from the repository root.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d "/tmp/infynitae-test-qt-theme.XXXXXX")
@@ -46,6 +47,15 @@ check "qt6ct.conf uses the palette" "$(sed -n 's/^color_scheme_path=//p' "$c")" 
 icon=$(sed -n 's/^icon_theme=//p' "$c")
 [ "$icon" = "Infynitae-Papirus-Dark" ] && icon="Papirus-Dark"
 check "qt6ct.conf has the icon theme" "$icon" "Papirus-Dark"
+for qt in qt6ct qt5ct; do
+    check "$qt.conf asks the portal for Open and Save dialogs" \
+        "$(sed -n 's/^standard_dialogs=//p' "$H/.config/$qt/$qt.conf")" "xdgdesktopportal"
+done
+H_gtk="$TMP/d"; mkdir -p "$H_gtk/.config/infynitae"
+printf 'FILE_PICKER="gtk"\n' > "$H_gtk/.config/infynitae/config"
+apply "$H_gtk"
+check "FILE_PICKER=gtk leaves Qt its own dialogs" \
+    "$(sed -n 's/^standard_dialogs=//p' "$H_gtk/.config/qt6ct/qt6ct.conf")" "default"
 
 g="$H/.config/gtk-4.0/gtk.css"
 check "GTK 4 window_bg_color is SURFACE_COLOR" "$(sed -n 's/^@define-color window_bg_color \(.*\);$/\1/p' "$g")" "#202124"
