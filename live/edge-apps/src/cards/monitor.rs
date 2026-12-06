@@ -458,7 +458,7 @@ fn effective_window_ids(d: &MemoryData, windows: &[Window]) -> Vec<String> {
 }
 
 /// The process name an installed app starts as: its Exec's program, its id's last part, its
-/// window class. A process that is none of these (the lab's python, a server, a build, this
+/// window class. A process that is none of these (a script, a server, a build, this
 /// terminal's tools) is never a background app to close.
 pub fn is_installed_app(name: &str, apps: &[crate::app::App]) -> bool {
     let n = name.to_ascii_lowercase();
@@ -2510,7 +2510,7 @@ product_name=
         assert_eq!(h_gpu, GPU_NAME_H + GPU_COLS_H);
         let mut hits = Hits::default();
         gpu.draw(&cr, &cx_no_win, (10.0, 40.0, 360.0, h_gpu), &mut hits);
-        // one hit: the launch area over name and columns (the Pause button went with the lab line)
+        // one hit: the launch area over name and columns
         assert_eq!(hits.list.len(), 1);
         assert!(hits
             .list
