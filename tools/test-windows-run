@@ -36,15 +36,24 @@ check "the prefix is named after the file" "$(prefix_name "$HOME/Downloads/Setup
 check "a prefix name has no underscore" "$(prefix_name "/x/my_app.v2.msi")" "my-app.v2"
 check "a file named only by its extension" "$(prefix_name "/x/.exe")" "program"
 
-# Proton: the newest in Steam's folder, else UMU-Proton in umu's own
+# Proton: the newest with Wine's Wayland driver in Steam's folder, else in umu's own
+fake_proton() { # DIR [with-wayland]
+    mkdir -p "$1/files/lib/wine/x86_64-unix"
+    : > "$1/proton"
+    [ -z "${2:-}" ] || : > "$1/files/lib/wine/x86_64-unix/winewayland.so"
+}
 check "no Proton anywhere" "$(pick_proton)" ""
-mkdir -p "$WINDOWS_RUNTIME/Steam/compatibilitytools.d/UMU-Proton-9"
-: > "$WINDOWS_RUNTIME/Steam/compatibilitytools.d/UMU-Proton-9/proton"
-check "UMU-Proton without a Steam one" "$(pick_proton)" "$WINDOWS_RUNTIME/Steam/compatibilitytools.d/UMU-Proton-9"
-mkdir -p "$STEAM_PROTONS/GE-Proton9-1" "$STEAM_PROTONS/Proton-CachyOS Latest"
+fake_proton "$WINDOWS_RUNTIME/Steam/compatibilitytools.d/UMU-Proton-11"
+check "not UMU-Proton 11, which has no Wayland driver" "$(pick_proton)" ""
+fake_proton "$WINDOWS_RUNTIME/Steam/compatibilitytools.d/GE-Proton10-25" with-wayland
+check "umu's GE-Proton without a Steam one" "$(pick_proton)" "$WINDOWS_RUNTIME/Steam/compatibilitytools.d/GE-Proton10-25"
+fake_proton "$STEAM_PROTONS/GE-Proton9-1" with-wayland
+fake_proton "$STEAM_PROTONS/Proton-CachyOS Latest" with-wayland
+fake_proton "$STEAM_PROTONS/Proton-11"
 touch -d '2026-01-01' "$STEAM_PROTONS/GE-Proton9-1/proton"
 touch -d '2026-06-01' "$STEAM_PROTONS/Proton-CachyOS Latest/proton"
-check "the newest of Steam's" "$(pick_proton)" "$STEAM_PROTONS/Proton-CachyOS Latest"
+touch -d '2026-09-01' "$STEAM_PROTONS/Proton-11/proton"
+check "the newest of Steam's with the Wayland driver" "$(pick_proton)" "$STEAM_PROTONS/Proton-CachyOS Latest"
 
 NAME="Setup-Tool"
 PREFIX="$WINDOWS_PREFIXES/$NAME"
@@ -110,6 +119,28 @@ OFFLINE=true
 sandbox_args run
 check "--offline unshares the network" "$(has --unshare-net && echo yes)" "yes"
 OFFLINE=false
+
+protonpath() { printf '%s\n' "${SANDBOX[@]}" | grep -A1 -xF PROTONPATH | tail -n 1; }
+sandbox_args setup
+check "PROTONPATH is the Proton picked" "$(protonpath)" "$STEAM_PROTONS/Proton-CachyOS Latest"
+check "with none, umu fetches GE-Proton" "$(PROTON=""; sandbox_args setup; protonpath)" "GE-Proton"
+
+# the first setup: umu-run "" exits 1 even when Proton made the drive (UMU-Proton, GE-Proton 11)
+stubs="$TMP/stubs"
+mkdir -p "$stubs"
+printf '#!/bin/sh\n[ -z "$STUB_VERSION" ] || echo "$STUB_VERSION" > "$PREFIX/version"\nexit 1\n' \
+    > "$stubs/infynitae-sandbox-socket"
+printf '#!/bin/sh\n' > "$stubs/notify-send"
+chmod +x "$stubs/infynitae-sandbox-socket" "$stubs/notify-send"
+setup() { # VERSION: the version file the stub Proton writes, or none
+    (
+        export PATH="$stubs:$PATH" PREFIX="$WINDOWS_PREFIXES/setup-$1" STUB_VERSION="$1"
+        (make_prefix app engine) 2>/dev/null
+        echo "$? $(cat "$PREFIX/version" 2>/dev/null || echo removed)"
+    )
+}
+check "a drive Proton made counts, though umu-run fails" "$(setup 11.0-100)" "0 11.0-100"
+check "no version file: the drive is removed and it fails" "$(setup "")" "1 removed"
 
 # systemd-resolved: /etc/resolv.conf is a link into /run, which the sandbox replaces
 mkdir -p "$TMP/resolve"
