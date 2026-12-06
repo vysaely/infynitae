@@ -8,6 +8,12 @@ with VM tests (`tools/vm-edge/psettings.py`, `pkeys.py`, `ppicker.py`, `pprofile
 groups Appearance, Wallpaper and Fonts under one `Personalization` row (11 groups covering 13 child
 cards), and `settings/about` also handles Save/Load settings and waiting update counts.
 
+State (2026-12-07, branch `claude/inf-system-window`): the System window (`infynitae-tasks`,
+Super+Shift+Escape, `--page <id>`) has 10 Settings pages built from the same tables, now in
+`live/settings/src/pages/`, and one search that replaces "In the file": a config key on no page
+opens the editor at its line. The cards stay until the window has Shortcuts, About and updates and
+the per-monitor display rows; then the `settings/*` cards go and their links open `--page`.
+
 The rest of this document is the plan as written before building. Infynitae has no settings window: the settings are lines in
 `~/.config/infynitae/config` (defaults and comments in `config/config`) and `live/settings.sh` changes
 one from a terminal. This document adds cards to the `settings` provider of the new edge
