@@ -74,3 +74,22 @@ and builds what it built before. The replay buffer keeps working: the recorder i
 - **At login**: the session starts the replay buffer and the Windows apps watch only when their
   programs are installed. The quick settings' Replay switch shows only when `infynitae-recorder`
   is on PATH.
+
+## Default against full, measured
+
+In the test VM (4 CPUs, 4 GB, software rendering), 2026-12-06. The full install was made with
+`infynitae-update --with-all`. The default one was made from it: the extras' packages and programs
+were removed, `WITH=""` was set, and it was updated. The replay buffer was off in both (its default).
+Each was logged in three times, and measured 60 s after login.
+
+| | Full | Default |
+| :--- | :--- | :--- |
+| Packages (pacman, installed size) | 2953 MB, 566 packages | 2677 MB, 471 packages |
+| Infynitae's own programs that differ | edge 4.65 MB, plus 1.16 MB of extras' programs | edge 4.46 MB |
+| Memory of the session (sum of PSS) | 287, 287, 290 MB | 276, 291, 291 MB |
+| Idle CPU of the session over 60 s | 0.00 to 0.02 % of one core | 0.00 to 0.02 % of one core |
+| Password entered to the edge running | 0.3 s | 0.3 s |
+
+The default build saves disk space: 276 MB of packages. At rest the extras cost nothing measurable,
+because none of them runs until it is used. The replay buffer is the exception: with it on, the
+recorder runs all the time. That case was not measured.
