@@ -169,7 +169,7 @@ These pass the test suite but have not run on a real screen or device yet:
   async flips start, and driver or plane refusals log the plane and property once per game. In the
   unit and headless test suite (policy, cursor suppression, and pure async commit builder); `amdgpu`
   supports async flips here, not yet re-tested in a live game after the atomic-commit fix.
-- **Game mode** (`GAME_MODE`, `--no-gamemode`): a fullscreen window, or one filling the screen
+- **Game mode** (`GAME_MODE`, an extra: `--with-gamemode`): a fullscreen window, or one filling the screen
   that tears (with `TEARING="always"` any, a maximised browser too), shown directly or not, is
   registered with Feral's gamemode (full CPU speed) until it has been off screen for 5 s
   continuously. While a fullscreen window or one that plays like a game (pointer held, asked to
@@ -200,7 +200,7 @@ These pass the test suite but have not run on a real screen or device yet:
   (80%) on laptops whose firmware supports it (ThinkPads and many others); a udev rule lets the
   user set it. Tested against a stand-in battery; read on a ThinkPad S1 Yoga 12.
 - **thermald** on Intel laptops (`--no-thermal`): Intel's thermal manager, running.
-- **Default apps** (`--no-viewers` leaves the apps out): folders open in Thunar, videos and music
+- **Default apps** (extras: `--with-files`, `--with-viewers`): folders open in Thunar, videos and music
   in Celluloid, pictures in Ristretto, text in Mousepad, set for the file types with no default of
   yours in `~/.config/mimeapps.list` (install and update). Tested against a stand-in home; not yet
   on a fresh install.

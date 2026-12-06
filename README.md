@@ -33,18 +33,23 @@ and stops before changing anything if there is no internet, disk space or sudo. 
 ### Options
 
 With an option, or through `curl -fsSL https://raw.githubusercontent.com/vysaely/infynitae/main/install.sh | bash`,
-there are no menus: it installs what fits the machine, minus what the options leave out.
+there are no menus: it installs what fits the machine, minus what the options leave out. The
+extras (screen recording, the file manager and viewers, game mode, the Steam, music and chat cards,
+Windows and Android programs) come only when chosen: in the menu, or with `--with-<extra>`
+([docs/DEFAULT_BUILD.md](docs/DEFAULT_BUILD.md)).
 
 | Flag | Effect |
 | :--- | :--- |
-| `--no-notifications` `--no-keyring` `--no-automount` `--no-clipboard` `--no-fonts` `--no-recorder` `--no-files` `--no-terminal` `--no-bluetooth` `--no-power-profiles` `--no-autorotate` `--no-osk` `--no-gamemode` `--no-realtime` `--no-thermal` `--no-viewers` | Leave out that part |
+| `--no-notifications` `--no-keyring` `--no-automount` `--no-clipboard` `--no-fonts` `--no-terminal` `--no-bluetooth` `--no-power-profiles` `--no-autorotate` `--no-osk` `--no-realtime` `--no-thermal` | Leave out that part |
 | `--no-disk-guard` | Leave out the btrfs cleanup/reserve and alerts when systemd-oomd closes an app |
 | `--minimal` | Leave out all optional parts above (except disk guard) |
 | `--defaults` | No menus: what fits this machine |
 | `--timezone=AREA/CITY` | Set the time zone (for example `--timezone=Europe/Kyiv`; later: `infynitae-settings timezone`) |
-| `--replay-buffer` | Keep the last minutes of the screen, saved with `Super + Alt + C` |
-| `--gaming` | 32-bit graphics drivers for Steam, Wine and 32-bit games (automatic when Steam or Wine is installed; later: `infynitae-drivers --gaming`) |
-| `--foreign-apps` | Windows programs (`.exe`, `.msi`) and Android apps (`.apk`), each in a sandbox (umu-launcher, bubblewrap, waydroid; turns on `--gaming`). Android needs `sudo waydroid init` once afterwards (downloads ~1 GB). See docs/SECURITY.md, "Windows and Android programs" |
+| `--with-recorder` `--with-files` `--with-viewers` `--with-gamemode` `--with-games` `--with-music` `--with-chat` | Add that extra (later too: `infynitae-update --with-<extra>`) |
+| `--with-all` | Add every extra |
+| `--replay-buffer` | Keep the last minutes of the screen, saved with `Super + Alt + C` (adds the recorder) |
+| `--gaming` | 32-bit graphics drivers for Steam, Wine and 32-bit games (automatic when Steam or Wine is installed; later: `infynitae-drivers --gaming`); adds the Steam card and game mode |
+| `--with-foreign-apps` | Windows programs (`.exe`, `.msi`) and Android apps (`.apk`), each in a sandbox (umu-launcher, bubblewrap, waydroid; turns on `--gaming`). Android needs `sudo waydroid init` once afterwards (downloads ~1 GB). See docs/SECURITY.md, "Windows and Android programs" |
 | `--snap-pac` | Pre/post btrfs snapshots around pacman runs (`snap-pac`; needs snapper set up for `/`; see [docs/RECOVERY.md](docs/RECOVERY.md)) |
 | `--no-autologin` | Log in on tty1 instead of booting to the lock screen |
 
@@ -56,7 +61,8 @@ there are no menus: it installs what fits the machine, minus what the options le
 infynitae-update
 ```
 
-Your config is never overwritten, and parts left out at install stay out. The helpers restart in
+Your config is never overwritten, parts left out at install stay out, and an install made before
+the extras existed keeps all of them. The helpers restart in
 place with your windows open; at the end it says whether the compositor itself changed (then the
 new one runs from the next login or reboot) or nothing needs a restart. Before replacing any
 binary in `~/.local/bin`, the old copy is saved as `<name>.previous`; `infynitae-update --rollback`

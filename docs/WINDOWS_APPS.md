@@ -8,6 +8,9 @@ the owner's decision.
 
 ## Part 1: how it works (built)
 
+It comes with the foreign-apps extra (`install.sh --with-foreign-apps`, or later
+`infynitae-update --with-foreign-apps`; [DEFAULT_BUILD.md](DEFAULT_BUILD.md)).
+
 ### The folder
 
 One Wine prefix, `~/Games/Windows` unless `WINDOWS_APPS_PREFIX` names another. It is made the first
@@ -33,7 +36,7 @@ a fresh install shows in the launcher even when the watcher is not running.
 
 The programs here are **not sandboxed**: they run as you, with your files, like a program started
 from Faugus, Lutris or Bottles. For a program you do not trust, `infynitae-windows-run` (Open with
-"Windows program, in a sandbox", installed with `--foreign-apps`) runs it in its own C: drive inside
+"Windows program, in a sandbox", installed with `--with-foreign-apps`) runs it in its own C: drive inside
 bubblewrap ([SECURITY.md](SECURITY.md), "Windows and Android programs").
 
 ### Installed programs in the launcher: `infynitae-winapp watch`
@@ -86,7 +89,7 @@ WINDOWS_APPS_PROTON="auto"              # auto · a folder name, e.g. "GE-Proton
 `~/.local/share/applications` and, the first time only, makes it the default for
 `application/x-ms-dos-executable`, `application/x-msdownload` and `application/x-msi`, also when
 another launcher (Faugus) had them. A default you choose after that is kept
-(`~/.local/state/infynitae/winapp-default` records that it was done). With `--foreign-apps`,
+(`~/.local/state/infynitae/winapp-default` records that it was done). With `--with-foreign-apps`,
 `infynitae-windows-run` stays in "Open with" for the same files.
 
 ### Tests
