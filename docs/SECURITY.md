@@ -157,8 +157,9 @@ What a Windows program sees, and nothing else of the machine:
   the app list start it with the same one
 - `~/Windows`, read and write: the one folder shared with your other files
 - the file it was opened with, read-only
-- Proton, read-only: the newest in Steam's `compatibilitytools.d`, else the UMU-Proton umu
-  fetched; and umu's runtime, where the program's writes vanish when it ends
+- Proton, read-only: the newest with Wine's Wayland driver in Steam's `compatibilitytools.d`,
+  else the GE-Proton umu fetched (UMU-Proton 11 has no Wayland driver, so no window); and
+  umu's runtime, where the program's writes vanish when it ends
 - the graphics card (`/dev/dri`), sound (the PipeWire and PulseAudio sockets), the network, and
   its own empty `/tmp`, home folder and `/run`
 

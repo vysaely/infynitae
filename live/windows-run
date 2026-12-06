@@ -22,7 +22,7 @@
 
 WINDOWS_DATA="$HOME/.local/share/infynitae"
 WINDOWS_PREFIXES="$WINDOWS_DATA/windows"
-# umu's own folders (UMU_FOLDERS_PATH): its runtime, and UMU-Proton when Steam has no Proton
+# umu's own folders (UMU_FOLDERS_PATH): its runtime, and GE-Proton when Steam has no Proton
 WINDOWS_RUNTIME="$WINDOWS_DATA/windows-runtime"
 WINDOWS_SHARED="$HOME/Windows"
 STEAM_PROTONS="$HOME/.local/share/Steam/compatibilitytools.d"
@@ -45,13 +45,17 @@ prefix_name() {
     printf '%s' "${base:-program}"
 }
 
-# The Proton to use: the newest (by its proton script's time) in Steam's compatibilitytools.d,
-# else in umu's own folder (UMU-Proton, fetched by the first setup); nothing when there is none.
+# The Proton to use: the newest (by its proton script's time) with Wine's Wayland driver in
+# Steam's compatibilitytools.d, else in umu's own folder (GE-Proton, fetched by the first setup);
+# nothing when there is none.
 pick_proton() {
     local dir p best=""
     for dir in "$STEAM_PROTONS" "$WINDOWS_RUNTIME/Steam/compatibilitytools.d"; do
         for p in "$dir"/*/proton; do
             [ -f "$p" ] || continue
+            # the sandbox has no X11 display: a Proton without Wine's Wayland driver (UMU-Proton
+            # 11) starts the program with no window
+            compgen -G "${p%/proton}/files/lib*/wine/x86_64-unix/winewayland.so" >/dev/null || continue
             if [ -z "$best" ] || [ "$p" -nt "$best" ]; then best="$p"; fi
         done
         [ -n "$best" ] && break
@@ -134,7 +138,8 @@ sandbox_args() {
         --setenv XDG_RUNTIME_DIR "$run_dir" --setenv XDG_SESSION_TYPE wayland
         --setenv WAYLAND_DISPLAY wayland-0
         --setenv WINEPREFIX "$PREFIX" --setenv UMU_FOLDERS_PATH "$WINDOWS_RUNTIME")
-    [ -n "$PROTON" ] && SANDBOX+=(--setenv PROTONPATH "$PROTON")
+    # with no Proton found, umu fetches the newest GE-Proton, which has the Wayland driver
+    SANDBOX+=(--setenv PROTONPATH "${PROTON:-GE-Proton}")
     [ "$mode" = run ] && SANDBOX+=(--setenv UMU_RUNTIME_UPDATE 0)
     if [ "$mode" = run ] && [ "${X11:-false}" = true ]; then
         local n="${DISPLAY#*:}"
@@ -171,6 +176,23 @@ write_shortcuts() {
         printf '[Desktop Entry]\nType=Application\nName=%s\nComment=Windows program, in a sandbox\nExec="%s" --prefix %s "%s"\nX-Infynitae-Prefix=%s\n' \
             "$label" "$self" "$NAME" "$f" "$NAME" > "$apps/infynitae-windows-${NAME}_$sum.desktop"
     done < <(find "${dirs[@]}" -type f -iname '*.lnk' -print0 2>/dev/null)
+}
+
+# Makes NAME's C: drive at PREFIX. `umu-run ""` has Proton make it and then start an empty file
+# name, which fails ("ShellExecuteEx failed: File not found") with UMU-Proton and GE-Proton 11
+# alike, so the drive is made when Proton wrote its version file, whatever umu-run returns.
+make_prefix() {
+    local app_id="$1" engine="$2"
+    mkdir -p "$PREFIX"
+    PROTON=$(pick_proton)
+    FILE="" FILE_DIR=""
+    sandbox_args setup
+    echo "==> Making the C: drive for $NAME (the first time takes a few minutes)" >&2
+    infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" umu-run ""
+    if [ ! -s "$PREFIX/version" ]; then
+        rm -rf "$PREFIX"
+        fail "Could not make the C: drive for $NAME" "umu-run failed; the first time needs the network"
+    fi
 }
 
 main() {
@@ -226,16 +248,8 @@ main() {
     local app_id="infynitae.windows.$NAME" engine="infynitae-windows"
 
     if [ ! -d "$PREFIX" ]; then
-        mkdir -p "$PREFIX"
-        PROTON=$(pick_proton)
-        FILE="" FILE_DIR="" SOCKET="$sockets/$NAME.$$.setup"
-        sandbox_args setup
-        echo "==> Making the C: drive for $NAME (the first time takes a few minutes)" >&2
-        if ! infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- \
-            bwrap "${SANDBOX[@]}" umu-run ""; then
-            rm -rf "$PREFIX"
-            fail "Could not make the C: drive for $NAME" "umu-run failed; the first time needs the network"
-        fi
+        SOCKET="$sockets/$NAME.$$.setup"
+        make_prefix "$app_id" "$engine"
     fi
 
     PROTON=$(pick_proton)
