@@ -50,7 +50,7 @@ part_label() {
         power-profiles) echo "Power modes (power-profiles-daemon)" ;;
         gaming) echo "Gaming: 32-bit drivers for Steam, Wine (~400 MB)" ;;
         replay-buffer) echo "Replay: save the last minutes" ;;
-        foreign-apps) echo "Windows and Android programs, in a sandbox" ;;
+        foreign-apps) echo "Windows, Android and Flatpak apps, in a sandbox" ;;
         disk-guard)
             if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ]; then
                 echo "Btrfs disk guard (reclaim, balance, 4 GiB reserve)"

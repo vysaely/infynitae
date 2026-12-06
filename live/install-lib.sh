@@ -173,7 +173,7 @@ want_power_profiles() {
     [ "${POWER_PROFILES:-false}" = true ] && ls -d /sys/class/power_supply/BAT* >/dev/null 2>&1 \
         && ! pacman -Qi tlp >/dev/null 2>&1
 }
-# Windows and Android programs (docs/SECURITY.md); umu-launcher is in [multilib]
+# Windows and Android programs and Flatpak apps (docs/SECURITY.md); umu-launcher is in [multilib]
 want_foreign_apps() {
     [ "${FOREIGN_APPS:-false}" = true ]
 }
@@ -207,7 +207,8 @@ wanted_pkgs() {
     want_bluetooth && missing_pkgs bluez bluez-utils
     want_power_profiles && missing_pkgs power-profiles-daemon
     if want_foreign_apps; then
-        missing_pkgs bubblewrap waydroid
+        # Arch's flatpak package brings the Flathub remote (/usr/share/flatpak/remotes.d)
+        missing_pkgs bubblewrap waydroid flatpak
         if grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null; then
             missing_pkgs umu-launcher
         else

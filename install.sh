@@ -61,8 +61,9 @@ Add an extra (later too: infynitae-update --with-<extra>):
   --with-games         the edge's Steam card
   --with-music         the edge's music card
   --with-chat          the edge's chat card
-  --with-foreign-apps  Windows programs (.exe, .msi) and Android apps (.apk), each in a sandbox
-                       (umu-launcher, bubblewrap, waydroid; turns on --gaming). Android needs
+  --with-foreign-apps  Windows programs (.exe, .msi), Android apps (.apk) and Flatpak apps, each in
+                       a sandbox (umu-launcher, bubblewrap, waydroid, flatpak with Flathub; turns
+                       on --gaming). Android needs
                        `sudo waydroid init` once afterwards: it downloads Android (~1 GB)
   --with-all           every extra above
   --gaming             32-bit graphics drivers for Steam, Wine and 32-bit games (~400 MB), with
@@ -218,7 +219,7 @@ fi
 mkdir -p "$INFY_STATE"
 LOG="$INFY_STATE/install.log"
 exec > >(tee -a "$LOG") 2>&1
-echo "==> $(date '+%F %T') Infynitae install${SKIP:+, leaving out: $SKIP}${WITH:+, with: $WITH}$([ "$GAMING" = true ] && echo ', gaming')$([ "$FOREIGN_APPS" = true ] && echo ', Windows and Android programs')"
+echo "==> $(date '+%F %T') Infynitae install${SKIP:+, leaving out: $SKIP}${WITH:+, with: $WITH}$([ "$GAMING" = true ] && echo ', gaming')$([ "$FOREIGN_APPS" = true ] && echo ', Windows, Android and Flatpak apps')"
 trap 'echo "==> The install stopped (install.sh line $LINENO). Log: $LOG" >&2' ERR
 
 [ "${SYSTEM_UPDATED:-false}" = true ] || update_system

@@ -306,6 +306,12 @@ foreign_pkgs() {
 }
 check "chosen: bubblewrap and waydroid are wanted" "$(foreign_pkgs true)" "bubblewrap waydroid "
 check "not chosen: neither is" "$(foreign_pkgs false)" ""
+flatpak_pkg() {
+    PATH="$TMP/nopacman:$PATH" FOREIGN_APPS="$1" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null \
+        | grep -x flatpak
+}
+check "chosen: flatpak is wanted" "$(flatpak_pkg true)" flatpak
+check "not chosen: flatpak is not" "$(flatpak_pkg false)" ""
 check "the choice is saved and read back" "$(XDG_STATE_HOME="$TMP/state" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     FOREIGN_APPS=true save_install_choices
