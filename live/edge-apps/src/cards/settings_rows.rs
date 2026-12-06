@@ -18,43 +18,7 @@ use std::path::PathBuf;
 
 pub use infynitae_settings::{After, Control, Setting};
 
-/// The config as the cards read it: the owner's lines, and the shipped defaults.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ConfigData {
-    pub now: HashMap<String, String>,
-    pub default: HashMap<String, String>,
-    /// every program name found on PATH (for `Setting::needs`)
-    pub programs: HashSet<String>,
-}
-
-impl ConfigData {
-    /// The value in effect: the owner's line, else the default, else "".
-    pub fn value(&self, key: &str) -> &str {
-        self.now
-            .get(key)
-            .or_else(|| self.default.get(key))
-            .map(String::as_str)
-            .unwrap_or("")
-    }
-    pub fn has(&self, program: &str) -> bool {
-        self.programs.contains(program)
-    }
-}
-
-/// `KEY=value` lines as a map (values unquoted as the edge reads them).
-pub fn parse_config(text: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for line in text.lines() {
-        let Some((k, v)) = crate::config::line_pair(line) else {
-            continue;
-        };
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            continue;
-        }
-        out.insert(k.to_string(), crate::config::value_text(v));
-    }
-    out
-}
+pub use infynitae_settings::config::{change_command, parse_config, ConfigData};
 
 /// The config files and PATH, read off the UI thread.
 pub struct ConfigSource {
@@ -77,42 +41,12 @@ impl ConfigSource {
 
 impl Source for ConfigSource {
     fn fetch(&mut self) -> Data {
-        let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-        let mut programs = HashSet::new();
-        for dir in self.path.split(':').filter(|d| !d.is_empty()) {
-            if let Ok(rd) = std::fs::read_dir(dir) {
-                for e in rd.flatten() {
-                    if let Some(n) = e.file_name().to_str() {
-                        programs.insert(n.to_string());
-                    }
-                }
-            }
-        }
-        Box::new(ConfigData {
-            now: parse_config(&read(&self.config)),
-            default: parse_config(&read(&self.defaults)),
-            programs,
-        })
+        Box::new(ConfigData::read(&self.config, &self.defaults, &self.path))
     }
 
     fn every(&self) -> Option<std::time::Duration> {
         None
     }
-}
-
-/// The command a change runs: the old value logged (Undo reads it), the new one set, then the
-/// key's reload.
-pub fn change_command(key: &str, old: Option<&str>, new: &str, after: After) -> String {
-    let s = "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\"";
-    let old = old.map_or("-".to_string(), sq);
-    let mut cmd = format!(
-        "{s} log {key} {old} && {s} set {key} {} >/dev/null 2>&1",
-        sq(new)
-    );
-    if let After::Reload(part) = after {
-        cmd += &format!(" && sh \"${{INFYNITAE_DIR:-$HOME/infynitae}}/live/infynitae-reload\" {part} >/dev/null 2>&1");
-    }
-    cmd
 }
 
 // hits: a row is ROW + 10 * i, its control ROW + 10 * i + 1; the open list's items LIST + j;

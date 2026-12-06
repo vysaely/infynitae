@@ -1,0 +1,134 @@
+//! Reading the config as the shell does, and the one command that changes a key. The edge's
+//! Settings cards and the System window both write through `change_command`.
+
+use crate::After;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// A config line's key and its raw value (`export ` allowed); a comment line gives a key starting
+/// with `#` that matches nothing.
+pub fn line_pair(raw: &str) -> Option<(&str, &str)> {
+    let p = raw.trim_start_matches([' ', '\t']);
+    let p = p.strip_prefix("export ").map_or(p, |r| r.trim_start());
+    p.split_once('=')
+}
+
+/// Whether a switch's value means on: 1, true, yes or on in any case, the words the compositor
+/// (`parse_bool`) and the shell (`infy_on` in live/config.sh) take.
+pub fn is_on(v: &str) -> bool {
+    ["1", "true", "yes", "on"]
+        .iter()
+        .any(|w| v.trim().eq_ignore_ascii_case(w))
+}
+
+/// A config value as the shell reads it: quoted parts joined (`'O'\''Reilly'` is `O'Reilly`,
+/// as `settings.sh` writes an apostrophe), up to the first blank outside quotes.
+pub fn value_text(v: &str) -> String {
+    let mut out = String::new();
+    let mut it = v.trim_end_matches(['\n', '\r']).chars();
+    while let Some(c) = it.next() {
+        match c {
+            '\'' => out.extend(it.by_ref().take_while(|&c| c != '\'')),
+            '"' => {
+                while let Some(c) = it.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => match it.next() {
+                            Some(n @ ('"' | '\\' | '$' | '`')) => out.push(n),
+                            Some(n) => {
+                                out.push('\\');
+                                out.push(n);
+                            }
+                            None => out.push('\\'),
+                        },
+                        c => out.push(c),
+                    }
+                }
+            }
+            '\\' => out.extend(it.next()),
+            ' ' | '\t' => break,
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A word quoted for sh.
+pub fn sq(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// `KEY=value` lines as a map (values unquoted as the shell reads them).
+pub fn parse_config(text: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let Some((k, v)) = line_pair(line) else {
+            continue;
+        };
+        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        out.insert(k.to_string(), value_text(v));
+    }
+    out
+}
+
+/// The config as the settings read it: the owner's lines, and the shipped defaults.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConfigData {
+    pub now: HashMap<String, String>,
+    pub default: HashMap<String, String>,
+    /// every program name found on PATH (for `Setting::needs`)
+    pub programs: HashSet<String>,
+}
+
+impl ConfigData {
+    /// The owner's config, the checkout's `config/config` and the programs in `path` (a PATH
+    /// value). A file that cannot be read gives no lines: a new install has no config yet.
+    pub fn read(config: &Path, defaults: &Path, path: &str) -> ConfigData {
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        let mut programs = HashSet::new();
+        for dir in path.split(':').filter(|d| !d.is_empty()) {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    if let Some(n) = e.file_name().to_str() {
+                        programs.insert(n.to_string());
+                    }
+                }
+            }
+        }
+        ConfigData {
+            now: parse_config(&read(config)),
+            default: parse_config(&read(defaults)),
+            programs,
+        }
+    }
+
+    /// The value in effect: the owner's line, else the default, else "".
+    pub fn value(&self, key: &str) -> &str {
+        self.now
+            .get(key)
+            .or_else(|| self.default.get(key))
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn has(&self, program: &str) -> bool {
+        self.programs.contains(program)
+    }
+}
+
+/// The command a change runs: the old value logged (Undo reads it), the new one set, then the
+/// key's reload.
+pub fn change_command(key: &str, old: Option<&str>, new: &str, after: After) -> String {
+    let s = "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\"";
+    let old = old.map_or("-".to_string(), sq);
+    let mut cmd = format!(
+        "{s} log {key} {old} && {s} set {key} {} >/dev/null 2>&1",
+        sq(new)
+    );
+    if let After::Reload(part) = after {
+        cmd += &format!(" && sh \"${{INFYNITAE_DIR:-$HOME/infynitae}}/live/infynitae-reload\" {part} >/dev/null 2>&1");
+    }
+    cmd
+}

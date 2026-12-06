@@ -510,53 +510,7 @@ pub fn writable(value: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || " +:_@,.-".contains(c))
 }
 
-/// A config line's key and its raw value (`export ` allowed); a comment line gives a key starting
-/// with `#` that matches nothing.
-pub(crate) fn line_pair(raw: &str) -> Option<(&str, &str)> {
-    let p = raw.trim_start_matches([' ', '\t']);
-    let p = p.strip_prefix("export ").map_or(p, |r| r.trim_start());
-    p.split_once('=')
-}
-
-/// Whether a switch's value means on: 1, true, yes or on in any case, the words the compositor
-/// (`parse_bool`) and the shell (`infy_on` in live/config.sh) take.
-pub fn is_on(v: &str) -> bool {
-    ["1", "true", "yes", "on"]
-        .iter()
-        .any(|w| v.trim().eq_ignore_ascii_case(w))
-}
-
-/// A config value as the shell reads it: quoted parts joined (`'O'\''Reilly'` is `O'Reilly`,
-/// as `settings.sh` writes an apostrophe), up to the first blank outside quotes.
-pub fn value_text(v: &str) -> String {
-    let mut out = String::new();
-    let mut it = v.trim_end_matches(['\n', '\r']).chars();
-    while let Some(c) = it.next() {
-        match c {
-            '\'' => out.extend(it.by_ref().take_while(|&c| c != '\'')),
-            '"' => {
-                while let Some(c) = it.next() {
-                    match c {
-                        '"' => break,
-                        '\\' => match it.next() {
-                            Some(n @ ('"' | '\\' | '$' | '`')) => out.push(n),
-                            Some(n) => {
-                                out.push('\\');
-                                out.push(n);
-                            }
-                            None => out.push('\\'),
-                        },
-                        c => out.push(c),
-                    }
-                }
-            }
-            '\\' => out.extend(it.next()),
-            ' ' | '\t' => break,
-            c => out.push(c),
-        }
-    }
-    out
-}
+pub use infynitae_settings::config::{is_on, line_pair, value_text};
 
 /// What the edge reads from the config.
 #[derive(Clone, Debug)]

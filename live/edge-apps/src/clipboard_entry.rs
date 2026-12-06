@@ -30,9 +30,7 @@ impl ClipItem {
 }
 
 /// A string as one shell word.
-pub fn sq(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
+pub use infynitae_settings::config::sq;
 
 fn strip_url_scheme(t: &str) -> Option<&str> {
     for prefix in ["https://", "http://", "ftp://"] {
