@@ -3,8 +3,8 @@
 A Wayland compositor with an infinite canvas (Rust, Smithay 0.7 vendored), plus the desktop around it (`live/`).
 The owner is not a programmer: explain in plain words. Layout, checks and how to run things: `docs/DEVELOPMENT.md`.
 Current state and defaults: `docs/STATUS.md`. Decisions: `docs/DECISIONS.md`. The design spec is
-`docs/foundation/` (large: open only the file and section you need). `docs/archive/` and `experiments/` are
-history, hidden from search by `.ignore`.
+`docs/foundation/` (large: open only the file and section you need). `docs/archive/` is
+history, hidden from search by `.ignore`; `experiments/` was removed 2026-12-06 (in git at `cdfade1`).
 
 ## Rules that are easy to break
 
