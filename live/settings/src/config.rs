@@ -3,7 +3,7 @@
 
 use crate::After;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A config line's key and its raw value (`export ` allowed); a comment line gives a key starting
 /// with `#` that matches nothing.
@@ -71,6 +71,20 @@ pub fn parse_config(text: &str) -> HashMap<String, String> {
         out.insert(k.to_string(), value_text(v));
     }
     out
+}
+
+/// The Infynitae checkout the desktop scripts run from, as they resolve it: the one install.sh
+/// recorded in `~/.config/infynitae/checkout` (its first line), else `~/infynitae`.
+pub fn checkout_dir(home: &Path) -> PathBuf {
+    std::fs::read_to_string(home.join(".config/infynitae/checkout"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .next()
+                .filter(|l| !l.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| home.join("infynitae"))
 }
 
 /// The config as the settings read it: the owner's lines, and the shipped defaults.

@@ -118,19 +118,7 @@ pub(crate) fn state_dir_from(
         .map(|h| h.join(".local/state"))
 }
 
-/// The Infynitae checkout the desktop scripts run from, as they resolve it: the one install.sh
-/// recorded in `~/.config/infynitae/checkout` (its first line), else `~/infynitae`.
-pub fn checkout_dir(home: &Path) -> PathBuf {
-    std::fs::read_to_string(home.join(".config/infynitae/checkout"))
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .next()
-                .filter(|l| !l.is_empty())
-                .map(PathBuf::from)
-        })
-        .unwrap_or_else(|| home.join("infynitae"))
-}
+pub use infynitae_settings::config::checkout_dir;
 
 #[cfg(test)]
 mod tests {
