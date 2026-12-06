@@ -369,52 +369,131 @@ changes, or each will need a manual rebase.
 
 ## 8. Choose per item
 
-| Item | Choice | Recommendation |
-|---|---|---|
-| 137 working settings (section 2) | keep | Keep. Add a test for any of the 34 without one when it is next changed |
-| `SWITCH_LOOK` | drop | Remove key, parse, comment and `FILE_ONLY` entry; retire in `live/config-renames` |
-| `CONTROL_MODULES` | drop | Remove the edge's read; check no installed config still relies on it |
-| `BORDER_ACTIVE` | drop | `ACCENT` does the job; convert it to `ACCENT` at update where `ACCENT` is missing. Alternative: let it win when set, and change the tests |
-| `CORNERS` | drop | One radius, `WINDOW_CORNERS`. Keep if panels should differ from windows |
-| `IDLE_AUTO_LOCK`, `SLEEP_LOCK` | merge | Into `LOCK_WHEN_AWAY`, converted once at update so nobody loses their lock. Whether `config-renames` can merge two keys was not checked |
-| `VRR`, `ADAPTIVE_SYNC` | merge | Rename to `VRR_ENABLED` through `config-renames` |
-| `IDLE_SLEEP_TIMEOUT_MIN` | fix | Rename to say screens off |
-| `AUTO_ROTATE_INVERT`, `AUTO_ROTATE_OUTPUT` | fix | `autorotate` loads the config (B1). Drop both if no device needs them |
-| 40 file-only settings | keep | Owner marks any to drop; add controls only for ones the owner changes |
-| B1 | fix | Source `config.sh` in the three scripts |
-| B2 | fix | Goes away with the lock merge |
-| B3 | fix | Default off in `infynitae-reload` |
-| B4 | fix | Last line wins everywhere (U1, U3) |
-| B5 | fix | One word list (U5); un-ignore the passing test |
-| B6 | fix | Use the shipped accent (U8) |
-| B7 | fix | Reload starts from defaults; border width 1 |
-| B8 | fix | Read and write through `config.sh` and `settings.sh` |
-| B9 | fix | Clamp at 24 |
-| B10, B11 | fix | Part of U1 |
-| B12 | fix | Separate task: windows and X11, not settings |
-| B13 | fix | Load on first sighting; write the failing test first |
-| B14 | fix | Add the test to CI |
-| B15 | fix | The clipboard test first |
-| C1: five shell tests outside CI | fix | Add them to `ci.yml` |
-| U1, U2, U3 | merge | One reader per language |
-| U4 | merge | `settings.sh set` |
-| U5 | merge | One word list |
-| U6, U7 | merge | One shell file for notify and log |
-| U8 | merge | One source or a comparing test |
-| U9 | merge | With the `CORNERS` choice |
-| U10 | merge | With the lock merge |
-| U11 | merge | New name with fallback for one release |
-| U12 | merge | `keys.rs` as the source, with the comparing test |
-| U13 | merge | With U8 |
-| L1 `experiments/` | drop | History stays in git; fix the comments that point there |
-| L2 `docs/archive/` | keep | Already hidden; drop only if checkout size matters |
-| L3 `AUDIT_CONFIG.md` | merge | Move what is still open into this table's follow-up, then archive and update the ignore messages |
-| L4, L5 | merge | Move to `docs/archive` after their open items are carried over |
-| L6 `live/infynitae.desktop` | drop | The installer writes its own |
-| L7, L8 | drop | Unless the owner still measures with them |
-| L9 `tools/vm-matrix` | keep | Used by hand, and its test passes |
-| L10 | drop | With the two settings |
-| L11 `EDGE_IMPL` | drop | The edge it selected is gone |
-| L12 | fix | Remove each allowance and see what the compiler reports |
-| L13 | merge | Part of U1 |
-| L14 branches | drop | Delete merged remote branches after the owner agrees |
+| Item | Choice | Recommendation | Done (2026-12-06) |
+|---|---|---|---|
+| 137 working settings (section 2) | keep | Keep. Add a test for any of the 34 without one when it is next changed | Kept; no test added (none of the 34 changed here) |
+| `SWITCH_LOOK` | drop | Remove key, parse, comment and `FILE_ONLY` entry; retire in `live/config-renames` | Done `c38973e`; retired in `config-renames` |
+| `CONTROL_MODULES` | drop | Remove the edge's read; check no installed config still relies on it | Done `457aa5f`; whether an installed config relies on it was not checked (no access to installed configs) |
+| `BORDER_ACTIVE` | drop | `ACCENT` does the job; convert it to `ACCENT` at update where `ACCENT` is missing. Alternative: let it win when set, and change the tests | Done `f530811` `93960cb` `bf72d96` `ac66598` `ed22843`: converted to `ACCENT` at update where `ACCENT` is missing or empty |
+| `CORNERS` | drop | One radius, `WINDOW_CORNERS`. Keep if panels should differ from windows | Done `f565ba3` (with U9) |
+| `IDLE_AUTO_LOCK`, `SLEEP_LOCK` | merge | Into `LOCK_WHEN_AWAY`, converted once at update so nobody loses their lock. Whether `config-renames` can merge two keys was not checked | Done `2dc1252` `9d122f2`: `config-renames` merges switches (`or`); tested |
+| `VRR`, `ADAPTIVE_SYNC` | merge | Rename to `VRR_ENABLED` through `config-renames` | Done `4f6928c`: the line the compositor used (the last of the three) gives `VRR_ENABLED` (`last` in `config-renames`) |
+| `IDLE_SLEEP_TIMEOUT_MIN` | fix | Rename to say screens off | Done `c9a308e`: `SCREENS_OFF_MIN`, renamed at update |
+| `AUTO_ROTATE_INVERT`, `AUTO_ROTATE_OUTPUT` | fix | `autorotate` loads the config (B1). Drop both if no device needs them | Kept (owner); B1 fixed |
+| 40 file-only settings | keep | Owner marks any to drop; add controls only for ones the owner changes | Kept; nothing marked |
+| B1 | fix | Source `config.sh` in the three scripts | Done `eda08b4` |
+| B2 | fix | Goes away with the lock merge | Done `9d122f2` |
+| B3 | fix | Default off in `infynitae-reload` | Done `b3eeb57` |
+| B4 | fix | Last line wins everywhere (U1, U3) | Done `e568e50` `ccdbe7b` `81e6978` `5dcb647` for the readers named in B4; U1, U3 not done |
+| B5 | fix | One word list (U5); un-ignore the passing test | Done `6ea10bd` |
+| B6 | fix | Use the shipped accent (U8) | Done `1583962` |
+| B7 | fix | Reload starts from defaults; border width 1 | Done `268543c` |
+| B8 | fix | Read and write through `config.sh` and `settings.sh` | Done `0fa590e` |
+| B9 | fix | Clamp at 24 | Done `cf0faca` |
+| B10, B11 | fix | Part of U1 | Done `8c457ce` `18b8a2c`, as fixes in place; U1 not done |
+| B12 | fix | Separate task: windows and X11, not settings | Not here (owner): follow-up below |
+| B13 | fix | Load on first sighting; write the failing test first | Done `b85b296` |
+| B14 | fix | Add the test to CI | Done `0b34ac0` |
+| B15 | fix | The clipboard test first | Done `8a8d8ac` `20a2cfb` |
+| C1: five shell tests outside CI | fix | Add them to `ci.yml` | Done `0b34ac0` |
+| U1, U3 | merge | One reader per language | Not done: one reader per language is a rework of every config reader, a task of its own |
+| U2 | merge | `config.sh` everywhere | Partly: `remember-window` in `launch.sh` (`1f1fd87`) and `setup-autologin.sh` (`49661e4`) read and write through `settings.sh`. Left: `infynitae-update-check:12-22` and the shutdown guard's `ExecStop` (`install-lib.sh:739`) source the file themselves; neither key has a rename, and the guard's word list lacks `OFF`, `No` |
+| U4 | merge | `settings.sh set` | Done `0fa590e` (`control-menu`), `1f1fd87` (`remember-window`), `49661e4` (`setup-autologin.sh`, new test `tools/test-setup-autologin`) |
+| U5 | merge | One word list | Done `6ea10bd` |
+| U6, U7 | merge | One shell file for notify and log | U7 done `c1b009c`: `log()` is in `log-rotate.sh`. U6 not done: the three `notify()` copies differ (`infynitae-disk-guard` takes an urgency, `infynitae-format-drive` also logs what it said), and `infynitae-disk-guard` runs from a systemd timer without reading the checkout, so a shared file would make its warnings depend on finding the checkout |
+| U8 | merge | One source or a comparing test | Done `9e82853`: a comparing test (`tools/test-config-defaults`, 18 checks) |
+| U9 | merge | With the `CORNERS` choice | Done `f565ba3` |
+| U10 | merge | With the lock merge | Done `9d122f2` |
+| U11 | merge | New name with fallback for one release | Done `bfa2eea`: the edge writes `infynitae-edge.features`; the scripts read both names until an edge from before 2026-12-06 is gone |
+| U12 | merge | `keys.rs` as the source, with the comparing test | Done `fc5cdbd`: a core test reads the edge's list; it found `CLUSTER_LAYOUT`, `CLUSTER_BY_APP` missing and Super+M not shown for `WINDOW_MENU`, now added |
+| U13 | merge | With U8 | Done `9e82853` (with U8) |
+| L1 `experiments/` | drop | History stays in git; fix the comments that point there | Done `1c690a4` |
+| L2 `docs/archive/` | keep | Already hidden; drop only if checkout size matters | Kept |
+| L3 `AUDIT_CONFIG.md` | merge | Move what is still open into this table's follow-up, then archive and update the ignore messages | Done `11775d6`; open findings below |
+| L4, L5 | merge | Move to `docs/archive` after their open items are carried over | Not done: their open items were not sorted out item by item, and moving them unsorted would lose them |
+| L6 `live/infynitae.desktop` | drop | The installer writes its own | Done `c4fc5aa` |
+| L7, L8 | drop | Unless the owner still measures with them | Done `8ed9ca0` (owner: drop) |
+| L9 `tools/vm-matrix` | keep | Used by hand, and its test passes | Kept |
+| L10 | drop | With the two settings | Done `c38973e` `457aa5f` |
+| L11 `EDGE_IMPL` | drop | The edge it selected is gone | Done `9820d8d` |
+| L12 | fix | Remove each allowance and see what the compiler reports | Done `cdfade1`: two removed; the two that `tools/verify-architecture` needs stay |
+| L13 | merge | Part of U1 | Not done (part of U1) |
+| L14 branches | drop | Delete merged remote branches after the owner agrees | Not done: deleting a remote branch is a push. List below |
+| Gates | | | `7a051d5` clears four clippy errors that `ccdbe7b`, `b85b296`, `9d122f2` and `c9a308e` added; `8c9f511` makes `tools/test-launch-actions` record the checkout, which `6ea10bd` made `launch.sh` need |
+
+### Follow-up
+
+- B12 (owner: not in this rework): the seven ignored tests named in B12, about layer surfaces,
+  presentation and X11 keys, need a task of their own.
+- L3: findings of `docs/archive/AUDIT_CONFIG.md` this rework did not settle (not rechecked in code
+  since that audit): 1 for the C helpers (escaped single quotes and `export` lines, with U3);
+  12 (the `[save]`, `[reload]`, `[restart]` tags in `config/config` against what reloads); 13
+  (`CONFIG_FILE` honoured by a few readers only); 14 (`#RRGGBBAA` in the C helpers); 16 (keys
+  that are commented out in `config/config`). Settled here: 2 (B7, B13), 5 (B5), 6 (B6),
+  7 (U10), 8 (B4), 9 (B9), 10 (B1), 11 (L10), 15 (B11); 3 and 4 before it.
+- L14: the 177 remote branches merged into `main` as of the last fetch (2026-12-06), from
+  `git branch -r --merged origin/main`. Deleting them is `git push origin --delete <name>`, which
+  waits for the owner:
+
+```
+child-no-cover ci/freeze-old-edges ci/minimal claude/colour-check claude/drive-numerals
+claude/foreign-apps claude/super-shift-g-magnet control-modules design-pass docs/agent-map
+docs/lab-pause docs/no-emoji docs/no-slop docs/no-slop-2026-11-19 docs/performance
+docs/review-2026-11-10 docs/roadmap-empty edge-control-look edge-faster-slide edge-no-slop
+edge-panels edge-steady-height edge/finish evening-batch feat/dynamic-island feat/edge-apps
+feat/edge-apps-refresh feat/edge-columns feat/edge-drives feat/edge-fetch feat/edge-fills-view
+feat/edge-fluid feat/edge-hover feat/edge-input feat/edge-mockup-polish feat/edge-network-sound
+feat/edge-notify feat/edge-polish feat/edge-polish-2 feat/edge-polish2 feat/edge-rework
+feat/edge-rs feat/edge-scan-replay feat/edge-tests feat/edge-wifi-mic feat/edit-mode-v2
+feat/focus-priority feat/format-drive feat/handheld-panel-orientation feat/install-speed
+feat/lighter-helpers feat/low-latency-defaults feat/net-icon feat/one-corner feat/remember-window
+feat/replay-auto feat/share-picker feat/shot feat/super-space-focus feat/super-tab-mru
+feat/super-w-launcher feat/tablet-pen feat/touchscreen-tablet-mode feat/true-fullscreen
+feat/unified-harmony feat/window-controls feat/window-corners feat/window-menu fix/batch-2026-11-15
+fix/config-audit-small fix/edge-controls fix/edge-over-filled-window fix/edge-test-no-real-commands
+fix/everyday-use-round1 fix/focus-audit-rest fix/format-no-password
+fix/fullscreen-comes-back-on-top fix/fullscreen-first-map fix/game-input-fullscreen
+fix/glide-at-refresh fix/glide-first-step fix/hover-after-camera-move fix/hover-focus-held-button
+fix/layers-after-fullscreen fix/lock-dumpable fix/lock-hardening fix/lock-seeds
+fix/maximize-free-space fix/modifiers-cleared-on-leave fix/mosquitos fix/no-emoji fix/open-in-view
+fix/panels-over-fullscreen fix/popup-grab-before-lock-focus fix/presentation-audit-rest
+fix/presentation-audit-small fix/release-on-device-removal fix/replay-fallback fix/scripts-audit
+fix/security-review fix/shot-clipboard-nonblocking fix/shutdown-test-race
+fix/strict-successor-keeps-panel fix/super-in-fullscreen fix/tearing-off-and-cursor
+fix/theme-sync-stamp fix/toplevel-outputs fix/window-followups fix/window-states
+fix/wlr-portal-after-restart fix/x11-close-and-zoom fix/x11-minimize-focus frames fullscreen-stays
+keep-on-top lean/edge-profile lean/log-caps lean/recorder-pipe lean/restore-writes
+lean/session-tidy lean/theme-sync lock-test-wait maximize-moves-only-itself minimize
+night/config-defaults night/docs-status night/edge-ask-orphan night/edge-ask-title-stdin
+night/edge-r11 night/edge-telemetry2 night/efficacy-fast night/gaming-tearing night/keyring-session
+night/latency-direct night/lock-fixes night/newcomer night/perf-gamemode-idle night/perf-logger
+night/perf-logger2 night/perf-toplevels night/reload-defaults night/replay-gsr night/restore-zoom
+night/scripts-drives night/scripts-session night/scripts-settings night/tests-sealed
+no-cover-anywhere open-maximized open-maximized-free osk overhaul/2-edge-look
+overhaul/2b-edge-default-top overhaul/2c-notify-look overhaul/merge-4a overhaul/merge-4cd
+overhaul/phase1-lock panel-edit panel-feel panel-grid panel-modules panel-pixels panel-smooth
+perf/latency-margin perf/stalls-and-games portal-settings qt-follows-theme resize-moves-only-itself
+shell-batch slow-turns successor-free-space super-space-fills-screen test/everyday-use theme-lean
+wip/latency-schedule wip/touch-canvas wip/touch-three-finger
+```
+
+## 9. Not DE
+
+Things in the checkout that belong to another of the owner's projects or to the owner's own
+machine rather than to the desktop (owner 2026-12-06: "keep everything DE to DE and other stuff
+to its own stuff"). Found by searching for the lab, Melodyae, agy, the owner's drives and paths.
+
+| Item | Where | What it is | Done or proposed |
+|---|---|---|---|
+| Lab integration | `MONITOR_LOG_DIR` setting, the GPU card's Training line and its Pause button (it created a `GAME_PAUSE` file), `parse_lab_log` in the edge | Showed and paused the owner's AI training from the panels | Removed `2121e0c`; `MONITOR_LOG_DIR` retired in `live/config-renames`, tested in `tools/test-config-renames` |
+| Lab mentions in comments | Monitor card comments | Named the lab row removed above | Removed `f4d3066` |
+| Lab mentions in docs | `docs/EDGE_DESIGN.md:62`, `docs/PERFORMANCE-LINUX.md` row 4 | The memory card design and the gaming advice named the lab | Removed `bb90d51` |
+| Melodyae extras | `live/edge-apps/src/cards/music.rs:632-639,793`; `docs/EDGE_APPS.md:515,665-667`; `docs/EDGE_DESIGN.md:86,90` | The music card reads lyrics and the queue from Melodyae's own D-Bus interface `app.melodyae.Extras`, falling back to the standard MPRIS track list | Proposed, unsure: it costs nothing when Melodyae is absent, but names another project in the DE. Keep, or drop and read only standard MPRIS |
+| `INFYNITAE_NO_FOCUS=1` | `crates/infynitae-wayland/src/launch.rs:197-199` | A program started with this variable never takes the focus; made for agy-task's watch window and undocumented | Proposed, unsure: the rule is generic, only the comment names agy-task. Document it as a DE feature, or drop it |
+| Roman drive names by default | `DRIVE_NAMES="roman"` in `config/config:551`, `live/infynitae-drive-name`, `docs/DRIVES.md` | Names new drives I, II, III as on the owner's desktop | Proposed, unsure: the owner's naming as everyone's default. Keep, or make plain labels the default |
+| Owner's drive in an example | `config/config:787` `#REPLAY_DISK_DIR="/mnt/III/replay"` | An example path from the owner's machine | Proposed: a path without the owner's drive name |
+
+Kept as they are: the lab pause rule in `CLAUDE.md` (it is for agents building on the owner's
+machine, nothing ships it), the projects named in `docs/NO_SLOP.md`, owner paths inside test
+fixtures, the mockups, the Steam, Proton, gamemode and Discord mentions (apps people run on a
+desktop), and the protected process list in the monitor card.
