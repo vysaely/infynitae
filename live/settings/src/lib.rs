@@ -56,7 +56,7 @@ pub struct Setting {
 }
 
 /// One "Automatic or an installed app with these desktop categories" setting.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct FoundSetting {
     pub key: &'static str,
     pub name: &'static str,

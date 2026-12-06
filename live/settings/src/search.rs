@@ -3,11 +3,10 @@
 //! letter missing, added, changed or two swapped). Where it matches weighs too: the label most,
 //! then the row's other words, its page and heading, its choices, its config key.
 //!
-//! The index is the tables themselves (`settings`) and the Tasks pages; nothing is built at run
+//! The index is the tables themselves (`pages::rows`) and the Tasks pages; nothing is built at run
 //! time. What the window adds (running processes, config keys no page shows) it passes as `Doc`s.
 
-use crate::pages::{self, Page};
-use crate::{Control, LookControl};
+use crate::pages::{self, Page, Row};
 
 /// At most this many results.
 pub const CAP: usize = 12;
@@ -38,22 +37,10 @@ pub struct Doc<'a> {
     pub key: &'a str,
 }
 
-/// One setting row as the search sees it.
-#[derive(Clone, Copy, Debug)]
-pub struct Entry {
-    pub page: Page,
-    /// the heading the row sits under on its page; "" for none
-    pub heading: &'static str,
-    pub label: &'static str,
-    pub key: &'static str,
-    pub also: &'static [&'static str],
-    pub choices: &'static [(&'static str, &'static str)],
-}
-
 /// A result from the index.
 #[derive(Clone, Copy, Debug)]
 pub enum Static {
-    Setting(Entry),
+    Setting(Row),
     Page(Page),
 }
 
@@ -65,76 +52,9 @@ pub struct Found<T> {
     pub item: T,
 }
 
-fn row(page: Page, heading: &'static str, s: &crate::Setting) -> Entry {
-    let choices = match s.control {
-        Control::Pick(c) => c,
-        _ => &[],
-    };
-    Entry {
-        page,
-        heading,
-        label: s.name,
-        key: s.key,
-        also: s.also,
-        choices,
-    }
-}
-
-fn look_row(heading: &'static str, r: &crate::LookRow) -> Entry {
-    let choices = match r.control {
-        LookControl::Pick(c) => c,
-        _ => &[],
-    };
-    Entry {
-        page: Page::Appearance,
-        heading,
-        label: r.name,
-        key: r.key,
-        also: r.also,
-        choices,
-    }
-}
-
-/// Every setting row of every table.
-pub fn settings() -> impl Iterator<Item = Entry> {
-    let tables: [(Page, &'static [crate::Setting]); 9] = [
-        (Page::Display, pages::display::TABLE),
-        (Page::Windows, pages::windows::TABLE),
-        (Page::Input, pages::input::TABLE),
-        (Page::Apps, pages::apps::TABLE),
-        (Page::Games, pages::games::TABLE),
-        (Page::Recording, pages::recording::TABLE),
-        (Page::Lock, pages::lock::TABLE),
-        (Page::Privacy, pages::privacy::TABLE),
-        (Page::Advanced, pages::advanced::TABLE),
-    ];
-    let looks: [(&'static str, &'static [crate::LookRow]); 3] = [
-        ("", pages::look::TABLE_APPEARANCE),
-        ("Wallpaper", pages::look::TABLE_WALLPAPER),
-        ("Fonts, icons, cursor", pages::look::TABLE_FONTS),
-    ];
-    let found = pages::apps::FOUND.iter().map(|f| Entry {
-        page: Page::Apps,
-        heading: "",
-        label: f.name,
-        key: f.key,
-        also: f.also,
-        choices: &[],
-    });
-    tables
-        .into_iter()
-        .flat_map(|(page, t)| t.iter().map(move |s| row(page, "", s)))
-        .chain(
-            looks
-                .into_iter()
-                .flat_map(|(h, t)| t.iter().map(move |r| look_row(h, r))),
-        )
-        .chain(found)
-}
-
 /// The settings and the Tasks pages, as candidates for `rank`.
 pub fn index() -> impl Iterator<Item = (Group, Static)> {
-    settings()
+    pages::rows()
         .map(|e| (Group::Settings, Static::Setting(e)))
         .chain(
             Page::ALL
@@ -149,10 +69,10 @@ impl Static {
     pub fn doc(&self) -> Doc<'static> {
         match self {
             Static::Setting(e) => Doc {
-                label: e.label,
+                label: e.name,
                 also: e.also,
                 section: [e.page.title(), e.heading],
-                choices: e.choices,
+                choices: e.choices(),
                 key: e.key,
             },
             Static::Page(p) => Doc {
@@ -411,7 +331,7 @@ mod tests {
 
     #[test]
     fn no_config_key_is_in_two_tables() {
-        let mut keys: Vec<&str> = settings().map(|e| e.key).collect();
+        let mut keys: Vec<&str> = pages::rows().map(|e| e.key).collect();
         keys.sort_unstable();
         let twice: Vec<&&str> = keys
             .windows(2)
