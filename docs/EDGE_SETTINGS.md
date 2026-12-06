@@ -336,9 +336,7 @@ and `OVERLAY_PLANES` are on `settings/advanced`.
 | M Show "Shutting down" | Switch | `SHUTDOWN_SCREEN` | | use |
 
 Hidden: "Stop charging at" unless a `/sys/class/power_supply/BAT*/charge_control_end_threshold`
-exists (`live/battery-limit:12`). Left to the file: `IDLE_AUTO_LOCK` and `SLEEP_LOCK` (older
-fallbacks read only when `LOCK_WHEN_AWAY` is unset or empty). `SCREEN_LOCKER` is on
-`settings/advanced`.
+exists (`live/battery-limit:12`). `SCREEN_LOCKER` is on `settings/advanced`.
 
 ### `settings/privacy` (`cards/settings_privacy.rs`)
 

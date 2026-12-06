@@ -1,6 +1,5 @@
 //! Settings: Lock and sleep (docs/EDGE_SETTINGS.md, `settings/lock`): the "Lock & idle" keys
-//! and BATTERY_LIMIT. Left to the file: IDLE_AUTO_LOCK, SLEEP_LOCK; SCREEN_LOCKER is on
-//! `settings/advanced`.
+//! and BATTERY_LIMIT. SCREEN_LOCKER is on `settings/advanced`.
 
 use super::settings_rows::{After, Control, Setting, TableCard};
 use crate::card::{render_value, Action, Card, Cx, Data, Event, Hits, Rect, Source, Status};
@@ -187,30 +186,6 @@ impl Card for LockCard {
             self.inner.table = if d.supported { TABLE } else { TABLE_NO_BATTERY };
             return changed;
         }
-        if key == "config" {
-            if let Some(d) = data.downcast_ref::<super::settings_rows::ConfigData>() {
-                // Configs from before LOCK_WHEN_AWAY only have IDLE_AUTO_LOCK / SLEEP_LOCK: derive
-                // the shown state without pretending LOCK_WHEN_AWAY was already in the file.
-                if !d.now.get("LOCK_WHEN_AWAY").is_some_and(|v| !v.is_empty()) {
-                    let legacy: Vec<&str> = ["IDLE_AUTO_LOCK", "SLEEP_LOCK"]
-                        .into_iter()
-                        .filter_map(|k| d.now.get(k).map(String::as_str).filter(|v| !v.is_empty()))
-                        .collect();
-                    if !legacy.is_empty() {
-                        let shown = if legacy.iter().any(|v| v.eq_ignore_ascii_case("true")) {
-                            "true"
-                        } else {
-                            "false"
-                        };
-                        let mut migrated = d.clone();
-                        migrated
-                            .default
-                            .insert("LOCK_WHEN_AWAY".into(), shown.into());
-                        return self.inner.apply(key, &migrated as &dyn Any);
-                    }
-                }
-            }
-        }
         self.inner.apply(key, data)
     }
 
@@ -324,11 +299,8 @@ mod tests {
         }
         let cfg = include_str!("../../../../config/config");
         assert!(def.contains_key("SCREEN_LOCKER"));
-        assert!(cfg.contains("#IDLE_AUTO_LOCK="));
-        assert!(cfg.contains("#SLEEP_LOCK="));
-        assert!(!TABLE
-            .iter()
-            .any(|s| matches!(s.key, "SCREEN_LOCKER" | "IDLE_AUTO_LOCK" | "SLEEP_LOCK")));
+        assert!(!cfg.contains("IDLE_AUTO_LOCK=") && !cfg.contains("SLEEP_LOCK="));
+        assert!(!TABLE.iter().any(|s| s.key == "SCREEN_LOCKER"));
         let keys_full: Vec<&str> = TABLE
             .iter()
             .filter(|s| s.key != "BATTERY_LIMIT")
@@ -549,26 +521,6 @@ mod tests {
             out,
             vec![Action::Run(
                 "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" log BATTERY_LIMIT 'a'\\''b' && sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" set BATTERY_LIMIT '90' >/dev/null 2>&1 && sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/battery-limit\" '90' >/dev/null 2>&1".into()
-            )]
-        );
-
-        // Legacy migration without LOCK_WHEN_AWAY: both false -> switch off (click sets true)
-        let mut legacy = LockCard::default();
-        legacy.apply("battery_limit", &supported(false) as &dyn Any);
-        legacy.apply(
-            "config",
-            &data(
-                &[("IDLE_AUTO_LOCK", "false"), ("SLEEP_LOCK", "false")],
-                &[("LOCK_WHEN_AWAY", "true")],
-                &[],
-            ) as &dyn Any,
-        );
-        let mut out = Vec::new();
-        assert!(legacy.event(&press(ROW + 10 + 1), &cx, &mut out));
-        assert_eq!(
-            out,
-            vec![Action::Run(
-                "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" log LOCK_WHEN_AWAY - && sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" set LOCK_WHEN_AWAY 'true' >/dev/null 2>&1 && sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/infynitae-reload\" sleep-lock >/dev/null 2>&1".into()
             )]
         );
     }

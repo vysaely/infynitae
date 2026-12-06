@@ -325,7 +325,7 @@ esac
 # 6e4. One watcher of the system bus, infynitae-bus-watch, for two things: USB drives and SD cards
 # mount when plugged in (infynitae-automount, through udisks2: AUTOMOUNT), and the screen locks
 # before the machine sleeps (the lid, the power button), so it wakes locked (infynitae-sleep-lock:
-# LOCK_WHEN_AWAY, fallback SLEEP_LOCK). Installed before 2026-11-25, without the watcher, each
+# LOCK_WHEN_AWAY). Installed before 2026-11-25, without the watcher, each
 # script watches the bus itself.
 AUTOMOUNT_BIN=""
 SLEEP_LOCK_BIN=""
@@ -335,7 +335,7 @@ if infy_on "${AUTOMOUNT:-true}"; then
         udiskie --no-tray --notify >/dev/null 2>&1 &
     fi
 fi
-if infy_on "${LOCK_WHEN_AWAY:-${SLEEP_LOCK:-true}}"; then
+if infy_on "${LOCK_WHEN_AWAY:-true}"; then
     SLEEP_LOCK_BIN=$(infy_bin infynitae-sleep-lock || true)
 fi
 BUS_WATCH_BIN=$(infy_bin infynitae-bus-watch || true)

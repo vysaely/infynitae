@@ -1427,13 +1427,6 @@ fn lock_when_away_on(cfg: &ConfigData) -> bool {
     if let Some(v) = now_val("LOCK_WHEN_AWAY") {
         return v.eq_ignore_ascii_case("true");
     }
-    let legacy: Vec<&str> = ["IDLE_AUTO_LOCK", "SLEEP_LOCK"]
-        .into_iter()
-        .filter_map(now_val)
-        .collect();
-    if !legacy.is_empty() {
-        return legacy.iter().any(|v| v.eq_ignore_ascii_case("true"));
-    }
     cfg.value("LOCK_WHEN_AWAY")
         .trim()
         .eq_ignore_ascii_case("true")
@@ -2297,8 +2290,8 @@ mod tests {
         apply_all_sources(&mut card, &dir, &cfg);
         assert!(card.summary(0, &cx).contains("from wallpaper"));
 
-        // Lock group (index 7): default on; LOCK_WHEN_AWAY=false overrides legacy true;
-        // legacy all-false without LOCK_WHEN_AWAY shows off; legacy true shows lock when away.
+        // Lock group (index 7): default on, off with LOCK_WHEN_AWAY=false. The old SLEEP_LOCK
+        // is converted at update (live/config-renames), so it is not read here.
         let mut lock_cfg = full_config_data();
         apply_all_sources(&mut card, &dir, &lock_cfg);
         assert!(card.summary(7, &cx).contains("lock when away"));
@@ -2307,16 +2300,6 @@ mod tests {
         lock_cfg.now.insert("SLEEP_LOCK".into(), "true".into());
         apply_all_sources(&mut card, &dir, &lock_cfg);
         assert!(!card.summary(7, &cx).contains("lock when away"));
-
-        lock_cfg.now.remove("LOCK_WHEN_AWAY");
-        lock_cfg.now.insert("IDLE_AUTO_LOCK".into(), "false".into());
-        lock_cfg.now.insert("SLEEP_LOCK".into(), "false".into());
-        apply_all_sources(&mut card, &dir, &lock_cfg);
-        assert!(!card.summary(7, &cx).contains("lock when away"));
-
-        lock_cfg.now.insert("SLEEP_LOCK".into(), "true".into());
-        apply_all_sources(&mut card, &dir, &lock_cfg);
-        assert!(card.summary(7, &cx).contains("lock when away"));
 
         // Apps group (index 5): SESSION_RESTORE's three values
         let mut apps_cfg = full_config_data();

@@ -664,18 +664,6 @@ LOCK_WHEN_AWAY="true"
     # default: true
     # options: true  · false
 
-#IDLE_AUTO_LOCK="true"
-    # Older per-trigger setting for locking when idle screens go off (Super+Shift+I: stay awake);
-    # read only when LOCK_WHEN_AWAY is unset or empty (when LOCK_WHEN_AWAY is set, it wins)
-    # default: unset (follows LOCK_WHEN_AWAY)
-    # options: unset (commented)  · true  · false
-
-#SLEEP_LOCK="true"
-    # Older per-trigger setting for locking before sleep or lid close; read only when
-    # LOCK_WHEN_AWAY is unset or empty (when LOCK_WHEN_AWAY is set, it wins) [reload]
-    # default: unset (follows LOCK_WHEN_AWAY)
-    # options: unset (commented)  · true  · false
-
 SHUTDOWN_SCREEN="true"
     # Show the "Rebooting…" / "Shutting down…" screen on reboot or power off [use]
     # default: true

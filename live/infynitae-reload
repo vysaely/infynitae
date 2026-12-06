@@ -309,7 +309,7 @@ reload_bus_watch() {
     else
         echo "automount: stopped"
     fi
-    if infy_on "${LOCK_WHEN_AWAY:-${SLEEP_LOCK:-true}}"; then
+    if infy_on "${LOCK_WHEN_AWAY:-true}"; then
         s=$(first "$BIN_DIR/infynitae-sleep-lock" "$LIVE/infynitae-sleep-lock") || s=""
     else
         echo "sleep-lock: stopped (LOCK_WHEN_AWAY is off)"

@@ -84,7 +84,8 @@ check "ACCENT wins over BORDER_ACTIVE in settings.sh" "$got" "#1188ee"
 got=$(sh -c 'ACCENT=""; BORDER_ACTIVE="#cc70a9"; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_ACCENT"')
 check "empty ACCENT falls back to BORDER_ACTIVE in settings.sh" "$got" "#cc70a9"
 
-# 8. LOCK_WHEN_AWAY drives sleep-lock with SLEEP_LOCK fallback in reload and session.sh
+# 8. LOCK_WHEN_AWAY drives sleep-lock in reload and session.sh. The old SLEEP_LOCK is merged into
+# it by live/config.sh and at update (tools/test-config-renames), not read here
 reload_check() {
     TMP_RL=$(mktemp -d)
     # the sleep lock is one of reload_bus_watch's two feeds (2026-11-25): its own lines
@@ -92,16 +93,13 @@ reload_check() {
     got=$(sh -c "BIN_DIR=$TMP_RL; LIVE=$TMP_RL; stop_helper() { :; }; first() { echo dummy; }; spawn() { :; }; . $TMP_RL/fn.sh; AUTOMOUNT=false; $1; reload_bus_watch" | grep '^sleep-lock' | tr '\n' ' ')
     rm -rf "$TMP_RL"
 }
-reload_check 'unset LOCK_WHEN_AWAY SLEEP_LOCK'
+reload_check 'unset LOCK_WHEN_AWAY'
 check "reload sleep-lock defaults on" "$got" "sleep-lock: restarted "
-reload_check 'unset LOCK_WHEN_AWAY; SLEEP_LOCK=false'
-check "reload sleep-lock falls back to SLEEP_LOCK=false" "$got" "sleep-lock: stopped (LOCK_WHEN_AWAY is off) "
+reload_check 'LOCK_WHEN_AWAY=false'
+check "reload sleep-lock stops with LOCK_WHEN_AWAY=false" "$got" "sleep-lock: stopped (LOCK_WHEN_AWAY is off) "
 reload_check 'LOCK_WHEN_AWAY=false; SLEEP_LOCK=true'
-check "reload sleep-lock prefers LOCK_WHEN_AWAY=false over SLEEP_LOCK=true" "$got" "sleep-lock: stopped (LOCK_WHEN_AWAY is off) "
-reload_check 'LOCK_WHEN_AWAY=""; SLEEP_LOCK=false'
-check "reload sleep-lock empty LOCK_WHEN_AWAY falls back to SLEEP_LOCK=false" "$got" "sleep-lock: stopped (LOCK_WHEN_AWAY is off) "
-got=$(sh -c 'infy_on() { [ "$1" = "true" ] || [ "$1" = "1" ] || [ "$1" = "yes" ]; }; LOCK_WHEN_AWAY=false SLEEP_LOCK=true; sed -n "/LOCK_WHEN_AWAY:-/{p;q}" live/session.sh | grep -q "LOCK_WHEN_AWAY:-" && if infy_on "${LOCK_WHEN_AWAY:-${SLEEP_LOCK:-true}}"; then echo on; else echo off; fi')
-check "session.sh prefers LOCK_WHEN_AWAY over SLEEP_LOCK" "$got" "off"
+check "reload sleep-lock reads only LOCK_WHEN_AWAY" "$got" "sleep-lock: stopped (LOCK_WHEN_AWAY is off) "
+check "session.sh reads only LOCK_WHEN_AWAY" "$(grep -c 'infy_on "${LOCK_WHEN_AWAY:-true}"' live/session.sh)" 1
 
 # 9. A reload starts the on-screen keyboard when OSK is not off and it is not running
 osk_check() {
