@@ -880,6 +880,40 @@ check "the menu: the ticked extras, with the recorder for the replay" "$(PATH="$
     install_menu >/dev/null 2>&1; echo "$WITH / $REPLAY_BUFFER / $FOREIGN_APPS"')" "music recorder / true / false"
 check "the menu: the extras unticked" \
     "$(grep -o 'recorder Screen recording (ffmpeg) OFF\|music Music card on the edge OFF\|foreign-apps Windows and Android programs, in a sandbox OFF' "$TMP/menu-checklist" | wc -l)" "3"
+# build-helpers.sh builds the parts of the chosen extras only, and every part without the
+# argument (CI); stand-in compilers log what they were asked to build and build nothing
+bh_bin="$TMP/bh-bin"
+mkdir -p "$bh_bin"
+printf '#!/bin/sh\nexit 0\n' > "$bh_bin/pkg-config"
+cat > "$bh_bin/gcc" <<EOF
+#!/bin/sh
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && basename "\$2" .new >> "$TMP/bh.log"; shift; done
+exit 1
+EOF
+cat > "$bh_bin/cargo" <<EOF
+#!/bin/sh
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+        --manifest-path) printf '%s' "\$(basename "\$(dirname "\$2")")" >> "$TMP/bh.log" ;;
+        --features) printf ' [%s]' "\$(echo \$2)" >> "$TMP/bh.log" ;;
+    esac
+    shift
+done
+echo >> "$TMP/bh.log"
+exit 1
+EOF
+chmod +x "$bh_bin/pkg-config" "$bh_bin/gcc" "$bh_bin/cargo"
+build_helpers() {
+    rm -f "$TMP/bh.log"
+    # it fails: the stand-ins build nothing
+    PATH="$bh_bin:$PATH" sh "$REPO_DIR/live/build-helpers.sh" "$REPO_DIR" "$TMP/bh-out" "$@" >/dev/null 2>&1 || true
+    grep -E 'record-stream|sandbox-socket|winapp|edge-apps' "$TMP/bh.log" | paste -sd, -
+}
+check "build-helpers: no extra chosen" "$(build_helpers "")" "edge-apps []"
+check "build-helpers: the chosen extras" "$(build_helpers "music recorder foreign-apps")" \
+    "edge-apps [music],infynitae-record-stream,sandbox-socket,winapp"
+check "build-helpers: every part without the argument" "$(build_helpers)" \
+    "edge-apps [games music chat],infynitae-record-stream,sandbox-socket,winapp"
 check "install.sh --help lists --with-all" \
     "$("$REPO_DIR/install.sh" --help | grep -c -- '--with-all' || true)" "1"
 
