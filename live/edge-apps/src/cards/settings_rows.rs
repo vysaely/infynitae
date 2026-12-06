@@ -372,13 +372,9 @@ fn fmt_number(v: f64) -> String {
 }
 
 /// Whether a switch shows on: its own word, or for a true/false switch any word the compositor
-/// reads as on (parse_bool: 1, yes, on), so an older "1" line still shows on.
+/// reads as on, so an older "1" line still shows on.
 fn switch_on(value: &str, on: &str) -> bool {
-    value.eq_ignore_ascii_case(on)
-        || (on == "true"
-            && ["1", "yes", "on"]
-                .iter()
-                .any(|w| value.eq_ignore_ascii_case(w)))
+    value.eq_ignore_ascii_case(on) || (on == "true" && crate::config::is_on(value))
 }
 
 fn snap(v: f64, min: f64, max: f64, step: f64) -> f64 {

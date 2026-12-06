@@ -708,6 +708,11 @@ static void expand_tilde(char *path, size_t max_len) {
 
 static int g_parallax;  /* WALLPAPER_PARALLAX, read with the config */
 
+/* a switch is on for 1, true, yes or on in any case, as the compositor and infy_on read it */
+static int cfg_on(const char *v) {
+    return !strcasecmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on");
+}
+
 static void load_config_defaults(char *target, size_t target_sz, char *mode, size_t mode_sz) {
     const char *home = getenv("HOME");
     if (!home) return;
@@ -758,8 +763,7 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
         } else if (strcmp(key, "WALLPAPER_MODE") == 0 && mode[0] == '\0') {
             snprintf(mode, mode_sz, "%s", val);
         } else if (strcmp(key, "WALLPAPER_PARALLAX") == 0) {
-            g_parallax = !strcasecmp(val, "strong") ? 2 : (!strcasecmp(val, "subtle") || !strcasecmp(val, "on") ||
-                                                          !strcasecmp(val, "true")) ? 1 : 0;
+            g_parallax = !strcasecmp(val, "strong") ? 2 : (!strcasecmp(val, "subtle") || cfg_on(val)) ? 1 : 0;
         }
     }
     fclose(f);

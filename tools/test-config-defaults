@@ -111,6 +111,25 @@ rm -rf "$TMP_RS"
 check "reload: SESSION_RESTORE left out is off" "$got" "restore: stopped (SESSION_RESTORE is off)"
 check "session.sh: SESSION_RESTORE left out is off" "$(grep -c 'infy_on "${SESSION_RESTORE:-false}"' live/session.sh)" 1
 
+# 8c. A switch is on for 1, true, yes or on in any case, as infy_on reads it (audit B5)
+TMP_YN=$(mktemp -d)
+mkdir -p "$TMP_YN/bin" "$TMP_YN/home/.local/bin"
+printf '#!/bin/sh\necho sent\n' > "$TMP_YN/bin/notify-send"
+printf '#!/bin/sh\n' > "$TMP_YN/home/.local/bin/infynitae-edge"
+ln -s infynitae-edge-apps "$TMP_YN/edge-link"
+chmod +x "$TMP_YN/bin/notify-send" "$TMP_YN/home/.local/bin/infynitae-edge"
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^notify_toast() {/,/^}/p' live/record/infynitae-recorder; } > "$TMP_YN/rec.sh"
+got=$(PATH="$TMP_YN/bin:$PATH" sh -c ". $TMP_YN/rec.sh; RECORD_NOTIFY=yes; notify_toast t m")
+check "recorder: RECORD_NOTIFY=yes shows its notices" "$got" "sent"
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_notifications() {/,/^}/p' live/infynitae-reload; } > "$TMP_YN/rn.sh"
+mkdir -p "$TMP_YN/bindir" && mv "$TMP_YN/edge-link" "$TMP_YN/bindir/infynitae-edge"
+got=$(sh -c "BIN_DIR=$TMP_YN/bindir; stop_helper() { :; }; pids_of() { return 1; }; command() { [ \"\$2\" = mako ]; }; spawn() { :; }; . $TMP_YN/rn.sh; ENABLE_EDGE=off; reload_notifications")
+check "reload: ENABLE_EDGE=off leaves notifications to a daemon" "$got" "notifications: restarted (mako)"
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^edge_on() {/,/^}/p' live/launch.sh; } > "$TMP_YN/eo.sh"
+got=$(HOME="$TMP_YN/home" sh -c ". $TMP_YN/eo.sh; ENABLE_EDGE=OFF; edge_on && echo on || echo off")
+check "launch.sh: ENABLE_EDGE=OFF is off" "$got" "off"
+rm -rf "$TMP_YN"
+
 # 9. A reload starts the on-screen keyboard when OSK is not off and it is not running
 osk_check() {
     TMP_RL=$(mktemp -d)

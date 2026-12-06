@@ -566,7 +566,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: LockCard only treats exact \"true\" as enabled"]
     fn audit_config_lock_card_accepts_shell_bool_tokens() {
         let th = Theme::from_config(&crate::config::Config::from_text(""));
         let cx = test_cx(&th);

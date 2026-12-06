@@ -518,6 +518,14 @@ fn line_pair(raw: &str) -> Option<(&str, &str)> {
     p.split_once('=')
 }
 
+/// Whether a switch's value means on: 1, true, yes or on in any case, the words the compositor
+/// (`parse_bool`) and the shell (`infy_on` in live/config.sh) take.
+pub fn is_on(v: &str) -> bool {
+    ["1", "true", "yes", "on"]
+        .iter()
+        .any(|w| v.trim().eq_ignore_ascii_case(w))
+}
+
 /// A config value as the shell reads it: quoted parts joined (`'O'\''Reilly'` is `O'Reilly`,
 /// as `settings.sh` writes an apostrophe), up to the first blank outside quotes.
 pub fn value_text(v: &str) -> String {
@@ -985,6 +993,16 @@ mod tests {
     #[test]
     fn audit_config_edge_default_accent_is_7aa2f7() {
         assert_eq!(Config::from_text("").accent, [0x7a, 0xa2, 0xf7]);
+    }
+
+    #[test]
+    fn is_on_takes_the_compositors_words() {
+        for w in ["1", "true", "TRUE", "yes", "Yes", "on", " ON "] {
+            assert!(is_on(w), "{w:?}");
+        }
+        for w in ["0", "false", "no", "off", "", "enabled", "2"] {
+            assert!(!is_on(w), "{w:?}");
+        }
     }
 
     #[test]

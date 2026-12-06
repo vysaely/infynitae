@@ -395,10 +395,7 @@ impl SettingsAllCard {
                     _ => String::new(),
                 };
                 let tap = if self.touchpad.is_some_and(|t| t.present)
-                    && cfg
-                        .value("TOUCHPAD_TAP")
-                        .trim()
-                        .eq_ignore_ascii_case("true")
+                    && crate::config::is_on(cfg.value("TOUCHPAD_TAP"))
                 {
                     "touchpad tap".to_string()
                 } else {
@@ -490,7 +487,7 @@ impl SettingsAllCard {
                 apps
             }
             "games" => {
-                let mode = if cfg.value("GAME_MODE").trim().eq_ignore_ascii_case("true") {
+                let mode = if crate::config::is_on(cfg.value("GAME_MODE")) {
                     "Game mode"
                 } else {
                     "Standard"
@@ -1400,7 +1397,7 @@ fn appearance_look_and_accent(cfg: &ConfigData) -> (String, String) {
         other => other.to_string(),
     };
     let theme_mode = cfg.value("THEME_FROM_WALLPAPER").trim();
-    let accent = if theme_mode.eq_ignore_ascii_case("true")
+    let accent = if crate::config::is_on(theme_mode)
         || theme_mode.eq_ignore_ascii_case("accent")
         || theme_mode.eq_ignore_ascii_case("all")
         || theme_mode.eq_ignore_ascii_case("shuffle")
@@ -1425,11 +1422,9 @@ fn appearance_look_and_accent(cfg: &ConfigData) -> (String, String) {
 fn lock_when_away_on(cfg: &ConfigData) -> bool {
     let now_val = |k: &str| cfg.now.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
     if let Some(v) = now_val("LOCK_WHEN_AWAY") {
-        return v.eq_ignore_ascii_case("true");
+        return crate::config::is_on(v);
     }
-    cfg.value("LOCK_WHEN_AWAY")
-        .trim()
-        .eq_ignore_ascii_case("true")
+    crate::config::is_on(cfg.value("LOCK_WHEN_AWAY"))
 }
 
 fn join_space(a: &str, b: &str) -> String {
@@ -2322,7 +2317,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: lock_when_away_on only accepts exact \"true\" instead of compositor/shell bool tokens"]
     fn audit_config_lock_when_away_on_accepts_shell_bool_tokens() {
         let cfg = crate::cards::settings_rows::ConfigData {
             now: parse_config("LOCK_WHEN_AWAY=\"1\"\n"),

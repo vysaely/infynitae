@@ -60,9 +60,7 @@ fi
 # The edge (ENABLE_EDGE) serves Super+W, Super+L, Super+A and Super+V when it is on and installed
 # (EDGE_BIN; its name before 2026-10-31, infynitae-island, until an update builds the new one)
 edge_on() {
-    case "${ENABLE_EDGE:-true}" in
-        0|false|no|off|FALSE|False) return 1 ;;
-    esac
+    infy_on "${ENABLE_EDGE:-true}" || return 1
     for EDGE_BIN in "$HOME/.local/bin/infynitae-edge" "$HOME/.local/bin/infynitae-island"; do
         [ -x "$EDGE_BIN" ] && return 0
     done
