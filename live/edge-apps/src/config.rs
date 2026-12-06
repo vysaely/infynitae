@@ -707,13 +707,13 @@ impl Config {
                 }
                 "CORNERS" => {
                     if let Ok(n) = value_text(v).parse::<f64>() {
-                        c.corners = n.clamp(0.0, 28.0);
+                        c.corners = n.clamp(0.0, 24.0);
                         c.corners_given = true;
                     }
                 }
                 "WINDOW_CORNERS" if !c.corners_given => {
                     if let Ok(n) = value_text(v).parse::<f64>() {
-                        c.corners = n.clamp(0.0, 28.0);
+                        c.corners = n.clamp(0.0, 24.0);
                     }
                 }
                 "THEME_SCHEME" => c.scheme = value_text(v).to_ascii_lowercase(),
@@ -1052,7 +1052,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: edge-apps clamps WINDOW_CORNERS to 28.0 vs compositor 24.0"]
     fn audit_config_edge_window_corners_clamp_matches_compositor_24() {
         assert_eq!(Config::from_text("WINDOW_CORNERS=\"28\"\n").corners, 24.0);
     }

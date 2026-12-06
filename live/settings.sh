@@ -102,11 +102,11 @@ look_load() {
     case "${CORNERS:-${WINDOW_CORNERS:-}}" in
         '' | *[!0-9]*) ;;
         *)
-            # as a number (a leading 0 is not octal here), at most 28
+            # as a number (a leading 0 is not octal here), at most 24 as the compositor draws them
             look_c=${CORNERS:-${WINDOW_CORNERS:-}}
             LOOK_CORNERS=${look_c#"${look_c%%[!0]*}"}
             LOOK_CORNERS=${LOOK_CORNERS:-0}
-            [ "${#LOOK_CORNERS}" -le 2 ] && [ "$LOOK_CORNERS" -le 28 ] || LOOK_CORNERS=28
+            [ "${#LOOK_CORNERS}" -le 2 ] && [ "$LOOK_CORNERS" -le 24 ] || LOOK_CORNERS=24
             ;;
     esac
     LOOK_SMALL_RADIUS=$(( (LOOK_CORNERS * 55 + 50) / 100 ))

@@ -59,6 +59,8 @@ got=$(sh -c 'unset CORNERS; WINDOW_CORNERS=14; . live/settings.sh >/dev/null 2>&
 check "WINDOW_CORNERS alone shapes the interface too" "$got" "14"
 got=$(sh -c 'CORNERS=4 WINDOW_CORNERS=14; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_CORNERS"')
 check "CORNERS given wins for the interface" "$got" "4"
+got=$(sh -c 'unset CORNERS; WINDOW_CORNERS=28; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_CORNERS"')
+check "WINDOW_CORNERS stops at 24, as the compositor's" "$got" "24"
 
 # 5. RECORD_CODEC: default is hevc
 got=$(sed -n 's/^RECORD_CODEC="\${RECORD_CODEC:-\([^}]*\)}".*/\1/p' live/record/infynitae-recorder)
