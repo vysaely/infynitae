@@ -126,36 +126,6 @@ pub fn read_samples_since(dir: &Path, since_unix: i64, now_unix: i64) -> Vec<His
     out
 }
 
-/// Reads the most recent valid sample from the latest `.jsonl` file in `dir`.
-#[allow(dead_code)]
-pub fn read_latest_sample(dir: &Path) -> Option<HistorySample> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    let mut files: Vec<(i64, PathBuf)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name();
-            let day = parse_jsonl_date(name.to_str()?)?;
-            Some((day, e.path()))
-        })
-        .collect();
-    files.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
-    for (_, path) in files {
-        let Ok(tail) = read_file_tail(&path, 32 * 1024) else {
-            continue;
-        };
-        for line in tail.lines().rev() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(sample) = serde_json::from_str::<HistorySample>(trimmed) {
-                return Some(sample);
-            }
-        }
-    }
-    None
-}
-
 // ---------------------------------------------------------------------------------------------
 // Persisted previous /proc/stat totals for zero-sleep 60 s CPU %
 

@@ -8,9 +8,8 @@ use crate::collect::{
     parse_systemctl_failed, parse_update_status, render_now_text,
 };
 use crate::history::{
-    append_and_rotate, notify_new_problems, parse_jsonl_date, read_latest_sample,
-    read_notified_problems, read_samples_since, rotate_old_files, transition_problems,
-    write_cpu_prev, CpuPrev,
+    append_and_rotate, notify_new_problems, parse_jsonl_date, read_notified_problems,
+    read_samples_since, rotate_old_files, transition_problems, write_cpu_prev, CpuPrev,
 };
 use crate::log::{
     collect_log, extract_health_disk_warnings, finalize_events, parse_automount_log,
@@ -852,7 +851,6 @@ fn history_appends_rotates_at_7_days_and_notifies_once_per_problem_transition() 
     let loaded = read_samples_since(&hdir, now - 600, now);
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].timestamp_unix, now);
-    assert_eq!(read_latest_sample(&hdir).unwrap().timestamp_unix, now);
 
     // Disk warning extraction from history only fires on transition into non-ok.
     let mut bad_snap = snap.clone();
