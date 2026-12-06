@@ -26,6 +26,7 @@ WINDOWS_PREFIXES="$WINDOWS_DATA/windows"
 WINDOWS_RUNTIME="$WINDOWS_DATA/windows-runtime"
 WINDOWS_SHARED="$HOME/Windows"
 STEAM_PROTONS="$HOME/.local/share/Steam/compatibilitytools.d"
+RESOLV_CONF=/etc/resolv.conf
 
 note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infynitae "$1" "${2:-}"; }
 fail() {
@@ -79,7 +80,7 @@ broad_folder() {
 # prefix or ~/Windows), FILE_DIR (run; the folder to bind read-write beside the file, may be
 # empty), OFFLINE and X11 ("true" or not).
 sandbox_args() {
-    local mode="$1" uid run_dir
+    local mode="$1" uid run_dir resolv
     uid=$(id -u)
     run_dir="/run/user/$uid"
     SANDBOX=(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try
@@ -99,7 +100,14 @@ sandbox_args() {
             SANDBOX+=(--ro-bind "$top" "$top")
         fi
     done
-    [ "$mode" = run ] && [ "${OFFLINE:-false}" = true ] && SANDBOX+=(--unshare-net)
+    if [ "$mode" = run ] && [ "${OFFLINE:-false}" = true ]; then
+        SANDBOX+=(--unshare-net)
+    else
+        # systemd-resolved makes resolv.conf a link into /run, which is empty here: without its
+        # file no name resolves and the first setup cannot download Proton
+        resolv=$(realpath -e "$RESOLV_CONF" 2>/dev/null)
+        case "$resolv" in '' | /etc/* | /usr/*) ;; *) SANDBOX+=(--ro-bind "$resolv" "$resolv") ;; esac
+    fi
     [ -S "${XDG_RUNTIME_DIR:-}/pipewire-0" ] && SANDBOX+=(--bind "$XDG_RUNTIME_DIR/pipewire-0" "$run_dir/pipewire-0")
     [ -S "${XDG_RUNTIME_DIR:-}/pulse/native" ] && SANDBOX+=(--bind "$XDG_RUNTIME_DIR/pulse/native" "$run_dir/pulse/native")
     if [ "$mode" = setup ]; then

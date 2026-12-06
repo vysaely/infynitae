@@ -111,6 +111,21 @@ sandbox_args run
 check "--offline unshares the network" "$(has --unshare-net && echo yes)" "yes"
 OFFLINE=false
 
+# systemd-resolved: /etc/resolv.conf is a link into /run, which the sandbox replaces
+mkdir -p "$TMP/resolve"
+echo "nameserver 127.0.0.53" > "$TMP/resolve/stub-resolv.conf"
+ln -s "$TMP/resolve/stub-resolv.conf" "$TMP/resolv.conf"
+RESOLV_CONF="$TMP/resolv.conf"
+sandbox_args run
+check "a linked resolv.conf's file is bound" \
+    "$(mounts | grep -cxF -- "--ro-bind $TMP/resolve/stub-resolv.conf -> $TMP/resolve/stub-resolv.conf")" "1"
+sandbox_args setup
+check "and also for setup, which downloads Proton" \
+    "$(mounts | grep -cxF -- "--ro-bind $TMP/resolve/stub-resolv.conf -> $TMP/resolve/stub-resolv.conf")" "1"
+check "not with --offline" \
+    "$(OFFLINE=true; sandbox_args run; mounts | grep -c -- "$TMP/resolve" || true)" "0"
+RESOLV_CONF=/etc/resolv.conf
+
 # a portable program: its own folder is bound read-write, unless the folder is a broad one
 mkdir -p "$HOME/games/tool" "$HOME/Pictures" "$HOME/.config"
 printf 'XDG_PICTURES_DIR="$HOME/Pictures"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n' > "$HOME/.config/user-dirs.dirs"
