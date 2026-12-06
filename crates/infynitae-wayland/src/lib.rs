@@ -1453,7 +1453,8 @@ impl WaylandState {
                                 "rts" => self
                                     .core
                                     .set_pan_mode(infynitae_core::navigation::PanMode::Rts),
-                                // empty is unset: the default, as at start (AUDIT_CONFIG finding 3)
+                                // empty is unset: the default, as at start
+                                // (docs/archive/AUDIT_CONFIG.md finding 3)
                                 "free" | "" => self
                                     .core
                                     .set_pan_mode(infynitae_core::navigation::PanMode::Free),
