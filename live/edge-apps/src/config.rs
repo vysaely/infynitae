@@ -512,7 +512,7 @@ pub fn writable(value: &str) -> bool {
 
 /// A config line's key and its raw value (`export ` allowed); a comment line gives a key starting
 /// with `#` that matches nothing.
-fn line_pair(raw: &str) -> Option<(&str, &str)> {
+pub(crate) fn line_pair(raw: &str) -> Option<(&str, &str)> {
     let p = raw.trim_start_matches([' ', '\t']);
     let p = p.strip_prefix("export ").map_or(p, |r| r.trim_start());
     p.split_once('=')
@@ -605,10 +605,11 @@ pub fn config_path() -> Option<PathBuf> {
 pub fn parse_hex(v: &str) -> Option<[u8; 3]> {
     let t = value_text(v);
     let h = t.strip_prefix('#')?;
-    if h.len() != 6 || !h.is_ascii() {
+    // #RRGGBBAA as the compositor takes it; the edge draws its own opacity, so the alpha is unused
+    if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
         return None;
     }
-    let n = u32::from_str_radix(h, 16).ok()?;
+    let n = u32::from_str_radix(&h[..6], 16).ok()?;
     Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
@@ -1059,7 +1060,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: parse_hex rejects #RRGGBBAA and from_text ignores export prefix"]
     fn audit_config_edge_parse_hex_and_export() {
         assert_eq!(parse_hex("\"#11223380\""), Some([0x11, 0x22, 0x33]));
         assert_eq!(

@@ -90,11 +90,7 @@ impl ConfigData {
 pub fn parse_config(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for line in text.lines() {
-        let l = line.trim_start();
-        if l.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = l.split_once('=') else {
+        let Some((k, v)) = crate::config::line_pair(line) else {
             continue;
         };
         if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -1087,7 +1083,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: parse_config truncates settings.sh '\\'' escapes and drops export lines"]
     fn audit_config_parse_config_handles_escaped_single_quote_and_export() {
         let m = parse_config("BROWSER='O'\\''Reilly'\nexport ACCENT=\"#112233\"\n");
         assert_eq!(m.get("BROWSER").map(String::as_str), Some("O'Reilly"));
