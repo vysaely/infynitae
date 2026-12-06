@@ -640,7 +640,7 @@ impl Config {
             keys: std::collections::HashMap::new(),
             privacy_apps: Vec::new(),
         };
-        let mut ctrl = vec![
+        let ctrl = vec![
             Module::Clock,
             Module::Volume,
             Module::Media,
@@ -722,24 +722,6 @@ impl Config {
                 "CARD_OPACITY" => {
                     if let Ok(n) = value_text(v).trim_end_matches('%').parse::<f64>() {
                         c.opacity = (n / 100.0).clamp(0.2, 1.0);
-                    }
-                }
-                "CONTROL_MODULES" => {
-                    // the control panel's modules before PANEL_CONTROL; "apps" there was the tray
-                    let t = value_text(v);
-                    let mods: Vec<Module> = t
-                        .split([' ', ',', '\t'])
-                        .filter(|w| !w.is_empty())
-                        .filter_map(|w| {
-                            if w.eq_ignore_ascii_case("apps") {
-                                Some(Module::Tray)
-                            } else {
-                                Module::of_word(w)
-                            }
-                        })
-                        .collect();
-                    if !mods.is_empty() {
-                        ctrl = mods;
                     }
                 }
                 "WIDGETS" => c.widgets = Panel::widgets(&value_text(v)),

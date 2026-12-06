@@ -644,7 +644,6 @@ FAVORITES=""
 #   PANEL_MEDIA="SUPER+N right center 320 volume tray"      a panel of your own
 # In every panel: arrows move to the nearest item, Enter does it, Shift+Enter or a right click its
 # second action (a switch's list, a tray app's menu), typing searches, Escape closes.
-# (CONTROL_MODULES, the control panel's modules before 2026-11-07, still reads.)
 
 #WIDGETS="clock:big@60,60,380x150 calendar@60,230,380x330 media@470,60,380x234"
     # The same modules (or cards, app/kind@x,y,WxH) as widgets on the desktop, under the windows:
