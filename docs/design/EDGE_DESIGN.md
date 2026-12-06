@@ -59,7 +59,8 @@ Title "System", hint the GPU's name ("RX 7800 XT"). Three columns: GPU %, VRAM G
 ### Memory (`memory`)
 Title "Memory", hint "19.6 of 32 GB" (the used number in text colour). A thin bar. Then the apps that use the
 most: name left, size right, an "x" to close it. Last line in the accent: "Close background apps · frees 2.4 GB"
-(never the compositor, the session, the edge, training, the VM, terminals).
+(never the session's own processes: the compositor and its helpers, sound, D-Bus, shells; `protected` in
+`live/edge-apps/src/cards/monitor.rs`).
 
 ### Running in the background (`tray`)
 Title "Running in the background", hint "Right click: menu". The tray as words in two columns: the app's name
