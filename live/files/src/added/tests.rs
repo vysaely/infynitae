@@ -212,6 +212,49 @@ fn appimage_gets_its_own_name_and_icon_and_stays_where_it_is() {
 }
 
 #[test]
+fn remove_takes_the_entries_the_program_wrote_for_itself() {
+    // KeePassXC's AppImage writes org.keepassxc.KeePassXC.desktop on its first start
+    let s = Sandbox::new("appimage-own-entry");
+    let file = sample_appimage(&s, "Box.AppImage");
+    add(&s.env, &file, false).unwrap();
+    let apps = s.env.applications();
+    let own = [
+        (
+            "org.box.desktop",
+            format!("[Desktop Entry]\nName=Box\nExec={} %f\n", file.display()),
+        ),
+        (
+            "box-quoted.desktop",
+            format!("[Desktop Entry]\nExec=\"{}\"\n", file.display()),
+        ),
+        (
+            "box-try.desktop",
+            format!("[Desktop Entry]\nTryExec={}\nExec=box\n", file.display()),
+        ),
+    ];
+    let others = [
+        (
+            "other.desktop",
+            format!("[Desktop Entry]\nExec={}.old %f\n", file.display()),
+        ),
+        (
+            "opener.desktop",
+            format!("[Desktop Entry]\nExec=viewer {}\n", file.display()),
+        ),
+    ];
+    for (name, text) in own.iter().chain(&others) {
+        fs::write(apps.join(name), text).unwrap();
+    }
+    remove(&s.env, &file).unwrap();
+    for (name, _) in &own {
+        assert!(!apps.join(name).exists(), "{name} is left");
+    }
+    for (name, _) in &others {
+        assert!(apps.join(name).exists(), "{name} is gone");
+    }
+}
+
+#[test]
 fn appimage_can_move_to_applications_and_never_over_another_file() {
     let s = Sandbox::new("appimage-move");
     let file = s.appimage("Tool.AppImage", &[], &[]);
