@@ -1145,7 +1145,8 @@ mod tests {
             for y in 22..44 {
                 for x in 0..260 {
                     let off = y * stride + x * 4;
-                    let (b, _, r, a) = (data[off], data[off + 1], data[off + 2], data[off + 3]);
+                    // as u16: a bright accent's blue (0xf7) plus 20 does not fit in a byte
+                    let (b, r, a) = (data[off] as u16, data[off + 2] as u16, data[off + 3]);
                     if a > 40 {
                         if r > b + 20 {
                             red_dom += 1;

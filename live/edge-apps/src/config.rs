@@ -626,7 +626,7 @@ impl Config {
             favorites: String::new(),
             surface: [0x11, 0x13, 0x17],
             text: [0xee, 0xf2, 0xf8],
-            accent: [0x33, 0x3b, 0x54],
+            accent: [0x7a, 0xa2, 0xf7], // config/config ACCENT
             accent_given: false,
             hair: None,
             light: false,
@@ -983,7 +983,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: Config::from_text default accent is BORDER_INACTIVE (#333b54) instead of #7aa2f7"]
     fn audit_config_edge_default_accent_is_7aa2f7() {
         assert_eq!(Config::from_text("").accent, [0x7a, 0xa2, 0xf7]);
     }
