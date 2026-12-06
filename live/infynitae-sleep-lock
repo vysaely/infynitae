@@ -26,9 +26,6 @@ for _r in "$(dirname "$0")/log-rotate.sh" "$INFYNITAE_DIR/live/log-rotate.sh"; d
     [ -f "$_r" ] && { . "$_r"; break; }
 done
 unset _r
-log() {
-    printf '%s %s\n' "$(date '+%F %T.%3N')" "$*" >> "$LOG" 2>/dev/null || true
-}
 
 locker() {
     case "${SCREEN_LOCKER:-auto}" in

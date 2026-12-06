@@ -19,10 +19,6 @@ for _r in "$(dirname "$0")/log-rotate.sh" "$INFYNITAE_DIR/live/log-rotate.sh"; d
 done
 unset _r
 
-log() {
-    printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null || true
-}
-
 # Orientation to transform mapping (wl_output transforms are counter-clockwise): the right edge
 # up turns the picture a quarter clockwise, 270. Some convertible devices have their accelerometer
 # inverted; AUTO_ROTATE_INVERT=true swaps 90 and 270.

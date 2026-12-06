@@ -45,9 +45,6 @@ for _r in "$(dirname "$0")/journal.sh" "$INFYNITAE_DIR/live/journal.sh"; do
     [ -f "$_r" ] && { . "$_r"; break; }
 done
 unset _r
-log() {
-    printf '%s %s\n' "$(date '+%F %T.%3N')" "$*" >> "$LOG" 2>/dev/null || true
-}
 
 run_udisksctl() {
     ${INFYNITAE_AUTOMOUNT_UDISKSCTL:-udisksctl} "$@"

@@ -20,9 +20,12 @@ set -u
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
 LOG="$STATE_DIR/format.log"
 mkdir -p "$STATE_DIR"
-log() {
-    printf '%s %s\n' "$(date '+%F %T.%3N')" "$*" >> "$LOG" 2>/dev/null || true
-}
+INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
+INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+for _r in "$(dirname "$0")/log-rotate.sh" "$INFYNITAE_DIR/live/log-rotate.sh"; do
+    [ -f "$_r" ] && { . "$_r"; break; }
+done
+unset _r
 udisks() { ${INFYNITAE_FORMAT_UDISKSCTL:-udisksctl} "$@"; }
 dbus() { ${INFYNITAE_FORMAT_GDBUS:-gdbus} "$@"; }
 blk() { ${INFYNITAE_FORMAT_LSBLK:-lsblk} "$@"; }
