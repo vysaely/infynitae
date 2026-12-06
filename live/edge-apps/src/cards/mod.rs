@@ -3,11 +3,13 @@
 
 pub mod apps;
 pub mod calendar;
+#[cfg(feature = "chat")]
 pub mod chat;
 pub mod clipboard;
 pub mod files;
 pub mod health;
 pub mod monitor;
+#[cfg(feature = "music")]
 pub mod music;
 pub mod notifications;
 pub mod quick;
@@ -30,6 +32,7 @@ pub mod settings_rows;
 pub mod settings_windows;
 pub mod simple;
 pub mod sound;
+#[cfg(feature = "games")]
 pub mod steam;
 pub mod tray_menu;
 pub mod windows;

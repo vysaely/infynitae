@@ -11,6 +11,14 @@ description = "Infynitae's panels, every card from an app (docs/EDGE_APPS.md)"
 name = "infynitae-edge-apps"
 path = "src/main.rs"
 
+# The cards for extras (docs/DEFAULT_BUILD.md): the installer builds with only the chosen ones
+# (live/build-helpers.sh); a plain cargo build has them all.
+[features]
+default = ["music", "games", "chat"]
+music = []
+games = []
+chat = []
+
 [dependencies]
 cairo-rs = { version = "0.22", features = ["png"] }
 pango = "0.22"

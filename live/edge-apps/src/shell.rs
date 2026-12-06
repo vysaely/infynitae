@@ -230,10 +230,12 @@ pub fn place_one(w: CardRef, apps: &[App]) -> Placed {
 }
 
 /// The cards of `p`: unknown apps or card kinds stay as a built-in "This app is not installed"
-/// card with Remove (docs/EDGE_APPS.md section 3.3).
+/// card with Remove (docs/EDGE_APPS.md section 3.3); the cards of extras left out of the build are
+/// not shown.
 pub fn place(p: &Panel, apps: &[App], favorites: &str) -> Vec<Placed> {
     crate::panel::cards_with(p, favorites)
         .into_iter()
+        .filter(|w| !provider::left_out(&w.owner, &w.kind, apps))
         .map(|w| place_one(w, apps))
         .collect()
 }
@@ -1802,6 +1804,32 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_card_of_an_extra_left_out_of_the_build_is_not_shown() {
+        let sh = shell(
+            "SUPER+A top right media steam/games settings/games discord/messages calendar/clock",
+        );
+        let control = sh.panels.iter().find(|p| p.panel.name == "control");
+        let shown: Vec<String> = control
+            .unwrap()
+            .cards
+            .iter()
+            .map(|c| format!("{}/{}", c.word.owner, c.word.kind))
+            .collect();
+        let want: Vec<&str> = [
+            ("music/playing", cfg!(feature = "music")),
+            ("steam/games", cfg!(feature = "games")),
+            ("settings/games", true),
+            // no Discord installed: with the chat card built, the card that says so
+            ("discord/messages", cfg!(feature = "chat")),
+            ("calendar/clock", true),
+        ]
+        .into_iter()
+        .filter_map(|(w, built)| built.then_some(w))
+        .collect();
+        assert_eq!(shown, want);
+    }
+
     pub(super) fn windows_shell() -> (Shell, usize) {
         let mut sh = shell("SUPER+A top right 380 windows/list");
         sh.windows = vec![
@@ -2453,6 +2481,8 @@ mod tests {
         assert!(tiny_box.2 >= 0.0 && tiny_box.3 >= 0.0);
     }
 
+    // Discord's card is the chat card
+    #[cfg(feature = "chat")]
     #[test]
     fn new_app_in_desktop_folder_appears_when_panel_opens() {
         let dir = std::env::temp_dir().join(format!(
