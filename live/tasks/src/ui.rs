@@ -1480,7 +1480,7 @@ pub fn render(
 mod tests {
     use super::*;
     use crate::lists::Startup;
-    use crate::state::tests::sample;
+    use crate::state::tests::{sample, with_config};
 
     #[test]
     fn writes_sizes_the_way_the_list_shows_them() {
@@ -1661,5 +1661,105 @@ mod tests {
             history_hint(Some(&h(now - 29 * day)), now),
             "CPU time per app"
         );
+    }
+
+    fn no_facts<R>(procs: &[Proc], then: impl FnOnce(&Facts) -> R) -> R {
+        let system = SystemReader::new(
+            "/nonexistent".into(),
+            std::path::Path::new("/nonexistent"),
+            "",
+            std::path::Path::new("/nonexistent"),
+        );
+        let lines = Lines::default();
+        then(&Facts {
+            procs,
+            system: &system,
+            lines: &lines,
+            spaces: &[],
+            service_mem: &[],
+            started: None,
+        })
+    }
+
+    #[test]
+    fn every_settings_page_draws_each_control_where_its_click_lands() {
+        let (mut state, procs) = with_config();
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        for page in Page::ALL.into_iter().filter(|p| !p.is_task()) {
+            state.open_page(page);
+            let hits = no_facts(&procs, |f| {
+                render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+            });
+            let shown = state.lines().into_iter().take(hits.page);
+            for line in shown {
+                let Line::Setting(i) = line else { continue };
+                let r = &state.shown[i];
+                let hit = match edits::edit(r) {
+                    Edit::Switch { .. } => Hit::Switch(r.key),
+                    Edit::Pick(_) => Hit::Pick(r.key),
+                    Edit::Slide { .. } => Hit::Slide(r.key),
+                    Edit::Step { .. } => Hit::Step(r.key, 1),
+                    Edit::Text => Hit::Type(r.key),
+                };
+                let (x, y) = hits
+                    .center_of(hit)
+                    .unwrap_or_else(|| panic!("{page:?}: no {hit:?} drawn"));
+                assert_eq!(hits.at(x, y), Some(hit));
+            }
+        }
+    }
+
+    #[test]
+    fn a_slider_click_writes_the_value_at_that_point() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::Display);
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        let hit = Hit::Slide("NIGHT_LIGHT_TEMP");
+        let (x, y) = hits.center_of(hit).unwrap();
+        assert!((hits.along(x, y) - 0.5).abs() < 0.01);
+        let r = *state
+            .shown
+            .iter()
+            .find(|r| r.key == "NIGHT_LIGHT_TEMP")
+            .unwrap();
+        let Edit::Slide { min, max, .. } = edits::edit(&r) else {
+            panic!("NIGHT_LIGHT_TEMP is not a slider")
+        };
+        state.slide("NIGHT_LIGHT_TEMP", hits.along(x, y));
+        let now: f64 = state
+            .config
+            .as_ref()
+            .unwrap()
+            .value("NIGHT_LIGHT_TEMP")
+            .parse()
+            .unwrap();
+        assert!(
+            (now - (min + max) / 2.0).abs() <= (max - min) / 20.0,
+            "{now}"
+        );
+    }
+
+    #[test]
+    fn search_results_draw_in_place_of_the_page_and_open_on_click() {
+        let (mut state, procs) = with_config();
+        for c in "wallpaer".chars() {
+            state.press(crate::state::Press::Char(c), 10, &procs);
+        }
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        let hits = no_facts(&procs, |f| {
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        assert!(hits.center_of(Hit::End).is_none());
+        let (x, y) = hits.center_of(Hit::Found(0)).unwrap();
+        let hit = hits.at(x, y).unwrap();
+        assert_eq!(hit, Hit::Found(0));
+        state.click(hit, &procs);
+        assert_eq!(state.tab, Page::Appearance);
     }
 }

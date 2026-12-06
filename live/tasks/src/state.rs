@@ -291,6 +291,18 @@ impl State {
             .map(|g| g.key.clone());
     }
 
+    /// Opens a page from the sidebar, a key or `--page`: the search, if any, is put away.
+    pub fn open_page(&mut self, page: Page) -> Vec<Effect> {
+        self.put_search_away();
+        self.open_tab(page)
+    }
+
+    fn put_search_away(&mut self) {
+        self.search.clear();
+        self.found.clear();
+        self.found_at = 0;
+    }
+
     fn open_tab(&mut self, tab: Page) -> Vec<Effect> {
         if tab == self.tab {
             return Vec::new();
@@ -451,9 +463,7 @@ impl State {
         let Some(answer) = self.found.get(at).map(|f| f.item.clone()) else {
             return Vec::new();
         };
-        self.search.clear();
-        self.found.clear();
-        self.found_at = 0;
+        self.put_search_away();
         match answer {
             Answer::Setting(page, key) => {
                 let fx = self.open_tab(page);
@@ -615,11 +625,11 @@ impl State {
             }
             Press::NextTab => {
                 let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-                return self.open_tab(Page::ALL[(at + 1) % Page::ALL.len()]);
+                return self.open_page(Page::ALL[(at + 1) % Page::ALL.len()]);
             }
             Press::TabNumber(n) => {
                 if let Some(&t) = TABS.get(n) {
-                    return self.open_tab(t);
+                    return self.open_page(t);
                 }
             }
             Press::Delete { .. } | Press::Backspace | Press::Escape | Press::Enter => {}
@@ -634,7 +644,7 @@ impl State {
             self.typing = None;
         }
         let effect = match hit {
-            Hit::Tab(t) => return self.open_tab(t),
+            Hit::Tab(t) => return self.open_page(t),
             Hit::Sort(c) => {
                 self.sort = c;
                 self.scroll = 0;
@@ -764,7 +774,7 @@ pub mod tests {
     }
 
     /// The state with the shipped defaults read and every table's rows shown.
-    fn with_config() -> (State, Vec<Proc>) {
+    pub fn with_config() -> (State, Vec<Proc>) {
         let (mut s, procs) = sample();
         let defaults = include_str!("../../../config/config");
         let shown: Vec<pages::Row> = pages::rows().collect();
@@ -859,6 +869,17 @@ pub mod tests {
             .position(|f| matches!(f.item, Answer::File(i) if s.file_keys[i].key == key))
             .unwrap();
         assert_eq!(s.click(Hit::Found(at), &procs), [Effect::OpenFile(key)]);
+    }
+
+    #[test]
+    fn a_page_opened_while_searching_shows_instead_of_the_results() {
+        let (mut s, procs) = with_config();
+        typed(&mut s, "wallpaper", &procs);
+        s.click(Hit::Tab(Page::Processes), &procs);
+        assert!(s.search.is_empty() && s.found.is_empty());
+        typed(&mut s, "wallpaper", &procs);
+        s.click(Hit::Tab(Page::Windows), &procs);
+        assert_eq!((s.tab, s.search.as_str()), (Page::Windows, ""));
     }
 
     #[test]

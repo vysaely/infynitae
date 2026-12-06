@@ -6,7 +6,7 @@
 use crate::actions;
 use crate::apps::{application_dirs, group, Desktop};
 use crate::history::{self, History};
-use crate::instance::APP_ID;
+use crate::instance::{self, APP_ID};
 use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
 use crate::procs::{Machine, ProcReader};
@@ -309,7 +309,7 @@ fn start_timer(handle: &LoopHandle<'static, App>, first: Duration) -> Result<(),
         .map_err(|e| format!("timer failed: {e}"))
 }
 
-pub fn run() -> Result<(), String> {
+pub fn run(page: Option<Page>) -> Result<(), String> {
     let conn =
         Connection::connect_to_env().map_err(|e| format!("Wayland connection failed: {e}"))?;
     let (globals, event_queue) =
@@ -333,7 +333,7 @@ pub fn run() -> Result<(), String> {
         .as_ref()
         .map(|fm| fm.get_fractional_scale(&surface, &qh, ()));
     let window = xdg_shell.create_window(surface, WindowDecorations::None, &qh);
-    window.set_title("Tasks");
+    window.set_title("System");
     window.set_app_id(APP_ID);
     window.set_min_size(Some((MIN_W, MIN_H)));
     window.commit();
@@ -372,6 +372,35 @@ pub fn run() -> Result<(), String> {
             }
         })
         .map_err(|e| format!("list channel failed: {e}"))?;
+
+    // the socket file this window made, removed when it closes
+    let mut page_socket = None;
+    if let Some(socket) = instance::page_socket() {
+        match instance::listen(&socket) {
+            Ok(listener) => {
+                page_socket = Some(socket);
+                handle
+                    .insert_source(
+                        Generic::new(listener, Interest::READ, Mode::Level),
+                        |_, listener, app| {
+                            while let Ok((stream, _)) = listener.accept() {
+                                match instance::read_page(stream) {
+                                    Ok(Some(p)) => {
+                                        let fx = app.state.open_page(p);
+                                        app.changed(fx);
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => app.state.message = Some(e),
+                                }
+                            }
+                            Ok(PostAction::Continue)
+                        },
+                    )
+                    .map_err(|e| format!("page socket failed: {e}"))?;
+            }
+            Err(e) => eprintln!("infynitae-tasks: --page will not reach this window: {e}"),
+        }
+    }
 
     let mut state = State::new(Machine::this().uid);
     let mut readers = Readers::new();
@@ -414,6 +443,11 @@ pub fn run() -> Result<(), String> {
         qh,
     };
 
+    if let Some(p) = page {
+        let fx = app.state.open_page(p);
+        app.changed(fx);
+    }
+
     // the nav's hints come from these two lists
     let mut listed = false;
     while !app.quit {
@@ -428,6 +462,10 @@ pub fn run() -> Result<(), String> {
         event_loop
             .dispatch(None, &mut app)
             .map_err(|e| format!("event loop failed: {e}"))?;
+    }
+    if let Some(socket) = page_socket {
+        // a later start would find the file and replace it, so a failure here costs nothing
+        let _ = std::fs::remove_file(socket);
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
-//! `infynitae-tasks`: Infynitae's task manager, in tabs: the processes grouped by app, the
-//! machine's use over the last minute, what starts at login, the services, and each app's use
-//! over 30 days. Started again, it focuses the open window.
+//! `infynitae-tasks`: Infynitae's System window. Its Tasks pages are the processes grouped by
+//! app, the machine's use over the last minute, what starts at login, the services, and each
+//! app's use over 30 days; its Settings pages change the config. Started again, it focuses the
+//! open window.
 
 mod actions;
 mod apps;
@@ -22,21 +23,35 @@ mod system;
 mod ui;
 mod window;
 
+use infynitae_settings::pages::Page;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-infynitae-tasks: Infynitae's task manager
+infynitae-tasks: Infynitae's System window (task manager and settings)
 
 Opens its window, or focuses the one already open.
-In the window: type to search, arrows to move, Delete ends the app, Shift+Delete
-kills it (asks first), Ctrl+1 to Ctrl+5 or Ctrl+Tab change tabs, Ctrl+Q closes.
+In the window: type to search settings, pages and what runs, arrows to move,
+Enter to open a result, Delete ends the app, Shift+Delete kills it (asks first),
+Ctrl+1 to Ctrl+5 or Ctrl+Tab change pages, Ctrl+Q closes.
 
+--page ID  open on this page: processes, performance, startup, services,
+           history, display, appearance, windows, input, defaults, games,
+           recording, lock, privacy or advanced
 --sample   write each app's CPU and GPU time once a minute for the History tab
            (the session starts it)";
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut page = None;
+    match args.first().map(String::as_str) {
         None => {}
+        Some("--page") => match args.get(1).and_then(|id| Page::from_id(id)) {
+            Some(p) if args.len() == 2 => page = Some(p),
+            _ => {
+                eprintln!("infynitae-tasks: --page takes one page id\n\n{HELP}");
+                return ExitCode::FAILURE;
+            }
+        },
         Some("--sample") => {
             let Err(e) = history::run();
             eprintln!("infynitae-tasks: {e}");
@@ -51,10 +66,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    if instance::shell_socket().is_some_and(|s| instance::focus_open_window(&s)) {
+    // the page first, so the window is on it when it comes to the front; a window from before
+    // --page existed does not listen, and only comes to the front
+    let handed = match (page, instance::page_socket()) {
+        (Some(p), Some(socket)) => instance::send_page(&socket, p),
+        _ => false,
+    };
+    if instance::shell_socket().is_some_and(|s| instance::focus_open_window(&s)) || handed {
         return ExitCode::SUCCESS;
     }
-    match window::run() {
+    match window::run(page) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("infynitae-tasks: {e}");
