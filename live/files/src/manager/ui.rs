@@ -1232,18 +1232,26 @@ fn draw_choice_bar(
         hits.push(rect, hit, CursorKind::Pointer);
     }
 
-    draw::text_max(
+    let l = choice_bar_text(cr, look, msg, (ok_r.x - 12.0 - (r.x + 12.0)).max(40.0));
+    let h = l.pixel_size().1 as f64;
+    draw::set(cr, look.text);
+    cr.move_to((r.x + 12.0).round(), (r.y + (r.h - h) * 0.5).round());
+    pangocairo::functions::show_layout(cr, &l);
+}
+
+/// Two lines: three buttons leave the text about 340 px in a Files window on a 1280 px screen.
+fn choice_bar_text(cr: &Context, look: &Look, msg: &str, max_w: f64) -> pango::Layout {
+    draw::wrapped(
         cr,
-        r.x + 12.0,
-        r.y + (r.h - 15.0) * 0.5,
-        (ok_r.x - 12.0 - (r.x + 12.0)).max(40.0),
+        max_w,
+        2,
         &Text {
             size: SIZE_SMALL,
             bold: false,
             color: look.text,
             text: msg,
         },
-    );
+    )
 }
 
 fn draw_danger_confirm_bar(
@@ -2363,6 +2371,19 @@ mod tests {
             place_menu((100.0, 300.0), (180.0, 500.0), win),
             Rect::new(100.0, 96.0, 180.0, 500.0)
         );
+    }
+
+    #[test]
+    fn the_add_bar_text_is_not_cut_at_1280_px() {
+        // 632 px is the bar's width in a Files window on a 1280 px screen (VM screenshot)
+        let r = Rect::new(0.0, 0.0, 632.0, INLINE_BAR_H);
+        let text_w = r.w - 12.0 - 68.0 - 8.0 - 112.0 - 8.0 - 56.0 - 12.0 - 12.0;
+        let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 632, 42).unwrap();
+        let cr = Context::new(&surf).unwrap();
+        let msg = "Add \"osu.AppImage\" to apps. Move and add puts it in ~/Applications.";
+        let l = choice_bar_text(&cr, &Look::default(), msg, text_w);
+        assert!(!l.is_ellipsized(), "cut at {text_w} px: {msg}");
+        assert!(l.pixel_size().1 as f64 <= INLINE_BAR_H - 8.0);
     }
 
     #[test]
