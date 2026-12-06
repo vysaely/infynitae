@@ -708,6 +708,11 @@ static void expand_tilde(char *path, size_t max_len) {
 
 static int g_parallax;  /* WALLPAPER_PARALLAX, read with the config */
 
+/* a switch is on for 1, true, yes or on in any case, as the compositor and infy_on read it */
+static int cfg_on(const char *v) {
+    return !strcasecmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on");
+}
+
 static void load_config_defaults(char *target, size_t target_sz, char *mode, size_t mode_sz) {
     const char *home = getenv("HOME");
     if (!home) return;
@@ -715,6 +720,8 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
     snprintf(path, sizeof(path), "%s/.config/infynitae/config", home);
     FILE *f = fopen(path, "r");
     if (!f) return;
+    /* given on the command line: kept; else the last line of each key wins, as in the shell */
+    const int target_given = target[0] != '\0', mode_given = mode[0] != '\0';
 
     char line[1024];
     while (fgets(line, sizeof(line), f)) {
@@ -744,7 +751,7 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
         }
         val[strcspn(val, "\r\n")] = '\0';
 
-        if (strcmp(key, "WALLPAPER") == 0 && target[0] == '\0') {
+        if (strcmp(key, "WALLPAPER") == 0 && !target_given) {
             // the config is a shell file: "$HOME/..." and "~/..." mean the home directory
             if (strncmp(val, "$HOME/", 6) == 0) {
                 snprintf(target, target_sz, "%s/%s", home, val + 6);
@@ -755,11 +762,10 @@ static void load_config_defaults(char *target, size_t target_sz, char *mode, siz
             } else {
                 snprintf(target, target_sz, "%s", val);
             }
-        } else if (strcmp(key, "WALLPAPER_MODE") == 0 && mode[0] == '\0') {
+        } else if (strcmp(key, "WALLPAPER_MODE") == 0 && !mode_given) {
             snprintf(mode, mode_sz, "%s", val);
         } else if (strcmp(key, "WALLPAPER_PARALLAX") == 0) {
-            g_parallax = !strcasecmp(val, "strong") ? 2 : (!strcasecmp(val, "subtle") || !strcasecmp(val, "on") ||
-                                                          !strcasecmp(val, "true")) ? 1 : 0;
+            g_parallax = !strcasecmp(val, "strong") ? 2 : (!strcasecmp(val, "subtle") || cfg_on(val)) ? 1 : 0;
         }
     }
     fclose(f);

@@ -395,10 +395,7 @@ impl SettingsAllCard {
                     _ => String::new(),
                 };
                 let tap = if self.touchpad.is_some_and(|t| t.present)
-                    && cfg
-                        .value("TOUCHPAD_TAP")
-                        .trim()
-                        .eq_ignore_ascii_case("true")
+                    && crate::config::is_on(cfg.value("TOUCHPAD_TAP"))
                 {
                     "touchpad tap".to_string()
                 } else {
@@ -490,7 +487,7 @@ impl SettingsAllCard {
                 apps
             }
             "games" => {
-                let mode = if cfg.value("GAME_MODE").trim().eq_ignore_ascii_case("true") {
+                let mode = if crate::config::is_on(cfg.value("GAME_MODE")) {
                     "Game mode"
                 } else {
                     "Standard"
@@ -508,9 +505,9 @@ impl SettingsAllCard {
                 vec![mode, lat, tear]
             }
             "lock" => {
-                let sleep = match cfg.value("IDLE_SLEEP_TIMEOUT_MIN").trim() {
-                    "" | "0" => "Never sleeps".to_string(),
-                    m => format!("{m} min sleep"),
+                let sleep = match cfg.value("SCREENS_OFF_MIN").trim() {
+                    "" | "0" => "Screens stay on".to_string(),
+                    m => format!("Screens off after {m} min"),
                 };
                 let lock = if lock_when_away_on(cfg) {
                     "lock when away".to_string()
@@ -1400,24 +1397,14 @@ fn appearance_look_and_accent(cfg: &ConfigData) -> (String, String) {
         other => other.to_string(),
     };
     let theme_mode = cfg.value("THEME_FROM_WALLPAPER").trim();
-    let accent = if theme_mode.eq_ignore_ascii_case("true")
+    let accent = if crate::config::is_on(theme_mode)
         || theme_mode.eq_ignore_ascii_case("accent")
         || theme_mode.eq_ignore_ascii_case("all")
         || theme_mode.eq_ignore_ascii_case("shuffle")
     {
         "from wallpaper".to_string()
     } else {
-        // Explicit ACCENT wins; when only BORDER_ACTIVE is in the user's file, let it
-        // win over config/config's default ACCENT (same migration rule as LookCard::apply).
-        let now_or = |k: &str| {
-            cfg.now
-                .get(k)
-                .map(|v| non_empty(v))
-                .filter(|v| !v.is_empty())
-        };
-        now_or("ACCENT")
-            .or_else(|| now_or("BORDER_ACTIVE"))
-            .unwrap_or_else(|| non_empty(cfg.value("ACCENT")))
+        non_empty(cfg.value("ACCENT"))
     };
     (look, accent)
 }
@@ -1425,18 +1412,9 @@ fn appearance_look_and_accent(cfg: &ConfigData) -> (String, String) {
 fn lock_when_away_on(cfg: &ConfigData) -> bool {
     let now_val = |k: &str| cfg.now.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
     if let Some(v) = now_val("LOCK_WHEN_AWAY") {
-        return v.eq_ignore_ascii_case("true");
+        return crate::config::is_on(v);
     }
-    let legacy: Vec<&str> = ["IDLE_AUTO_LOCK", "SLEEP_LOCK"]
-        .into_iter()
-        .filter_map(now_val)
-        .collect();
-    if !legacy.is_empty() {
-        return legacy.iter().any(|v| v.eq_ignore_ascii_case("true"));
-    }
-    cfg.value("LOCK_WHEN_AWAY")
-        .trim()
-        .eq_ignore_ascii_case("true")
+    crate::config::is_on(cfg.value("LOCK_WHEN_AWAY"))
 }
 
 fn join_space(a: &str, b: &str) -> String {
@@ -2045,7 +2023,7 @@ mod tests {
         cfg.now.insert("COLOR_SCHEME".into(), "prefer-dark".into());
         cfg.now
             .insert("THEME_FROM_WALLPAPER".into(), "false".into());
-        cfg.now.insert("BORDER_ACTIVE".into(), "#cc70a9".into());
+        cfg.now.insert("ACCENT".into(), "#cc70a9".into());
         cfg.now.insert(
             "WALLPAPER".into(),
             "~/Pictures/Wallpapers/aurora.jpg".into(),
@@ -2280,25 +2258,27 @@ mod tests {
         let th = Theme::from_config(&Config::from_text(""));
         let cx = test_cx(&th);
 
-        // ACCENT wins over BORDER_ACTIVE; shuffle counts as from wallpaper.
+        // BORDER_ACTIVE, ACCENT's old name, is converted at update and not read; shuffle counts
+        // as from wallpaper.
         let mut cfg = full_config_data();
         // the accent typed in, not taken from the wallpaper (the shipped default since 2026-11-22)
         cfg.now
             .insert("THEME_FROM_WALLPAPER".into(), "false".into());
-        cfg.now.insert("ACCENT".into(), "#1188ee".into());
         cfg.now.insert("BORDER_ACTIVE".into(), "#cc70a9".into());
         let mut card = SettingsAllCard::with_paths(dir.join("missing"), dir.join("missing_cfg"));
         apply_all_sources(&mut card, &dir, &cfg);
-        assert!(card.summary(0, &cx).contains("#1188ee"));
         assert!(!card.summary(0, &cx).contains("#cc70a9"));
+        cfg.now.insert("ACCENT".into(), "#1188ee".into());
+        apply_all_sources(&mut card, &dir, &cfg);
+        assert!(card.summary(0, &cx).contains("#1188ee"));
 
         cfg.now
             .insert("THEME_FROM_WALLPAPER".into(), "shuffle".into());
         apply_all_sources(&mut card, &dir, &cfg);
         assert!(card.summary(0, &cx).contains("from wallpaper"));
 
-        // Lock group (index 7): default on; LOCK_WHEN_AWAY=false overrides legacy true;
-        // legacy all-false without LOCK_WHEN_AWAY shows off; legacy true shows lock when away.
+        // Lock group (index 7): default on, off with LOCK_WHEN_AWAY=false. The old SLEEP_LOCK
+        // is converted at update (live/config-renames), so it is not read here.
         let mut lock_cfg = full_config_data();
         apply_all_sources(&mut card, &dir, &lock_cfg);
         assert!(card.summary(7, &cx).contains("lock when away"));
@@ -2307,16 +2287,6 @@ mod tests {
         lock_cfg.now.insert("SLEEP_LOCK".into(), "true".into());
         apply_all_sources(&mut card, &dir, &lock_cfg);
         assert!(!card.summary(7, &cx).contains("lock when away"));
-
-        lock_cfg.now.remove("LOCK_WHEN_AWAY");
-        lock_cfg.now.insert("IDLE_AUTO_LOCK".into(), "false".into());
-        lock_cfg.now.insert("SLEEP_LOCK".into(), "false".into());
-        apply_all_sources(&mut card, &dir, &lock_cfg);
-        assert!(!card.summary(7, &cx).contains("lock when away"));
-
-        lock_cfg.now.insert("SLEEP_LOCK".into(), "true".into());
-        apply_all_sources(&mut card, &dir, &lock_cfg);
-        assert!(card.summary(7, &cx).contains("lock when away"));
 
         // Apps group (index 5): SESSION_RESTORE's three values
         let mut apps_cfg = full_config_data();
@@ -2339,7 +2309,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: lock_when_away_on only accepts exact \"true\" instead of compositor/shell bool tokens"]
     fn audit_config_lock_when_away_on_accepts_shell_bool_tokens() {
         let cfg = crate::cards::settings_rows::ConfigData {
             now: parse_config("LOCK_WHEN_AWAY=\"1\"\n"),

@@ -880,13 +880,25 @@ install_config() {
         cp -f "$src/config/config" "$cfg.template"
         # renamed settings keep their values under the new name (else the new name would be added
         # below at its default, over the old one): live/config-renames
-        local old_name new_name rest renamed=""
-        while read -r old_name new_name rest; do
+        local old_name new_name how rest renamed="" value
+        while read -r old_name new_name how rest; do
             case "$old_name$new_name" in '' | '#'* | *[!A-Z0-9_]*) continue ;; esac
             grep -q "^$old_name=" "$cfg" || continue
             [ -n "$renamed" ] || cp -f "$cfg" "$cfg.bak-$(date +%F)-rename"
-            if grep -q "^$new_name=" "$cfg"; then
+            # an empty new one is not set, as in live/config.sh: the old value takes its place
+            # ("last" takes an empty line as it is, the value of a reader that took the last line)
+            [ "$how" = last ] || sed -i "/^$new_name=\(\"\"\|''\)\{0,1\}[[:space:]]*\$/d" "$cfg"
+            if [ "$how" != last ] && grep -q "^$new_name=" "$cfg"; then
                 sed -i "s/^$old_name=/#$old_name=/" "$cfg" # both: the new one is the one read
+            elif [ "$how" = or ] || [ "$how" = last ] || [ "${how#*=}" != "$how" ]; then
+                # merged, with a word changed or the last line: the value live/config.sh gives the
+                # new name. For "last" it goes at the old line's place, so a later old name still
+                # comes after it, and the new name's own lines are commented out
+                value=$(CONFIG_FILE="$cfg" _infy_renames="$src/live/config-renames" \
+                    sh -c '. "$1"; eval "printf %s \"\${$2:-}\""' sh "$src/live/config.sh" "$new_name")
+                value=$(printf '%s' "$value" | sed "s/'/'\\\\''/g; s/[\\/&]/\\\\&/g")
+                [ "$how" != last ] || sed -i "s/^$new_name=/#$new_name=/" "$cfg"
+                sed -i "s/^$old_name=.*/$new_name='$value'/" "$cfg"
             else
                 sed -i "s/^$old_name=/$new_name=/" "$cfg"
             fi

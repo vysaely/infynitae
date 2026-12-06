@@ -1,0 +1,43 @@
+#!/bin/sh
+# tools/test-wallpaper-config: how infynitae-wallpaper reads the config (load_config_defaults),
+# compiled from the helper's own source into a small program that prints what it read:
+# WALLPAPER_PARALLAX takes the yes/no words every other reader takes (audit B5), and a key
+# written twice reads as its last line (B4).
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+W="$ROOT/live/wallpaper"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+cat > "$TMP/t.c" <<'C'
+#define main wallpaper_main
+#include "infynitae-wallpaper.c"
+#undef main
+int main(void) {
+    char target[1024] = "", mode[64] = "";
+    load_config_defaults(target, sizeof target, mode, sizeof mode);
+    printf("%d|%s|%s\n", g_parallax, target, mode);
+    return 0;
+}
+C
+cc -O1 -Wall -Wextra -I "$W" -o "$TMP/t" "$TMP/t.c" "$W/wlr-layer-shell-protocol.c" "$W/xdg-shell-protocol.c" \
+    "$W/viewporter-protocol.c" $(pkg-config --cflags --libs wayland-client cairo gdk-pixbuf-2.0) -lm
+mkdir -p "$TMP/home/.config/infynitae"
+fails=0
+read_config() {
+    printf '%b' "$1" > "$TMP/home/.config/infynitae/config"
+    HOME="$TMP/home" "$TMP/t"
+}
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fails=$((fails + 1)); fi; }
+
+for w in 1 yes YES on true subtle; do
+    check "WALLPAPER_PARALLAX=$w is subtle" "$(read_config "WALLPAPER_PARALLAX=\"$w\"\n")" "1||"
+done
+for w in 0 no off false; do
+    check "WALLPAPER_PARALLAX=$w is off" "$(read_config "WALLPAPER_PARALLAX=\"$w\"\n")" "0||"
+done
+# a key written twice: the last line wins, as when the shell loads the file (audit B4)
+check "the last WALLPAPER and WALLPAPER_MODE lines win" \
+    "$(read_config 'WALLPAPER="/a.png"\nWALLPAPER_MODE="fit"\nWALLPAPER="/b.png"\nWALLPAPER_MODE="fill"\n')" "0|/b.png|fill"
+check "WALLPAPER_PARALLAX=strong is strong" "$(read_config 'WALLPAPER_PARALLAX="strong"\n')" "2||"
+
+[ "$fails" = 0 ] && echo "test-wallpaper-config: passed" || { echo "test-wallpaper-config: $fails failed"; exit 1; }

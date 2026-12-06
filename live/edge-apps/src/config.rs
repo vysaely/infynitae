@@ -512,10 +512,18 @@ pub fn writable(value: &str) -> bool {
 
 /// A config line's key and its raw value (`export ` allowed); a comment line gives a key starting
 /// with `#` that matches nothing.
-fn line_pair(raw: &str) -> Option<(&str, &str)> {
+pub(crate) fn line_pair(raw: &str) -> Option<(&str, &str)> {
     let p = raw.trim_start_matches([' ', '\t']);
     let p = p.strip_prefix("export ").map_or(p, |r| r.trim_start());
     p.split_once('=')
+}
+
+/// Whether a switch's value means on: 1, true, yes or on in any case, the words the compositor
+/// (`parse_bool`) and the shell (`infy_on` in live/config.sh) take.
+pub fn is_on(v: &str) -> bool {
+    ["1", "true", "yes", "on"]
+        .iter()
+        .any(|w| v.trim().eq_ignore_ascii_case(w))
 }
 
 /// A config value as the shell reads it: quoted parts joined (`'O'\''Reilly'` is `O'Reilly`,
@@ -560,18 +568,14 @@ pub struct Config {
     pub surface: [u8; 3],
     pub text: [u8; 3],
     pub accent: [u8; 3],
-    /// ACCENT was given (BORDER_ACTIVE then does not change the accent)
-    accent_given: bool,
     pub hair: Option<[u8; 3]>,
     /// COLOR_SCHEME: true for prefer-light / light
     pub light: bool,
     /// FONT_NAME, defaults to sans-serif
     pub font: String,
-    /// CORNERS, else WINDOW_CORNERS, else 8: shared corner radius for windows and panels;
+    /// WINDOW_CORNERS, else 8: shared corner radius for windows and panels;
     /// SQUARE_CORNERS only squares apps
     pub corners: f64,
-    /// CORNERS was given (WINDOW_CORNERS then does not change the interface's corners)
-    corners_given: bool,
     /// THEME_SCHEME
     pub scheme: String,
     /// NOTIFICATIONS: "auto" or "edge" make the edge the notification server (another daemon
@@ -582,10 +586,6 @@ pub struct Config {
     pub tray_card: String,
     /// CARD_OPACITY, 0..1
     pub opacity: f64,
-    /// SWITCH_LOOK
-    pub switch_look: String,
-    /// MONITOR_LOG_DIR: optional folder of lab*.log files for the System monitor GPU card
-    pub monitor_log_dir: Option<PathBuf>,
     /// BIND_* and EXEC_* overrides from config (for shortcut help and custom commands)
     pub keys: std::collections::HashMap<String, String>,
     /// PRIVACY_APPS, lowercase, split as the compositor splits it (`parse_list`): their
@@ -601,10 +601,11 @@ pub fn config_path() -> Option<PathBuf> {
 pub fn parse_hex(v: &str) -> Option<[u8; 3]> {
     let t = value_text(v);
     let h = t.strip_prefix('#')?;
-    if h.len() != 6 || !h.is_ascii() {
+    // #RRGGBBAA as the compositor takes it; the edge draws its own opacity, so the alpha is unused
+    if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
         return None;
     }
-    let n = u32::from_str_radix(h, 16).ok()?;
+    let n = u32::from_str_radix(&h[..6], 16).ok()?;
     Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
@@ -630,23 +631,19 @@ impl Config {
             favorites: String::new(),
             surface: [0x11, 0x13, 0x17],
             text: [0xee, 0xf2, 0xf8],
-            accent: [0x33, 0x3b, 0x54],
-            accent_given: false,
+            accent: [0x7a, 0xa2, 0xf7], // config/config ACCENT
             hair: None,
             light: false,
             font: "sans-serif".into(),
             corners: 8.0,
-            corners_given: false,
             scheme: "yours".into(),
             notifications: "auto".into(),
             tray_card: "menu".into(),
             opacity: 1.0, // solid since 2026-11-22: readable over any wallpaper
-            switch_look: "rows".into(),
-            monitor_log_dir: None,
             keys: std::collections::HashMap::new(),
             privacy_apps: Vec::new(),
         };
-        let mut ctrl = vec![
+        let ctrl = vec![
             Module::Clock,
             Module::Volume,
             Module::Media,
@@ -692,13 +689,7 @@ impl Config {
                 }
                 "SURFACE_COLOR" => c.surface = parse_hex(v).unwrap_or(c.surface),
                 "BORDER_INACTIVE" => c.hair = parse_hex(v).or(c.hair),
-                "ACCENT" => {
-                    if let Some(rgb) = parse_hex(v) {
-                        c.accent = rgb;
-                        c.accent_given = true;
-                    }
-                }
-                "BORDER_ACTIVE" if !c.accent_given => c.accent = parse_hex(v).unwrap_or(c.accent),
+                "ACCENT" => c.accent = parse_hex(v).unwrap_or(c.accent),
                 "TEXT_COLOR" => c.text = parse_hex(v).unwrap_or(c.text),
                 "COLOR_SCHEME" => {
                     let t = value_text(v).trim().to_ascii_lowercase();
@@ -711,15 +702,9 @@ impl Config {
                         c.font = t.to_string();
                     }
                 }
-                "CORNERS" => {
+                "WINDOW_CORNERS" => {
                     if let Ok(n) = value_text(v).parse::<f64>() {
-                        c.corners = n.clamp(0.0, 28.0);
-                        c.corners_given = true;
-                    }
-                }
-                "WINDOW_CORNERS" if !c.corners_given => {
-                    if let Ok(n) = value_text(v).parse::<f64>() {
-                        c.corners = n.clamp(0.0, 28.0);
+                        c.corners = n.clamp(0.0, 24.0);
                     }
                 }
                 "THEME_SCHEME" => c.scheme = value_text(v).to_ascii_lowercase(),
@@ -728,30 +713,6 @@ impl Config {
                 "CARD_OPACITY" => {
                     if let Ok(n) = value_text(v).trim_end_matches('%').parse::<f64>() {
                         c.opacity = (n / 100.0).clamp(0.2, 1.0);
-                    }
-                }
-                "SWITCH_LOOK" => c.switch_look = value_text(v).to_ascii_lowercase(),
-                "MONITOR_LOG_DIR" => {
-                    let t = value_text(v);
-                    let t = t.trim();
-                    c.monitor_log_dir = (!t.is_empty()).then(|| crate::paths::expand_home(t));
-                }
-                "CONTROL_MODULES" => {
-                    // the control panel's modules before PANEL_CONTROL; "apps" there was the tray
-                    let t = value_text(v);
-                    let mods: Vec<Module> = t
-                        .split([' ', ',', '\t'])
-                        .filter(|w| !w.is_empty())
-                        .filter_map(|w| {
-                            if w.eq_ignore_ascii_case("apps") {
-                                Some(Module::Tray)
-                            } else {
-                                Module::of_word(w)
-                            }
-                        })
-                        .collect();
-                    if !mods.is_empty() {
-                        ctrl = mods;
                     }
                 }
                 "WIDGETS" => c.widgets = Panel::widgets(&value_text(v)),
@@ -943,45 +904,39 @@ mod tests {
 
     #[test]
     fn theme_settings_with_their_older_names() {
-        let c = Config::from_text(
-            "SQUARE_CORNERS=\"true\"\nBORDER_ACTIVE=\"#cc70a9\"\nCARD_OPACITY=\"55\"\n",
-        );
+        let c = Config::from_text("SQUARE_CORNERS=\"true\"\nCARD_OPACITY=\"55\"\n");
         assert_eq!(
             c.corners, 8.0,
             "SQUARE_CORNERS squares apps only, not the edge"
         );
-        assert_eq!(c.accent, [0xcc, 0x70, 0xa9]);
         assert!((c.opacity - 0.55).abs() < 1e-9);
-        let c = Config::from_text("CORNERS=\"12\"\nSQUARE_CORNERS=\"true\"\n");
+        let c = Config::from_text("WINDOW_CORNERS=\"12\"\nSQUARE_CORNERS=\"true\"\n");
         assert_eq!(c.corners, 12.0);
     }
 
-    /// One corner for windows and the interface: WINDOW_CORNERS shapes the edge too unless
-    /// CORNERS is given, in either order.
+    /// One corner for windows and the interface: WINDOW_CORNERS. CORNERS, its old override for
+    /// the interface, is converted at update (live/config-renames) and not read.
     #[test]
-    fn window_corners_shape_the_interface_unless_corners_is_given() {
+    fn window_corners_shape_the_interface() {
         assert_eq!(Config::from_text("WINDOW_CORNERS=\"14\"\n").corners, 14.0);
         assert_eq!(Config::from_text("WINDOW_CORNERS=\"0\"\n").corners, 0.0);
+        assert_eq!(Config::from_text("CORNERS=\"4\"\n").corners, 8.0);
         let c = Config::from_text("CORNERS=\"4\"\nWINDOW_CORNERS=\"14\"\n");
-        assert_eq!(c.corners, 4.0);
+        assert_eq!(c.corners, 14.0);
         let c = Config::from_text("WINDOW_CORNERS=\"14\"\nCORNERS=\"4\"\n");
-        assert_eq!(c.corners, 4.0);
+        assert_eq!(c.corners, 14.0);
     }
 
     #[test]
     fn accent_color_scheme_and_font_parse_cleanly() {
-        // ACCENT wins over BORDER_ACTIVE in either order; empty ACCENT still falls back
+        // BORDER_ACTIVE, ACCENT's old name, is converted at update (live/config-renames)
         assert_eq!(
-            Config::from_text("ACCENT=\"#7aa2f7\"\nBORDER_ACTIVE=\"#cc70a9\"\n").accent,
+            Config::from_text("BORDER_ACTIVE=\"#cc70a9\"\n").accent,
             [0x7a, 0xa2, 0xf7]
         );
         assert_eq!(
-            Config::from_text("BORDER_ACTIVE=\"#cc70a9\"\nACCENT=\"#7aa2f7\"\n").accent,
-            [0x7a, 0xa2, 0xf7]
-        );
-        assert_eq!(
-            Config::from_text("ACCENT=\"\"\nBORDER_ACTIVE=\"#cc70a9\"\n").accent,
-            [0xcc, 0x70, 0xa9]
+            Config::from_text("ACCENT=\"#1188ee\"\nBORDER_ACTIVE=\"#cc70a9\"\n").accent,
+            [0x11, 0x88, 0xee]
         );
 
         assert!(!Config::from_text("").light);
@@ -1013,9 +968,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: Config::from_text default accent is BORDER_INACTIVE (#333b54) instead of #7aa2f7"]
     fn audit_config_edge_default_accent_is_7aa2f7() {
         assert_eq!(Config::from_text("").accent, [0x7a, 0xa2, 0xf7]);
+    }
+
+    #[test]
+    fn is_on_takes_the_compositors_words() {
+        for w in ["1", "true", "TRUE", "yes", "Yes", "on", " ON "] {
+            assert!(is_on(w), "{w:?}");
+        }
+        for w in ["0", "false", "no", "off", "", "enabled", "2"] {
+            assert!(!is_on(w), "{w:?}");
+        }
     }
 
     #[test]
@@ -1072,7 +1036,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: parse_hex rejects #RRGGBBAA and from_text ignores export prefix"]
     fn audit_config_edge_parse_hex_and_export() {
         assert_eq!(parse_hex("\"#11223380\""), Some([0x11, 0x22, 0x33]));
         assert_eq!(
@@ -1082,7 +1045,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: edge-apps clamps WINDOW_CORNERS to 28.0 vs compositor 24.0"]
     fn audit_config_edge_window_corners_clamp_matches_compositor_24() {
         assert_eq!(Config::from_text("WINDOW_CORNERS=\"28\"\n").corners, 24.0);
     }

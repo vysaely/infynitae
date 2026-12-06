@@ -294,7 +294,7 @@ pub enum ProtocolError {
 /// Where the placement policy puts an ordinary toplevel (INV-STAGE-1 writer (a), C12.F1).
 /// The windows kept on top unless `KEEP_ON_TOP` says otherwise: Firefox's and Chromium's
 /// picture-in-picture, by their titles.
-pub(crate) const DEFAULT_KEEP_ON_TOP: &[&str] = &["picture-in-picture", "picture in picture"];
+pub const DEFAULT_KEEP_ON_TOP: &[&str] = &["picture-in-picture", "picture in picture"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlacementPolicy {

@@ -157,7 +157,7 @@ Sizes: M only. No setting of its own.
 | Row | Control | Key | Values | After |
 |---|---|---|---|---|
 | Dark or light | Pick | `COLOR_SCHEME` | Dark `prefer-dark`, Light `prefer-light` | look |
-| Accent | Colour picker in place (`accent.rs`), with a 16 px swatch | `ACCENT` (a config with only `BORDER_ACTIVE` shows that) | Wallpaper candidates tab, HSV picker tab, recent colours, and `#rrggbb` entry | look |
+| Accent | Colour picker in place (`accent.rs`), with a 16 px swatch | `ACCENT` | Wallpaper candidates tab, HSV picker tab, recent colours, and `#rrggbb` entry | look |
 | Colours from the wallpaper | Pick | `THEME_FROM_WALLPAPER` | Off `false`, The accent `accent`, Everything `all`, A new accent each time `shuffle` | look |
 | Corners | Slide 0-24 px | `WINDOW_CORNERS` | | look |
 | Colours | Pick | `THEME_SCHEME` | Yours, Monochrome, Neutral, Tonal, Vibrant, Expressive (lower case written) | look |
@@ -171,9 +171,9 @@ its own. Hidden: "Folders in the accent" unless `ICON_THEME` starts with `Papiru
 the Papirus set it picks (Papirus-Dark, Papirus with prefer-light) is in the `icons` source. "Colours
 from the wallpaper" without `~/.local/bin/infynitae-wallpaper`. Left to the file: the four colours
 "Yours" uses (`SURFACE_COLOR`, `TEXT_COLOR`, `BORDER_INACTIVE`, `CANVAS_COLOR`, one block under
-`THEME_SCHEME` in `config/config`), `THEME_SYNC`, `BORDER_ACTIVE`, `CORNERS` and `SQUARE_CORNERS`
-(both unset overrides under `WINDOW_CORNERS`: one corner for everything is the rule),
-`BORDER_IGNORE_CSD`, `SWITCH_LOOK`. `CLIP_TO_GEOMETRY`, `WINE_TRANSPARENCY` and
+`THEME_SCHEME` in `config/config`), `THEME_SYNC`, `SQUARE_CORNERS`
+(an unset override under `WINDOW_CORNERS`: one corner for everything is the rule),
+`BORDER_IGNORE_CSD`. `CLIP_TO_GEOMETRY`, `WINE_TRANSPARENCY` and
 `FORCE_TRANSPARENT_APPS` are on `settings/advanced`. The compositor reads `WINDOW_CORNERS` on save,
 and `settings.sh set` re-applies the look to toolkits and the edge.
 
@@ -329,16 +329,14 @@ and `OVERLAY_PLANES` are on `settings/advanced`.
 
 | Row | Control | Key | Values | After |
 |---|---|---|---|---|
-| Screens off after | Pick | `IDLE_SLEEP_TIMEOUT_MIN` | 5, 10, 15, 30, 60 minutes, Never `0`; another number shows as it is | save |
+| Screens off after | Pick | `SCREENS_OFF_MIN` | 5, 10, 15, 30, 60 minutes, Never `0`; another number shows as it is | save |
 | Lock when away | Switch | `LOCK_WHEN_AWAY` | When the screens go off or before sleep | Reload(`sleep-lock`) |
 | Stop charging at | Pick | `BATTERY_LIMIT` | Full `off`, 80 %, 90 % | save, then `sh "${INFYNITAE_DIR:-$HOME/infynitae}/live/battery-limit" VALUE` |
 | M Start at the lock screen | Switch | `START_LOCKED` | | at login |
 | M Show "Shutting down" | Switch | `SHUTDOWN_SCREEN` | | use |
 
 Hidden: "Stop charging at" unless a `/sys/class/power_supply/BAT*/charge_control_end_threshold`
-exists (`live/battery-limit:12`). Left to the file: `IDLE_AUTO_LOCK` and `SLEEP_LOCK` (older
-fallbacks read only when `LOCK_WHEN_AWAY` is unset or empty). `SCREEN_LOCKER` is on
-`settings/advanced`.
+exists (`live/battery-limit:12`). `SCREEN_LOCKER` is on `settings/advanced`.
 
 ### `settings/privacy` (`cards/settings_privacy.rs`)
 
@@ -397,7 +395,6 @@ the section differ.
 | Sharper when zoomed in | Pick | `MAX_APP_SCALE` | Never `1`, 2x, 3x | save |
 | When apps redraw sharper | Pick | `ZOOM_SHARPEN` | After the zoom stops `after`, While zooming `live` | save |
 | Screenshot command | Text | `SCREENSHOT_CMD` | empty: the built-in one | use |
-| Lab log folder | Text | `MONITOR_LOG_DIR` | a folder of `lab*.log` files for the System monitor's GPU card | use |
 | Lock screen command | Text | `SCREEN_LOCKER` | `auto`: infynitae-lock | use |
 | Update signing key | Text | `UPDATE_SIGNING_KEY` | a GnuPG fingerprint or an SSH key | use |
 

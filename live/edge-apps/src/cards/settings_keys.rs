@@ -291,6 +291,20 @@ const ACTIONS: &[BuiltinAction] = &[
     BuiltinAction {
         action: "WINDOW_MENU",
         name: "Open window menu",
+        defaults: &["SUPER+M"],
+        group: ShortcutGroup::Windows,
+        more: true,
+    },
+    BuiltinAction {
+        action: "CLUSTER_LAYOUT",
+        name: "Pull cluster together",
+        defaults: &["SUPER+SHIFT+G"],
+        group: ShortcutGroup::Windows,
+        more: true,
+    },
+    BuiltinAction {
+        action: "CLUSTER_BY_APP",
+        name: "Sort cluster by app",
         defaults: &[],
         group: ShortcutGroup::Windows,
         more: true,

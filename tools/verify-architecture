@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """verify-architecture — production architecture enforcement for Infynitae Native (OB-19).
 
-Ported from experiments/c1-authority-spike/verify.sh to the production workspace. Headless,
+Ported from experiments/c1-authority-spike/verify.sh (removed 2026-12-06, in git at cdfade1) to the production workspace. Headless,
 non-interactive and deterministic. Exit status 0 only when every mandatory check passes.
 
 Checks:

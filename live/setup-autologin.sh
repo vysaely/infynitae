@@ -123,18 +123,14 @@ fi
 # 2. The session starts at the lock screen (START_LOCKED="true" in the config)
 CONFIG_DIR="$USER_HOME/.config/infynitae"
 CONFIG_FILE="$CONFIG_DIR/config"
-if [ -f "$CONFIG_FILE" ]; then
-    if grep -q '^START_LOCKED=' "$CONFIG_FILE"; then
-        sed -i 's/^START_LOCKED="[^"]*"/START_LOCKED="true"/' "$CONFIG_FILE"
-    else
-        echo 'START_LOCKED="true"' >> "$CONFIG_FILE"
-    fi
-else
+if [ ! -f "$CONFIG_FILE" ]; then
     mkdir -p "$CONFIG_DIR"
-    sed 's/^START_LOCKED="[^"]*"/START_LOCKED="true"/' "$(dirname "$0")/../config/config" > "$CONFIG_FILE"
+    cp "$(dirname "$0")/../config/config" "$CONFIG_FILE"
 fi
+# through settings.sh, as the Settings cards write it: every START_LOCKED line, in either quotes
+CONFIG_FILE="$CONFIG_FILE" sh "$(dirname "$0")/settings.sh" set START_LOCKED true >/dev/null
 chown -R "$USER_NAME:" "$CONFIG_DIR"
-if ! grep -q '^START_LOCKED="true"' "$CONFIG_FILE"; then
+if [ "$(CONFIG_FILE="$CONFIG_FILE" sh "$(dirname "$0")/settings.sh" get START_LOCKED)" != true ]; then
     # never autologin into a session that does not start locked
     echo "START_LOCKED could not be set in $CONFIG_FILE: autologin not enabled" >&2
     exit 1

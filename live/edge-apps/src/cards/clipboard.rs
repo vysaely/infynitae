@@ -15,11 +15,11 @@ use crate::draw::{self, Text};
 use crate::provider::{CardKind, Claim, Listed, Provider, Size};
 use crate::theme::Rgba;
 use crate::ui;
-use infynitae_edge_apps::clipboard_entry::{
-    copy_command, delete_command, kind_of, parse_cliphist_with_home, ClipItem, ClipKind,
-};
 #[cfg(test)]
-use infynitae_edge_apps::clipboard_entry::{sq, MAX_ITEMS};
+use infynitae_edge_apps::clipboard_entry::MAX_ITEMS;
+use infynitae_edge_apps::clipboard_entry::{
+    copy_command, delete_command, kind_of, parse_cliphist_with_home, sq, ClipItem, ClipKind,
+};
 
 const MEDIUM_ROWS: usize = 8;
 const LARGE_ROWS: usize = 16;
@@ -134,7 +134,15 @@ impl ClipboardSource {
                 };
             }
         }
-        self.data_of(&run_sh("clipboard", CMD))
+        // a test's path also keeps `CMD` from asking the desktop the tests run on
+        let out = match &self.path {
+            Some(p) => run_sh(
+                "clipboard",
+                &format!("PATH={}; {CMD}", sq(&p.to_string_lossy())),
+            ),
+            None => run_sh("clipboard", CMD),
+        };
+        self.data_of(&out)
     }
 
     /// `CMD`'s output as the card's data: the compositor's history, or cliphist's when cliphist
@@ -720,6 +728,23 @@ pinned:101\tmulti\rline\x07 bell\t1h
         std::fs::set_permissions(&bin, perms).unwrap();
         assert!(has_executable("cliphist", with_exec.as_os_str()));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_source_runs_its_command_on_its_own_path() {
+        // with the path override, `CMD` finds this `infynitae`, never the desktop's
+        let dir = temp_dir("own-path");
+        let bin = dir.join("infynitae");
+        std::fs::write(&bin, "#!/bin/sh\nprintf '7\\tfrom the stand-in\\n'\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut src = ClipboardSource {
+            path: Some(dir.clone().into_os_string()),
+        };
+        let d = src.read();
+        assert!(d.own);
+        let previews: Vec<_> = d.items.iter().map(|i| i.preview.as_str()).collect();
+        assert_eq!(previews, ["from the stand-in"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -828,12 +828,14 @@ fn session_restore_from(env_val: Option<&str>, config_content: Option<&str>) -> 
     if let Some(val) = env_val {
         return mode_of(val);
     }
-    if let Some(content) = config_content {
-        for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
-            if k.trim() == "SESSION_RESTORE" {
-                return mode_of(&v);
-            }
-        }
+    // the last line wins, as when the shell loads the file
+    if let Some(v) = config_content.and_then(|content| {
+        content
+            .lines()
+            .filter_map(infynitae_wayland::config_line)
+            .rfind(|(k, _)| k.trim() == "SESSION_RESTORE")
+    }) {
+        return mode_of(&v.1);
     }
     // shipped default: start clean unless SESSION_RESTORE is opted into
     Mode::Off
@@ -1698,7 +1700,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: SESSION_RESTORE uses first-wins instead of shell last-wins"]
     fn audit_config_session_restore_last_line_wins() {
         assert_eq!(
             session_restore_from(

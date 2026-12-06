@@ -3,7 +3,6 @@
 
 tools/** linguist-documentation
 docs/** linguist-documentation
-experiments/** linguist-documentation
 crates/**/tests/** linguist-documentation
 live/** linguist-vendored
 install.sh linguist-vendored

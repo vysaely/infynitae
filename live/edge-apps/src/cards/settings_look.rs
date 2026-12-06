@@ -1,7 +1,7 @@
 //! Settings: Look (`docs/EDGE_SETTINGS.md` section 4): `settings/appearance`, `settings/wallpaper`,
-//! and `settings/fonts`. Left to the file: `BORDER_ACTIVE`, `SURFACE_COLOR`, `TEXT_COLOR`,
-//! `BORDER_INACTIVE`, `CANVAS_COLOR`, `THEME_SYNC`, `CORNERS`, `SQUARE_CORNERS`,
-//! `BORDER_IGNORE_CSD`, `SWITCH_LOOK`.
+//! and `settings/fonts`. Left to the file: `SURFACE_COLOR`, `TEXT_COLOR`,
+//! `BORDER_INACTIVE`, `CANVAS_COLOR`, `THEME_SYNC`, `SQUARE_CORNERS`,
+//! `BORDER_IGNORE_CSD`.
 
 use super::settings::sq;
 #[cfg(test)]
@@ -558,10 +558,6 @@ impl LookCard {
             if let Some(v) = cfg.now.get("ACCENT").filter(|v| !v.is_empty()) {
                 return v.clone();
             }
-            // Configs saved before ACCENT existed only have BORDER_ACTIVE.
-            if let Some(v) = cfg.now.get("BORDER_ACTIVE").filter(|v| !v.is_empty()) {
-                return v.clone();
-            }
         }
         cfg.value(key).to_string()
     }
@@ -868,15 +864,10 @@ impl LookCard {
 
     fn is_bad_color(&self, r: &LookRow) -> bool {
         matches!(r.control, LookControl::Accent)
-            && self.look.as_ref().is_some_and(|l| {
-                l.bad_colors.contains(r.key)
-                    || (r.key == "ACCENT"
-                        && !self
-                            .config
-                            .as_ref()
-                            .is_some_and(|d| d.now.get("ACCENT").is_some_and(|v| !v.is_empty()))
-                        && l.bad_colors.contains("BORDER_ACTIVE"))
-            })
+            && self
+                .look
+                .as_ref()
+                .is_some_and(|l| l.bad_colors.contains(r.key))
     }
 
     fn state(&self, r: &LookRow) -> (&'static str, bool) {
@@ -1955,7 +1946,6 @@ mod tests {
         assert!(keys2.contains(&"FOLDER_COLOR"));
         assert!(!keys2.contains(&"MOTION"));
         for file_only_key in [
-            "BORDER_ACTIVE",
             "SURFACE_COLOR",
             "TEXT_COLOR",
             "BORDER_INACTIVE",
@@ -2114,17 +2104,14 @@ mod tests {
                     .to_string()
             )]
         );
-        // Close accent picker so subsequent checks don't have it open, and check bad accent marker (new ACCENT or legacy BORDER_ACTIVE)
+        // Close accent picker so subsequent checks don't have it open, and check the bad accent marker
         assert!(c.event(&press(ROW + 10), &cx_m, &mut out));
         let c_bad = init_appearance(&[], true, &["ACCENT"]);
         assert_eq!(c_bad.state(&c_bad.table[1]), ("Not a colour", true));
-        let c_bad_legacy =
-            init_appearance(&[("BORDER_ACTIVE", "#112233")], true, &["BORDER_ACTIVE"]);
-        assert_eq!(c_bad_legacy.value(ACCENT_ROW), "#112233");
-        assert_eq!(
-            c_bad_legacy.state(&c_bad_legacy.table[1]),
-            ("Not a colour", true)
-        );
+        // BORDER_ACTIVE, ACCENT's old name, is converted at update and not read
+        let c_old = init_appearance(&[("BORDER_ACTIVE", "#112233")], true, &["BORDER_ACTIVE"]);
+        assert_eq!(c_old.value(ACCENT_ROW), "#7aa2f7");
+        assert_ne!(c_old.state(&c_old.table[1]), ("Not a colour", true));
 
         // 7. Wallpapers thumbnail grid: click thumbnail sets WALLPAPER; >24 shows More row opening remaining list + "The first..." + "Other file"
         let mut wp = init_wallpaper(
@@ -2360,30 +2347,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing source {key}"));
             assert_eq!(src.every(), None, "{key} every() should be None");
         }
-    }
-
-    #[test]
-    fn legacy_border_active_feeds_accent_and_saves_accent_key() {
-        let th = test_theme();
-        let cx_m = Cx {
-            size: Size::M,
-            ..test_cx(&th)
-        };
-        let mut c = init_appearance(&[("BORDER_ACTIVE", "#cc70a9")], true, &[]);
-        c.look.as_mut().unwrap().accent_candidates = parse_accent_lines("#44cc88 0.5 0.5\n");
-        assert_eq!(c.value(ACCENT_ROW), "#cc70a9");
-
-        let mut out = Vec::new();
-        assert!(c.event(&press(ROW + 10), &cx_m, &mut out));
-        assert!(c.event(&press(H_CAND_SQ_BASE), &cx_m, &mut out));
-        assert_eq!(
-            out,
-            vec![Action::Run(
-                "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" log ACCENT - && \
-                 sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\" set ACCENT '#44cc88' >/dev/null 2>&1"
-                    .to_string()
-            )]
-        );
     }
 
     #[test]

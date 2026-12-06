@@ -6,6 +6,10 @@
 # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
 INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
 INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the user's settings: config.sh does not export them, so a script started on its own loads them
+if [ -f "$INFYNITAE_DIR/live/config.sh" ]; then
+    . "$INFYNITAE_DIR/live/config.sh"
+fi
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
 LOG="$STATE_DIR/autorotate.log"
@@ -14,10 +18,6 @@ for _r in "$(dirname "$0")/log-rotate.sh" "$INFYNITAE_DIR/live/log-rotate.sh"; d
     [ -f "$_r" ] && { . "$_r"; break; }
 done
 unset _r
-
-log() {
-    printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null || true
-}
 
 # Orientation to transform mapping (wl_output transforms are counter-clockwise): the right edge
 # up turns the picture a quarter clockwise, 270. Some convertible devices have their accelerometer

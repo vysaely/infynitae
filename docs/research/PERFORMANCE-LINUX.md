@@ -229,7 +229,7 @@ Ordered by expected gain for how games feel. Size is the effort. Gains are estim
 | 1 | Turn FreeSync/Adaptive-Sync on in the monitor menu; confirm `vrr_capable` is 1 | Monitor OSD | Small | Owner |
 | 2 | Recorder: stop the per-frame draw, readback and re-upload during games (dmabuf capture to VAAPI; until then pause or 30 fps while game mode is on) | `live/record/infynitae-record-stream.c`, `live/record/infynitae-recorder`, `drm` `serve_captures` | Medium | Code |
 | 3 | Enable Anti-Lag: `ENABLE_LAYER_MESA_ANTI_LAG=1` for D3D12 games with the option, `DXVK_CONFIG="dxvk.latencySleep = True"` for D3D11 | Steam launch options | Small | Owner, no sudo |
-| 4 | Keep heavy background jobs off while gaming (lab runs, VMs); for example have game mode pause the lab queue | Lab scripts, `live/launch.sh` `game-mode` | Small | Owner decision, then code |
+| 4 | Keep heavy background jobs off while gaming (lab runs, VMs) | The job's own scripts (the lab pauses itself for games since 2026-12-06); not a desktop job | Small | Owner |
 | 5 | Real-time priority for the compositor's main thread (SCHED_RR 1, reset on fork) | `crates/infynitae/src/main.rs`; `install.sh` for `setcap cap_sys_nice+ep`, or install `rtkit` | Small | Code plus sudo once |
 | 6 | Find and fix "element building" stalls of 8-19 ms | `wl/convert.rs` `output_elements`; the `turn.mark` log already names the phase | Medium | Code |
 | 7 | Read the new "Tearing refused … overlay plane(s) in use, cursor plane …" line after a session and fix the cause of 60-in-a-row refusals | `drm:2392-2408` | Small to medium | Code, after one play session |

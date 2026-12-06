@@ -1242,7 +1242,7 @@ mod tests {
 
         // Drawing checks: card background, bar accent for positive volume, no accent when muted.
         let cfg = crate::config::Config::from_text(
-            "SURFACE_COLOR=\"#101216\"\nTEXT_COLOR=\"#eef2f8\"\nACCENT=\"#e05090\"\nCORNERS=\"10\"\n",
+            "SURFACE_COLOR=\"#101216\"\nTEXT_COLOR=\"#eef2f8\"\nACCENT=\"#e05090\"\nWINDOW_CORNERS=\"10\"\n",
         );
         let th = Theme::from_config(&cfg);
         let draw_bytes = |osd: &Osd| {

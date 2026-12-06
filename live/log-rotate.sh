@@ -2,6 +2,7 @@
 # Log rotation for Infynitae append-only logs.
 # Rotates a log file to .old when its size exceeds the limit (default 2 MB).
 # Replaces any existing .old.
+# log() appends a line, stamped to the millisecond, to the sourcing script's $LOG.
 
 rotate_log() {
     _log="$1"
@@ -13,6 +14,10 @@ rotate_log() {
             mv -f "$_log" "$_log.old"
         fi
     fi
+}
+
+log() {
+    printf '%s %s\n' "$(date '+%F %T.%3N')" "$*" >> "$LOG" 2>/dev/null || true
 }
 
 case "${0##*/}" in

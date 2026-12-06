@@ -90,11 +90,7 @@ impl ConfigData {
 pub fn parse_config(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for line in text.lines() {
-        let l = line.trim_start();
-        if l.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = l.split_once('=') else {
+        let Some((k, v)) = crate::config::line_pair(line) else {
             continue;
         };
         if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -178,7 +174,6 @@ pub const FILE_ONLY: &[&str] = &[
     "CANVAS_COLOR",
     "BORDER_INACTIVE",
     "BORDER_IGNORE_CSD",
-    "SWITCH_LOOK",
     "SURFACE_COLOR",
     "TEXT_COLOR",
     "THEME_SYNC",
@@ -373,13 +368,9 @@ fn fmt_number(v: f64) -> String {
 }
 
 /// Whether a switch shows on: its own word, or for a true/false switch any word the compositor
-/// reads as on (parse_bool: 1, yes, on), so an older "1" line still shows on.
+/// reads as on, so an older "1" line still shows on.
 fn switch_on(value: &str, on: &str) -> bool {
-    value.eq_ignore_ascii_case(on)
-        || (on == "true"
-            && ["1", "yes", "on"]
-                .iter()
-                .any(|w| value.eq_ignore_ascii_case(w)))
+    value.eq_ignore_ascii_case(on) || (on == "true" && crate::config::is_on(value))
 }
 
 fn snap(v: f64, min: f64, max: f64, step: f64) -> f64 {
@@ -1092,7 +1083,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: parse_config truncates settings.sh '\\'' escapes and drops export lines"]
     fn audit_config_parse_config_handles_escaped_single_quote_and_export() {
         let m = parse_config("BROWSER='O'\\''Reilly'\nexport ACCENT=\"#112233\"\n");
         assert_eq!(m.get("BROWSER").map(String::as_str), Some("O'Reilly"));

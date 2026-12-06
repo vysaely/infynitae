@@ -9,6 +9,10 @@
 # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
 INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
 INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the user's settings: config.sh does not export them, so a script started on its own loads them
+if [ -f "$INFYNITAE_DIR/live/config.sh" ]; then
+    . "$INFYNITAE_DIR/live/config.sh"
+fi
 
 PICKER="${MENU_PICKER:-fuzzel --dmenu}"
 TERM_BIN="${TERMINAL:-auto}"
@@ -216,17 +220,18 @@ dnd_toggle() {
 }
 
 # ---- Replay buffer
-# on or off: ENABLE_REPLAY_BUFFER in the config (read from the file: the session's copy is from
-# its start), then the recorder restarted for it
+# on or off: ENABLE_REPLAY_BUFFER in the config (read from the file again: the copy loaded above
+# is from the menu's start), then the recorder restarted for it
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/infynitae/config"
-replay_on() { grep -qE '^ENABLE_REPLAY_BUFFER="?([Tt][Rr][Uu][Ee]|1|[Yy][Ee][Ss]|[Oo][Nn])"?' "$CONFIG" 2>/dev/null; }
+# the config's value read and written as the session and Settings do (audit B8)
+config_set() { CONFIG_FILE="$CONFIG" sh "$INFYNITAE_DIR/live/settings.sh" set "$1" "$2" >/dev/null; }
+replay_on() {
+    (unset ENABLE_REPLAY_BUFFER; CONFIG_FILE="$CONFIG"; . "$INFYNITAE_DIR/live/config.sh"
+        infy_on "${ENABLE_REPLAY_BUFFER:-false}") 2>/dev/null
+}
 replay_toggle() {
     if replay_on; then to=false; else to=true; fi
-    if grep -q '^ENABLE_REPLAY_BUFFER=' "$CONFIG"; then
-        sed -i "s/^ENABLE_REPLAY_BUFFER=\"[^\"]*\"/ENABLE_REPLAY_BUFFER=\"$to\"/; s/^ENABLE_REPLAY_BUFFER=[^\" ]*\$/ENABLE_REPLAY_BUFFER=\"$to\"/" "$CONFIG"
-    else
-        echo "ENABLE_REPLAY_BUFFER=\"$to\"" >> "$CONFIG"
-    fi
+    config_set ENABLE_REPLAY_BUFFER "$to"
     reload="$HOME/.local/bin/infynitae-reload"
     [ -x "$reload" ] || reload="$INFYNITAE_DIR/live/infynitae-reload"
     "$reload" recorder >/dev/null 2>&1
@@ -243,11 +248,7 @@ battery_limit_toggle() {
         note "Battery limit" "Not allowed yet: run infynitae-update once"
         return
     fi
-    if grep -q '^BATTERY_LIMIT=' "$CONFIG"; then
-        sed -i "s/^BATTERY_LIMIT=\"[^\"]*\"/BATTERY_LIMIT=\"$to\"/; s/^BATTERY_LIMIT=[^\" ]*\$/BATTERY_LIMIT=\"$to\"/" "$CONFIG"
-    else
-        echo "BATTERY_LIMIT=\"$to\"" >> "$CONFIG"
-    fi
+    config_set BATTERY_LIMIT "$to"
     if [ "$to" = off ]; then note "Battery charges to full"; else note "Battery stops at $to%" "It wears more slowly"; fi
 }
 

@@ -9,8 +9,7 @@ use crate::scale::InteractionKind;
 use crate::snapshot::{InputRegion, SnapshotSurface, SurfaceKey, SurfaceRole, SurfaceTree};
 use crate::stage::{ElementId, ElementRef};
 use crate::{
-    Core, InputPort, NavigateTo, OutputLifecycleToken, ShellCommand, ShellError, ShellPort,
-    ShellStream,
+    Core, NavigateTo, OutputLifecycleToken, ShellCommand, ShellError, ShellPort, ShellStream,
 };
 
 const Q: i64 = 1 << 16;
@@ -60,16 +59,14 @@ fn out(c: &mut Core, t: &mut OutputLifecycleToken, name: &str) -> OutputId {
 
 struct Fixture {
     c: Core,
-    #[allow(dead_code)]
-    i: InputPort,
     s: ShellPort,
     o: OutputId,
 }
 
 fn fixture() -> Fixture {
-    let (mut c, i, s, mut t) = Core::new(PersistedCameras::default());
+    let (mut c, _, s, mut t) = Core::new(PersistedCameras::default());
     let o = out(&mut c, &mut t, "A");
-    Fixture { c, i, s, o }
+    Fixture { c, s, o }
 }
 
 fn r(c: &Core, id: ElementId) -> ElementRef {

@@ -2,7 +2,7 @@
 # tools/test-qt-theme: Qt and GTK 4 apps follow the Infynitae colours (live/settings.sh, sections 3
 # and 4a). In a
 # stand-in home it checks: the qt6ct and qt5ct palettes are written, 22 colours a row, the window
-# colour is SURFACE_COLOR, the selection BORDER_ACTIVE, the text TEXT_COLOR; qt6ct.conf points at
+# colour is SURFACE_COLOR, the selection ACCENT, the text TEXT_COLOR; qt6ct.conf points at
 # the palette and the icon theme; a qt6ct.conf the user saved (no infynitae_managed) is kept; a
 # colour change rewrites the palette; THEME_SYNC=false writes none. Run from the repository root.
 set -eu
@@ -31,13 +31,13 @@ apply() { HOME="$1" CONFIG_FILE="$1/.config/infynitae/config" sh "$REPO_DIR/live
 role() { sed -n "s/^active_colors=//p" "$1" | tr -d ' ' | cut -d, -f"$2"; }
 
 H="$TMP/a"; mkdir -p "$H/.config/infynitae"
-printf 'SURFACE_COLOR="#202124"\nTEXT_COLOR="#f0f0f0"\nBORDER_ACTIVE="#ff5577"\nICON_THEME="Papirus-Dark"\n' > "$H/.config/infynitae/config"
+printf 'SURFACE_COLOR="#202124"\nTEXT_COLOR="#f0f0f0"\nACCENT="#ff5577"\nICON_THEME="Papirus-Dark"\n' > "$H/.config/infynitae/config"
 apply "$H"
 for qt in qt6ct qt5ct; do
     p="$H/.config/$qt/colors/infynitae.conf"
     check "$qt palette has 22 colours a row" "$(sed -n 's/^active_colors=//p' "$p" | tr ',' '\n' | grep -c .)" "22"
     check "$qt window is SURFACE_COLOR" "$(role "$p" 11)" "#ff202124"
-    check "$qt highlight is BORDER_ACTIVE" "$(role "$p" 13)" "#ffff5577"
+    check "$qt highlight is ACCENT" "$(role "$p" 13)" "#ffff5577"
     check "$qt text is TEXT_COLOR" "$(role "$p" 7)" "#fff0f0f0"
 done
 c="$H/.config/qt6ct/qt6ct.conf"
@@ -49,8 +49,8 @@ check "qt6ct.conf has the icon theme" "$icon" "Papirus-Dark"
 
 g="$H/.config/gtk-4.0/gtk.css"
 check "GTK 4 window_bg_color is SURFACE_COLOR" "$(sed -n 's/^@define-color window_bg_color \(.*\);$/\1/p' "$g")" "#202124"
-check "GTK 4 accent_bg_color is BORDER_ACTIVE" "$(sed -n 's/^@define-color accent_bg_color \(.*\);$/\1/p' "$g")" "#ff5577"
-sed -i 's/^BORDER_ACTIVE=.*/BORDER_ACTIVE="#33cc66"/' "$H/.config/infynitae/config"
+check "GTK 4 accent_bg_color is ACCENT" "$(sed -n 's/^@define-color accent_bg_color \(.*\);$/\1/p' "$g")" "#ff5577"
+sed -i 's/^ACCENT=.*/ACCENT="#33cc66"/' "$H/.config/infynitae/config"
 apply "$H"
 check "a new accent rewrites the palette" "$(role "$H/.config/qt6ct/colors/infynitae.conf" 13)" "#ff33cc66"
 
@@ -77,7 +77,7 @@ printf 'THEME_SYNC="false"\n' > "$H/.config/infynitae/config"
 apply "$H"
 check "THEME_SYNC=false writes no Qt palette" "$([ -e "$H/.config/qt6ct" ] && echo written || echo none)" "none"
 
-# Built scheme via --print-theme drives Qt and GTK from LOOK_* (ignoring stale SURFACE_COLOR / BORDER_ACTIVE)
+# Built scheme via --print-theme drives Qt and GTK from LOOK_* (ignoring stale SURFACE_COLOR / ACCENT)
 H="$TMP/c"; mkdir -p "$H/.config/infynitae" "$H/.local/bin"
 cat > "$H/.local/bin/infynitae-edge-apps" << 'EOF'
 #!/bin/sh
@@ -105,7 +105,7 @@ LOOK_FONT="Cantarell"
 OUT
 EOF
 chmod +x "$H/.local/bin/infynitae-edge-apps"
-printf 'SURFACE_COLOR="#111317"\nBORDER_ACTIVE="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\nICON_THEME="Adwaita"\n' > "$H/.config/infynitae/config"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\nICON_THEME="Adwaita"\n' > "$H/.config/infynitae/config"
 apply "$H"
 p="$H/.config/qt6ct/colors/infynitae.conf"
 check "scheme Qt window uses LOOK_CARD" "$(role "$p" 11)" "#ff1b1824"

@@ -181,11 +181,6 @@ ACCENT="#7aa2f7"
     # default: "#7aa2f7"
     # options: "#7aa2f7"  · any "#rrggbb"
 
-#BORDER_ACTIVE="#7aa2f7"
-    # Override the focused window border when it differs from ACCENT; unset, it follows ACCENT [reload]
-    # default: unset (same as ACCENT)
-    # options: unset (commented)  · any "#rrggbb"
-
 BORDER_IGNORE_CSD="true"
     # No border around apps that draw their own (Firefox…)
     # default: true
@@ -193,18 +188,12 @@ BORDER_IGNORE_CSD="true"
 
 WINDOW_CORNERS="8"
     # The corners of the whole desktop, this many px: windows (a gentle squircle; their border
-    # follows the curve), and everything Infynitae draws with the same corner unless CORNERS
-    # says otherwise: panels, widgets, notifications, menus, the password dialog, the lock
-    # screen, GTK's widgets (three quarters of it). A window's corner stays square where it
-    # touches the screen's edge, and a window that fills the screen is not rounded [reload]
+    # follows the curve), and everything Infynitae draws with the same corner: panels, widgets,
+    # notifications, menus, the password dialog, the lock screen, GTK's widgets (three quarters
+    # of it). A window's corner stays square where it touches the screen's edge, and a window
+    # that fills the screen is not rounded [reload]
     # default: 8 (0 square)
     # options: 0 to 24 · 8 about Windows 11's
-
-#CORNERS="8"
-    # Only to give Infynitae's own parts (panels, notifications, menus, dialogs, the lock screen)
-    # other corners than the windows; unset, they follow WINDOW_CORNERS [reload]
-    # default: unset (as WINDOW_CORNERS)
-    # options: 0 (square) to 28
 
 #SQUARE_CORNERS="false"
     # Only to let apps draw their own rounded corners and shadows; unset, apps are told they are
@@ -245,12 +234,6 @@ CARD_OPACITY="100"
     # How solid the panels' and widgets' cards are, in % [reload]
     # default: 100
     # options: 20 to 100
-
-SWITCH_LOOK="rows"
-    # The quick settings in a panel (the current edge always draws rows) [reload]
-    # icons and tiles were for the old edges and currently have no effect
-    # default: rows
-    # options: rows (an icon, its name and state)  · icons  · tiles
 
 
 # ═══ Performance & latency ═════════════════════════════════════════════════════════ [save] ═══
@@ -409,7 +392,6 @@ VRR_ENABLED="auto"
     # default: auto
     #   auto    while a window is fullscreen  · on  · off
     #   (display tools can switch it per screen: wlr-randr --adaptive-sync)
-    # VRR="..." and ADAPTIVE_SYNC="..." are read as this setting too
 
 VIRTUAL_SCREEN="auto"
     # With no screen connected (monitor off or unplugged), a virtual 1920x1080 one stands in,
@@ -651,7 +633,6 @@ FAVORITES=""
 #   PANEL_MEDIA="SUPER+N right center 320 volume tray"      a panel of your own
 # In every panel: arrows move to the nearest item, Enter does it, Shift+Enter or a right click its
 # second action (a switch's list, a tray app's menu), typing searches, Escape closes.
-# (CONTROL_MODULES, the control panel's modules before 2026-11-07, still reads.)
 
 #WIDGETS="clock:big@60,60,380x150 calendar@60,230,380x330 media@470,60,380x234"
     # The same modules (or cards, app/kind@x,y,WxH) as widgets on the desktop, under the windows:
@@ -661,9 +642,9 @@ FAVORITES=""
 
 # ═══ Lock & idle ═══════════════════════════════════════════════════════════════════ [save] ═══
 
-IDLE_SLEEP_TIMEOUT_MIN="15"
-    # Screens turn off after this many minutes without input; the PC keeps running (it does not
-    # sleep, whatever the name says)
+SCREENS_OFF_MIN="15"
+    # Screens turn off after this many minutes without input; the PC keeps running. Called
+    # IDLE_SLEEP_TIMEOUT_MIN until 2026-12-06, renamed at update
     # default: 15
     # options: 15  · 0 never  · any number
 
@@ -671,18 +652,6 @@ LOCK_WHEN_AWAY="true"
     # Lock when the screens go off on idle or before sleep / lid close (Super+Shift+I: stay awake) [reload]
     # default: true
     # options: true  · false
-
-#IDLE_AUTO_LOCK="true"
-    # Older per-trigger setting for locking when idle screens go off (Super+Shift+I: stay awake);
-    # read only when LOCK_WHEN_AWAY is unset or empty (when LOCK_WHEN_AWAY is set, it wins)
-    # default: unset (follows LOCK_WHEN_AWAY)
-    # options: unset (commented)  · true  · false
-
-#SLEEP_LOCK="true"
-    # Older per-trigger setting for locking before sleep or lid close; read only when
-    # LOCK_WHEN_AWAY is unset or empty (when LOCK_WHEN_AWAY is set, it wins) [reload]
-    # default: unset (follows LOCK_WHEN_AWAY)
-    # options: unset (commented)  · true  · false
 
 SHUTDOWN_SCREEN="true"
     # Show the "Rebooting…" / "Shutting down…" screen on reboot or power off [use]
@@ -985,12 +954,6 @@ SCREENSHOT_CMD=""
     # Super+Shift+S or Print: the whole screen [use]
     # default: ""
     #   ""    infynitae-shot, else grim  · a command (it gets the file path)
-
-MONITOR_LOG_DIR=""
-    # Folder of lab*.log files shown by the System monitor GPU card; empty reads none. Its Pause
-    # button creates GAME_PAUSE in this folder [use]
-    # default: ""
-    # options: ""  · a folder path
 
 SCREEN_LOCKER="auto"
     # Super+Shift+L [use]

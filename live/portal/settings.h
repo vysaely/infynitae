@@ -1,6 +1,6 @@
 /* org.freedesktop.impl.portal.Settings: the desktop's appearance from the Infynitae config, so apps
  * that ask the portal (GTK 4 / libadwaita, Firefox, Chromium and Electron, Qt 6) follow it: dark or
- * light (COLOR_SCHEME) and the accent colour (BORDER_ACTIVE), live when the config changes.
+ * light (COLOR_SCHEME) and the accent colour (ACCENT), live when the config changes.
  * Everything else (fonts, cursor, GNOME keys) still comes from the GTK portal: portals.conf lists
  * "infynitae;gtk" for Settings and xdg-desktop-portal asks both. */
 #ifndef INFYNITAE_PORTAL_SETTINGS_H
