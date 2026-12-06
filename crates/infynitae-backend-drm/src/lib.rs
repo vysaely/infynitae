@@ -1264,33 +1264,32 @@ pub fn run_console_with(
             if let Some(path) = &data.config_path
                 && let Ok(meta) = std::fs::metadata(path)
                 && let Ok(mtime) = meta.modified()
+                && config_reload_due(data.last_config_mtime, mtime)
             {
-                if config_reload_due(data.last_config_mtime, mtime) {
-                    data.last_config_mtime = Some(mtime);
-                    log_line!(
-                        "[infynitae] Config change detected (~/.config/infynitae/config). Live reloading..."
-                    );
-                    data.state.reload_config();
-                    turn.mark("config reload");
-                    data.state.config_changed();
-                    turn.mark("config-check");
-                    if let Some(ds) = data.state.direct_scanout {
-                        data.direct_scanout = ds;
-                    }
-                    if let Ok(content) = std::fs::read_to_string(path) {
-                        data.idle_auto_lock = parse_lock_when_away(&content);
-                        if let Some(m) = parse_screens_off_min(&content) {
-                            data.idle_sleep_timeout_min = m;
-                        }
-                    }
-                    let input_cfg = data.state.input_config().clone();
-                    for dev in &mut data.input_devices {
-                        configure_input_device(dev, &input_cfg);
-                    }
-                    sync_scaling_filter(&mut data);
-                    data.session.request_frame();
-                    turn.mark("config second read");
+                data.last_config_mtime = Some(mtime);
+                log_line!(
+                    "[infynitae] Config change detected (~/.config/infynitae/config). Live reloading..."
+                );
+                data.state.reload_config();
+                turn.mark("config reload");
+                data.state.config_changed();
+                turn.mark("config-check");
+                if let Some(ds) = data.state.direct_scanout {
+                    data.direct_scanout = ds;
                 }
+                if let Ok(content) = std::fs::read_to_string(path) {
+                    data.idle_auto_lock = parse_lock_when_away(&content);
+                    if let Some(m) = parse_screens_off_min(&content) {
+                        data.idle_sleep_timeout_min = m;
+                    }
+                }
+                let input_cfg = data.state.input_config().clone();
+                for dev in &mut data.input_devices {
+                    configure_input_device(dev, &input_cfg);
+                }
+                sync_scaling_filter(&mut data);
+                data.session.request_frame();
+                turn.mark("config second read");
             }
             turn.mark("config watch");
 

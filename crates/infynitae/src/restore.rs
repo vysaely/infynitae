@@ -833,8 +833,7 @@ fn session_restore_from(env_val: Option<&str>, config_content: Option<&str>) -> 
         content
             .lines()
             .filter_map(infynitae_wayland::config_line)
-            .filter(|(k, _)| k.trim() == "SESSION_RESTORE")
-            .last()
+            .rfind(|(k, _)| k.trim() == "SESSION_RESTORE")
     }) {
         return mode_of(&v.1);
     }

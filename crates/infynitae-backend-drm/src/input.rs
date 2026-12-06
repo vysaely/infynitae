@@ -979,10 +979,10 @@ pub fn calculate_abs_pointer_delta(
 pub fn parse_lock_when_away(content: &str) -> bool {
     let mut lock_when_away = None;
     for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
-        if k.trim() == "LOCK_WHEN_AWAY" {
-            if let Some(b) = infynitae_wayland::parse_bool(v.trim()) {
-                lock_when_away = Some(b);
-            }
+        if k.trim() == "LOCK_WHEN_AWAY"
+            && let Some(b) = infynitae_wayland::parse_bool(v.trim())
+        {
+            lock_when_away = Some(b);
         }
     }
     lock_when_away.unwrap_or(true)
@@ -996,7 +996,7 @@ pub fn parse_screens_off_min(content: &str) -> Option<u32> {
         .filter_map(infynitae_wayland::config_line)
         .filter(|(k, _)| k.trim() == "SCREENS_OFF_MIN")
         .filter_map(|(_, v)| v.trim().parse::<u32>().ok())
-        .last()
+        .next_back()
 }
 
 pub fn resolve_touchpad_tap(configured: Option<bool>, env_val: Option<&str>) -> bool {
