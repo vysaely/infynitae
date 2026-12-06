@@ -182,4 +182,33 @@ for key in PREFIX PROTON; do
     check "WINDOWS_APPS_$key in infynitae-winapp is the config's default" "$got" "$want"
 done
 
+# The accent, inactive border and corner defaults are written into each program that draws before
+# or without the config; each copy must equal config/config (audit U8, U13)
+accent=$(sed -n 's/^ACCENT="#\([0-9a-f]\{6\}\)"$/\1/p' config/config)
+inact=$(sed -n 's/^BORDER_INACTIVE="#\([0-9a-f]\{6\}\)"$/\1/p' config/config)
+corners=$(sed -n 's/^WINDOW_CORNERS="\([0-9]*\)"$/\1/p' config/config)
+# "7aa2f7" in the forms the programs write: 0x7a, 0xa2, 0xf7 / 122.0 / 255.0, ... / 0.478; ... 0.969
+bytes() { printf '%s' "$1" | sed 's/\(..\)\(..\)\(..\)/0x\1, 0x\2, 0x\3/'; }
+over255() { printf '%s\n' "$1" | sed 's/\(..\)\(..\)\(..\)/\1 \2 \3/' | while read -r r g b; do printf '%d.0 / 255.0, %d.0 / 255.0, %d.0 / 255.0' "0x$r" "0x$g" "0x$b"; done; }
+fractions() { for x in $(printf '%s' "$1" | sed 's/\(..\)\(..\)\(..\)/\1 \2 \3/'); do awk -v v="$((0x$x))" 'BEGIN { printf "%.3f\n", v / 255 }'; done | tr '\n' ' ' | sed 's/ $//'; }
+lock_rgb() { sed -n "s/.*app->$1\[0\] = \([0-9.]*\); app->$1\[1\] = \([0-9.]*\); app->$1\[2\] = \([0-9.]*\);.*/\1 \2 \3/p" live/lock/infynitae-lock.c; }
+check "ACCENT in config/config is a colour" "$(printf '%s' "$accent" | wc -c | tr -d ' ')" 6
+check "BORDER_INACTIVE in config/config is a colour" "$(printf '%s' "$inact" | wc -c | tr -d ' ')" 6
+check "settings.sh's accent fallbacks" "$(grep -o 'ACCENT:-#[0-9a-fA-F]*' live/settings.sh | sort -u)" "ACCENT:-#$accent"
+check "settings.sh's inactive border fallbacks" "$(grep -o 'BORDER_INACTIVE:-#[0-9a-fA-F]*' live/settings.sh | sort -u)" "BORDER_INACTIVE:-#$inact"
+check "the compositor's accent" "$(grep -c "Color32F::new($(over255 "$accent"), 1.0)" crates/infynitae-wayland/src/lib.rs)" 1
+check "the compositor's inactive border" "$(grep -c "Color32F::new($(over255 "$inact"), 1.0)" crates/infynitae-wayland/src/lib.rs)" 1
+check "the compositor's corners" "$(grep -c "window_corners: $corners.0,\|let mut window_corners = $corners.0f32;" crates/infynitae-wayland/src/lib.rs)" 2
+check "the edge's accent" "$(grep -c "accent: \[$(bytes "$accent")\], // config/config ACCENT" live/edge-apps/src/config.rs)" 1
+check "the edge's corners" "$(grep -c "^            corners: $corners.0,$" live/edge-apps/src/config.rs)" 1
+check "the file manager's accent" "$(grep -c "accent: Rgba::rgb8($(bytes "$accent")),$" live/files/src/look.rs)" 1
+check "the file manager's corners" "$(grep -c "^            corners: $corners.0,$" live/files/src/look.rs)" 1
+check "the lock's accent" "$(lock_rgb border_act_rgb)" "$(fractions "$accent")"
+check "the lock's inactive border" "$(lock_rgb border_inact_rgb)" "$(fractions "$inact")"
+check "the lock's corners" "$(grep -c "app->corners = $corners;" live/lock/infynitae-lock.c)" 1
+check "the polkit prompt's accent" "$(grep -c "char border_act\[32\] = \"#$accent\";" live/polkit/infynitae-polkit.c)" 1
+check "the polkit prompt's inactive border" "$(grep -c "char border_inact\[32\] = \"#$inact\";" live/polkit/infynitae-polkit.c)" 1
+check "the polkit prompt's corners" "$(grep -c "int radius = $corners;" live/polkit/infynitae-polkit.c)" 1
+check "the portal's accent" "$(grep -c "parse_hex(\"#$accent\", out->accent);" live/portal/settings.c)" 1
+
 [ "$fails" = 0 ] && echo "test-config-defaults: passed" || { echo "test-config-defaults: $fails failed"; exit 1; }
