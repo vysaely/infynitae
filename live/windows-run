@@ -58,10 +58,26 @@ pick_proton() {
     [ -n "$best" ] && printf '%s' "${best%/proton}"
 }
 
+# Succeeds when DIR is too broad to hand to a program: the home itself, Downloads, Desktop,
+# Documents, /tmp, an XDG user folder, a filesystem root or the top of a mounted drive.
+broad_folder() {
+    local dir="$1" d
+    case "$dir" in / | "$HOME" | "$HOME"/Downloads | "$HOME"/Desktop | "$HOME"/Documents | /tmp) return 0 ;; esac
+    if [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs" ]; then
+        # the file is a list of XDG_*_DIR="$HOME/..." lines, meant to be sourced
+        while IFS= read -r d; do
+            [ "$d" = "$dir" ] && return 0
+        done < <(. "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs" 2>/dev/null
+            for d in $(compgen -v | grep '^XDG_.*_DIR$'); do printf '%s\n' "${!d}"; done)
+    fi
+    mountpoint -q "$dir" 2>/dev/null
+}
+
 # The bwrap arguments into the array SANDBOX, for MODE "setup" (making the C: drive: the runtime
 # writable, the network on, no file of the user's) or "run". Reads PREFIX, SOCKET (the
 # security-context socket outside), PROTON (may be empty), FILE (run; empty when it is inside the
-# prefix or ~/Windows), OFFLINE and X11 ("true" or not).
+# prefix or ~/Windows), FILE_DIR (run; the folder to bind read-write beside the file, may be
+# empty), OFFLINE and X11 ("true" or not).
 sandbox_args() {
     local mode="$1" uid run_dir
     uid=$(id -u)
@@ -103,6 +119,7 @@ sandbox_args() {
     fi
     [ -n "$PROTON" ] && SANDBOX+=(--ro-bind "$PROTON" "$PROTON")
     SANDBOX+=(--bind "$PREFIX" "$PREFIX")
+    [ "$mode" = run ] && [ -n "$FILE_DIR" ] && SANDBOX+=(--bind "$FILE_DIR" "$FILE_DIR")
     [ "$mode" = run ] && [ -n "$FILE" ] && SANDBOX+=(--ro-bind "$FILE" "$FILE")
     SANDBOX+=(--setenv HOME "$HOME" --setenv USER "$(id -un)" --setenv LOGNAME "$(id -un)"
         --setenv PATH /usr/local/bin:/usr/bin --setenv LANG "${LANG:-C.UTF-8}"
@@ -190,6 +207,10 @@ main() {
     esac
     # the file is visible already when it is in the C: drive or the shared folder
     case "$FILE" in "$PREFIX/"* | "$WINDOWS_SHARED/"*) FILE_BIND="" ;; *) FILE_BIND="$FILE" ;; esac
+    # A portable program reads its DLLs and data from beside it, so its folder is bound read-write
+    # unless the folder is a broad one; then only the file is.
+    DIR_BIND=""
+    if [ -n "$FILE_BIND" ] && ! broad_folder "$(dirname "$FILE")"; then DIR_BIND=$(dirname "$FILE"); fi
 
     mkdir -p "$WINDOWS_PREFIXES" "$WINDOWS_RUNTIME" "$WINDOWS_SHARED"
     local sockets="$XDG_RUNTIME_DIR/infynitae-windows"
@@ -199,7 +220,7 @@ main() {
     if [ ! -d "$PREFIX" ]; then
         mkdir -p "$PREFIX"
         PROTON=$(pick_proton)
-        FILE="" SOCKET="$sockets/$NAME.$$.setup"
+        FILE="" FILE_DIR="" SOCKET="$sockets/$NAME.$$.setup"
         sandbox_args setup
         echo "==> Making the C: drive for $NAME (the first time takes a few minutes)" >&2
         if ! infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- \
@@ -210,7 +231,7 @@ main() {
     fi
 
     PROTON=$(pick_proton)
-    FILE="$FILE_BIND" SOCKET="$sockets/$NAME.$$"
+    FILE="$FILE_BIND" FILE_DIR="$DIR_BIND" SOCKET="$sockets/$NAME.$$"
     sandbox_args run
     infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" "${cmd[@]}" "$@"
     local status=$?
