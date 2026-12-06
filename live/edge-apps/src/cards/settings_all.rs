@@ -15,7 +15,7 @@
 
 use crate::card::{Action, Button, Card, Cx, Event, Hits, Rect, Status};
 use crate::cards::{
-    settings, settings_about, settings_advanced, settings_apps, settings_display, settings_games,
+    settings_about, settings_advanced, settings_apps, settings_display, settings_games,
     settings_input, settings_keys, settings_lock, settings_look, settings_privacy,
     settings_recording, settings_rows, settings_windows,
 };
@@ -23,6 +23,7 @@ use crate::draw::{self, Text};
 use crate::provider::{CardKind, Size};
 use crate::ui::{self, Row};
 use cairo::Context;
+use infynitae_settings::config::open_file_command;
 use settings_display::ScreensData;
 use settings_input::TouchpadData;
 use settings_lock::BatteryLimitData;
@@ -34,7 +35,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const EDIT_COMMAND: &str = r#"sh "$HOME/.local/bin/xdg-terminal-exec" sh "${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh" edit"#;
-const PLUS_LINE_EDITORS: &[&str] = &["nano", "vim", "nvim", "vi", "micro"];
 
 const HIT_GROUP_BASE: u32 = 1;
 const HIT_OPEN_CONFIG: u32 = 50;
@@ -1344,42 +1344,6 @@ fn shown_word(key: &str, value: &str) -> Option<&'static str> {
         })
 }
 
-/// Builds the terminal editor shell command, jumping to `+N` for editors that accept it and quoting
-/// every value with `settings::sq`.
-pub(crate) fn open_file_command(editor: Option<&str>, path: &Path, line: Option<usize>) -> String {
-    let ed = editor
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("nano");
-    // EDITOR can carry its own arguments ("code --wait", "nvim -p"): each word quoted on its own
-    let words: Vec<&str> = ed.split_whitespace().collect();
-    let ed_words = words
-        .iter()
-        .map(|w| settings::sq(w))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let first = words.first().copied().unwrap_or("nano");
-    let bin = Path::new(first)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(first);
-    let path_str = path.to_string_lossy();
-    if let Some(n) = line.filter(|_| PLUS_LINE_EDITORS.contains(&bin)) {
-        format!(
-            "sh \"$HOME/.local/bin/xdg-terminal-exec\" {} {} {}",
-            ed_words,
-            settings::sq(&format!("+{n}")),
-            settings::sq(&path_str),
-        )
-    } else {
-        format!(
-            "sh \"$HOME/.local/bin/xdg-terminal-exec\" {} {}",
-            ed_words,
-            settings::sq(&path_str),
-        )
-    }
-}
-
 fn entry_matches(e: &FileEntry, words: &[String]) -> bool {
     let hay = format!("{} {}", e.key, e.comment).to_lowercase();
     words.iter().all(|w| hay.contains(w))
@@ -1456,6 +1420,7 @@ fn draw_section_header(cr: &Context, cx: &Cx, body: Rect, y: f64, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cards::settings;
     use crate::cards::settings::tests::test_cx;
     use crate::cards::settings_look::{FoundNames, LookData, WallpapersData};
     use crate::cards::settings_recording::RecordingEnv;
@@ -1463,6 +1428,7 @@ mod tests {
     use crate::config::Config;
     use crate::provider::Provider;
     use crate::theme::Theme;
+    use infynitae_settings::config::PLUS_LINE_EDITORS;
     use std::collections::HashSet;
 
     fn full_config_data() -> ConfigData {

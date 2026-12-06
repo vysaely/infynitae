@@ -1,9 +1,9 @@
 //! The settings' rows as tables, shared by the edge's Settings cards (live/edge-apps) and the
 //! System window (live/tasks): what each config key is called, how it is changed and what a change
-//! needs after it. Data only; drawing and writing the config stay with each program.
+//! needs after it, and the command that changes it (`config`). Drawing stays with each program.
 
-pub mod pages;
 pub mod config;
+pub mod pages;
 pub mod search;
 
 /// How a setting is changed.

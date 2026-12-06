@@ -132,3 +132,37 @@ pub fn change_command(key: &str, old: Option<&str>, new: &str, after: After) -> 
     }
     cmd
 }
+
+pub const PLUS_LINE_EDITORS: &[&str] = &["nano", "vim", "nvim", "vi", "micro"];
+
+/// Builds the terminal editor shell command, jumping to `+N` for editors that accept it and quoting
+/// every value with `sq`.
+pub fn open_file_command(editor: Option<&str>, path: &Path, line: Option<usize>) -> String {
+    let ed = editor
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("nano");
+    // EDITOR can carry its own arguments ("code --wait", "nvim -p"): each word quoted on its own
+    let words: Vec<&str> = ed.split_whitespace().collect();
+    let ed_words = words.iter().map(|w| sq(w)).collect::<Vec<_>>().join(" ");
+    let first = words.first().copied().unwrap_or("nano");
+    let bin = Path::new(first)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(first);
+    let path_str = path.to_string_lossy();
+    if let Some(n) = line.filter(|_| PLUS_LINE_EDITORS.contains(&bin)) {
+        format!(
+            "sh \"$HOME/.local/bin/xdg-terminal-exec\" {} {} {}",
+            ed_words,
+            sq(&format!("+{n}")),
+            sq(&path_str),
+        )
+    } else {
+        format!(
+            "sh \"$HOME/.local/bin/xdg-terminal-exec\" {} {}",
+            ed_words,
+            sq(&path_str),
+        )
+    }
+}
