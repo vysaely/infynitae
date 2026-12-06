@@ -11,7 +11,7 @@
 | `crates/infynitae-backend-headless` | An off-screen backend. Its `tests/` are the bulk of the test suite: real Wayland clients against a real compositor. |
 | `crates/infynitae-ipc` | The shell socket (`$XDG_RUNTIME_DIR/infynitae/shell.sock`, JSON lines). |
 | `crates/infynitae` | The binary: command line, picks a backend. |
-| `live/` | The desktop around the compositor: session scripts, environment, shortcut dispatcher, settings sync, and the helpers: C (lock, wallpaper, portal, polkit, recorder, bus-watch, xres) and Rust (`live/edge-apps`, `live/shot-rs`, `live/sandbox-socket`; each its own crate and lockfile; CI jobs "Edge (apps)", "Shot (Rust)", "Sandbox socket (Rust)"). |
+| `live/` | The desktop around the compositor: session scripts, environment, shortcut dispatcher, settings sync, and the helpers: C (lock, wallpaper, portal, polkit, recorder, bus-watch, xres) and Rust (`live/edge-apps`, `live/shot-rs`, `live/sandbox-socket`, `live/tasks`; each its own crate and lockfile; CI jobs "Edge (apps)", "Shot (Rust)", "Sandbox socket (Rust)", "Tasks (Rust)"). `live/sysread` holds the `/proc` and sysfs readers the edge and `live/tasks` share. |
 | `config/config` | The config template, installed as `~/.config/infynitae/config`. |
 | `vendor/smithay-0.7.0` | Smithay, vendored with eight authorized patches (`patches/README.md`). |
 | `patches/xwayland-satellite-*` | Our patch to xwayland-satellite; `live/build-satellite.sh` builds it at install. |

@@ -22,6 +22,8 @@ libc = "0.2"
 # already in the locked graph through zbus and glib; polls zbus's signal stream without futures-util
 futures-core = { version = "0.3", default-features = false }
 zbus = "6"
+# /proc and sysfs readers shared with the task manager (live/tasks)
+infynitae-sysread = { path = "../sysread" }
 
 [profile.release]
 opt-level = "s"

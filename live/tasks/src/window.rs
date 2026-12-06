@@ -1,0 +1,904 @@
+//! The Wayland window (`xdg_toplevel`, app id `infynitae-tasks`) on SCTK 0.20 and calloop:
+//! software drawing into shared memory, the theme reloaded when `~/.cache/infynitae/look`
+//! changes, and a one-second timer that reads the system. The timer stops while the compositor
+//! sends no frame callback, which is while the window is not on any screen.
+
+use crate::actions;
+use crate::apps::{application_dirs, group, Desktop};
+use crate::history::{self, History};
+use crate::instance::APP_ID;
+use crate::lists::{self, Service, Startup};
+use crate::look::{look_path, Look, LookWatcher};
+use crate::procs::{Machine, ProcReader};
+use crate::state::{Effect, Hit, Press, State, Tab};
+use crate::system::{space, Lines, SystemReader};
+use crate::ui::{self, Facts, Hits, MIN_H, MIN_W};
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::reexports::calloop::channel::{channel, Event, Sender};
+use smithay_client_toolkit::reexports::calloop::generic::Generic;
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay_client_toolkit::reexports::calloop::LoopHandle;
+use smithay_client_toolkit::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
+use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{
+    KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
+};
+use smithay_client_toolkit::seat::pointer::{
+    PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT,
+};
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::xdg::window::{
+    Window, WindowConfigure, WindowDecorations, WindowHandler,
+};
+use smithay_client_toolkit::shell::xdg::XdgShell;
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::slot::SlotPool;
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{
+    delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
+use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+    wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+};
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+};
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
+
+const DEFAULT_W: u32 = 1180;
+const DEFAULT_H: u32 = 760;
+const TICK: Duration = Duration::from_secs(1);
+/// The second read comes early, so the first CPU numbers do not take a whole second.
+const FIRST_TICK: Duration = Duration::from_millis(300);
+
+/// What a background thread brings back, with what failed before it read.
+enum Loaded {
+    Startup(Result<Startup, String>, Option<String>),
+    Services(Result<Vec<Service>, String>, Option<String>),
+    History(Result<History, String>),
+}
+
+/// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
+/// while, and a system unit waits for the password.
+fn load(
+    tx: &Sender<Loaded>,
+    tab: Tab,
+    change: impl FnOnce() -> Result<(), String> + Send + 'static,
+) {
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        let failed = change().err();
+        let loaded = match tab {
+            Tab::Services => Loaded::Services(lists::read_services(), failed),
+            Tab::History => Loaded::History(history::read()),
+            _ => Loaded::Startup(lists::read_startup(), failed),
+        };
+        // the window closed while this ran: nobody is left to tell
+        let _ = tx.send(loaded);
+    });
+}
+
+/// Everything read from the system, and the clock between reads.
+struct Readers {
+    procs: ProcReader,
+    system: SystemReader,
+    desktop: Desktop,
+    machine: Machine,
+    boot: Option<i64>,
+    lines: Lines,
+    spaces: Vec<Option<(u64, u64)>>,
+    service_mem: Vec<Option<u64>>,
+    started: Option<String>,
+    last: Option<Instant>,
+}
+
+impl Readers {
+    fn new() -> Self {
+        let proc_dir = Path::new("/proc");
+        let machine = Machine::this();
+        // a system without an fstab names no drive there; /mnt/<numeral> mounts still show
+        let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+        Self {
+            procs: ProcReader::new(proc_dir, machine),
+            system: SystemReader::new(
+                PathBuf::from("/proc"),
+                Path::new("/sys"),
+                &fstab,
+                Path::new("/usr/share/libdrm/amdgpu.ids"),
+            ),
+            desktop: Desktop::load(&application_dirs()),
+            machine,
+            boot: std::fs::read_to_string("/proc/stat")
+                .ok()
+                .and_then(|t| actions::boot_time(&t)),
+            lines: Lines::default(),
+            spaces: Vec::new(),
+            service_mem: Vec::new(),
+            started: None,
+            last: None,
+        }
+    }
+
+    /// One read of everything the window shows.
+    fn read(&mut self, state: &mut State) {
+        let now = Instant::now();
+        let elapsed = self.last.map_or(0.0, |l| (now - l).as_secs_f64());
+        self.last = Some(now);
+        // disk use is a file more a process: read only for the app the right card shows
+        let io_for: Vec<u32> = match state.selected_group() {
+            Some(g) if state.tab == Tab::Processes => g
+                .procs
+                .iter()
+                .filter_map(|&i| self.procs.procs.get(i).map(|p| p.pid))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let procs = self.procs.read(elapsed, &self.desktop, &io_for);
+        let groups = group(procs, &self.desktop.names, self.machine.uid);
+        state.set_groups(groups, procs);
+        self.system.read(elapsed);
+        self.lines.push(&self.system.now);
+        self.read_shown(state);
+    }
+
+    /// What only the open tab shows, read again when the tab or the selection changes.
+    fn read_shown(&mut self, state: &State) {
+        self.system.read_cpu_details(state.tab == Tab::Performance);
+        self.spaces.clear();
+        if state.tab == Tab::Performance {
+            self.spaces
+                .extend(self.system.drives.iter().map(|d| space(&d.mount)));
+        }
+        self.service_mem.clear();
+        if let (Tab::Services, Some(list)) = (state.tab, &state.services) {
+            self.service_mem.extend(list.iter().map(|s| {
+                let group = s.cgroup.as_ref()?;
+                std::fs::read_to_string(format!("/sys/fs/cgroup{group}/memory.current"))
+                    .ok()?
+                    .trim()
+                    .parse()
+                    .ok()
+            }));
+        }
+        self.started = state
+            .selected_group()
+            .and_then(|g| g.procs.first())
+            .and_then(|&i| self.procs.procs.get(i))
+            .and_then(|p| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?;
+                actions::started_words(
+                    self.boot?,
+                    p.start,
+                    self.machine.clk_tck,
+                    now.as_secs() as i64,
+                )
+            });
+    }
+
+    fn facts(&self) -> Facts<'_> {
+        Facts {
+            procs: &self.procs.procs,
+            system: &self.system,
+            lines: &self.lines,
+            spaces: &self.spaces,
+            service_mem: &self.service_mem,
+            started: self.started.as_deref(),
+        }
+    }
+}
+
+struct App {
+    registry_state: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    shm: Shm,
+    cursor_shape_mgr: Option<WpCursorShapeManagerV1>,
+    viewport: Option<WpViewport>,
+    fractional_scale: Option<WpFractionalScaleV1>,
+
+    window: Window,
+    pool: SlotPool,
+    width: u32,
+    height: u32,
+    scale_120: u32,
+    configured: bool,
+    dirty: bool,
+    /// what the frame on screen showed, on a list tab (`ui::read_view`)
+    drawn: Option<String>,
+    quit: bool,
+    /// a frame callback was asked for and has not come: the window may not be on screen
+    frame_pending: bool,
+    /// the screens the window is on
+    outputs: Vec<wl_output::WlOutput>,
+    /// it has left the last of them. Infynitae still answers frame callbacks then, once a second.
+    off_screen: bool,
+    /// the timer stopped because the window is hidden; being seen starts it again
+    asleep: bool,
+
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
+    cursor_device: Option<WpCursorShapeDeviceV1>,
+    modifiers: Modifiers,
+    hover: Option<(f64, f64)>,
+    hover_hit: Option<Hit>,
+    hits: Hits,
+
+    look: Look,
+    state: State,
+    readers: Readers,
+    loads: Sender<Loaded>,
+    handle: LoopHandle<'static, App>,
+    qh: QueueHandle<App>,
+}
+
+fn start_timer(handle: &LoopHandle<'static, App>, first: Duration) -> Result<(), String> {
+    handle
+        .insert_source(Timer::from_duration(first), |_, _, app| {
+            if app.frame_pending || app.off_screen {
+                app.asleep = true;
+                return TimeoutAction::Drop;
+            }
+            app.readers.read(&mut app.state);
+            let view = app.read_view();
+            app.dirty |= view.is_none() || view != app.drawn;
+            if !app.dirty {
+                app.ask_if_shown();
+            }
+            TimeoutAction::ToDuration(TICK)
+        })
+        .map(drop)
+        .map_err(|e| format!("timer failed: {e}"))
+}
+
+pub fn run() -> Result<(), String> {
+    let conn =
+        Connection::connect_to_env().map_err(|e| format!("Wayland connection failed: {e}"))?;
+    let (globals, event_queue) =
+        registry_queue_init::<App>(&conn).map_err(|e| format!("Wayland registry failed: {e}"))?;
+    let qh = event_queue.handle();
+
+    let compositor =
+        CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor missing: {e}"))?;
+    let xdg_shell =
+        XdgShell::bind(&globals, &qh).map_err(|e| format!("xdg_wm_base missing: {e}"))?;
+    let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm missing: {e}"))?;
+    let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
+    let fractional_mgr: Option<WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let cursor_shape_mgr: Option<WpCursorShapeManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+
+    let surface = compositor.create_surface(&qh);
+    let viewport = viewporter
+        .as_ref()
+        .map(|vp| vp.get_viewport(&surface, &qh, ()));
+    let fractional_scale = fractional_mgr
+        .as_ref()
+        .map(|fm| fm.get_fractional_scale(&surface, &qh, ()));
+    let window = xdg_shell.create_window(surface, WindowDecorations::None, &qh);
+    window.set_title("Tasks");
+    window.set_app_id(APP_ID);
+    window.set_min_size(Some((MIN_W, MIN_H)));
+    window.commit();
+
+    let pool = SlotPool::new((DEFAULT_W * DEFAULT_H * 4) as usize, &shm)
+        .map_err(|e| format!("shm pool failed: {e}"))?;
+    let mut event_loop: EventLoop<'static, App> =
+        EventLoop::try_new().map_err(|e| format!("event loop failed: {e}"))?;
+    let handle = event_loop.handle();
+    WaylandSource::new(conn.clone(), event_queue)
+        .insert(handle.clone())
+        .map_err(|e| format!("WaylandSource failed: {e}"))?;
+
+    if let Some(watcher) = look_path().and_then(LookWatcher::watch) {
+        handle
+            .insert_source(
+                Generic::new(watcher, Interest::READ, Mode::Level),
+                |_, watcher, app| {
+                    if let Some(updated) = watcher.poll_changed() {
+                        if updated != app.look {
+                            app.look = updated;
+                            app.dirty = true;
+                        }
+                    }
+                    Ok(PostAction::Continue)
+                },
+            )
+            .map_err(|e| format!("theme watcher failed: {e}"))?;
+    }
+
+    let (loads, loaded) = channel();
+    handle
+        .insert_source(loaded, |event, _, app| {
+            if let Event::Msg(l) = event {
+                app.loaded(l);
+            }
+        })
+        .map_err(|e| format!("list channel failed: {e}"))?;
+
+    let mut state = State::new(Machine::this().uid);
+    let mut readers = Readers::new();
+    readers.read(&mut state);
+    start_timer(&handle, FIRST_TICK)?;
+
+    let mut app = App {
+        registry_state: RegistryState::new(&globals),
+        seat_state: SeatState::new(&globals, &qh),
+        output_state: OutputState::new(&globals, &qh),
+        shm,
+        cursor_shape_mgr,
+        viewport,
+        fractional_scale,
+        window,
+        pool,
+        width: DEFAULT_W,
+        height: DEFAULT_H,
+        scale_120: 120,
+        configured: false,
+        dirty: true,
+        drawn: None,
+        quit: false,
+        frame_pending: false,
+        outputs: Vec::new(),
+        off_screen: false,
+        asleep: false,
+        keyboard: None,
+        pointer: None,
+        cursor_device: None,
+        modifiers: Modifiers::default(),
+        hover: None,
+        hover_hit: None,
+        hits: Hits::default(),
+        look: Look::load(),
+        state,
+        readers,
+        loads,
+        handle,
+        qh,
+    };
+
+    // the nav's hints come from these two lists
+    let mut listed = false;
+    while !app.quit {
+        if app.configured && app.dirty && !app.frame_pending {
+            app.draw()?;
+            if !listed {
+                listed = true;
+                load(&app.loads, Tab::Startup, || Ok(()));
+                load(&app.loads, Tab::Services, || Ok(()));
+            }
+        }
+        event_loop
+            .dispatch(None, &mut app)
+            .map_err(|e| format!("event loop failed: {e}"))?;
+    }
+    Ok(())
+}
+
+impl App {
+    fn draw(&mut self) -> Result<(), String> {
+        let lw = self.width.max(1);
+        let lh = self.height.max(1);
+        let phys_w = ((lw as u64 * self.scale_120 as u64 + 60) / 120).max(1) as u32;
+        let phys_h = ((lh as u64 * self.scale_120 as u64 + 60) / 120).max(1) as u32;
+        let stride = (phys_w * 4) as i32;
+        let (buffer, canvas) = self
+            .pool
+            .create_buffer(
+                phys_w as i32,
+                phys_h as i32,
+                stride,
+                wl_shm::Format::Argb8888,
+            )
+            .map_err(|e| format!("shm buffer failed: {e}"))?;
+        {
+            // SAFETY: cairo draws straight into the shared memory, no second buffer. `canvas`
+            // is `stride * phys_h` bytes, and the surface and context are dropped before this
+            // block ends, while `canvas` is still borrowed.
+            let surface = unsafe {
+                cairo::ImageSurface::create_for_data_unsafe(
+                    canvas.as_mut_ptr(),
+                    cairo::Format::ARgb32,
+                    phys_w as i32,
+                    phys_h as i32,
+                    stride,
+                )
+            }
+            .map_err(|e| format!("drawing surface failed: {e}"))?;
+            let cr = cairo::Context::new(&surface).map_err(|e| format!("drawing failed: {e}"))?;
+            cr.scale(phys_w as f64 / lw as f64, phys_h as f64 / lh as f64);
+            self.hits = ui::render(
+                &cr,
+                &self.look,
+                &self.state,
+                &self.readers.facts(),
+                lw as f64,
+                lh as f64,
+                self.hover,
+            );
+            drop(cr);
+            surface.flush();
+        }
+
+        let wl_surf = self.window.wl_surface();
+        if let Some(vp) = &self.viewport {
+            vp.set_destination(lw as i32, lh as i32);
+        } else {
+            wl_surf.set_buffer_scale(((self.scale_120 + 60) / 120).max(1) as i32);
+        }
+        wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
+        wl_surf.frame(&self.qh, wl_surf.clone());
+        buffer
+            .attach_to(wl_surf)
+            .map_err(|e| format!("attaching the buffer failed: {e}"))?;
+        wl_surf.commit();
+        self.frame_pending = true;
+        self.dirty = false;
+        self.drawn = self.read_view();
+        Ok(())
+    }
+
+    /// A frame callback with nothing drawn: without one a hidden window would go on reading.
+    fn ask_if_shown(&mut self) {
+        let wl_surf = self.window.wl_surface();
+        wl_surf.frame(&self.qh, wl_surf.clone());
+        wl_surf.commit();
+        self.frame_pending = true;
+    }
+
+    fn read_view(&self) -> Option<String> {
+        ui::read_view(&self.state, &self.readers.facts(), history::minute_now())
+    }
+
+    /// The compositor showed the last frame.
+    fn shown(&mut self) {
+        self.frame_pending = false;
+        self.wake();
+    }
+
+    /// A window that was hidden and is seen again reads at once.
+    fn wake(&mut self) {
+        if !self.frame_pending && !self.off_screen && std::mem::take(&mut self.asleep) {
+            self.readers.read(&mut self.state);
+            self.dirty = true;
+            if let Err(e) = start_timer(&self.handle, TICK) {
+                self.state.message = Some(e);
+            }
+        }
+    }
+
+    fn loaded(&mut self, loaded: Loaded) {
+        let failed = match loaded {
+            Loaded::Startup(Ok(s), failed) => {
+                self.state.startup = Some(s);
+                failed
+            }
+            Loaded::Services(Ok(v), failed) => {
+                self.state.services = Some(v);
+                failed
+            }
+            Loaded::History(Ok(h)) => {
+                self.state.history = Some(h);
+                None
+            }
+            Loaded::Startup(Err(e), failed) | Loaded::Services(Err(e), failed) => {
+                Some(failed.unwrap_or(e))
+            }
+            Loaded::History(Err(e)) => Some(e),
+        };
+        if failed.is_some() {
+            self.state.message = failed;
+        }
+        self.state.scroll_by(0, self.hits.page);
+        self.readers.read_shown(&self.state);
+        self.dirty = true;
+    }
+
+    fn apply(&mut self, effects: Vec<Effect>) {
+        for e in effects {
+            let failed = match e {
+                Effect::Signal(sig, name, pids) => {
+                    actions::send(Path::new("/proc"), sig, &name, &pids)
+                }
+                Effect::OpenFolder(pid) => actions::program_folder(Path::new("/proc"), pid)
+                    .and_then(|dir| actions::open_folder(&dir))
+                    .err(),
+                Effect::Load(tab) => {
+                    load(&self.loads, tab, || Ok(()));
+                    None
+                }
+                Effect::Toggle(i) => {
+                    if let Some(item) = self.state.startup.as_ref().and_then(|s| s.items.get(i)) {
+                        let (source, on) = (item.source.clone(), !item.on);
+                        load(&self.loads, Tab::Startup, move || {
+                            lists::set_startup(&source, on)
+                        });
+                    }
+                    None
+                }
+                Effect::Service(i, verb) => {
+                    if let Some(s) = self.state.services.as_ref().and_then(|v| v.get(i)) {
+                        let (unit, system) = (s.unit.clone(), s.system);
+                        load(&self.loads, Tab::Services, move || {
+                            lists::change_service(&unit, system, verb)
+                        });
+                    }
+                    None
+                }
+                Effect::Log(i) => self
+                    .state
+                    .services
+                    .as_ref()
+                    .and_then(|v| v.get(i))
+                    .and_then(|s| actions::open_log(&s.unit, s.system).err()),
+            };
+            if failed.is_some() {
+                self.state.message = failed;
+            }
+        }
+    }
+
+    /// After a key or click: what it asked for, and what the new view needs read.
+    fn changed(&mut self, effects: Vec<Effect>) {
+        self.apply(effects);
+        self.readers.read_shown(&self.state);
+        self.dirty = true;
+    }
+
+    fn key(&mut self, event: KeyEvent) {
+        let m = self.modifiers;
+        if m.ctrl && matches!(event.keysym, Keysym::q | Keysym::Q | Keysym::w | Keysym::W) {
+            self.quit = true;
+            return;
+        }
+        let press = match event.keysym {
+            Keysym::Up => Press::Up,
+            Keysym::Down => Press::Down,
+            Keysym::Page_Up => Press::PageUp,
+            Keysym::Page_Down => Press::PageDown,
+            Keysym::Return | Keysym::KP_Enter => Press::Enter,
+            Keysym::Escape => Press::Escape,
+            Keysym::BackSpace => Press::Backspace,
+            Keysym::Delete | Keysym::KP_Delete => Press::Delete { shift: m.shift },
+            Keysym::Tab if m.ctrl => Press::NextTab,
+            Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 | Keysym::_5 if m.ctrl => {
+                Press::TabNumber((event.keysym.raw() - Keysym::_1.raw()) as usize)
+            }
+            _ => match event.utf8.as_deref().and_then(|s| s.chars().next()) {
+                Some(c) if !c.is_control() && !m.ctrl && !m.alt => Press::Char(c),
+                _ => return,
+            },
+        };
+        let fx = self
+            .state
+            .press(press, self.hits.page, &self.readers.procs.procs);
+        self.changed(fx);
+    }
+
+    fn click(&mut self, pos: (f64, f64)) {
+        let Some(hit) = self.hits.at(pos.0, pos.1) else {
+            return;
+        };
+        let fx = self.state.click(hit, &self.readers.procs.procs);
+        self.changed(fx);
+    }
+
+    fn scroll(&mut self, rows_delta: f64) {
+        let before = self.state.scroll;
+        self.state
+            .scroll_by(rows_delta.round() as isize, self.hits.page);
+        self.dirty |= self.state.scroll != before;
+    }
+
+    fn set_cursor(&self, serial: u32) {
+        if let Some(dev) = &self.cursor_device {
+            dev.set_shape(serial, Shape::Default);
+        }
+    }
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        new_factor: i32,
+    ) {
+        if self.fractional_scale.is_none() {
+            self.scale_120 = (new_factor.max(1) as u32) * 120;
+            self.dirty = true;
+        }
+    }
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+        self.shown();
+    }
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        output: &wl_output::WlOutput,
+    ) {
+        self.outputs.push(output.clone());
+        self.off_screen = false;
+        self.wake();
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        output: &wl_output::WlOutput,
+    ) {
+        self.outputs.retain(|o| o != output);
+        self.off_screen = self.outputs.is_empty();
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
+        self.quit = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &Window,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        self.width = configure
+            .new_size
+            .0
+            .map_or(self.width, |n| n.get())
+            .max(MIN_W);
+        self.height = configure
+            .new_size
+            .1
+            .map_or(self.height, |n| n.get())
+            .max(MIN_H);
+        self.configured = true;
+        self.dirty = true;
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            if let Ok(kbd) = self.seat_state.get_keyboard(qh, &seat, None) {
+                self.keyboard = Some(kbd);
+            }
+        }
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            if let Ok(ptr) = self.seat_state.get_pointer(qh, &seat) {
+                if let Some(mgr) = &self.cursor_shape_mgr {
+                    self.cursor_device = Some(mgr.get_pointer(&ptr, qh, ()));
+                }
+                self.pointer = Some(ptr);
+            }
+        }
+    }
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard {
+            if let Some(kbd) = self.keyboard.take() {
+                kbd.release();
+            }
+        }
+        if capability == Capability::Pointer {
+            self.cursor_device = None;
+            if let Some(ptr) = self.pointer.take() {
+                ptr.release();
+            }
+        }
+    }
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+    }
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.key(event);
+    }
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.key(event);
+    }
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        modifiers: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+        self.modifiers = modifiers;
+    }
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for ev in events {
+            match ev.kind {
+                PointerEventKind::Enter { serial } => {
+                    self.set_cursor(serial);
+                    self.hover = Some(ev.position);
+                    self.dirty = true;
+                }
+                PointerEventKind::Leave { .. } => {
+                    self.hover = None;
+                    self.hover_hit = None;
+                    self.dirty = true;
+                }
+                PointerEventKind::Motion { .. } => {
+                    self.hover = Some(ev.position);
+                    // redrawn only when what is under the pointer changes
+                    let hit = self.hits.at(ev.position.0, ev.position.1);
+                    if hit != self.hover_hit {
+                        self.hover_hit = hit;
+                        self.dirty = true;
+                    }
+                }
+                PointerEventKind::Press { button, .. } => {
+                    self.hover = Some(ev.position);
+                    if button == BTN_LEFT {
+                        self.click(ev.position);
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let rows = if vertical.discrete != 0 {
+                        vertical.discrete as f64 * 3.0
+                    } else {
+                        vertical.absolute / ui::ROW_H
+                    };
+                    if rows != 0.0 {
+                        self.scroll(rows);
+                    }
+                }
+                PointerEventKind::Release { .. } => {}
+            }
+        }
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl Dispatch<WpFractionalScaleV1, ()> for App {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            if scale >= 120 && scale != state.scale_120 {
+                state.scale_120 = scale;
+                state.dirty = true;
+            }
+        }
+    }
+}
+
+delegate_noop!(App: ignore WpViewporter);
+delegate_noop!(App: ignore WpViewport);
+delegate_noop!(App: ignore WpFractionalScaleManagerV1);
+delegate_noop!(App: ignore WpCursorShapeManagerV1);
+delegate_noop!(App: ignore WpCursorShapeDeviceV1);
+
+delegate_compositor!(App);
+delegate_output!(App);
+delegate_shm!(App);
+delegate_seat!(App);
+delegate_keyboard!(App);
+delegate_pointer!(App);
+delegate_xdg_shell!(App);
+delegate_xdg_window!(App);
+delegate_registry!(App);
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState, SeatState];
+}
