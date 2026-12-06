@@ -187,6 +187,16 @@ pub fn text_max(cr: &Context, x: f64, y: f64, max_w: f64, t: &Text) -> f64 {
     l.pixel_size().0 as f64
 }
 
+/// Text wrapped at words to `max_w`, at most `lines` lines, the last one ellipsized.
+pub fn wrapped(cr: &Context, max_w: f64, lines: i32, t: &Text) -> pango::Layout {
+    let l = layout(cr, t);
+    l.set_width((max_w * pango::SCALE as f64) as i32);
+    l.set_wrap(pango::WrapMode::WordChar);
+    l.set_ellipsize(pango::EllipsizeMode::End);
+    l.set_height(-lines);
+    l
+}
+
 pub fn text_right(cr: &Context, x: f64, y: f64, t: &Text) -> f64 {
     let l = layout(cr, t);
     let w = l.pixel_size().0 as f64;
