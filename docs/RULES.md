@@ -8,7 +8,7 @@ Written from `docs/reviews/2026-12-05-rework-audit.md`; ids in brackets are its 
    default, options, when it applies), the code that reads it, a test that sets it and checks the
    effect, and either a Settings card or an entry in `FILE_ONLY`. [34 settings have no test naming them]
 2. The comment says what happens in the shipped config. A setting that only acts when another is
-   empty says so. [`BORDER_ACTIVE`, `IDLE_SLEEP_TIMEOUT_MIN`]
+   empty says so. [`IDLE_SLEEP_TIMEOUT_MIN`]
 3. The default is the same in every reader and equals the one in `config/config`. [B3, B6, B9]
 4. The last line for a key wins, `export` and both quote styles are accepted, and removing a line
    restores the default. [B4, B7, B10, B11]

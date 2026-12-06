@@ -78,13 +78,12 @@ check "TOUCHPAD_GESTURES in env.sh defaults to true" "$got" "true"
 got=$(sh -c 'unset TOUCH_EDGE_SWIPE; . live/env.sh >/dev/null 2>&1; echo "$TOUCH_EDGE_SWIPE"')
 check "TOUCH_EDGE_SWIPE in env.sh defaults to true" "$got" "true"
 
-# 7. ACCENT prefers ACCENT over BORDER_ACTIVE and falls back when unset or empty
+# 7. settings.sh takes the accent from ACCENT only; an old BORDER_ACTIVE reaches it through the
+# run-time rename in live/config.sh (its load_config), until an update converts the line
 got=$(sh -c 'unset ACCENT; BORDER_ACTIVE="#cc70a9"; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_ACCENT"')
-check "BORDER_ACTIVE alone drives LOOK_ACCENT in settings.sh" "$got" "#cc70a9"
+check "BORDER_ACTIVE alone reaches LOOK_ACCENT through config.sh" "$got" "#cc70a9"
 got=$(sh -c 'ACCENT="#1188ee"; BORDER_ACTIVE="#cc70a9"; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_ACCENT"')
-check "ACCENT wins over BORDER_ACTIVE in settings.sh" "$got" "#1188ee"
-got=$(sh -c 'ACCENT=""; BORDER_ACTIVE="#cc70a9"; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_ACCENT"')
-check "empty ACCENT falls back to BORDER_ACTIVE in settings.sh" "$got" "#cc70a9"
+check "ACCENT drives LOOK_ACCENT in settings.sh" "$got" "#1188ee"
 
 # 8. LOCK_WHEN_AWAY drives sleep-lock in reload and session.sh. The old SLEEP_LOCK is merged into
 # it by live/config.sh and at update (tools/test-config-renames), not read here

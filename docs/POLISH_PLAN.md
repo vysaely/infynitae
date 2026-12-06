@@ -232,6 +232,9 @@ The Appearance card has 13 rows today (`edge/cards/settings_look.rs:795-917`), G
 - **Override in the file:** `BORDER_ACTIVE`, for a focused border that differs from the accent.
 - **Migration:** no `ACCENT` line means `ACCENT` is `BORDER_ACTIVE`. Not a rename in
   `live/config-renames`: the old key keeps its own meaning.
+- **2026-12-06:** the override is dropped. `BORDER_ACTIVE` is now a rename in
+  `live/config-renames`: an update writes its colour to `ACCENT` (ACCENT wins when both are set),
+  and every reader reads only `ACCENT`.
 - **Do it after 1.2 and 1.3:** then only the resolver, the portal and the compositor read
   the key, not nine places in four languages.
 - **Card:** one row, as now. **Size** S once 1.3 is in. **Risk** low.

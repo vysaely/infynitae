@@ -77,7 +77,7 @@ apply_defaults() {
     esac
     CANVAS_COLOR="${CANVAS_COLOR:-#0b0f14}"
     SURFACE_COLOR="${SURFACE_COLOR:-#111317}"
-    ACCENT="${ACCENT:-${BORDER_ACTIVE:-#7aa2f7}}"
+    ACCENT="${ACCENT:-#7aa2f7}"
     BORDER_INACTIVE="${BORDER_INACTIVE:-#333b54}"
     TEXT_COLOR="${TEXT_COLOR:-#eef2f8}"
     MOUSE_ACCEL_PROFILE="${MOUSE_ACCEL_PROFILE:-flat}"
@@ -113,7 +113,7 @@ look_load() {
     LOOK_CARD="${SURFACE_COLOR:-#111317}" LOOK_CARD_AA=e6
     LOOK_EDGE="${BORDER_INACTIVE:-#333b54}" LOOK_EDGE_AA=e6
     LOOK_TEXT="${TEXT_COLOR:-#eef2f8}" LOOK_TEXT_AA=ff
-    LOOK_ACCENT="${ACCENT:-${BORDER_ACTIVE:-#7aa2f7}}" LOOK_ACCENT_AA=ff
+    LOOK_ACCENT="${ACCENT:-#7aa2f7}" LOOK_ACCENT_AA=ff
     LOOK_MUTED="" LOOK_MUTED_AA=ff
     LOOK_ON_ACCENT="" LOOK_ON_ACCENT_AA=ff
     LOOK_ACCENT_TEXT="" LOOK_ACCENT_TEXT_AA=ff
@@ -650,6 +650,7 @@ wallpaper_colors() {
     printf '%s\n' "$wc_out" | while IFS='=' read -r wc_key wc_val; do
         wc_val=$(printf '%s' "$wc_val" | tr -d '"')
         case "$wc_val" in \#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;; *) continue ;; esac
+        # an infynitae-wallpaper installed before ACCENT prints the accent as BORDER_ACTIVE
         [ "$wc_key" != BORDER_ACTIVE ] || wc_key=ACCENT
         if [ "$wc_what" = accent ] && [ "$wc_key" != ACCENT ]; then continue; fi
         if [ "$wc_key" = ACCENT ] && [ -n "$wc_pick" ]; then wc_val="$wc_pick"; fi
@@ -660,7 +661,7 @@ wallpaper_colors() {
 
 # Folders in the theme's colour (FOLDER_COLOR="accent", the default; "theme": the icon theme's
 # own). For Papirus, whose folders are drawn in two blues: a small icon theme of the user's,
-# Infynitae-<icon theme>, with those folders redrawn in BORDER_ACTIVE (its side 82%, its sign 35%), every
+# Infynitae-<icon theme>, with those folders redrawn in ACCENT (its side 82%, its sign 35%), every
 # other icon inherited; made again only when the icon theme or the colour changes. Its name is
 # printed; the icon theme as set when there is nothing to do.
 folder_icon_theme() {
@@ -670,7 +671,7 @@ folder_icon_theme() {
     for d in "$HOME/.local/share/icons/$ICON_THEME" /usr/share/icons/"$ICON_THEME"; do
         [ -f "$d/index.theme" ] && { src="$d"; break; }
     done
-    hex=$(printf '%s' "${LOOK_ACCENT:-${ACCENT:-${BORDER_ACTIVE:-#7aa2f7}}}" | tr -d '#' | tr 'A-F' 'a-f')
+    hex=$(printf '%s' "${LOOK_ACCENT:-${ACCENT:-#7aa2f7}}" | tr -d '#' | tr 'A-F' 'a-f')
     case "$hex" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) src="" ;; esac
     [ -n "$src" ] || { echo "$ICON_THEME"; return 0; }
     name="Infynitae-$ICON_THEME"
@@ -1279,7 +1280,7 @@ key_needs_apply() {
         CURSOR_THEME|XCURSOR_THEME|CURSOR_SIZE|XCURSOR_SIZE|\
         FONT_NAME|TERMINAL_FONT|FONT_SIZE|ICON_THEME|FOLDER_COLOR|\
         COLOR_SCHEME|THEME_SCHEME|THEME_SYNC|THEME_FROM_WALLPAPER|WALLPAPER|\
-        CANVAS_COLOR|SURFACE_COLOR|BORDER_ACTIVE|ACCENT|BORDER_INACTIVE|TEXT_COLOR|\
+        CANVAS_COLOR|SURFACE_COLOR|ACCENT|BORDER_INACTIVE|TEXT_COLOR|\
         CORNERS|WINDOW_CORNERS|CARD_OPACITY)
             return 0
             ;;
@@ -1465,9 +1466,7 @@ case "$1" in
                 wc_old=$(cmd_get ACCENT)
                 wc_cur="$wc_old"
             fi
-            if [ -z "$wc_cur" ]; then
-                wc_cur=$(cmd_get BORDER_ACTIVE 2>/dev/null || printf '%s' "${ACCENT:-${BORDER_ACTIVE:-}}")
-            fi
+            [ -n "$wc_cur" ] || wc_cur="${ACCENT:-}"
             wc_cur=$(printf '%s' "$wc_cur" | tr '[:upper:]' '[:lower:]')
             wc_avail=$(printf '%s\n' "$wc_all" | grep -ivFx "$wc_cur" || true)
             if [ -z "$wc_avail" ]; then
@@ -1488,7 +1487,7 @@ case "$1" in
             apply_settings --force
         fi
         load_config
-        grep -E '^(ACCENT|BORDER_ACTIVE|SURFACE_COLOR|CANVAS_COLOR|BORDER_INACTIVE)=' "$CONFIG_FILE" || true
+        grep -E '^(ACCENT|SURFACE_COLOR|CANVAS_COLOR|BORDER_INACTIVE)=' "$CONFIG_FILE" || true
         echo "==> Colours from $wc_img (before: $CONFIG_FILE.bak-colors). Panels follow at once; apps on their next start."
         ;;
     set)

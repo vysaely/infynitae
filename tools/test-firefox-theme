@@ -32,7 +32,7 @@ H="$TMP/a"; FF="$H/.config/mozilla/firefox"
 mkdir -p "$H/.config/infynitae" "$FF/one.default-release" "$FF/two.default/chrome"
 printf '[Profile0]\nPath=one.default-release\n\n[Profile1]\nPath=two.default\n' > "$FF/profiles.ini"
 printf '#nav-bar { padding: 2px; }\n' > "$FF/two.default/chrome/userChrome.css"
-printf 'SURFACE_COLOR="#171013"\nBORDER_ACTIVE="#cc70a9"\n' > "$H/.config/infynitae/config"
+printf 'SURFACE_COLOR="#171013"\nACCENT="#cc70a9"\n' > "$H/.config/infynitae/config"
 apply "$H"; apply "$H"
 for p in one.default-release two.default; do
     check "$p: the accent is in its style sheet" "$(grep -c 'cc70a9' "$FF/$p/chrome/infynitae.css" | tr -d ' ' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
@@ -83,7 +83,7 @@ OUT
 EOF
 chmod +x "$H/.local/bin/infynitae-edge-apps"
 printf '[Profile0]\nPath=scheme.default\n' > "$FF/profiles.ini"
-printf 'SURFACE_COLOR="#111317"\nBORDER_ACTIVE="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\n' > "$H/.config/infynitae/config"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\n' > "$H/.config/infynitae/config"
 apply "$H"
 css="$FF/scheme.default/chrome/infynitae.css"
 check "scheme Firefox sidebar uses LOOK_CARD" "$(grep -c '#1b1824' "$css" | sed 's/^[1-9][0-9]*$/yes/')" "yes"
