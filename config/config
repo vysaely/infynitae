@@ -181,11 +181,6 @@ ACCENT="#7aa2f7"
     # default: "#7aa2f7"
     # options: "#7aa2f7"  · any "#rrggbb"
 
-#BORDER_ACTIVE="#7aa2f7"
-    # Override the focused window border when it differs from ACCENT; unset, it follows ACCENT [reload]
-    # default: unset (same as ACCENT)
-    # options: unset (commented)  · any "#rrggbb"
-
 BORDER_IGNORE_CSD="true"
     # No border around apps that draw their own (Firefox…)
     # default: true

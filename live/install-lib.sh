@@ -876,6 +876,8 @@ install_config() {
             case "$old_name$new_name" in '' | '#'* | *[!A-Z0-9_]*) continue ;; esac
             grep -q "^$old_name=" "$cfg" || continue
             [ -n "$renamed" ] || cp -f "$cfg" "$cfg.bak-$(date +%F)-rename"
+            # an empty new one is not set, as in live/config.sh: the old value takes its place
+            sed -i "/^$new_name=\(\"\"\|''\)\{0,1\}[[:space:]]*\$/d" "$cfg"
             if grep -q "^$new_name=" "$cfg"; then
                 sed -i "s/^$old_name=/#$old_name=/" "$cfg" # both: the new one is the one read
             elif [ "$how" = or ] || [ "${how#*=}" != "$how" ]; then

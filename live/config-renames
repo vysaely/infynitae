@@ -16,3 +16,4 @@ SWITCH_LOOK          -                    # rows, icons or tiles for the quick s
 MONITOR_LOG_DIR      -                    # a folder of training logs for the GPU card, and its Pause button; removed 2026-12-06 (not a desktop job)
 IDLE_AUTO_LOCK       LOCK_WHEN_AWAY or    # lock when idle screens go off, and before sleep: one switch since 2026-12-06
 SLEEP_LOCK           LOCK_WHEN_AWAY or
+BORDER_ACTIVE        ACCENT               # the accent's name before ACCENT; dropped as an override 2026-12-06 (ACCENT won when both were set)

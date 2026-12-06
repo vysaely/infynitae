@@ -54,4 +54,18 @@ check "an update changes the word and keeps the others" "$(grep '^PANEL_CONTROL=
 update "CONTROL_MODULES=\"it's/&\"\\n"
 got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$PANEL_CONTROL\"")
 check "a quote, a slash and an ampersand survive the update" "$got" "it's/&"
+
+# BORDER_ACTIVE, the accent's name before ACCENT: ACCENT wins when both are set, an empty ACCENT
+# counts as not set (as in live/config.sh)
+printf 'BORDER_ACTIVE="#cc70a9"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$ACCENT\"")
+check "BORDER_ACTIVE alone gives ACCENT at run time" "$got" "#cc70a9"
+update 'BORDER_ACTIVE="#cc70a9"\n'
+check "an update renames BORDER_ACTIVE to ACCENT" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#cc70a9"'
+update 'ACCENT="#1188ee"\nBORDER_ACTIVE="#cc70a9"\n'
+check "ACCENT set: it stays" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#1188ee"'
+check "and BORDER_ACTIVE is commented out" "$(grep -c '^#BORDER_ACTIVE="#cc70a9"$' "$cfg")" 1
+update 'ACCENT=""\nBORDER_ACTIVE="#cc70a9"\n'
+check "ACCENT empty: BORDER_ACTIVE's colour becomes ACCENT" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#cc70a9"'
+
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }
