@@ -16,6 +16,7 @@ mod lists;
 #[path = "../../files/src/look.rs"]
 mod look;
 mod procs;
+mod settings;
 mod state;
 mod system;
 mod ui;

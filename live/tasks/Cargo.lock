@@ -326,6 +326,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "infynitae-settings"
+version = "0.1.0"
+
+[[package]]
 name = "infynitae-sysread"
 version = "0.1.0"
 
@@ -334,6 +338,7 @@ name = "infynitae-tasks"
 version = "0.1.0"
 dependencies = [
  "cairo-rs",
+ "infynitae-settings",
  "infynitae-sysread",
  "libc",
  "pango",
