@@ -50,7 +50,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Reload("recorder"),
         more: false,
         needs: &[],
-        also: &[],
+        also: &["fps", "framerate"],
     },
     Setting {
         key: "FREEZE_SCREENSHOT",

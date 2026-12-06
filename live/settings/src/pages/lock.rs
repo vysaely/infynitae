@@ -20,7 +20,7 @@ pub const SCREENS_OFF: Setting = Setting {
     after: After::Save,
     more: false,
     needs: &[],
-    also: &[],
+    also: &["screen timeout", "idle", "blank"],
 };
 
 pub const LOCK_WHEN_AWAY: Setting = Setting {
@@ -42,7 +42,7 @@ pub const BATTERY_LIMIT: Setting = Setting {
     after: After::Save,
     more: false,
     needs: &[],
-    also: &[],
+    also: &["charge limit"],
 };
 
 pub const START_LOCKED: Setting = Setting {

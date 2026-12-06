@@ -21,7 +21,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["keyboard layout", "language"],
     },
     Setting {
         key: "KEYBOARD_REPEAT_DELAY",
@@ -36,7 +36,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["key repeat"],
     },
     Setting {
         key: "KEYBOARD_REPEAT_RATE",
@@ -51,7 +51,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["key repeat"],
     },
     Setting {
         key: "MOUSE_ACCEL_SPEED",
@@ -66,7 +66,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["sensitivity", "mouse speed"],
     },
     Setting {
         key: "MOUSE_ACCEL_PROFILE",
@@ -89,7 +89,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["trackpad"],
     },
     Setting {
         key: "TOUCHPAD_NATURAL_SCROLL",
@@ -99,7 +99,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["natural scrolling", "reverse scrolling", "trackpad"],
     },
     Setting {
         key: "TOUCHPAD_GESTURES",

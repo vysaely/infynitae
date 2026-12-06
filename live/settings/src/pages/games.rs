@@ -14,7 +14,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &["gamemoded"],
-        also: &[],
+        also: &["gamemode"],
     },
     Setting {
         key: "TEARING",
@@ -28,7 +28,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["vsync", "screen tearing"],
     },
     Setting {
         key: "BACKGROUND_PRIORITY",

@@ -38,7 +38,7 @@ pub const FOUND: &[FoundSetting] = &[
         // launch.sh queries xdg-settings at launch; not cheap to resolve from PATH alone.
         auto_order: &[],
         after: After::Use,
-        also: &[],
+        also: &["web browser"],
     },
     FoundSetting {
         key: "SYSTEM_MONITOR",
@@ -55,7 +55,7 @@ pub const FOUND: &[FoundSetting] = &[
             "top",
         ],
         after: After::Use,
-        also: &[],
+        also: &["task manager"],
     },
 ];
 

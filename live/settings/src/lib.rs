@@ -3,6 +3,7 @@
 //! needs after it. Data only; drawing and writing the config stay with each program.
 
 pub mod pages;
+pub mod search;
 
 /// How a setting is changed.
 #[derive(Clone, Copy, Debug)]

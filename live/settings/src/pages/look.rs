@@ -25,7 +25,7 @@ pub const TABLE_APPEARANCE: &[LookRow] = &[
         after: After::Save,
         more: false,
         hide: HideRule::None,
-        also: &[],
+        also: &["dark mode", "light mode", "theme"],
     },
     LookRow {
         key: "ACCENT",
@@ -60,7 +60,7 @@ pub const TABLE_APPEARANCE: &[LookRow] = &[
         after: After::Save,
         more: false,
         hide: HideRule::None,
-        also: &[],
+        also: &["rounded", "radius"],
     },
     LookRow {
         key: "THEME_SCHEME",
@@ -121,7 +121,7 @@ pub const TABLE_WALLPAPER: &[LookRow] = &[
         after: After::Save,
         more: false,
         hide: HideRule::None,
-        also: &[],
+        also: &["wallpaper", "background"],
     },
     LookRow {
         key: "WALLPAPER_MODE",
@@ -175,7 +175,7 @@ pub const TABLE_FONTS: &[LookRow] = &[
         after: After::Save,
         more: false,
         hide: HideRule::None,
-        also: &[],
+        also: &["text size"],
     },
     LookRow {
         key: "ICON_THEME",
@@ -205,7 +205,7 @@ pub const TABLE_FONTS: &[LookRow] = &[
         after: After::Save,
         more: false,
         hide: HideRule::None,
-        also: &[],
+        also: &["mouse pointer"],
     },
     LookRow {
         key: "CURSOR_SIZE",
@@ -215,7 +215,7 @@ pub const TABLE_FONTS: &[LookRow] = &[
         after: After::Save,
         more: true,
         hide: HideRule::None,
-        also: &[],
+        also: &["pointer size"],
     },
     LookRow {
         key: "TERMINAL_FONT",

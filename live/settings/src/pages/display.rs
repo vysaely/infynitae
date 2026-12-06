@@ -12,7 +12,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["freesync", "gsync", "vrr", "adaptive sync"],
     },
     Setting {
         name: "Night light warmth",
@@ -27,7 +27,7 @@ pub const TABLE: &[Setting] = &[
         after: After::Save,
         more: false,
         needs: &[],
-        also: &[],
+        also: &["blue light", "warm"],
     },
     Setting {
         name: "Order, left to right",
