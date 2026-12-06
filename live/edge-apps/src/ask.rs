@@ -35,7 +35,9 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const ASK_FILE: &str = "infynitae-edge-rs.ask";
-pub const FEATURES_FILE: &str = "infynitae-edge-rs.features";
+/// The scripts that ask (launch.sh, infynitae-automount, infynitae-format-drive) also read
+/// `infynitae-edge-rs.features`, the name an edge installed before 2026-12-06 writes.
+pub const FEATURES_FILE: &str = "infynitae-edge.features";
 pub const ASK_PIPE_PREFIX: &str = "infynitae-edge-rs.ask.";
 pub const ASK_CANCEL_FILE: &str = "infynitae-edge-rs.ask-cancel";
 
@@ -1666,6 +1668,26 @@ mod tests {
         unsafe {
             libc::close(asker1);
             libc::close(asker2);
+        }
+    }
+
+    #[test]
+    fn the_scripts_that_ask_read_the_features_file_the_edge_writes() {
+        for (name, script) in [
+            ("launch.sh", include_str!("../../launch.sh")),
+            (
+                "infynitae-automount",
+                include_str!("../../infynitae-automount"),
+            ),
+            (
+                "infynitae-format-drive",
+                include_str!("../../infynitae-format-drive"),
+            ),
+        ] {
+            assert!(
+                script.contains(&format!("$XDG_RUNTIME_DIR/{FEATURES_FILE}")),
+                "{name} does not read {FEATURES_FILE}"
+            );
         }
     }
 }

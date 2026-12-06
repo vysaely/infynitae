@@ -327,7 +327,8 @@ GM_ARGS
     not-responding)
         # a window asked to close is still there and its app did not answer the compositor's
         # ping: $2 $3 the window, $4 its title. End ends it as Super+Shift+Delete does. Only an
-        # edge that says it can ask is asked (an older one takes "ask" as a reason to restart).
+        # edge that says it can ask is asked (an older one takes "ask" as a reason to restart);
+        # infynitae-edge-rs.features is the name an edge installed before 2026-12-06 writes.
         name=${4:-A window}
         if edge_on && [ -n "${XDG_RUNTIME_DIR:-}" ] && cat "$XDG_RUNTIME_DIR/infynitae-edge.features" \
             "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask; then

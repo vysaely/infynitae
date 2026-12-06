@@ -366,6 +366,7 @@ edge_bin() {
 }
 
 # only an edge that says it supports ask is asked: an older one takes "ask" as a reason to restart
+# (infynitae-edge-rs.features: the name an edge installed before 2026-12-06 writes)
 edge_can_ask() {
     [ -n "${XDG_RUNTIME_DIR:-}" ] && cat "$XDG_RUNTIME_DIR/infynitae-edge.features" \
         "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask \
