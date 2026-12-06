@@ -1997,6 +1997,9 @@ impl Lockstep {
         state.live_dir = live_dir.clone();
         state.portal_runtime_dir = None;
         state.set_client_env("wayland-test-isolated", None, None);
+        // no window border, so pixel tests see each surface's own colour; the tests about borders
+        // set one (a new state has config/config's 1 since audit B7)
+        state.border_width = 0;
         // as the run loop does: the ceiling is what the renderer reports (OB-13)
         state
             .report_renderer_limits(&infynitae_backend_headless::HeadlessRenderer::default())

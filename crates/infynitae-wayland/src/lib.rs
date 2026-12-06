@@ -184,6 +184,14 @@ pub type DmabufMark = Box<dyn Fn(&smithay::backend::allocator::dmabuf::Dmabuf) +
 /// `FRAME_GUARD`: a third of a refresh. On the owner's PC refreshes were missed from about there on (under
 /// 0.8% of frames submitted earlier, 9-29% later; 2026-11-03).
 pub const DEFAULT_FRAME_GUARD: u32 = 33;
+
+/// The window border without a BORDER_WIDTH, ACCENT or BORDER_INACTIVE line: config/config's
+/// values ("1", "#7aa2f7", "#333b54"), as `parse_color_hex` reads them.
+const DEFAULT_BORDER_WIDTH: i32 = 1;
+const DEFAULT_BORDER_ACTIVE: smithay::backend::renderer::Color32F =
+    smithay::backend::renderer::Color32F::new(122.0 / 255.0, 162.0 / 255.0, 247.0 / 255.0, 1.0);
+const DEFAULT_BORDER_INACTIVE: smithay::backend::renderer::Color32F =
+    smithay::backend::renderer::Color32F::new(51.0 / 255.0, 59.0 / 255.0, 84.0 / 255.0, 1.0);
 pub use registry::SurfaceRegistry;
 
 /// Per-client data the composition root attaches when inserting a client.
@@ -937,8 +945,7 @@ impl WaylandState {
             xdg_decoration: smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(
                 display,
             ),
-            // none until the config asks for one (config/config: BORDER_WIDTH="1")
-            border_width: 0,
+            border_width: DEFAULT_BORDER_WIDTH,
             border_ignore_csd: true,
             clip_to_geometry: true,
             square_corners: true,
@@ -946,8 +953,8 @@ impl WaylandState {
             latency_stats: false,
             slowest_surface: None,
             gpu_relief: true,
-            border_active: smithay::backend::renderer::Color32F::new(0.48, 0.64, 0.97, 1.0),
-            border_inactive: smithay::backend::renderer::Color32F::new(0.20, 0.23, 0.33, 1.0),
+            border_active: DEFAULT_BORDER_ACTIVE,
+            border_inactive: DEFAULT_BORDER_INACTIVE,
             window_corners: 8.0,
             corners_drawn: false,
             border_shapes: std::collections::HashMap::new(),
@@ -1297,6 +1304,55 @@ impl WaylandState {
         }
     }
 
+    /// The defaults (config/config) of the keys `reload_config` writes straight into the state;
+    /// each reload starts from them, so a key removed from the file goes back to its default as the
+    /// keys read into locals do (audit B7).
+    fn reset_config_keys(&mut self) {
+        use infynitae_core::navigation::PanMode;
+        self.core.set_pan_mode(PanMode::Free);
+        self.screencopy
+            .set_hide_cursor(screencopy::parse_screencopy_hide_cursor(None));
+        self.capture_indicator.mode = crate::capture_indicator::CaptureMode::Edge;
+        // FOCUS_FOLLOWS_MOUSE="strict"
+        self.core.set_focus_follows_mouse(true);
+        self.core.set_focus_follows_mouse_strict(true);
+        self.core.set_focus_cycle_navigate(true);
+        // FOCUS_ON_OPEN, TELEPORT_ON_OPEN and FOCUS_ON_ACTIVATE="user"
+        self.core.set_focus_on_open(true);
+        self.focus_open_user_only = true;
+        self.focus_open_priority = false;
+        self.core.set_teleport_on_open(true);
+        self.teleport_open_user_only = true;
+        self.core
+            .set_activation_policy(infynitae_core::input::focus::ActivationPolicy::Strict);
+        self.activate_user_only = true;
+        self.core
+            .set_enter_mode(infynitae_core::EnterMode::Maximize);
+        self.core.set_fullscreen_pan(true);
+        self.core
+            .set_keep_on_top(infynitae_core::protocol::DEFAULT_KEEP_ON_TOP);
+        self.core
+            .set_placement_policy(infynitae_core::PlacementPolicy::ClusterTiling);
+        self.set_clear_color(convert::CANVAS_CLEAR);
+        self.border_width = DEFAULT_BORDER_WIDTH;
+        self.latency_stats = false;
+        self.square_corners = true;
+        self.clip_to_geometry = true;
+        self.border_ignore_csd = true;
+        self.border_active = DEFAULT_BORDER_ACTIVE;
+        self.border_inactive = DEFAULT_BORDER_INACTIVE;
+        // unset: each device keeps its own
+        self.input_config = InputDeviceConfig::default();
+        self.keyboard_repeat_delay = 200;
+        self.keyboard_repeat_rate = 35;
+        if let Some(kb) = self.seat.get_keyboard() {
+            kb.change_repeat_info(self.keyboard_repeat_rate, self.keyboard_repeat_delay);
+        }
+        self.privacy_apps.clear();
+        self.privacy_titles.clear();
+        self.force_transparent_apps.clear();
+    }
+
     pub fn reload_config(&mut self) {
         let mut new_cursor_theme: Option<String> = None;
         let mut new_cursor_size: Option<u32> = None;
@@ -1311,6 +1367,7 @@ impl WaylandState {
                 // for the clients that connect from now on
                 self.trust
                     .set(trust_policy(std::path::Path::new(home), &content));
+                self.reset_config_keys();
                 let mut new_wallpaper: Option<String> = None;
                 let mut new_wallpaper_mode: Option<String> = None;
                 let mut new_wallpaper_parallax: Option<String> = None;
@@ -1342,6 +1399,7 @@ impl WaylandState {
                 let mut wine_transparency = true;
                 let (mut clipboard_persist, mut clipboard_history) = (true, true);
                 let mut frame_guard = DEFAULT_FRAME_GUARD;
+                let mut night_light_temp = desk::DEFAULT_NIGHT_TEMP;
                 let mut window_corners = 8.0f32;
                 // one corner for windows and the interface (owner 2026-11-13): WINDOW_CORNERS, else
                 // CORNERS, else 8
@@ -1487,10 +1545,7 @@ impl WaylandState {
                             }
                             "NIGHT_LIGHT_TEMP" => {
                                 if let Ok(k) = val.parse::<u32>() {
-                                    self.night_light_temp = k.clamp(1000, 10000);
-                                    if self.night_light {
-                                        self.set_night_light(true);
-                                    }
+                                    night_light_temp = k.clamp(1000, 10000);
                                 }
                             }
                             "FULLSCREEN_PAN" => {
@@ -1723,6 +1778,12 @@ impl WaylandState {
                 self.clipboard
                     .configure(clipboard_persist, clipboard_history);
                 self.frame_guard_percent = frame_guard;
+                if night_light_temp != self.night_light_temp {
+                    self.night_light_temp = night_light_temp;
+                    if self.night_light {
+                        self.set_night_light(true);
+                    }
+                }
                 if let (false, Some(c)) = (window_corners_given, corners) {
                     window_corners = c.clamp(0.0, 24.0);
                 }
@@ -2897,13 +2958,17 @@ mod key_binding_config_tests {
 
     #[test]
     fn default_border_inactive_is_opaque() {
-        use smithay::backend::renderer::Color32F;
         use smithay::reexports::wayland_server::Display;
         let (core, _, _, _) =
             infynitae_core::Core::new(infynitae_core::navigation::PersistedCameras::default());
         let display: Display<super::WaylandState> = Display::new().unwrap();
         let state = super::WaylandState::new(&display.handle(), core);
-        assert_eq!(state.border_inactive, Color32F::new(0.20, 0.23, 0.33, 1.0));
+        // config/config's BORDER_INACTIVE="#333b54", exactly as a reload reads it (audit B7)
+        assert_eq!(
+            Some(state.border_inactive),
+            super::parse_color_hex("#333b54")
+        );
+        assert_eq!(state.border_inactive.a(), 1.0);
         assert_eq!(state.border_inactive.a(), state.border_active.a());
         assert_eq!(state.window_corners, 8.0);
         assert_eq!(state.scaling_filter, super::ZoomFilter::Sharp);
@@ -3056,7 +3121,6 @@ mod key_binding_config_tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: WaylandState::new initializes border_width to 0 instead of config/config default 1"]
     fn audit_config_wayland_state_new_border_width_is_one() {
         use smithay::reexports::wayland_server::Display;
         let (core, _, _, _) =
@@ -3067,7 +3131,6 @@ mod key_binding_config_tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: reload_config does not reset removed [save] keys back to defaults"]
     fn audit_config_reload_resets_removed_save_keys_to_defaults() {
         use smithay::reexports::wayland_server::Display;
         let temp = super::cursor::TestTempDir::new("wl_audit_save_reset");
