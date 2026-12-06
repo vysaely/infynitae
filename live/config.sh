@@ -30,16 +30,51 @@ if [ -f "$_infy_config" ]; then
     fi
 fi
 unset _infy_config
-# settings renamed (live/config-renames): the old name still works where the new one is not set
+# A switch is on for 1, true, yes or on in any case, as the compositor reads it (parse_bool in
+# crates/infynitae-wayland/src/lib.rs); the patterns spare a process per call
+infy_on() {
+    case "${1:-}" in
+        1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# settings renamed (live/config-renames): the old name still works where the new one is not set.
+# A third column "or": several old switches into one new one, on when any of them is on. "A=B":
+# the word A in the old value is B in the new one. An update writes the result into the config
+# (install_config in live/install-lib.sh asks this loop for it).
 _infy_renames_file="${_infy_renames:-$INFYNITAE_DIR/live/config-renames}"
 if [ -f "$_infy_renames_file" ]; then
-    while read -r _infy_old _infy_new _infy_rest; do
+    _infy_merged=" "
+    while read -r _infy_old _infy_new _infy_how _infy_rest; do
         case "$_infy_old$_infy_new" in
             '' | '#'* | *[!A-Z0-9_]*) continue ;; # blank lines, comments, retired names ("-")
         esac
-        eval "[ -n \"\${$_infy_new:-}\" ] || [ -z \"\${$_infy_old:-}\" ] || $_infy_new=\"\$$_infy_old\""
+        eval "_infy_v=\"\${$_infy_old:-}\" _infy_n=\"\${$_infy_new:-}\""
+        [ -n "$_infy_v" ] || continue
+        case "$_infy_how" in
+            or)
+                case "$_infy_merged" in
+                    *" $_infy_new "*) infy_on "$_infy_v" || continue ;; # set by an earlier old name
+                    *) [ -z "$_infy_n" ] || continue ;;
+                esac
+                ! infy_on "$_infy_v" || _infy_v=true
+                _infy_merged="$_infy_merged$_infy_new "
+                ;;
+            *=*)
+                [ -z "$_infy_n" ] || continue
+                _infy_out=
+                for _infy_w in $(printf '%s' "$_infy_v" | tr ',' ' '); do
+                    [ "$_infy_w" != "${_infy_how%%=*}" ] || _infy_w="${_infy_how#*=}"
+                    _infy_out="${_infy_out:+$_infy_out }$_infy_w"
+                done
+                _infy_v="$_infy_out"
+                ;;
+            *) [ -z "$_infy_n" ] || continue ;;
+        esac
+        eval "$_infy_new=\"\$_infy_v\""
     done < "$_infy_renames_file"
-    unset _infy_old _infy_new _infy_rest
+    unset _infy_old _infy_new _infy_how _infy_rest _infy_v _infy_n _infy_w _infy_out _infy_merged
 fi
 unset _infy_renames_file
 
@@ -88,13 +123,4 @@ infy_bin() {
         fi
     done
     return 1
-}
-
-# A switch is on for 1, true, yes or on in any case, as the compositor reads it (parse_bool in
-# crates/infynitae-wayland/src/lib.rs); the patterns spare a process per call
-infy_on() {
-    case "${1:-}" in
-        1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;;
-        *) return 1 ;;
-    esac
 }

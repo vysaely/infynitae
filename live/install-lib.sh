@@ -871,13 +871,19 @@ install_config() {
         cp -f "$src/config/config" "$cfg.template"
         # renamed settings keep their values under the new name (else the new name would be added
         # below at its default, over the old one): live/config-renames
-        local old_name new_name rest renamed=""
-        while read -r old_name new_name rest; do
+        local old_name new_name how rest renamed="" value
+        while read -r old_name new_name how rest; do
             case "$old_name$new_name" in '' | '#'* | *[!A-Z0-9_]*) continue ;; esac
             grep -q "^$old_name=" "$cfg" || continue
             [ -n "$renamed" ] || cp -f "$cfg" "$cfg.bak-$(date +%F)-rename"
             if grep -q "^$new_name=" "$cfg"; then
                 sed -i "s/^$old_name=/#$old_name=/" "$cfg" # both: the new one is the one read
+            elif [ "$how" = or ] || [ "${how#*=}" != "$how" ]; then
+                # merged or with a word changed: the value live/config.sh gives the new name
+                value=$(CONFIG_FILE="$cfg" _infy_renames="$src/live/config-renames" \
+                    sh -c '. "$1"; eval "printf %s \"\${$2:-}\""' sh "$src/live/config.sh" "$new_name")
+                value=$(printf '%s' "$value" | sed "s/'/'\\\\''/g; s/[\\/&]/\\\\&/g")
+                sed -i "s/^$old_name=.*/$new_name='$value'/" "$cfg"
             else
                 sed -i "s/^$old_name=/$new_name=/" "$cfg"
             fi

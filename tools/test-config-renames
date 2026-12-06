@@ -30,4 +30,28 @@ retired=$(sed -n 's/^\([A-Z][A-Z0-9_]*\)[[:space:]][[:space:]]*-[[:space:]].*/\1
 check "config/config has no retired name" "$(for n in $retired; do grep -q "^#*$n=" config/config && echo "$n"; done)" ""
 for n in $retired; do echo "$n=\"1\""; done > "$cfg"
 check "config-check knows every retired name" "$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1)" ""
+
+# merged switches ("or"): on when any old one was on, at run time and written at update
+update() {
+    printf "$1" > "$cfg"
+    HOME=$T bash -c ". \"$REPO/live/install-lib.sh\" >/dev/null 2>&1; install_config \"$REPO\"" >/dev/null 2>&1
+}
+printf 'IDLE_AUTO_LOCK="false"\nSLEEP_LOCK="On"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$LOCK_WHEN_AWAY\"")
+check "one old lock switch on: the merged one is on at run time" "$got" "true"
+update 'IDLE_AUTO_LOCK="false"\nSLEEP_LOCK="On"\n'
+check "and the update writes it on" "$(grep '^LOCK_WHEN_AWAY=' "$cfg")" "LOCK_WHEN_AWAY='true'"
+check "and comments out the other old one" "$(grep -c '^#SLEEP_LOCK="On"$' "$cfg")" 1
+update 'SLEEP_LOCK="no"\nIDLE_AUTO_LOCK="0"\n'
+check "both off: the merged one is off (the first old name in config-renames)" "$(grep '^LOCK_WHEN_AWAY=' "$cfg")" "LOCK_WHEN_AWAY='0'"
+update 'LOCK_WHEN_AWAY="false"\nIDLE_AUTO_LOCK="true"\n'
+check "the user's own new switch wins" "$(grep '^LOCK_WHEN_AWAY=' "$cfg")" 'LOCK_WHEN_AWAY="false"'
+check "and the old one is commented out" "$(grep -c '^#IDLE_AUTO_LOCK="true"$' "$cfg")" 1
+
+# a word that changed ("apps=tray"): the control panel's old module list
+update 'CONTROL_MODULES="clock,apps volume"\n'
+check "an update changes the word and keeps the others" "$(grep '^PANEL_CONTROL=' "$cfg")" "PANEL_CONTROL='clock tray volume'"
+update "CONTROL_MODULES=\"it's/&\"\\n"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$PANEL_CONTROL\"")
+check "a quote, a slash and an ampersand survive the update" "$got" "it's/&"
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }
