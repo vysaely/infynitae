@@ -18,6 +18,8 @@ RUN="$TMP/run"
 LOG="$TMP/calls"
 mkdir -p "$BIN" "$HOMEDIR/.config/infynitae" "$RUN" "$TMP/space dir"
 chmod 700 "$RUN"
+# launch.sh loads env.sh (and with it config.sh's infy_on) from the checkout, as on the desktop
+printf '%s\n' "$REPO_DIR" > "$HOMEDIR/.config/infynitae/checkout"
 
 cat << 'EOF' > "$TMP/space dir/my-term"
 #!/bin/sh
