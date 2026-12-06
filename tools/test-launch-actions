@@ -268,21 +268,32 @@ cfg_before=$(cat "$HOMEDIR/.config/infynitae/config" 2>/dev/null || true)
 printf '%s\n' 'PRIVACY_APPS="bitwarden keepassxc"' '    # Hidden from captures, by app' \
     'KEEP_ON_TOP="Picture-in-Picture, Picture in picture"' > "$HOMEDIR/.config/infynitae/config"
 remember PRIVACY_APPS telegramdesktop on
-check "privacy on adds the app (spaces in the old value read as separators)" "$(line PRIVACY_APPS)" 'PRIVACY_APPS="bitwarden, keepassxc, telegramdesktop"'
+check "privacy on adds the app (spaces in the old value read as separators)" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden, keepassxc, telegramdesktop'"
 remember PRIVACY_APPS TelegramDesktop on
-check "  the same app twice is kept once" "$(line PRIVACY_APPS)" 'PRIVACY_APPS="bitwarden, keepassxc, telegramdesktop"'
+check "  the same app twice is kept once" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden, keepassxc, telegramdesktop'"
 remember PRIVACY_APPS keepassxc off
-check "privacy off takes it out" "$(line PRIVACY_APPS)" 'PRIVACY_APPS="bitwarden, telegramdesktop"'
+check "privacy off takes it out" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden, telegramdesktop'"
 check "  the comment under the line stays" "$(sed -n 2p "$HOMEDIR/.config/infynitae/config")" '    # Hidden from captures, by app'
 remember KEEP_ON_TOP mpv on
-check "keep on top keeps titles with spaces whole" "$(line KEEP_ON_TOP)" 'KEEP_ON_TOP="Picture-in-Picture, Picture in picture, mpv"'
+check "keep on top keeps titles with spaces whole" "$(line KEEP_ON_TOP)" "KEEP_ON_TOP='Picture-in-Picture, Picture in picture, mpv'"
 remember KEEP_ON_TOP "picture in picture" off
-check "  and takes one out by its name, any case" "$(line KEEP_ON_TOP)" 'KEEP_ON_TOP="Picture-in-Picture, mpv"'
+check "  and takes one out by its name, any case" "$(line KEEP_ON_TOP)" "KEEP_ON_TOP='Picture-in-Picture, mpv'"
 remember DISCORD_KEY_PATCH evil on
 check "any other setting is refused" "$(grep -c DISCORD "$HOMEDIR/.config/infynitae/config" || true)" 0
 printf '%s\n' 'TERMINAL="kitty"' > "$HOMEDIR/.config/infynitae/config"
 remember PRIVACY_APPS bitwarden on
-check "a config without the line gets it" "$(line PRIVACY_APPS)" 'PRIVACY_APPS="bitwarden"'
+check "a config without the line gets it" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden'"
+# the line as settings.sh set writes it (single quotes), and a key written twice: the shell reads
+# the last line, so the toggle starts from that one and no line keeps an older value
+value() { (. "$HOMEDIR/.config/infynitae/config"; eval "printf '%s' \"\${$1}\""); }
+printf '%s\n' "PRIVACY_APPS='firefox'" > "$HOMEDIR/.config/infynitae/config"
+remember PRIVACY_APPS obsidian on
+check "a line in single quotes keeps its apps" "$(value PRIVACY_APPS)" 'firefox, obsidian'
+check "  and stays one line" "$(grep -c '^PRIVACY_APPS=' "$HOMEDIR/.config/infynitae/config")" 1
+printf '%s\n' 'KEEP_ON_TOP="old"' 'KEEP_ON_TOP="mpv"' > "$HOMEDIR/.config/infynitae/config"
+remember KEEP_ON_TOP vlc on
+check "a key written twice: the last line is the one changed" "$(value KEEP_ON_TOP)" 'mpv, vlc'
+check "  and no line keeps the old value" "$(grep -c 'old' "$HOMEDIR/.config/infynitae/config" || true)" 0
 printf '%s' "$cfg_before" > "$HOMEDIR/.config/infynitae/config"
 
 # Retired CONTROL_MENU and CLIPBOARD_PICKER (2026-11-25): an old line changes nothing. Super+A
