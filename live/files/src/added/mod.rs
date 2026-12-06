@@ -625,7 +625,32 @@ fn delete_record(env: &Env, entry: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Undoes `add`: the entry and its icon, and what an installer put in for it. The file stays.
+/// Entries that run `file` itself, which a program can write on its first start (KeePassXC's
+/// AppImage writes org.keepassxc.KeePassXC.desktop): they would keep it in the apps.
+fn entries_running(env: &Env, file: &Path) -> Vec<PathBuf> {
+    let (Some(file), Ok(rd)) = (file.to_str(), fs::read_dir(env.applications())) else {
+        return Vec::new();
+    };
+    fn program(exec: &str) -> Option<&str> {
+        match exec.strip_prefix('"') {
+            Some(rest) => rest.split('"').next(),
+            None => exec.split_whitespace().next(),
+        }
+    }
+    rd.filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "desktop"))
+        .filter(|p| {
+            fs::read_to_string(p).is_ok_and(|text| {
+                field(&text, "TryExec") == Some(file)
+                    || field(&text, "Exec").and_then(program) == Some(file)
+            })
+        })
+        .collect()
+}
+
+/// Undoes `add`: the entry and its icon, and what an installer put in for it or the program
+/// wrote for itself. The file stays.
 pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
     let (entry, text) = env
         .record_of(file)
@@ -660,6 +685,9 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
                 delete(&shortcut)?;
             }
         }
+    }
+    for own in entries_running(env, file) {
+        delete(&own)?;
     }
     delete_record(env, &entry)?;
     Ok(Done {
