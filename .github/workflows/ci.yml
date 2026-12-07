@@ -156,7 +156,7 @@ jobs:
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/shot-rs
       - run: cd live/shot-rs && cargo test --locked
       - run: cd live/shot-rs && cargo build --locked
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-shot
           path: live/shot-rs/target/debug/infynitae-shot
@@ -185,7 +185,7 @@ jobs:
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/health
       - run: cd live/health && cargo test --locked
       - run: cd live/health && cargo build --locked
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-health
           path: live/health/target/debug/infynitae-health
@@ -241,7 +241,7 @@ jobs:
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/files
       - run: cd live/files && cargo test --locked
       - run: cd live/files && cargo build --locked
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-files
           path: live/files/target/debug/infynitae-files
@@ -329,7 +329,7 @@ jobs:
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/edge-apps
       - run: cd live/edge-apps && cargo test --locked
       - run: cd live/edge-apps && cargo build --locked
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-edge-apps
           path: live/edge-apps/target/debug/infynitae-edge-apps
