@@ -144,7 +144,7 @@ it is.
 |---|---|---|
 | `.AppImage` (type 2) | gets the exec bit; name and icon come from its own `.desktop` and icon, read by running its `--appimage-extract` inside bubblewrap (no network, no home folder); a bar offers **Move and add** (to `~/Applications`) | always (reading needs `bwrap`) |
 | `.exe` | name from its version info, icon from its resources (else the file name and a generic icon); runs with `infynitae-windows-run` in a C: drive of its own | `infynitae-windows-run`, `umu-run`, `bwrap` |
-| `.msi` | the installer runs; the shortcuts it makes are the apps | as `.exe` |
+| `.msi` | the installer runs; the shortcuts it makes are the apps, each with the icon of the program it starts (read as `infynitae-winapp` reads it); Remove takes the shortcuts and their icons | as `.exe` |
 | `.lnk` inside such a C: drive | runs in that drive | as `.exe` |
 | `.apk` | installed with `infynitae-android-run`; Waydroid makes the launcher entry; Remove uninstalls it and fails when Android still lists the app | `infynitae-android-run`, `waydroid` |
 | `.flatpak`, `.flatpakref` | installed for the user, runtimes from the user's Flathub remote (the installer adds it); Flatpak makes the launcher entry; Remove uninstalls it and every runtime no installed app uses (`flatpak uninstall --unused`), its settings in `~/.var/app` stay | `flatpak` |

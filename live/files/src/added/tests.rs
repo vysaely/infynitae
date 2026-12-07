@@ -416,6 +416,51 @@ fn msi_runs_the_installer_and_remove_takes_its_shortcuts() {
 }
 
 #[test]
+fn msi_shortcuts_get_the_icon_of_their_program_and_remove_takes_it() {
+    let s = Sandbox::new("msi-icon");
+    let file = s.file("Tool.msi", b"msi");
+    // what the installer leaves in the C: drive: the program and its Start menu shortcut
+    let drive = s
+        .env
+        .windows_prefixes()
+        .join("infynitae-added-tool/drive_c");
+    let program = drive.join("Program Files/Tool");
+    let menu = drive.join("ProgramData/Microsoft/Windows/Start Menu/Programs");
+    fs::create_dir_all(&program).unwrap();
+    fs::create_dir_all(&menu).unwrap();
+    fs::write(
+        program.join("tool.exe"),
+        crate::icon::tests::program(&[(2, 32, crate::icon::tests::dib32())]),
+    )
+    .unwrap();
+    let lnk = menu.join("Tool.lnk");
+    fs::write(
+        &lnk,
+        crate::lnk::tests::wine_link("C:\\Program Files\\Tool\\tool.exe", "", "", ""),
+    )
+    .unwrap();
+    // the entry infynitae-windows-run writes for it, with no icon
+    let shortcuts = s.env.windows_shortcuts();
+    let made = shortcuts.join("infynitae-windows-infynitae-added-tool_1.desktop");
+    s.windows(&format!(
+        "mkdir -p '{}' && printf '[Desktop Entry]\\nName=Tool\\nExec=\"/x/windows-run\" --prefix %s \"%s\"\\n' \"$2\" '{}' > '{}'",
+        shortcuts.display(),
+        lnk.display(),
+        made.display()
+    ));
+    add(&s.env, &file, false).unwrap();
+    let text = fs::read_to_string(&made).unwrap();
+    let icon = field(&text, "Icon").expect("the shortcut's entry has an icon");
+    assert!(
+        fs::read(icon).unwrap().starts_with(b"\x89PNG"),
+        "{icon} is not a PNG"
+    );
+    remove(&s.env, &file).unwrap();
+    assert!(!made.exists());
+    assert!(!Path::new(icon).exists(), "{icon} is left");
+}
+
+#[test]
 fn a_failing_runner_says_why_and_leaves_no_entry() {
     let s = Sandbox::new("fail");
     s.windows("echo 'first' >&2; echo 'no Proton found' >&2; exit 1");
