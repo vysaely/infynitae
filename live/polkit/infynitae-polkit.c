@@ -311,7 +311,6 @@ static gchar *build_css(void) {
     char surface[32] = "#111317";
     char border_act[32] = "#7aa2f7";
     char cfg_accent[32] = "";
-    char cfg_border_act[32] = "";
     char accent_text[32] = "";
     char alert[32] = "";
     char border_inact[32] = "#333b54";
@@ -335,13 +334,11 @@ static gchar *build_css(void) {
                 if (*s == '#') continue;
                 read_cfg_val(s, "SURFACE_COLOR", surface, sizeof(surface));
                 read_cfg_val(s, "ACCENT", cfg_accent, sizeof(cfg_accent));
-                read_cfg_val(s, "BORDER_ACTIVE", cfg_border_act, sizeof(cfg_border_act));
                 read_cfg_val(s, "BORDER_INACTIVE", border_inact, sizeof(border_inact));
                 read_cfg_val(s, "TEXT_COLOR", text_col, sizeof(text_col));
             }
             fclose(f);
             if (cfg_accent[0] != '\0') g_strlcpy(border_act, cfg_accent, sizeof(border_act));
-            else if (cfg_border_act[0] != '\0') g_strlcpy(border_act, cfg_border_act, sizeof(border_act));
         }
         g_free(cfg_path);
     }

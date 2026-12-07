@@ -7,7 +7,7 @@ live/files/src/look.rs:theme module of the file picker and manager (reads ~/.cac
 live/edge-apps/src/config.rs:parses SURFACE_COLOR, TEXT_COLOR, ACCENT; holds their defaults
 live/polkit/infynitae-polkit.c:build_css reads the config and look file; its defaults are config/config's
 live/portal/settings.c:reads ACCENT for apps; its default is config/config's #7aa2f7
-crates/infynitae-wayland/src/lib.rs:BORDER_ACTIVE and BORDER_INACTIVE until the config is read (config/config's #7aa2f7, #333b54)
+crates/infynitae-wayland/src/lib.rs:ACCENT and BORDER_INACTIVE until the config is read (config/config's #7aa2f7, #333b54)
 # Colours that are not the theme's.
 crates/infynitae-wayland/src/convert.rs:CANVAS_COLOR's default (#0b0f14) for a host window, black behind the lock, the red capture dot, the black and white fallback pointer
 crates/infynitae-backend-drm/src/render.rs:black behind a fullscreen window, for direct scanout of a window that is not opaque

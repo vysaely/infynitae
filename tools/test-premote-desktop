@@ -279,13 +279,10 @@ def main() -> int:
         on_name_acquired,
         on_name_lost,
     )
-    try:
-        from gi.repository import GLibUnix
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (loop.quit(), False)[1])
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (loop.quit(), False)[1])
-    except ImportError:
-        signal.signal(signal.SIGTERM, lambda *_: loop.quit())
-        signal.signal(signal.SIGINT, lambda *_: loop.quit())
+    # GLibUnix.signal_add is missing from the PyGObject on Ubuntu 24.04 (CI); the Python
+    # handler runs because PyGObject wakes the main loop on a signal.
+    signal.signal(signal.SIGTERM, lambda *_: loop.quit())
+    signal.signal(signal.SIGINT, lambda *_: loop.quit())
     try:
         loop.run()
     finally:

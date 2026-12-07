@@ -1,16 +1,13 @@
-# The optional parts of the desktop: "group package…". install.sh --no-<group> leaves one out,
-# --minimal all of them; infynitae-update keeps them out. Everything here is also optional at run
-# time: the session starts each one only when it is installed.
+# The optional parts of the system: "group package…", in by default. install.sh --no-<group>
+# leaves one out, --minimal all of them; infynitae-update keeps them out. The extras, out by
+# default: packages-extra.txt. Everything here is also optional at run time: the session starts
+# each one only when it is installed.
 notifications mako libnotify
 keyring gnome-keyring libsecret
 automount udisks2 gvfs exfatprogs dosfstools
 clipboard wl-clip-persist cliphist
 fonts noto-fonts noto-fonts-emoji
-recorder ffmpeg gpu-screen-recorder
-files thunar tumbler ffmpegthumbnailer poppler-glib thunar-archive-plugin xarchiver gvfs-mtp
 autorotate iio-sensor-proxy wlr-randr
 osk squeekboard
-gamemode gamemode
 realtime rtkit realtime-privileges
-viewers celluloid ristretto mousepad
 thermal thermald

@@ -79,9 +79,7 @@ resolve_wayland_display() {
 }
 
 notify_toast() {
-    if [ "$RECORD_NOTIFY" != "true" ] && [ "$RECORD_NOTIFY" != "1" ]; then
-        return 0
-    fi
+    infy_on "$RECORD_NOTIFY" || return 0
     title="$1"
     msg="$2"
     if command -v notify-send >/dev/null 2>&1; then

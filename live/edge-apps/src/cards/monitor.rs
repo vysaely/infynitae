@@ -79,10 +79,7 @@ impl Provider for Monitor {
         match kind {
             "overview" => Some(Box::new(OverviewCard::default())),
             "memory" => Some(Box::new(MemoryCard::default())),
-            "gpu" => Some(Box::new(GpuCard {
-                lab_dir: GpuSource::real().lab_dir,
-                ..Default::default()
-            })),
+            "gpu" => Some(Box::new(GpuCard::default())),
             "health" => Some(Box::new(crate::cards::health::HealthCard::default())),
             _ => None,
         }
@@ -377,7 +374,7 @@ fn effective_window_ids(d: &MemoryData, windows: &[Window]) -> Vec<String> {
 }
 
 /// The process name an installed app starts as: its Exec's program, its id's last part, its
-/// window class. A process that is none of these (the lab's python, a server, a build, this
+/// window class. A process that is none of these (a script, a server, a build, this
 /// terminal's tools) is never a background app to close.
 pub fn is_installed_app(name: &str, apps: &[crate::app::App]) -> bool {
     let n = name.to_ascii_lowercase();
@@ -551,84 +548,10 @@ impl Source for MemorySource {
 }
 
 // ---------------------------------------------------------------------------------------------
-// GPU (/sys/class/drm + hwmon + amdgpu.ids + lab logs)
+// GPU (/sys/class/drm + hwmon + amdgpu.ids)
 
-const LAB_LOG_TAIL_BYTES: usize = 64 * 1024;
-
-fn read_file_tail(path: &Path, max_bytes: usize) -> std::io::Result<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    let skip_first_line = len > max_bytes as u64;
-    if skip_first_line {
-        file.seek(SeekFrom::End(-(max_bytes as i64)))?;
-    }
-    let mut buf = Vec::with_capacity((len.min(max_bytes as u64)) as usize);
-    file.read_to_end(&mut buf)?;
-    let text = String::from_utf8_lossy(&buf);
-    if skip_first_line {
-        if let Some((_, rest)) = text.split_once('\n') {
-            return Ok(rest.to_string());
-        }
-    }
-    Ok(text.into_owned())
-}
-
-/// Reads the latest running training lab lines from the tail of `lab_dir/lab*.log`.
-pub fn read_recent_lab_log(lab_dir: &Path) -> Option<String> {
-    let Ok(entries) = std::fs::read_dir(lab_dir) else {
-        return None;
-    };
-    let mut logs: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(s) = name.to_str() else {
-            continue;
-        };
-        if s.starts_with("lab") && s.ends_with(".log") {
-            let path = entry.path();
-            if let Ok(meta) = path.metadata() {
-                if let Ok(mtime) = meta.modified() {
-                    logs.push((mtime, path));
-                }
-            }
-        }
-    }
-    logs.sort_by_key(|a| std::cmp::Reverse(a.0));
-
-    for (_, path) in logs {
-        let Ok(content) = read_file_tail(&path, LAB_LOG_TAIL_BYTES) else {
-            continue;
-        };
-        if content.contains("=== ") {
-            let mut lines = Vec::new();
-            for raw in content.lines() {
-                let line = raw.trim();
-                if line.starts_with("=== ")
-                    || (line.starts_with("LAB ") && line.ends_with("DONE"))
-                    || line.starts_with("LAB DONE")
-                    || line.starts_with("FAILED ")
-                    || line.contains("stopped by hand")
-                {
-                    lines.push(line.to_string());
-                }
-            }
-            if !lines.is_empty() {
-                return Some(lines.join("\n"));
-            }
-            break;
-        }
-    }
-    None
-}
-
-/// Reads GPU telemetry directly from DRM sysfs, hwmon, libdrm amdgpu.ids, and lab logs.
-pub fn fetch_system_from(
-    drm_dir: &Path,
-    amdgpu_ids_path: &Path,
-    lab_logs_dir: Option<&Path>,
-    use_lspci: bool,
-) -> String {
+/// Reads GPU telemetry directly from DRM sysfs, hwmon and libdrm amdgpu.ids.
+pub fn fetch_system_from(drm_dir: &Path, amdgpu_ids_path: &Path, use_lspci: bool) -> String {
     let mut out = String::new();
     let mut found_gpu_name = false;
 
@@ -657,13 +580,6 @@ pub fn fetch_system_from(
         }
     }
 
-    if let Some(lab_dir) = lab_logs_dir {
-        if let Some(lab_text) = read_recent_lab_log(lab_dir) {
-            out.push_str(&lab_text);
-            out.push('\n');
-        }
-    }
-
     out
 }
 
@@ -687,7 +603,6 @@ pub struct GpuData {
     pub vram_used_gb: Option<f64>,
     pub vram_total_gb: Option<f64>,
     pub temp_c: Option<i32>,
-    pub lab: Option<(String, String)>,
 }
 
 /// Parses a GPU display name from `product_name`, `/usr/share/libdrm/amdgpu.ids`, or `lspci`.
@@ -800,48 +715,6 @@ pub fn parse_drm_sysfs(
     (busy, vram, temp)
 }
 
-fn is_hh_mm(s: &str) -> bool {
-    let Some((h, m)) = s.split_once(':') else {
-        return false;
-    };
-    (1..=2).contains(&h.len())
-        && m.len() == 2
-        && h.chars().all(|c| c.is_ascii_digit())
-        && m.chars().all(|c| c.is_ascii_digit())
-}
-
-/// Parses `logs/lab*.log` lines for a running lab (`"=== <run> HH:MM"` not followed by `LAB DONE`
-/// or `LAB ... DONE`).
-pub fn parse_lab_log(out: &str) -> Option<(String, String)> {
-    let mut current: Option<(String, String)> = None;
-    for raw in out.lines() {
-        let line = raw.trim();
-        if let Some(rest) = line.strip_prefix("=== ") {
-            let rest = rest.trim();
-            if let Some((before_time, time)) = rest.rsplit_once(char::is_whitespace) {
-                let time = time.trim();
-                if is_hh_mm(time) {
-                    let run = before_time
-                        .split_once(" (")
-                        .map(|(r, _)| r)
-                        .unwrap_or(before_time)
-                        .trim();
-                    if !run.is_empty() {
-                        current = Some((run.to_string(), time.to_string()));
-                    }
-                }
-            }
-        } else if line.starts_with("LAB DONE")
-            || (line.starts_with("LAB ") && line.ends_with("DONE"))
-            || line.starts_with("FAILED ")
-            || line.contains("stopped by hand")
-        {
-            current = None;
-        }
-    }
-    current
-}
-
 /// Parses the combined `system` / `gpu` output into [`GpuData`].
 pub fn parse_system(out: &str) -> GpuData {
     let mut gpu_busy_str = String::new();
@@ -875,7 +748,6 @@ pub fn parse_system(out: &str) -> GpuData {
         vram_used_gb,
         vram_total_gb,
         temp_c,
-        lab: parse_lab_log(out),
     }
 }
 
@@ -884,39 +756,22 @@ pub fn has_columns(d: &GpuData) -> bool {
 }
 
 pub fn gpu_visible(d: &GpuData) -> bool {
-    has_columns(d) || d.lab.is_some() || !d.gpu_name.is_empty()
+    has_columns(d) || !d.gpu_name.is_empty()
 }
 
 pub struct GpuSource {
     pub drm_dir: PathBuf,
     pub amdgpu_ids: PathBuf,
-    pub lab_dir: Option<PathBuf>,
     pub use_lspci: bool,
 }
 
 impl GpuSource {
-    pub fn from_env_and_config(
-        env_dir: Option<&std::ffi::OsStr>,
-        cfg: &crate::config::Config,
-    ) -> Self {
-        let from_env = env_dir
-            .and_then(|v| v.to_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(crate::paths::expand_home);
-        let lab_dir = cfg.monitor_log_dir.clone().or(from_env);
+    pub fn real() -> Self {
         Self {
             drm_dir: PathBuf::from("/sys/class/drm"),
             amdgpu_ids: PathBuf::from("/usr/share/libdrm/amdgpu.ids"),
-            lab_dir,
             use_lspci: true,
         }
-    }
-
-    pub fn real() -> Self {
-        let cfg = crate::config::Config::load();
-        let env_dir = std::env::var_os("MONITOR_LOG_DIR");
-        Self::from_env_and_config(env_dir.as_deref(), &cfg)
     }
 }
 
@@ -924,14 +779,7 @@ impl Source for GpuSource {
     fn fetch(&mut self) -> Data {
         let out = render_fixture("gpu")
             .or_else(|| render_fixture("system"))
-            .unwrap_or_else(|| {
-                fetch_system_from(
-                    &self.drm_dir,
-                    &self.amdgpu_ids,
-                    self.lab_dir.as_deref(),
-                    self.use_lspci,
-                )
-            });
+            .unwrap_or_else(|| fetch_system_from(&self.drm_dir, &self.amdgpu_ids, self.use_lspci));
         Box::new(parse_system(&out))
     }
 }
@@ -944,7 +792,6 @@ const APP_ROW_H: f64 = 28.0;
 const BG_ROW_H: f64 = 30.0;
 const GPU_NAME_H: f64 = 20.0;
 const GPU_COLS_H: f64 = 56.0;
-const LAB_ROW_H: f64 = 34.0;
 
 enum MeterValue {
     Plain(String),
@@ -1414,20 +1261,10 @@ impl Card for MemoryCard {
 // GPU card
 
 const H_GPU_LAUNCH: u32 = 0;
-const H_GPU_PAUSE: u32 = 1;
 
 #[derive(Default)]
 pub struct GpuCard {
     pub data: Option<GpuData>,
-    /// MONITOR_LOG_DIR: the folder the lab reads GAME_PAUSE from, beside its logs
-    pub lab_dir: Option<PathBuf>,
-}
-
-pub fn pause_action(lab_dir: &Path) -> String {
-    format!(
-        "touch {}",
-        shell_arg(&lab_dir.join("GAME_PAUSE").to_string_lossy())
-    )
 }
 
 impl Card for GpuCard {
@@ -1459,8 +1296,7 @@ impl Card for GpuCard {
             GPU_NAME_H
         };
         let cols_h = if has_columns(d) { GPU_COLS_H } else { 0.0 };
-        let lab_h = if d.lab.is_some() { LAB_ROW_H } else { 0.0 };
-        name_h + cols_h + lab_h
+        name_h + cols_h
     }
 
     fn draw(&self, cr: &Context, cx: &Cx, body: Rect, hits: &mut Hits) {
@@ -1549,44 +1385,6 @@ impl Card for GpuCard {
                 );
                 draw::bar(cr, th, col_x, cy + 45.0, col_w, *part, *color);
             }
-            y += GPU_COLS_H;
-        }
-
-        if let Some((run, ends)) = &d.lab {
-            let line_y = (y + 4.0).round() + 0.5;
-            cr.move_to(body.0 + 8.0, line_y);
-            cr.line_to(body.0 + body.2 - 8.0, line_y);
-            draw::set(cr, th.track);
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
-
-            let pause_t = Text {
-                size: 12.0,
-                bold: true,
-                color: th.accent_text,
-                text: "Pause",
-            };
-            let (pw, _) = draw::measure(cr, &pause_t);
-            let pause_r = (body.0 + body.2 - 14.0 - pw, y + 7.0, pw + 12.0, 24.0);
-            if hits.add(H_GPU_PAUSE, pause_r) || hits.selected(H_GPU_PAUSE) {
-                ui::light(cr, cx, pause_r);
-            }
-            let ty = y + 11.0;
-            draw::text_right(cr, body.0 + body.2 - 8.0, ty, &pause_t);
-
-            let label = format!("Training {run} · ends {ends}");
-            draw::text_max(
-                cr,
-                body.0 + 8.0,
-                ty,
-                (body.2 - 16.0 - pw - 16.0).max(20.0),
-                &Text {
-                    size: 12.0,
-                    bold: false,
-                    color: th.muted,
-                    text: &label,
-                },
-            );
         }
     }
 
@@ -1597,19 +1395,12 @@ impl Card for GpuCard {
                 button: Button::Left,
                 ..
             },
-            Some(d),
+            Some(_),
         ) = (ev, &self.data)
         else {
             return false;
         };
         match *hit {
-            H_GPU_PAUSE => match (&d.lab, &self.lab_dir) {
-                (Some(_), Some(dir)) => {
-                    out.push(Action::Run(pause_action(dir)));
-                    true
-                }
-                _ => false,
-            },
             H_GPU_LAUNCH if cx.app.is_some() => {
                 if let Some(app) = cx.app {
                     out.push(Action::Launch(app.id.clone()));
@@ -2016,7 +1807,7 @@ firefox\t4404019
     }
 
     #[test]
-    fn parses_real_amd_sysfs_and_lab_outputs() {
+    fn parses_real_amd_sysfs_outputs() {
         let sample = "\
 gpu_busy=67
 vram_used=7807320064
@@ -2025,9 +1816,6 @@ temp=57000
 product_name=
 7550,\tC0,\tAMD Radeon RX 9070 XT
 03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] (rev c0)
-=== labv15-pushback-s0 20:36
-LAB DONE labv15-pushback-s0: {\"wiki\": 4.108}
-=== labv15-pushback-s1 20:55
 ";
         let d = parse_system(sample);
         assert_eq!(d.gpu_name, "Radeon RX 9070 XT");
@@ -2037,14 +1825,10 @@ LAB DONE labv15-pushback-s0: {\"wiki\": 4.108}
         assert!((vram_used - 7.271).abs() < 0.01);
         assert!((vram_total - 15.922).abs() < 0.01);
         assert_eq!(d.temp_c, Some(57));
-        assert_eq!(
-            d.lab,
-            Some(("labv15-pushback-s1".to_string(), "20:55".to_string()))
-        );
     }
 
     #[test]
-    fn hides_missing_metrics_on_other_gpus_and_completed_labs() {
+    fn hides_missing_metrics_on_other_gpus() {
         let intel_sample = "\
 gpu_busy=
 vram_used=
@@ -2052,9 +1836,6 @@ vram_total=
 temp=48000
 product_name=
 00:02.0 VGA compatible controller: Intel Corporation Alder Lake-P Integrated Graphics Controller (rev 0c)
-=== laba5b-stop-s2 19:07
-LAB DONE laba5b-stop-s2: {\"wiki\": 4.097}
-LAB A5b DONE
 ";
         let d = parse_system(intel_sample);
         assert_eq!(
@@ -2065,9 +1846,7 @@ LAB A5b DONE
         assert_eq!(d.vram_used_gb, None);
         assert_eq!(d.vram_total_gb, None);
         assert_eq!(d.temp_c, Some(48));
-        assert_eq!(d.lab, None);
 
-        assert_eq!(parse_lab_log("=== labx 20:00\nstopped by hand\n"), None);
         assert_eq!(parse_system(""), GpuData::default());
         assert_eq!(
             parse_system("gpu_busy=bad\ntemp=nope\n"),
@@ -2098,7 +1877,6 @@ LAB A5b DONE
         let mut src = GpuSource {
             drm_dir: dir.clone(),
             amdgpu_ids: amdgpu_ids.clone(),
-            lab_dir: None,
             use_lspci: false,
         };
         let d = src.fetch().downcast::<GpuData>().unwrap();
@@ -2111,7 +1889,6 @@ LAB A5b DONE
         let mut empty_src = GpuSource {
             drm_dir: dir.join("missing"),
             amdgpu_ids,
-            lab_dir: None,
             use_lspci: false,
         };
         assert_eq!(
@@ -2349,27 +2126,10 @@ LAB A5b DONE
             "gpu",
             &parse_system(
                 "gpu_busy=67\nvram_used=7807320064\nvram_total=17095983104\ntemp=57000\n\
-                 7550,\tC0,\tAMD Radeon RX 9070 XT\n=== labv15-pushback-s1 20:55\n",
+                 7550,\tC0,\tAMD Radeon RX 9070 XT\n",
             ) as &dyn Any,
         );
         assert_eq!(card.status(&cx_no_app), Status::Ready);
-
-        // Without a log folder, Pause has no folder to write in: nothing runs.
-        let pause = Event::Press {
-            hit: H_GPU_PAUSE,
-            button: Button::Left,
-            at: (0.0, 0.0),
-        };
-        let mut out = Vec::new();
-        assert!(!card.event(&pause, &cx_no_app, &mut out));
-        assert!(out.is_empty());
-        // With one, it creates GAME_PAUSE there, the folder's name quoted for the shell.
-        card.lab_dir = Some(PathBuf::from("/tmp/lab logs"));
-        assert!(card.event(&pause, &cx_no_app, &mut out));
-        assert_eq!(
-            out,
-            vec![Action::Run("touch '/tmp/lab logs/GAME_PAUSE'".into())]
-        );
 
         // Clicking metrics with no tied app does nothing; with LACT tied it launches LACT.
         let mut out = Vec::new();
@@ -2471,75 +2231,25 @@ LAB A5b DONE
             .fold(0.0f64, f64::max);
         assert!((max_y - (40.0 + h_bg)).abs() < 1e-6);
 
-        // GPU with name + cols + lab
+        // GPU with name + cols
         let mut gpu = GpuCard::default();
         gpu.apply(
             "gpu",
             &parse_system(
                 "gpu_busy=67\nvram_used=7807320064\nvram_total=17095983104\ntemp=57000\n\
-                 7550,\tC0,\tAMD Radeon RX 9070 XT\n=== labv15-pushback-s1 20:55\n",
+                 7550,\tC0,\tAMD Radeon RX 9070 XT\n",
             ) as &dyn Any,
         );
         let h_gpu = gpu.height(&cx_no_win, 360.0);
-        assert_eq!(h_gpu, GPU_NAME_H + GPU_COLS_H + LAB_ROW_H);
+        assert_eq!(h_gpu, GPU_NAME_H + GPU_COLS_H);
         let mut hits = Hits::default();
         gpu.draw(&cr, &cx_no_win, (10.0, 40.0, 360.0, h_gpu), &mut hits);
-        assert_eq!(hits.list.len(), 2);
+        // one hit: the launch area over name and columns
+        assert_eq!(hits.list.len(), 1);
         assert!(hits
             .list
             .iter()
             .all(|(_, r)| r.1 >= 40.0 && r.1 + r.3 <= 40.0 + h_gpu));
-    }
-
-    #[test]
-    fn gpu_source_real_has_no_lab_dir_when_key_unset() {
-        // `GpuSource::real()` reads this machine's config and environment (the owner's sets a log
-        // folder), so the rule is tested on given ones
-        assert_eq!(
-            GpuSource::from_env_and_config(None, &Config::from_text("")).lab_dir,
-            None
-        );
-        assert_eq!(
-            GpuSource::from_env_and_config(
-                Some(std::ffi::OsStr::new("")),
-                &Config::from_text("MONITOR_LOG_DIR=\"\"\n")
-            )
-            .lab_dir,
-            None
-        );
-        assert_eq!(
-            GpuSource::from_env_and_config(
-                None,
-                &Config::from_text("MONITOR_LOG_DIR=\"/tmp/logs\"\n")
-            )
-            .lab_dir,
-            Some(PathBuf::from("/tmp/logs"))
-        );
-    }
-
-    #[test]
-    fn read_recent_lab_log_reads_only_file_tail() {
-        let dir = temp_dir("lab_tail");
-        std::fs::create_dir_all(&dir).unwrap();
-        let log_path = dir.join("lab1.log");
-
-        // An unclosed run header beyond the 64 KiB tail must not be seen when only the tail is read.
-        let mut body = String::from("=== old_run 01:00\n");
-        body.push_str(&"loss=0.1234 step=100\n".repeat(4000));
-        assert!(body.len() > LAB_LOG_TAIL_BYTES);
-        std::fs::write(&log_path, &body).unwrap();
-        assert_eq!(read_recent_lab_log(&dir), None);
-
-        // A run header inside the tail is found.
-        body.push_str("=== tail_run 20:55\nloss=0.0500\n");
-        std::fs::write(&log_path, &body).unwrap();
-        let got = read_recent_lab_log(&dir).unwrap();
-        assert_eq!(
-            parse_lab_log(&got),
-            Some(("tail_run".into(), "20:55".into()))
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

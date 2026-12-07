@@ -31,7 +31,7 @@ pub struct DisplaySettings {
     pub order: Vec<String>,
     /// `OUTPUT_LAYOUT="right-to-left"`.
     pub right_to_left: bool,
-    /// `VRR_ENABLED` (or `VRR`, `ADAPTIVE_SYNC`): on, off, or `None` for auto (while fullscreen).
+    /// `VRR_ENABLED`: on, off, or `None` for auto (while fullscreen).
     pub vrr: Option<bool>,
     /// `VIRTUAL_SCREEN` is not off.
     pub virtual_screen: bool,
@@ -109,20 +109,13 @@ impl DisplaySettings {
             vrr: None,
             virtual_screen: true,
         };
-        let mut vrr_given = false;
         for (key, val) in content.lines().filter_map(crate::config_line) {
             let (key, val) = (key.trim(), val.trim());
             match key {
                 "OUTPUT_SCALE" => s.scale_120 = scale_120(val),
                 "OUTPUT_ORDER" => s.order = crate::parse_list(val),
                 "OUTPUT_LAYOUT" => s.right_to_left = val.eq_ignore_ascii_case("right-to-left"),
-                // the first line that says on or off, as at start (main.rs)
-                "VRR_ENABLED" | "VRR" | "ADAPTIVE_SYNC" if !vrr_given => {
-                    if let Some(on) = crate::parse_bool(val) {
-                        s.vrr = Some(on);
-                        vrr_given = true;
-                    }
-                }
+                "VRR_ENABLED" => s.vrr = crate::parse_bool(val),
                 "VIRTUAL_SCREEN" => s.virtual_screen = crate::parse_bool(val) != Some(false),
                 _ => {
                     let Some(rest) = key.strip_prefix("OUTPUT_") else {
@@ -301,14 +294,19 @@ mod tests {
         let s = DisplaySettings::parse(
             "OUTPUT_SCALE=\"1.5\"\nOUTPUT_DP_1_SCALE=\"2\"\nOUTPUT_HDMI_A_1_SCALE=\"9\"\n\
              OUTPUT_ORDER=\"DP-1, HDMI-A-1\"\nOUTPUT_LAYOUT=\"right-to-left\"\n\
-             VRR_ENABLED=\"auto\"\nVRR=\"off\"\nADAPTIVE_SYNC=\"on\"\nVIRTUAL_SCREEN=\"off\"\n",
+             VRR_ENABLED=\"on\"\nVRR_ENABLED=\"off\"\nVRR=\"on\"\nADAPTIVE_SYNC=\"on\"\n\
+             VIRTUAL_SCREEN=\"off\"\n",
         );
         assert_eq!(s.scale_120, Some(180));
         assert_eq!(s.screen_scales.get("dp-1"), Some(&240));
         assert_eq!(s.screen_scales.get("hdmi-a-1"), None, "outside 0.25 … 8");
         assert_eq!(s.order, vec!["dp-1", "hdmi-a-1"]);
         assert!(s.right_to_left);
-        assert_eq!(s.vrr, Some(false), "the first line that says on or off");
+        // the last VRR_ENABLED line, as at start (main.rs); VRR and ADAPTIVE_SYNC are converted
+        // at update (live/config-renames)
+        assert_eq!(s.vrr, Some(false));
+        let auto_last = DisplaySettings::parse("VRR_ENABLED=\"off\"\nVRR_ENABLED=\"auto\"\n");
+        assert_eq!(auto_last.vrr, None);
         assert!(!s.virtual_screen);
         assert_eq!(s.scale_for("DP-1"), 240);
         assert_eq!(s.scale_for("eDP-1"), 180);

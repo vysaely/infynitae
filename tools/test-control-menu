@@ -317,4 +317,29 @@ check "volume: sets default sink to 50%" \
 check "systemctl stub was not invoked during menu tests" \
     "$([ -s "$TMP/systemctl.calls" ] && echo yes || echo no)" no
 
+# ---- 7. Replay buffer: read and written as settings.sh writes it (single quotes, audit B8).
+# The checkout is this repository, so control-menu loads config.sh and settings.sh from it; the
+# recorder, ffmpeg and the reload of the recorder are stand-ins.
+echo "$REPO_DIR" > "$HOMEDIR/.config/infynitae/checkout"
+mkdir -p "$HOMEDIR/.local/bin"
+printf '#!/bin/sh\necho "reload:$*" >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infynitae-reload"
+printf '#!/bin/sh\nexit 0\n' > "$HOMEDIR/.local/bin/infynitae-recorder"
+printf '#!/bin/sh\nexit 0\n' > "$BIN/ffmpeg"
+chmod +x "$HOMEDIR/.local/bin/infynitae-reload" "$HOMEDIR/.local/bin/infynitae-recorder" "$BIN/ffmpeg"
+printf "ENABLE_REPLAY_BUFFER='true'\n" > "$HOMEDIR/.config/infynitae/config"
+: > "$TMP/picks"
+run_menu
+check "replay: ENABLE_REPLAY_BUFFER='true' shows on" \
+    "$(has_line "$TMP/menus/menu.1" "Replay: on (turn off)")" yes
+printf 'Replay: on (turn off)\n' > "$TMP/picks"
+run_menu
+check "replay: turning it off writes false" \
+    "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infynitae/config")" false
+check "replay: and restarts the recorder" "$(grep -c '^reload:recorder' "$LOG" || true)" 1
+printf 'ENABLE_REPLAY_BUFFER="no"\n' > "$HOMEDIR/.config/infynitae/config"
+printf 'Replay: off (turn on)\n' > "$TMP/picks"
+run_menu
+check "replay: \"no\" shows off, and turning it on writes true" \
+    "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infynitae/config")" true
+
 [ "$fail" -eq 0 ] && echo "test-control-menu: passed" || { echo "test-control-menu: FAILED"; exit 1; }

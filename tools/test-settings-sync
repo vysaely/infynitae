@@ -45,7 +45,7 @@ apply() {
 # 1. With foot not installed and no ~/.config/foot, apply writes nothing there
 H1="$TMP/h1"
 mkdir -p "$H1/.config/infynitae"
-printf 'SURFACE_COLOR="#111317"\nBORDER_ACTIVE="#7aa2f7"\n' > "$H1/.config/infynitae/config"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H1/.config/infynitae/config"
 
 apply "$H1"
 check "with foot not installed and no ~/.config/foot, apply writes nothing there" \
@@ -62,7 +62,7 @@ for cmd in sh cat cmp mv rm mkdir stat sed awk grep; do
 done
 H_nokitty="$TMP/h_nokitty"
 mkdir -p "$H_nokitty/.config/infynitae"
-printf 'SURFACE_COLOR="#111317"\nBORDER_ACTIVE="#7aa2f7"\n' > "$H_nokitty/.config/infynitae/config"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H_nokitty/.config/infynitae/config"
 PATH="$MIN_BIN" apply "$H_nokitty"
 check "with kitty not installed and no ~/.config/kitty, apply writes nothing there" \
     "$([ -e "$H_nokitty/.config/kitty" ] && echo exists || echo none)" "none"
@@ -70,7 +70,7 @@ check "with kitty not installed and no ~/.config/kitty, apply writes nothing the
 # 2. When config folder already exists, apply writes the theme file
 H2="$TMP/h2"
 mkdir -p "$H2/.config/infynitae" "$H2/.config/foot" "$H2/.config/alacritty"
-printf 'SURFACE_COLOR="#111317"\nBORDER_ACTIVE="#7aa2f7"\n' > "$H2/.config/infynitae/config"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H2/.config/infynitae/config"
 
 apply "$H2"
 check "when ~/.config/foot exists, apply writes foot.ini" \
@@ -143,7 +143,7 @@ LOOK_FONT="Cantarell"
 OUT
 EOF
 chmod +x "$H3/.local/bin/infynitae-edge-apps"
-printf 'SURFACE_COLOR="#111317"\nBORDER_ACTIVE="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\n' > "$H3/.config/infynitae/config"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\n' > "$H3/.config/infynitae/config"
 
 # Count awk invocations during apply when --print-theme prints the full palette
 AWK_REAL=$(command -v awk)

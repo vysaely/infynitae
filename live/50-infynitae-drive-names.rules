@@ -1,8 +1,9 @@
 // Drives named by Roman numeral (docs/DRIVES.md), for an administrator at the machine and nobody else
 // (a session that is local and active, in the wheel group; other accounts get udisks' usual password question): running live/infynitae-drive-name as root, which writes
 // only its marked block of /etc/fstab, and mounting and unmounting the fstab lines marked
-// x-udisks-auth (that block's: udisks asks "filesystem-fstab" for them, by default with the
-// administrator password). Both without a password.
+// x-udisks-auth (udisks asks "filesystem-fstab" for them, by default with the administrator
+// password). Both without a password. polkit does not say which line is asked for, so this covers
+// every x-udisks-auth line in /etc/fstab, also one written by hand outside the block.
 // Install (root): install -m 644 live/50-infynitae-drive-names.rules /etc/polkit-1/rules.d/
 polkit.addRule(function (action, subject) {
     if (!subject.local || !subject.active || !subject.isInGroup("wheel")) {

@@ -274,7 +274,7 @@ fn a_closed_windows_border_is_repainted_in_the_next_frame() {
 }
 
 #[test]
-fn old_border_active_and_unified_accent_draw_identical_focused_borders() {
+fn the_accent_draws_the_focused_border_and_border_active_does_not() {
     use smithay::backend::renderer::element::solid::SolidColorRenderElement;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -341,10 +341,15 @@ fn old_border_active_and_unified_accent_draw_identical_focused_borders() {
         "{base}\nBORDER_WIDTH=\"1\"\nACCENT=\"#1188ee\"\nBORDER_ACTIVE=\"#cc70a9\"\nBORDER_INACTIVE=\"#452e3c\"\n"
     );
 
+    // BORDER_ACTIVE, ACCENT's old name, is converted at update (live/config-renames) and not read
+    let shipped = infynitae_wayland::parse_color_hex("#7aa2f7").unwrap();
     let old_b = focused_borders(&old_cfg);
-    let new_b = focused_borders(&new_cfg);
     assert_eq!(old_b.len(), 4);
-    assert_eq!(old_b, new_b);
+    assert!(old_b.iter().all(|b| b.4 == shipped));
+    let accent = infynitae_wayland::parse_color_hex("#cc70a9").unwrap();
+    let new_b = focused_borders(&new_cfg);
+    assert_eq!(new_b.len(), 4);
+    assert!(new_b.iter().all(|b| b.4 == accent));
 
     let both_b = focused_borders(&both_cfg);
     let win_color = infynitae_wayland::parse_color_hex("#1188ee").unwrap();

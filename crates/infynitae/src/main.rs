@@ -396,6 +396,12 @@ fn run() -> ExitCode {
     if let Ok(home) = std::env::var("HOME") {
         let config_path = format!("{home}/.config/infynitae/config");
         if let Ok(content) = std::fs::read_to_string(config_path) {
+            let display = display_start(&content);
+            // --scale and --scaling-filter on the command line win over the config
+            scale_120 = scale_120.or(display.scale_120);
+            scaling_filter = scaling_filter.or(display.scaling_filter);
+            direct_scanout = display.direct_scanout;
+            vrr = display.vrr;
             for (key, val) in content.lines().filter_map(infynitae_wayland::config_line) {
                 let key = key.trim();
                 let val = val.trim();
@@ -464,33 +470,8 @@ fn run() -> ExitCode {
                             core.set_touch_edge_swipe(on);
                         }
                     }
-                    "OUTPUT_SCALE" => {
-                        if scale_120.is_none()
-                            && let Ok(f) = val.parse::<f64>()
-                            && (0.25..=8.0).contains(&f)
-                        {
-                            scale_120 = Some((f * 120.0).round().max(1.0) as u32);
-                        }
-                    }
-                    "SCALING_FILTER" => {
-                        if scaling_filter.is_none() {
-                            scaling_filter = Some(val.to_lowercase());
-                        }
-                    }
-                    "DIRECT_SCANOUT" => {
-                        if direct_scanout.is_none() {
-                            direct_scanout =
-                                Some(infynitae_wayland::parse_bool(val) != Some(false));
-                        }
-                    }
                     "VIRTUAL_SCREEN" => {
                         virtual_screen = infynitae_wayland::parse_bool(val) != Some(false);
-                    }
-                    "VRR_ENABLED" | "VRR" | "ADAPTIVE_SYNC" if vrr.is_none() => {
-                        // auto (None): only while a window is fullscreen
-                        if let Some(enabled) = infynitae_wayland::parse_bool(val) {
-                            vrr = Some(enabled);
-                        }
                     }
                     _ => {}
                 }
@@ -504,8 +485,6 @@ fn run() -> ExitCode {
     }
     if vrr.is_none()
         && let Ok(val) = std::env::var("VRR_ENABLED")
-            .or_else(|_| std::env::var("VRR"))
-            .or_else(|_| std::env::var("ADAPTIVE_SYNC"))
         && let Some(enabled) = infynitae_wayland::parse_bool(&val)
     {
         vrr = Some(enabled);
@@ -658,9 +637,68 @@ fn parse_duration(s: &str) -> Result<Duration, &'static str> {
     Duration::try_from_secs_f64(secs).map_err(|_| "duration overflow")
 }
 
+/// The display settings the backend takes at start, from the config file's text.
+#[derive(Debug, Default, PartialEq)]
+struct DisplayStart {
+    /// OUTPUT_SCALE × 120
+    scale_120: Option<u32>,
+    scaling_filter: Option<String>,
+    direct_scanout: Option<bool>,
+    /// None (auto): only while a window is fullscreen
+    vrr: Option<bool>,
+}
+
+/// The last line of each key wins, as when the shell loads the file.
+fn display_start(content: &str) -> DisplayStart {
+    let mut d = DisplayStart::default();
+    for (key, val) in content.lines().filter_map(infynitae_wayland::config_line) {
+        let val = val.trim();
+        match key.trim() {
+            "OUTPUT_SCALE" => {
+                d.scale_120 = val
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|f| (0.25..=8.0).contains(f))
+                    .map(|f| (f * 120.0).round().max(1.0) as u32);
+            }
+            "SCALING_FILTER" => d.scaling_filter = Some(val.to_lowercase()),
+            "DIRECT_SCANOUT" => {
+                d.direct_scanout = Some(infynitae_wayland::parse_bool(val) != Some(false))
+            }
+            "VRR_ENABLED" => d.vrr = infynitae_wayland::parse_bool(val),
+            _ => {}
+        }
+    }
+    d
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_start_takes_the_last_line_of_each_key() {
+        let d = display_start(
+            "OUTPUT_SCALE=\"1\"\nSCALING_FILTER=\"linear\"\nDIRECT_SCANOUT=\"true\"\nVRR_ENABLED=\"true\"\n\
+             OUTPUT_SCALE=\"1.5\"\nSCALING_FILTER=\"fsr\"\nDIRECT_SCANOUT=\"false\"\nVRR_ENABLED=\"auto\"\n",
+        );
+        assert_eq!(
+            d,
+            DisplayStart {
+                scale_120: Some(180),
+                scaling_filter: Some("fsr".into()),
+                direct_scanout: Some(false),
+                vrr: None,
+            }
+        );
+    }
+
+    #[test]
+    fn display_start_reads_vrr_only_as_vrr_enabled() {
+        // VRR and ADAPTIVE_SYNC are converted to VRR_ENABLED at update (live/config-renames)
+        let d = display_start("VRR_ENABLED=\"off\"\nVRR=\"on\"\nADAPTIVE_SYNC=\"on\"\n");
+        assert_eq!(d.vrr, Some(false));
+    }
 
     #[test]
     fn test_parse_duration_valid() {

@@ -1729,6 +1729,8 @@ mod tests {
         assert_eq!(adjust_width(320, -20), Some(300));
     }
 
+    // Steam is the claimed app it lists
+    #[cfg(feature = "games")]
     #[test]
     fn add_list_groups_orders_filters_and_resolves() {
         let apps = sample_apps();

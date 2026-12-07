@@ -20,9 +20,12 @@ set -u
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
 LOG="$STATE_DIR/format.log"
 mkdir -p "$STATE_DIR"
-log() {
-    printf '%s %s\n' "$(date '+%F %T.%3N')" "$*" >> "$LOG" 2>/dev/null || true
-}
+INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
+INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+for _r in "$(dirname "$0")/log-rotate.sh" "$INFYNITAE_DIR/live/log-rotate.sh"; do
+    [ -f "$_r" ] && { . "$_r"; break; }
+done
+unset _r
 udisks() { ${INFYNITAE_FORMAT_UDISKSCTL:-udisksctl} "$@"; }
 dbus() { ${INFYNITAE_FORMAT_GDBUS:-gdbus} "$@"; }
 blk() { ${INFYNITAE_FORMAT_LSBLK:-lsblk} "$@"; }
@@ -49,6 +52,7 @@ fail() {
 
 # the edge (the panels) can ask: an edge from before `infynitae-edge ask` takes "ask" as a reason
 # to start again, so only one that says so in its features file is asked
+# (infynitae-edge-rs.features: the name an edge installed before 2026-12-06 writes)
 edge_can_ask() {
     [ -n "${XDG_RUNTIME_DIR:-}" ] && cat "$XDG_RUNTIME_DIR/infynitae-edge.features" \
         "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask \

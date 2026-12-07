@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
 }
 C
 cc -O1 -I "$LIVE/wallpaper" -o "$TMP/cache" "$TMP/cache.c" $(pkg-config --cflags --libs gdk-pixbuf-2.0)
-printf 'SQUARE_CORNERS="true"\nBORDER_ACTIVE="#7aa2f7"\n' > "$TMP/home/.config/infynitae/config"
+printf 'SQUARE_CORNERS="true"\nACCENT="#7aa2f7"\n' > "$TMP/home/.config/infynitae/config"
 
 fail=0
 check() {
@@ -131,12 +131,13 @@ H_cfg="$TMP/home_cfg"
 mkdir -p "$H_cfg/.config/infynitae"
 printf 'BORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H_cfg/.config/infynitae/config"
 got_cfg1=$(HOME="$H_cfg" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
-check "lock config prefers ACCENT over earlier BORDER_ACTIVE" \
+check "lock config takes ACCENT" \
     "$(printf '%s' "$got_cfg1" | tr '|' '\n' | grep '^accent=')" "accent=#1188ee"
-printf 'ACCENT=""\nBORDER_ACTIVE="#cc70a9"\n' > "$H_cfg/.config/infynitae/config"
+# BORDER_ACTIVE, ACCENT's old name, is converted at update (live/config-renames) and not read
+printf 'BORDER_ACTIVE="#cc70a9"\n' > "$H_cfg/.config/infynitae/config"
 got_cfg2=$(HOME="$H_cfg" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
-check "lock config empty ACCENT falls back to BORDER_ACTIVE" \
-    "$(printf '%s' "$got_cfg2" | tr '|' '\n' | grep '^accent=')" "accent=#cc70a9"
+check "lock config does not read BORDER_ACTIVE" \
+    "$(printf '%s' "$got_cfg2" | tr '|' '\n' | grep -c '^accent=#cc70a9')" "0"
 
 # Rendered pixel checks without wallpaper
 mkdir -p "$H2/.config/infynitae"
@@ -333,12 +334,11 @@ print("yes" if ok else s)
     mkdir -p "$H4/.config/infynitae"
     printf 'BORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H4/.config/infynitae/config"
     css_cfg1=$(HOME="$H4" XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
-    check "prompt config prefers ACCENT over earlier BORDER_ACTIVE" \
+    check "prompt config takes ACCENT" \
         "$(printf '%s' "$css_cfg1" | grep -c 'alpha(#1188ee,' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
-    printf 'ACCENT=""\nBORDER_ACTIVE="#cc70a9"\n' > "$H4/.config/infynitae/config"
+    printf 'BORDER_ACTIVE="#cc70a9"\n' > "$H4/.config/infynitae/config"
     css_cfg2=$(HOME="$H4" XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
-    check "prompt config empty ACCENT falls back to BORDER_ACTIVE" \
-        "$(printf '%s' "$css_cfg2" | grep -c 'alpha(#cc70a9,' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
+    check "prompt config does not read BORDER_ACTIVE" "$(printf '%s' "$css_cfg2" | grep -c '#cc70a9')" "0"
 
     cat > "$TMP/check_css.c" <<'C'
 #include <gtk/gtk.h>

@@ -10,6 +10,7 @@ pub enum Claim {
     /// the desktop entry id, exactly
     Id(&'static str),
     /// ids that start with this (Telegram's entry id carries a hash after its name)
+    #[cfg_attr(not(feature = "chat"), allow(dead_code))]
     IdPrefix(&'static str),
     /// every one of these is in the entry's Categories
     Categories(&'static [&'static str]),
@@ -94,8 +95,11 @@ pub fn providers() -> &'static [&'static dyn Provider] {
         &crate::cards::sound::Sound,
         &crate::cards::calendar::Calendar,
         &crate::cards::monitor::Monitor,
+        #[cfg(feature = "music")]
         &crate::cards::music::Music,
+        #[cfg(feature = "games")]
         &crate::cards::steam::Steam,
+        #[cfg(feature = "chat")]
         &crate::cards::chat::Chat,
         &crate::cards::files::Files,
         &crate::cards::notifications::Notifications,
@@ -145,6 +149,24 @@ pub fn resolve<'a>(
     }
     let app = apps.iter().find(|a| a.id == owner)?;
     owner_of(app).map(|p| (p, Some(app)))
+}
+
+/// The kinds of the extras' cards (docs/DEFAULT_BUILD.md), and whether this build has them: the
+/// installer turns a card's Cargo feature on only when its extra is chosen.
+const EXTRA_KINDS: &[(&str, bool)] = &[
+    ("playing", cfg!(feature = "music")),
+    ("games", cfg!(feature = "games")),
+    ("messages", cfg!(feature = "chat")),
+];
+
+/// Whether `owner/kind` is the card of an extra this build left out: an extra's kind that no
+/// provider here gives for `owner`. A panel shows nothing for it: the part was not chosen, so its
+/// card is missing on purpose.
+pub fn left_out(owner: &str, kind: &str, apps: &[App]) -> bool {
+    EXTRA_KINDS.iter().any(|&(k, built)| !built && k == kind)
+        && resolve(owner, apps)
+            .and_then(|(p, _)| p.kind(kind))
+            .is_none()
 }
 
 #[cfg(test)]

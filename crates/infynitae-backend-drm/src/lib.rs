@@ -26,7 +26,10 @@ mod screens;
 mod smooth;
 mod timing;
 
-pub use input::{calculate_abs_pointer_delta_scale, parse_lock_when_away, resolve_touchpad_tap};
+pub use input::{
+    calculate_abs_pointer_delta_scale, parse_lock_when_away, parse_screens_off_min,
+    resolve_touchpad_tap,
+};
 pub use screens::{VIRTUAL_SCREEN_SIZE, virtual_screen_change};
 
 use capture::{
@@ -702,6 +705,9 @@ pub fn run_console_with(
         let config_path = format!("{home}/.config/infynitae/config");
         if let Ok(content) = std::fs::read_to_string(&config_path) {
             idle_auto_lock = parse_lock_when_away(&content);
+            if let Some(m) = parse_screens_off_min(&content) {
+                idle_timeout_min = m;
+            }
             for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
                 let key = k.trim();
                 let val = v.trim();
@@ -709,10 +715,6 @@ pub fn run_console_with(
                     output_order = infynitae_wayland::parse_list(val);
                 } else if key == "OUTPUT_LAYOUT" && val.eq_ignore_ascii_case("right-to-left") {
                     output_layout_reverse = true;
-                } else if key == "IDLE_SLEEP_TIMEOUT_MIN" {
-                    if let Ok(m) = val.parse::<u32>() {
-                        idle_timeout_min = m;
-                    }
                 } else if key.starts_with("OUTPUT_") && key.ends_with("_SCALE") {
                     let conn_name = key
                         .trim_start_matches("OUTPUT_")
@@ -1262,41 +1264,32 @@ pub fn run_console_with(
             if let Some(path) = &data.config_path
                 && let Ok(meta) = std::fs::metadata(path)
                 && let Ok(mtime) = meta.modified()
+                && config_reload_due(data.last_config_mtime, mtime)
             {
-                if data.last_config_mtime.is_some() && data.last_config_mtime != Some(mtime) {
-                    data.last_config_mtime = Some(mtime);
-                    log_line!(
-                        "[infynitae] Config change detected (~/.config/infynitae/config). Live reloading..."
-                    );
-                    data.state.reload_config();
-                    turn.mark("config reload");
-                    data.state.config_changed();
-                    turn.mark("config-check");
-                    if let Some(ds) = data.state.direct_scanout {
-                        data.direct_scanout = ds;
-                    }
-                    if let Ok(content) = std::fs::read_to_string(path) {
-                        data.idle_auto_lock = parse_lock_when_away(&content);
-                        for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
-                            let key = k.trim();
-                            let val = v.trim();
-                            if key == "IDLE_SLEEP_TIMEOUT_MIN"
-                                && let Ok(m) = val.parse::<u32>()
-                            {
-                                data.idle_sleep_timeout_min = m;
-                            }
-                        }
-                    }
-                    let input_cfg = data.state.input_config().clone();
-                    for dev in &mut data.input_devices {
-                        configure_input_device(dev, &input_cfg);
-                    }
-                    sync_scaling_filter(&mut data);
-                    data.session.request_frame();
-                    turn.mark("config second read");
-                } else if data.last_config_mtime.is_none() {
-                    data.last_config_mtime = Some(mtime);
+                data.last_config_mtime = Some(mtime);
+                log_line!(
+                    "[infynitae] Config change detected (~/.config/infynitae/config). Live reloading..."
+                );
+                data.state.reload_config();
+                turn.mark("config reload");
+                data.state.config_changed();
+                turn.mark("config-check");
+                if let Some(ds) = data.state.direct_scanout {
+                    data.direct_scanout = ds;
                 }
+                if let Ok(content) = std::fs::read_to_string(path) {
+                    data.idle_auto_lock = parse_lock_when_away(&content);
+                    if let Some(m) = parse_screens_off_min(&content) {
+                        data.idle_sleep_timeout_min = m;
+                    }
+                }
+                let input_cfg = data.state.input_config().clone();
+                for dev in &mut data.input_devices {
+                    configure_input_device(dev, &input_cfg);
+                }
+                sync_scaling_filter(&mut data);
+                data.session.request_frame();
+                turn.mark("config second read");
             }
             turn.mark("config watch");
 
@@ -1692,9 +1685,26 @@ pub fn run_console_with(
     Ok(())
 }
 
+/// Whether the config file, last modified at `mtime`, is to be loaded: it changed since the last
+/// look (`last`), or it did not exist at the start (`last` is `None`).
+fn config_reload_due(last: Option<std::time::SystemTime>, mtime: std::time::SystemTime) -> bool {
+    last != Some(mtime)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A config written after the start is loaded at its first sighting, as a changed one is
+    /// (audit B13); an unchanged one is not loaded again.
+    #[test]
+    fn a_config_that_appears_after_the_start_is_loaded() {
+        let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let later = t + Duration::from_secs(1);
+        assert!(config_reload_due(None, t));
+        assert!(config_reload_due(Some(t), later));
+        assert!(!config_reload_due(Some(t), t));
+    }
 
     /// On the GPU (the first render node; skipped without one): the console renderer's context
     /// is made to be lost, not aborted, on a GPU reset (the display offers the extension), and a

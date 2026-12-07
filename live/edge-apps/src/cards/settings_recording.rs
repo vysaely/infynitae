@@ -585,13 +585,7 @@ fn pick_label<'a>(opts: &[(&'static str, &'static str)], value: &'a str) -> &'a 
 }
 
 fn replay_enabled(cfg: &ConfigData) -> bool {
-    matches!(
-        cfg.value("ENABLE_REPLAY_BUFFER")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-        "true" | "1" | "yes" | "on"
-    )
+    crate::config::is_on(cfg.value("ENABLE_REPLAY_BUFFER"))
 }
 
 fn matches_query(name: &str, key: &str, query: &str) -> bool {

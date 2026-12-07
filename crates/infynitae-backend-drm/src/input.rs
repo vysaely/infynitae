@@ -974,27 +974,29 @@ pub fn calculate_abs_pointer_delta(
     calculate_abs_pointer_delta_scale(abs_px, current_p, scale)
 }
 
-/// Resolves whether touchpad tap-to-click should be enabled.
-/// Unset defaults to true (TOUCHPAD_TAP="true").
+/// LOCK_WHEN_AWAY; unset or unreadable means on. The old IDLE_AUTO_LOCK and SLEEP_LOCK are
+/// merged into it at update (`live/config-renames`), so they are not read here.
 pub fn parse_lock_when_away(content: &str) -> bool {
     let mut lock_when_away = None;
-    let mut legacy_idle = None;
     for (k, v) in content.lines().filter_map(infynitae_wayland::config_line) {
-        match k.trim() {
-            "LOCK_WHEN_AWAY" => {
-                if let Some(b) = infynitae_wayland::parse_bool(v.trim()) {
-                    lock_when_away = Some(b);
-                }
-            }
-            "IDLE_AUTO_LOCK" => {
-                if let Some(b) = infynitae_wayland::parse_bool(v.trim()) {
-                    legacy_idle = Some(b);
-                }
-            }
-            _ => {}
+        if k.trim() == "LOCK_WHEN_AWAY"
+            && let Some(b) = infynitae_wayland::parse_bool(v.trim())
+        {
+            lock_when_away = Some(b);
         }
     }
-    lock_when_away.or(legacy_idle).unwrap_or(true)
+    lock_when_away.unwrap_or(true)
+}
+
+/// SCREENS_OFF_MIN: the last line that is a number. The old IDLE_SLEEP_TIMEOUT_MIN is renamed
+/// at update (`live/config-renames`), so it is not read here.
+pub fn parse_screens_off_min(content: &str) -> Option<u32> {
+    content
+        .lines()
+        .filter_map(infynitae_wayland::config_line)
+        .filter(|(k, _)| k.trim() == "SCREENS_OFF_MIN")
+        .filter_map(|(_, v)| v.trim().parse::<u32>().ok())
+        .next_back()
 }
 
 pub fn resolve_touchpad_tap(configured: Option<bool>, env_val: Option<&str>) -> bool {
@@ -1105,27 +1107,35 @@ mod tests {
     }
 
     #[test]
-    fn parse_lock_when_away_prefers_unified_key_and_falls_back_to_idle_auto_lock() {
+    fn parse_lock_when_away_reads_only_the_merged_key() {
         use super::parse_lock_when_away;
         assert!(parse_lock_when_away(""));
-        assert!(parse_lock_when_away("IDLE_AUTO_LOCK=\"true\"\n"));
-        assert!(!parse_lock_when_away("IDLE_AUTO_LOCK=\"false\"\n"));
-        assert!(!parse_lock_when_away(
-            "LOCK_WHEN_AWAY=\"false\"\nIDLE_AUTO_LOCK=\"true\"\n"
-        ));
-        assert!(!parse_lock_when_away(
-            "IDLE_AUTO_LOCK=\"true\"\nLOCK_WHEN_AWAY=\"false\"\n"
-        ));
-        assert!(!parse_lock_when_away(
-            "LOCK_WHEN_AWAY=\"\"\nIDLE_AUTO_LOCK=\"false\"\n"
-        ));
-        assert!(parse_lock_when_away("IDLE_AUTO_LOCK=\"not-a-bool\"\n"));
+        assert!(!parse_lock_when_away("LOCK_WHEN_AWAY=\"false\"\n"));
+        assert!(!parse_lock_when_away("LOCK_WHEN_AWAY='off'\n"));
+        assert!(parse_lock_when_away("LOCK_WHEN_AWAY=\"not-a-bool\"\n"));
+        // The old names are converted at update; the compositor and the shell agree on
+        // LOCK_WHEN_AWAY alone (audit B2: they used to read different old names).
+        assert!(parse_lock_when_away("IDLE_AUTO_LOCK=\"false\"\n"));
+        assert!(parse_lock_when_away("SLEEP_LOCK=\"false\"\n"));
     }
 
     #[test]
-    #[ignore = "AUDIT_CONFIG: parse_lock_when_away ignores SLEEP_LOCK fallback read by shell helpers"]
-    fn audit_config_lock_when_away_honors_sleep_lock_fallback() {
-        assert!(!super::parse_lock_when_away("SLEEP_LOCK=\"false\"\n"));
+    fn parse_screens_off_min_reads_the_last_number_under_the_new_name() {
+        use super::parse_screens_off_min;
+        assert_eq!(parse_screens_off_min(""), None);
+        assert_eq!(
+            parse_screens_off_min("SCREENS_OFF_MIN=\"5\"\nSCREENS_OFF_MIN=\"30\"\n"),
+            Some(30)
+        );
+        assert_eq!(
+            parse_screens_off_min("SCREENS_OFF_MIN=\"30\"\nSCREENS_OFF_MIN=\"soon\"\n"),
+            Some(30)
+        );
+        // Converted at update (`live/config-renames`), so the old name is not read.
+        assert_eq!(
+            parse_screens_off_min("IDLE_SLEEP_TIMEOUT_MIN=\"20\"\n"),
+            None
+        );
     }
 
     #[test]

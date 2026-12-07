@@ -12,7 +12,7 @@ mkdir -p "$T/infynitae/live" "$T/infynitae/config" "$T/.config/infynitae" "$T/.l
 cp live/config.sh live/config-renames live/config-check "$T/infynitae/live/"
 cp config/config "$T/infynitae/config/"
 cfg="$T/.config/infynitae/config"
-printf 'ENABLE_ISLAND="false"\nISLAND_EDGE="bottom"\nEDGE_POSITION="top"\nCONTROL_MODULES="x"\nTYPO_SETTING="1"\nEDGE_IMPL="rust"\n' > "$cfg"
+printf 'ENABLE_ISLAND="false"\nISLAND_EDGE="bottom"\nEDGE_POSITION="top"\nCONTROL_MODULES="x"\nTYPO_SETTING="1"\nEDGE_IMPL="rust"\nMONITOR_LOG_DIR="/tmp/logs"\nSWITCH_LOOK="tiles"\n' > "$cfg"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fails=$((fails + 1)); fi; }
 
@@ -24,4 +24,84 @@ HOME=$T bash -c ". \"$REPO/live/install-lib.sh\" >/dev/null 2>&1; install_config
 check "an update renames the old setting, keeping its value" "$(grep -c '^ENABLE_EDGE="false"$' "$cfg")" 1
 check "and comments out an old one whose new name is set" "$(grep -c '^#ISLAND_EDGE="bottom"$' "$cfg")" 1
 check "the new name keeps its own value" "$(grep '^EDGE_POSITION=' "$cfg")" 'EDGE_POSITION="top"'
+
+# a retired name ("-") is gone from config/config, and a config that still has it is not warned about
+retired=$(sed -n 's/^\([A-Z][A-Z0-9_]*\)[[:space:]][[:space:]]*-[[:space:]].*/\1/p' live/config-renames)
+check "config/config has no retired name" "$(for n in $retired; do grep -q "^#*$n=" config/config && echo "$n"; done)" ""
+for n in $retired; do echo "$n=\"1\""; done > "$cfg"
+check "config-check knows every retired name" "$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1)" ""
+
+# merged switches ("or"): on when any old one was on, at run time and written at update
+update() {
+    printf "$1" > "$cfg"
+    HOME=$T bash -c ". \"$REPO/live/install-lib.sh\" >/dev/null 2>&1; install_config \"$REPO\"" >/dev/null 2>&1
+}
+printf 'IDLE_AUTO_LOCK="false"\nSLEEP_LOCK="On"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$LOCK_WHEN_AWAY\"")
+check "one old lock switch on: the merged one is on at run time" "$got" "true"
+update 'IDLE_AUTO_LOCK="false"\nSLEEP_LOCK="On"\n'
+check "and the update writes it on" "$(grep '^LOCK_WHEN_AWAY=' "$cfg")" "LOCK_WHEN_AWAY='true'"
+check "and comments out the other old one" "$(grep -c '^#SLEEP_LOCK="On"$' "$cfg")" 1
+update 'SLEEP_LOCK="no"\nIDLE_AUTO_LOCK="0"\n'
+check "both off: the merged one is off (the first old name in config-renames)" "$(grep '^LOCK_WHEN_AWAY=' "$cfg")" "LOCK_WHEN_AWAY='0'"
+update 'LOCK_WHEN_AWAY="false"\nIDLE_AUTO_LOCK="true"\n'
+check "the user's own new switch wins" "$(grep '^LOCK_WHEN_AWAY=' "$cfg")" 'LOCK_WHEN_AWAY="false"'
+check "and the old one is commented out" "$(grep -c '^#IDLE_AUTO_LOCK="true"$' "$cfg")" 1
+
+# a word that changed ("apps=tray"): the control panel's old module list
+update 'CONTROL_MODULES="clock,apps volume"\n'
+check "an update changes the word and keeps the others" "$(grep '^PANEL_CONTROL=' "$cfg")" "PANEL_CONTROL='clock tray volume'"
+update "CONTROL_MODULES=\"it's/&\"\\n"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$PANEL_CONTROL\"")
+check "a quote, a slash and an ampersand survive the update" "$got" "it's/&"
+
+# BORDER_ACTIVE, the accent's name before ACCENT: ACCENT wins when both are set, an empty ACCENT
+# counts as not set (as in live/config.sh)
+printf 'BORDER_ACTIVE="#cc70a9"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$ACCENT\"")
+check "BORDER_ACTIVE alone gives ACCENT at run time" "$got" "#cc70a9"
+update 'BORDER_ACTIVE="#cc70a9"\n'
+check "an update renames BORDER_ACTIVE to ACCENT" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#cc70a9"'
+update 'ACCENT="#1188ee"\nBORDER_ACTIVE="#cc70a9"\n'
+check "ACCENT set: it stays" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#1188ee"'
+check "and BORDER_ACTIVE is commented out" "$(grep -c '^#BORDER_ACTIVE="#cc70a9"$' "$cfg")" 1
+update 'ACCENT=""\nBORDER_ACTIVE="#cc70a9"\n'
+check "ACCENT empty: BORDER_ACTIVE's colour becomes ACCENT" "$(grep '^ACCENT=' "$cfg")" 'ACCENT="#cc70a9"'
+
+# CORNERS, the interface's own corner, merged into WINDOW_CORNERS (one corner, owner 2026-11-13)
+printf 'CORNERS="4"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$WINDOW_CORNERS\"")
+check "CORNERS alone gives WINDOW_CORNERS at run time" "$got" "4"
+update 'CORNERS="4"\n'
+check "an update renames CORNERS to WINDOW_CORNERS" "$(grep '^WINDOW_CORNERS=' "$cfg")" 'WINDOW_CORNERS="4"'
+update 'WINDOW_CORNERS="14"\nCORNERS="4"\n'
+check "WINDOW_CORNERS set: it stays" "$(grep '^WINDOW_CORNERS=' "$cfg")" 'WINDOW_CORNERS="14"'
+check "and CORNERS is commented out" "$(grep -c '^#CORNERS="4"$' "$cfg")" 1
+
+# VRR and ADAPTIVE_SYNC, read as VRR_ENABLED until 2026-12-06. The compositor took the last line
+# among the three, so the conversion keeps that line's value ("last" in config-renames)
+printf 'VRR_ENABLED="auto"\nVRR="on"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$VRR_ENABLED\"")
+check "a VRR line after VRR_ENABLED wins at run time" "$got" "on"
+printf 'VRR="on"\nVRR_ENABLED="off"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$VRR_ENABLED\"")
+check "a VRR_ENABLED line after VRR wins at run time" "$got" "off"
+update 'VRR_ENABLED="auto"\nADAPTIVE_SYNC="off"\nVRR="on"\n'
+check "an update keeps the last line's value: VRR" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='on'"
+check "and leaves no VRR or ADAPTIVE_SYNC line" "$(grep -c '^\(VRR\|ADAPTIVE_SYNC\)=' "$cfg")" 0
+update 'VRR_ENABLED="auto"\nVRR="on"\nADAPTIVE_SYNC="off"\n'
+check "an update keeps the last line's value: ADAPTIVE_SYNC" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='off'"
+update 'VRR="on"\nVRR_ENABLED="off"\n'
+check "an update keeps the last line's value: VRR_ENABLED" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='off'"
+update 'ADAPTIVE_SYNC="on"\n'
+check "ADAPTIVE_SYNC alone becomes VRR_ENABLED" "$(grep '^VRR_ENABLED=' "$cfg")" "VRR_ENABLED='on'"
+
+# IDLE_SLEEP_TIMEOUT_MIN turned the screens off and never slept; renamed SCREENS_OFF_MIN 2026-12-06
+printf 'IDLE_SLEEP_TIMEOUT_MIN="20"\n' > "$cfg"
+got=$(HOME=$T sh -c ". \"$T/infynitae/live/config.sh\"; echo \"\$SCREENS_OFF_MIN\"")
+check "IDLE_SLEEP_TIMEOUT_MIN gives SCREENS_OFF_MIN at run time" "$got" "20"
+update 'IDLE_SLEEP_TIMEOUT_MIN="20"\n'
+check "an update renames IDLE_SLEEP_TIMEOUT_MIN to SCREENS_OFF_MIN" "$(grep '^SCREENS_OFF_MIN=' "$cfg")" 'SCREENS_OFF_MIN="20"'
+check "and leaves no IDLE_SLEEP_TIMEOUT_MIN line" "$(grep -c '^IDLE_SLEEP_TIMEOUT_MIN=' "$cfg")" 0
+
 [ "$fails" = 0 ] && echo "test-config-renames: passed" || { echo "test-config-renames: $fails failed"; exit 1; }

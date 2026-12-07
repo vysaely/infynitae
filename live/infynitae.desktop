@@ -1,6 +1,0 @@
-[Desktop Entry]
-Name=Infynitae
-Comment=Infynitae Infinite Canvas Wayland Compositor
-Exec=infynitae-session
-Type=Application
-DesktopNames=infynitae;wlroots

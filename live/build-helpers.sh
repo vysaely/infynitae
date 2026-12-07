@@ -1,13 +1,22 @@
 #!/bin/sh
 # Builds Infynitae's C helpers and installs them into a bin directory (install.sh, update.sh).
-#   build-helpers.sh <repo> <bin dir>
+#   build-helpers.sh <repo> <bin dir> [extras]
+# The extras are the ones chosen (install-lib.sh's WITH, "recorder music"): the parts of the
+# others are not built. Without that argument every part is.
 # Each binary is built to a temporary file and renamed into place, so a running helper keeps its
 # old file. A helper whose libraries are missing is reported, never silently skipped.
 REPO="$1"
 BIN="$2"
 LIVE="$REPO/live"
+if [ $# -ge 3 ]; then EXTRAS=" $3 "; else EXTRAS=all; fi
 mkdir -p "$BIN"
 FAILED=""
+
+chosen() {
+    [ "$EXTRAS" = all ] && return 0
+    case "$EXTRAS" in *" $1 "*) return 0 ;; esac
+    return 1
+}
 
 save_and_install_bin() {
     _staged="$1"
@@ -69,12 +78,14 @@ build infynitae-wallpaper "wayland-client cairo gdk-pixbuf-2.0" \
     "$LIVE/wallpaper/xdg-shell-protocol.c" "$LIVE/wallpaper/viewporter-protocol.c" -- -lm
 # the edge was called the island before 2026-10-31: its old binary goes
 [ -x "$BIN/infynitae-edge" ] && rm -f "$BIN/infynitae-island"
+# build_rust <name> <crate dir> [cargo options]
 build_rust() {
     _rust_name="$1"
     _rust_dir="$2"
+    shift 2
     if command -v cargo >/dev/null 2>&1; then
         if cargo build --release --locked --quiet --manifest-path "$_rust_dir/Cargo.toml" \
-            --target-dir "$_rust_dir/target" \
+            --target-dir "$_rust_dir/target" "$@" \
             && cp -f "$_rust_dir/target/release/$_rust_name" "$BIN/$_rust_name.new" \
             && save_and_install_bin "$BIN/$_rust_name.new" "$BIN/$_rust_name"; then
             echo "==> Built $_rust_name"
@@ -89,23 +100,32 @@ build_rust() {
     fi
 }
 
-# the edge (docs/EDGE_APPS.md), and infynitae-edge pointing at it (live/edge-pick)
-build_rust infynitae-edge-apps "$LIVE/edge-apps"
+# the edge (docs/EDGE_APPS.md), with the cards of the extras chosen (its Cargo features), and
+# infynitae-edge pointing at it (live/edge-pick)
+EDGE_FEATURES=""
+for f in games music chat; do
+    chosen "$f" && EDGE_FEATURES="$EDGE_FEATURES $f"
+done
+build_rust infynitae-edge-apps "$LIVE/edge-apps" --no-default-features --features "$EDGE_FEATURES"
 sh "$LIVE/edge-pick" "$BIN" || FAILED="$FAILED infynitae-edge"
-build infynitae-record-stream "wayland-client" \
-    "$LIVE/record/infynitae-record-stream.c" "$LIVE/record/wlr-screencopy-protocol.c" -- -pthread -lrt
+if chosen recorder; then
+    build infynitae-record-stream "wayland-client" \
+        "$LIVE/record/infynitae-record-stream.c" "$LIVE/record/wlr-screencopy-protocol.c" -- -pthread -lrt
+fi
 build_rust infynitae-shot "$LIVE/shot-rs"
 build_rust infynitae-files "$LIVE/files"
 # the task manager (Super+Shift+Escape)
 build_rust infynitae-tasks "$LIVE/tasks"
 # the process of an X11 window, from the X server (infynitae-xkill)
 build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
-# the Wayland socket of a sandboxed Windows program (live/windows-run)
-build_rust infynitae-sandbox-socket "$LIVE/sandbox-socket"
 # PC health collector and condensed event log (docs/HEALTH.md)
 build_rust infynitae-health "$LIVE/health"
-# Windows apps in one folder: runner and Start menu watcher (docs/WINDOWS_APPS.md)
-build_rust infynitae-winapp "$LIVE/winapp"
+if chosen foreign-apps; then
+    # the Wayland socket of a sandboxed Windows program (live/windows-run)
+    build_rust infynitae-sandbox-socket "$LIVE/sandbox-socket"
+    # Windows apps in one folder: runner and Start menu watcher (docs/WINDOWS_APPS.md)
+    build_rust infynitae-winapp "$LIVE/winapp"
+fi
 
 if [ -n "$FAILED" ]; then
     echo "[build-helpers] Not built:$FAILED" >&2

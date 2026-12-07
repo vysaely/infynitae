@@ -1,17 +1,10 @@
 #!/bin/sh
 # Points BIN/infynitae-edge at infynitae-edge-apps, the one edge (docs/EDGE_APPS.md). The name
 # everything calls (the compositor's panel keys, launch.sh, session.sh, infynitae-reload,
-# format-drive) stays the same. EDGE_IMPL once chose an older edge ("rust" or "c", deleted
-# 2026-11-24): such a line is named once in the log and the edge from apps runs. Without
-# infynitae-edge-apps (binaries from before it), the link is left as it is.
+# format-drive) stays the same. Without infynitae-edge-apps (binaries from before it), the link
+# is left as it is.
 #   edge-pick [BIN dir, default ~/.local/bin]
 BIN="${1:-$HOME/.local/bin}"
-cfg="$HOME/.config/infynitae/config"
-impl=$(sed -n 's/^EDGE_IMPL=["'\'']\{0,1\}\([A-Za-z]*\).*/\1/p' "$cfg" 2>/dev/null | tail -n 1)
-case "$impl" in
-    '' | apps | Apps | APPS) ;;
-    *) echo "[edge-pick] EDGE_IMPL=\"$impl\" names an edge that was removed; the edge from apps runs" >&2 ;;
-esac
 want=infynitae-edge-apps
 if [ ! -x "$BIN/$want" ]; then
     echo "[edge-pick] $want is not built in $BIN" >&2

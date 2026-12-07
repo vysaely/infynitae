@@ -60,9 +60,7 @@ fi
 # The edge (ENABLE_EDGE) serves Super+W, Super+L, Super+A and Super+V when it is on and installed
 # (EDGE_BIN; its name before 2026-10-31, infynitae-island, until an update builds the new one)
 edge_on() {
-    case "${ENABLE_EDGE:-true}" in
-        0|false|no|off|FALSE|False) return 1 ;;
-    esac
+    infy_on "${ENABLE_EDGE:-true}" || return 1
     for EDGE_BIN in "$HOME/.local/bin/infynitae-edge" "$HOME/.local/bin/infynitae-island"; do
         [ -x "$EDGE_BIN" ] && return 0
     done
@@ -331,7 +329,8 @@ GM_ARGS
     not-responding)
         # a window asked to close is still there and its app did not answer the compositor's
         # ping: $2 $3 the window, $4 its title. End ends it as Super+Shift+Delete does. Only an
-        # edge that says it can ask is asked (an older one takes "ask" as a reason to restart).
+        # edge that says it can ask is asked (an older one takes "ask" as a reason to restart);
+        # infynitae-edge-rs.features is the name an edge installed before 2026-12-06 writes.
         name=${4:-A window}
         if edge_on && [ -n "${XDG_RUNTIME_DIR:-}" ] && cat "$XDG_RUNTIME_DIR/infynitae-edge.features" \
             "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask; then
@@ -667,26 +666,26 @@ GM_ARGS
         key="${2:-}" app="${3:-}" state="${4:-}"
         case "$key" in PRIVACY_APPS|KEEP_ON_TOP) ;; *) exit 1 ;; esac
         [ -n "$app" ] || exit 1
-        cfg="$HOME/.config/infynitae/config"
-        [ -f "$cfg" ] || exit 0
-        tmp=$(mktemp "$cfg.XXXXXX") || exit 1
-        RW_KEY="$key" RW_APP="$app" RW_ON="$state" awk '
+        [ -f "$HOME/.config/infynitae/config" ] || exit 0
+        # read and written by settings.sh, as the Settings cards do: the last line of KEY in either
+        # quotes, every line of it rewritten
+        cur=$(sh "$INFYNITAE_DIR/live/settings.sh" get "$key") || exit 1
+        new=$(RW_KEY="$key" RW_APP="$app" RW_ON="$state" RW_CUR="$cur" awk '
             function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-            BEGIN { k = ENVIRON["RW_KEY"]; app = tolower(ENVIRON["RW_APP"]); on = ENVIRON["RW_ON"] == "on"; done = 0 }
-            !done && substr($0, 1, length(k) + 2) == k "=\"" {
-                v = substr($0, length(k) + 3); sub(/".*$/, "", v)
+            BEGIN {
+                k = ENVIRON["RW_KEY"]; app = tolower(ENVIRON["RW_APP"]); on = ENVIRON["RW_ON"] == "on"
                 # PRIVACY_APPS takes commas or spaces; KEEP_ON_TOP holds titles with spaces: commas only
-                n = split(v, parts, k == "PRIVACY_APPS" ? "[, \t]+" : ","); out = ""; have = 0
+                n = split(ENVIRON["RW_CUR"], parts, k == "PRIVACY_APPS" ? "[, \t]+" : ","); out = ""; have = 0
                 for (i = 1; i <= n; i++) {
                     p = trim(parts[i]); if (p == "") continue
                     if (tolower(p) == app) { have = 1; if (!on) continue }
                     out = out (out == "" ? "" : ", ") p
                 }
                 if (on && !have) out = out (out == "" ? "" : ", ") app
-                print k "=\"" out "\""; done = 1; next
-            }
-            { print }
-            END { if (!done && on) print k "=\"" app "\"" }' "$cfg" > "$tmp" && mv -f "$tmp" "$cfg" || rm -f "$tmp"
+                print out
+            }') || exit 1
+        [ "$new" != "$cur" ] || exit 0
+        sh "$INFYNITAE_DIR/live/settings.sh" set "$key" "$new" >/dev/null
         ;;
     notify-privacy-on)
         if command -v notify-send >/dev/null 2>&1; then

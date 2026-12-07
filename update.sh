@@ -25,16 +25,21 @@ cd "$REPO_DIR"
 . "$REPO_DIR/live/install-lib.sh"
 
 MODE="update"
+# extras added now (--with-music, --with-all; live/packages-extra.txt); none is ever removed
+ADD=""
+USAGE="Usage: infynitae-update [--rollback] [--with-<extra>…] [--with-all]
+The extras: $(extra_groups | paste -sd ' ') (docs/DEFAULT_BUILD.md)"
 for arg in "$@"; do
     case "$arg" in
         --rollback) MODE="rollback" ;;
+        --with-*) ADD="$ADD ${arg#--with-}" ;;
         -h|--help)
-            echo "Usage: infynitae-update [--rollback]"
+            echo "$USAGE"
             exit 0
             ;;
         *)
             echo "Unknown option: $arg" >&2
-            echo "Usage: infynitae-update [--rollback]" >&2
+            echo "$USAGE" >&2
             exit 2
             ;;
     esac
@@ -118,12 +123,19 @@ rollback_infynitae() {
     fi
 }
 
+# the choices also say which extras' scripts a rollback puts back
+load_install_choices
 if [ "$MODE" = "rollback" ]; then
     rollback_infynitae
     exit $?
 fi
-
-load_install_choices
+WITH="$WITH $ADD"
+expand_extras || exit 2
+# Windows and Android programs, added now: their packages too (an install from before the extras
+# keeps the choice it made about those)
+case " $ADD " in *" foreign-apps "* | *" all "*) FOREIGN_APPS=true ;; esac
+# the first update of an install from before the extras were saved records the ones it has
+save_install_choices
 echo "==> Your password, once (new packages, system files)"
 sudo_once
 trap 'kill "${SUDO_KEEPER:-}" 2>/dev/null || true' EXIT

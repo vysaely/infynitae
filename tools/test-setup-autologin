@@ -1,0 +1,66 @@
+#!/bin/sh
+# tools/test-setup-autologin: how `sudo live/setup-autologin.sh` sets START_LOCKED="true" in the
+# user's config before it turns autologin on (audit U4): a line settings.sh wrote (single
+# quotes) is set too, never refused. Runs the script as root in bwrap with a made-up user whose
+# home is a temporary folder; /run and /etc/systemd/system are empty and systemctl is a stub,
+# so nothing reaches the machine's own systemd, PAM or getty.
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+if ! command -v bwrap >/dev/null 2>&1; then
+    echo "skip: bwrap not installed"
+    exit 0
+fi
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+U="$TMP/home"
+mkdir -p "$U/.local/bin" "$TMP/bin" "$TMP/pam"
+printf '#!/bin/sh\n' > "$U/.local/bin/infynitae-lock"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/systemctl.log"\n' "$TMP" > "$TMP/bin/systemctl"
+chmod +x "$U/.local/bin/infynitae-lock" "$TMP/bin/systemctl"
+: > "$TMP/pam/infynitae"
+# uid 0 inside the namespace, so the script's chown to the user works
+{ grep -v '^tester:' /etc/passwd; echo "tester:x:0:0::$U:/bin/sh"; } > "$TMP/passwd"
+
+fails=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fails=$((fails + 1)); fi; }
+# run CONFIG: the config before (printf %b; "none": no file), then the script; prints its errors
+run() {
+    rm -rf "$U/.config" "$U/.profile"
+    if [ "$1" != none ]; then
+        mkdir -p "$U/.config/infynitae"
+        printf '%b' "$1" > "$U/.config/infynitae/config"
+    fi
+    bwrap --unshare-user --uid 0 --gid 0 --unshare-ipc --unshare-net --unshare-pid \
+        --ro-bind / / --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp --bind "$TMP" "$TMP" \
+        --ro-bind "$TMP/passwd" /etc/passwd --tmpfs /etc/pam.d --ro-bind "$TMP/pam/infynitae" /etc/pam.d/infynitae \
+        --tmpfs /etc/systemd/system \
+        env -i PATH="$TMP/bin:/usr/bin:/bin" HOME=/root SUDO_USER=tester sh "$ROOT/live/setup-autologin.sh" \
+        2>&1 >/dev/null || true
+}
+# START_LOCKED as the shell reads the config, and how many lines set it
+value() { (. "$U/.config/infynitae/config"; printf '%s' "${START_LOCKED:-}"); }
+lines() { grep -c '^START_LOCKED=' "$U/.config/infynitae/config" || true; }
+
+err=$(run "TERMINAL=\"kitty\"\nSTART_LOCKED='false'\n")
+check "a line in single quotes (settings.sh) is set" "$(value)" true
+check "  autologin is not refused" "$err" ""
+check "  one line" "$(lines)" 1
+check "  the other settings stay" "$(grep -c '^TERMINAL="kitty"$' "$U/.config/infynitae/config")" 1
+err=$(run 'START_LOCKED="false"\n')
+check "a line in double quotes is set" "$(value)" true
+check "  autologin is not refused" "$err" ""
+err=$(run 'START_LOCKED="true"\nSTART_LOCKED="false"\n')
+check "a key written twice: the last line reads true" "$(value)" true
+check "  autologin is not refused" "$err" ""
+err=$(run 'TERMINAL="kitty"\n')
+check "a config without the line gets it" "$(value)" true
+check "  autologin is not refused" "$err" ""
+err=$(run none)
+check "no config: the shipped one, set" "$(value)" true
+check "  autologin is not refused" "$err" ""
+check "  with the shipped settings" "$(grep -c '^TERMINAL=' "$U/.config/infynitae/config")" \
+    "$(grep -c '^TERMINAL=' "$ROOT/config/config")"
+check "the getty is reloaded through the stub only" "$(sort -u "$TMP/systemctl.log")" "systemctl daemon-reload"
+
+[ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
+echo "all passed"

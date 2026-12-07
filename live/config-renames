@@ -1,12 +1,24 @@
 # Settings that were renamed: OLD NEW, one a line. The old name keeps working where the new one is
 # not set (live/config.sh), config-check knows it, and an update rewrites it to the new name in the
-# user's config, keeping its value (live/install-lib.sh). NEW "-": retired, only known.
+# user's config, keeping its value (live/install-lib.sh). NEW "-": retired, only known. A third
+# column "or": old switches merged into one, on when any of them was on. "A=B": the word A in the
+# old value is B in the new one. "last": the last line among the new name and its "last" old names
+# gives the value, as one reader that took all of them did.
 ENABLE_ISLAND        ENABLE_EDGE          # the island became the edge, 2026-10-31
 ISLAND_EDGE          EDGE_POSITION
 ISLAND_CONTROL_SIDE  EDGE_CONTROL_SIDE
-CONTROL_MODULES      -                    # the control panel's modules: still read by the edge, not rewritten; PANEL_CONTROL since 2026-11-07
+CONTROL_MODULES      PANEL_CONTROL apps=tray # the control panel's modules, PANEL_CONTROL since 2026-11-07; "apps" there was the tray
 EDGE_IMPL            -                    # chose the C, Rust or apps edge; the edge from apps is the only one since 2026-11-24
 CLIPBOARD_PICKER     -                    # Super+V's picker; MENU_PICKER, or BIND_CLIPBOARD and EXEC_, since 2026-11-25
 CONTROL_MENU         -                    # Super+A's command; BIND_CONTROL and EXEC_ since 2026-11-25
 PANELS_SNAP          -                    # the old edges' widget placement; nothing read them since 2026-11-24
 PANELS_OVERLAP       -
+SWITCH_LOOK          -                    # rows, icons or tiles for the quick settings; only the old edges drew icons and tiles, dropped 2026-12-06
+MONITOR_LOG_DIR      -                    # a folder of training logs for the GPU card, and its Pause button; removed 2026-12-06 (not a desktop job)
+IDLE_AUTO_LOCK       LOCK_WHEN_AWAY or    # lock when idle screens go off, and before sleep: one switch since 2026-12-06
+SLEEP_LOCK           LOCK_WHEN_AWAY or
+BORDER_ACTIVE        ACCENT               # the accent's name before ACCENT; dropped as an override 2026-12-06 (ACCENT won when both were set)
+CORNERS              WINDOW_CORNERS       # the interface's own corner; one corner for windows and the interface since 2026-12-06 (WINDOW_CORNERS won when both were set)
+VRR                  VRR_ENABLED last     # read as VRR_ENABLED until 2026-12-06; the compositor took the last line of the three
+ADAPTIVE_SYNC        VRR_ENABLED last     # as VRR
+IDLE_SLEEP_TIMEOUT_MIN SCREENS_OFF_MIN     # it turned the screens off and never slept; renamed 2026-12-06

@@ -1,5 +1,5 @@
-//! One look for everything the edge draws (CORNERS, THEME_SCHEME, CARD_OPACITY in config/config):
-//! the colours from the system (SURFACE_COLOR, TEXT_COLOR, ACCENT or BORDER_ACTIVE) or a scheme
+//! One look for everything the edge draws (WINDOW_CORNERS, THEME_SCHEME, CARD_OPACITY in config/config):
+//! the colours from the system (SURFACE_COLOR, TEXT_COLOR, ACCENT) or a scheme
 //! built from the accent, light/dark polarity, the corners, the cards' opacity.
 
 use crate::config::Config;
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn the_look_prints_as_shell_lines() {
         let c = Config::from_text(
-            "SURFACE_COLOR=\"#171013\"\nTEXT_COLOR=\"#ffffff\"\nBORDER_ACTIVE=\"#cc70a9\"\nCORNERS=\"12\"\nCARD_OPACITY=\"80\"\nFONT_NAME=\"Inter\"\n",
+            "SURFACE_COLOR=\"#171013\"\nTEXT_COLOR=\"#ffffff\"\nACCENT=\"#cc70a9\"\nWINDOW_CORNERS=\"12\"\nCARD_OPACITY=\"80\"\nFONT_NAME=\"Inter\"\n",
         );
         let out = Theme::from_config(&c).shell_lines();
         assert!(
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn shell_lines_prints_readable_accent_text_when_accent_is_dark_on_card() {
         let c = Config::from_text(
-            "SURFACE_COLOR=\"#111317\"\nTEXT_COLOR=\"#eef2f8\"\nBORDER_ACTIVE=\"#22242a\"\n",
+            "SURFACE_COLOR=\"#111317\"\nTEXT_COLOR=\"#eef2f8\"\nACCENT=\"#22242a\"\n",
         );
         let theme = Theme::from_config(&c);
         let out = theme.shell_lines();
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn yours_takes_the_system_colours_as_they_are() {
         let c = Config::from_text(
-            "SURFACE_COLOR=\"#171013\"\nBORDER_ACTIVE=\"#cc70a9\"\nBORDER_INACTIVE=\"#452e3c\"\n",
+            "SURFACE_COLOR=\"#171013\"\nACCENT=\"#cc70a9\"\nBORDER_INACTIVE=\"#452e3c\"\n",
         );
         let t = Theme::from_config(&c);
         assert_eq!(t.accent, Rgba::rgb([0xcc, 0x70, 0xa9]));
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn monochrome_has_no_hue() {
-        let c = Config::from_text("THEME_SCHEME=\"monochrome\"\nBORDER_ACTIVE=\"#cc70a9\"\n");
+        let c = Config::from_text("THEME_SCHEME=\"monochrome\"\nACCENT=\"#cc70a9\"\n");
         let t = Theme::from_config(&c);
         assert!((t.accent.0 - t.accent.1).abs() < 1e-9 && (t.accent.1 - t.accent.2).abs() < 1e-9);
     }
@@ -359,8 +359,8 @@ mod tests {
 
     #[test]
     fn an_old_config_gives_the_same_look_lines_as_before() {
-        // Copy of config/config as it looked before ACCENT / LOCK_WHEN_AWAY, with
-        // owner-style values appended.
+        // Copy of config/config as it looked before LOCK_WHEN_AWAY, with owner-style values
+        // appended (BORDER_ACTIVE as the update converts it, to ACCENT).
         let base: String = include_str!("../../../config/config")
             .lines()
             .filter(|l| {
@@ -372,7 +372,7 @@ mod tests {
         let old_cfg = format!(
             "{base}\n\
              WINDOW_CORNERS=\"14\"\n\
-             BORDER_ACTIVE=\"#cc70a9\"\n\
+             ACCENT=\"#cc70a9\"\n\
              SURFACE_COLOR=\"#171013\"\n\
              BORDER_INACTIVE=\"#452e3c\"\n\
              TEXT_COLOR=\"#eef2f8\"\n\

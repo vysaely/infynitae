@@ -2,7 +2,7 @@
 //! small switches that are not cards of their own, one row each in the order written (no argument:
 //! all). The data and commands are today's edge's (live/edge-rs/src/modules/switches.rs and the
 //! Replay card of child.rs); a switch this PC cannot use is not shown: the layout with one layout,
-//! the screen keyboard without squeekboard.
+//! the screen keyboard without squeekboard, replay without the recorder.
 
 use crate::card::{
     has_render_data, render_value, run_cmd, Action, Button, Card, Cx, Data, Event, Hits, Rect,
@@ -65,7 +65,8 @@ pub struct QuickData {
     pub layouts: u32,
     /// None: no screen keyboard installed
     pub osk: Option<bool>,
-    pub replay: bool,
+    /// None: no recorder installed (an extra, docs/DEFAULT_BUILD.md)
+    pub replay: Option<bool>,
 }
 
 /// Do not disturb: its file, or mako's mode where mako serves.
@@ -163,8 +164,10 @@ pub fn fetch_quick_with(
     let kb = std::fs::read_to_string(dir.join("keyboard-layout")).unwrap_or_default();
     let (layout, layouts) = parse_keyboard(&kb);
     let osk = has_program(path_env, "squeekboard").then(|| dir.join("osk-visible").exists());
-    let replay = pid_alive(rt, proc_dir, "infynitae-recorder-supervisor.pid")
-        || pid_alive(rt, proc_dir, "infynitae-replay.pid");
+    let replay = has_program(path_env, "infynitae-recorder").then(|| {
+        pid_alive(rt, proc_dir, "infynitae-recorder-supervisor.pid")
+            || pid_alive(rt, proc_dir, "infynitae-replay.pid")
+    });
     QuickData {
         dnd,
         night,
@@ -189,7 +192,7 @@ impl Source for QuickSource {
                 layout,
                 layouts,
                 osk: parse_osk(&get("osk")),
-                replay: parse_bool(&get("replay")),
+                replay: Some(parse_bool(&get("replay"))),
             });
         }
         let path_env = std::env::var("PATH").unwrap_or_default();
@@ -266,13 +269,15 @@ impl QuickCard {
             .filter(|s| match s {
                 Switch::Keyboard => d.layouts > 1 && !d.layout.is_empty(),
                 Switch::Osk => d.osk.is_some(),
+                Switch::Replay => d.replay.is_some(),
                 _ => true,
             })
             .collect()
     }
 
     fn replay_buttons(&self) -> bool {
-        self.data.as_ref().is_some_and(|d| d.replay) && self.shown().contains(&Switch::Replay)
+        self.data.as_ref().is_some_and(|d| d.replay == Some(true))
+            && self.shown().contains(&Switch::Replay)
     }
 }
 
@@ -296,16 +301,19 @@ fn look(s: Switch, d: &QuickData) -> (Icon, &'static str, String, bool) {
             let on = d.osk == Some(true);
             (Icon::ScreenKeys, "Screen keyboard", onoff(on), on)
         }
-        Switch::Replay => (
-            Icon::Record,
-            "Replay",
-            if d.replay {
-                "Keeping the last minutes".into()
-            } else {
-                "Off".into()
-            },
-            d.replay,
-        ),
+        Switch::Replay => {
+            let on = d.replay == Some(true);
+            (
+                Icon::Record,
+                "Replay",
+                if on {
+                    "Keeping the last minutes".into()
+                } else {
+                    "Off".into()
+                },
+                on,
+            )
+        }
     }
 }
 
@@ -369,7 +377,7 @@ impl Card for QuickCard {
                 );
             }
             y += ui::ROW_H;
-            if s == Switch::Replay && d.replay {
+            if s == Switch::Replay && d.replay == Some(true) {
                 let bx = body.0 + 8.0 + 26.0;
                 let w = ui::button(cr, cx, hits, SAVE_CLIP, bx, y + 2.0, "Save a clip");
                 ui::button(cr, cx, hits, CLIPS, bx + w + 8.0, y + 2.0, "Clips folder");
@@ -434,8 +442,9 @@ impl Card for QuickCard {
                 )
             }
             Switch::Replay => {
-                d.replay = !d.replay;
-                replay_command(d.replay)
+                let on = d.replay != Some(true);
+                d.replay = Some(on);
+                replay_command(on)
             }
         };
         out.push(Action::Run(cmd));
@@ -456,7 +465,7 @@ mod tests {
             layout: "English (US)".into(),
             layouts: 2,
             osk: None,
-            replay: false,
+            replay: Some(false),
         }
     }
 
@@ -512,6 +521,28 @@ mod tests {
         let mut c = QuickCard::new(Some("osk"));
         c.apply("quick", &data() as &dyn Any);
         assert_eq!(c.status(&cx), Status::Hidden);
+    }
+
+    #[test]
+    fn the_replay_switch_needs_the_recorder() {
+        let base = std::env::temp_dir().join(format!(
+            "infynitae-quick-replay-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fetch = || fetch_quick_with(&base, &bin.to_string_lossy(), &base, |_| String::new());
+        let mut c = QuickCard::new(Some("dnd,replay"));
+        // the recorder is an extra (docs/DEFAULT_BUILD.md): not installed, no switch
+        c.apply("quick", &fetch() as &dyn Any);
+        assert_eq!(c.shown(), vec![Switch::Dnd]);
+        let recorder = bin.join("infynitae-recorder");
+        std::fs::write(&recorder, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        c.apply("quick", &fetch() as &dyn Any);
+        assert_eq!(c.shown(), vec![Switch::Dnd, Switch::Replay]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -571,7 +602,7 @@ mod tests {
         c.apply("quick", &data() as &dyn Any);
         assert_eq!(c.height(&cx, 300.0), 2.0 * ui::ROW_H);
         let mut on = data();
-        on.replay = true;
+        on.replay = Some(true);
         c.apply("quick", &on as &dyn Any);
         assert_eq!(c.height(&cx, 300.0), 2.0 * ui::ROW_H + BUTTONS_H);
         let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 300).unwrap();
@@ -612,6 +643,9 @@ mod tests {
             perms.set_mode(0o755);
             std::fs::set_permissions(&squeek, perms).unwrap();
         }
+        let recorder = bin.join("infynitae-recorder");
+        std::fs::write(&recorder, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut spawned: Vec<Vec<String>> = Vec::new();
         let d = fetch_quick_with(&rt, &bin.to_string_lossy(), &proc_dir, |args| {
@@ -624,7 +658,7 @@ mod tests {
         assert_eq!(d.layout, "German");
         assert_eq!(d.layouts, 2);
         assert_eq!(d.osk, Some(true));
-        assert!(d.replay);
+        assert_eq!(d.replay, Some(true));
 
         // Without do-not-disturb or makoctl, still 0 commands; with makoctl on PATH, 1 direct call.
         std::fs::remove_file(infy.join("do-not-disturb")).unwrap();

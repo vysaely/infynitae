@@ -1,0 +1,13 @@
+# The extras: "group [package…]", out of a new install unless chosen (install.sh --with-<group>,
+# --with-all, or the menu); infynitae-update keeps the choice. A group with no packages is a part
+# of Infynitae itself that is built and installed only when chosen (docs/DEFAULT_BUILD.md).
+recorder ffmpeg gpu-screen-recorder
+files thunar tumbler ffmpegthumbnailer poppler-glib thunar-archive-plugin xarchiver gvfs-mtp
+viewers celluloid ristretto mousepad
+gamemode gamemode
+# the edge's cards for Steam, music players and chat apps
+games
+music
+chat
+# the programs that run Windows and Android apps (their packages: FOREIGN_APPS)
+foreign-apps

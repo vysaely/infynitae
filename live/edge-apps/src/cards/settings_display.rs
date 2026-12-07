@@ -28,7 +28,7 @@ pub const KIND: CardKind = CardKind {
 
 /// Global ("All screens") settings shared with `ConfigData` and `config/config`.
 // Pick choices are (value, word), as every settings table (settings_rows::Control::Pick):
-// the settings search reads them so (AUDIT_CONFIG finding 4)
+// the settings search reads them so (docs/archive/AUDIT_CONFIG.md finding 4)
 pub const TABLE: &[Setting] = &[
     Setting {
         name: "Variable refresh rate",

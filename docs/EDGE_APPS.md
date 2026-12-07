@@ -760,7 +760,7 @@ A fix to a card comes with a test that failed before it.
 | The body | the card, with `ui.rs` parts |
 | Panel layout, halves, scrolling a panel taller than the screen, edit mode, "Add a card" | the core |
 | What a click does outside the edge | the core, from the card's `Action`s |
-| Colours and corners | `Theme` only (`theme.rs:65`, from `THEME_SCHEME`, `CORNERS`, `CARD_OPACITY`); a card has no colour of its own |
+| Colours and corners | `Theme` only (`theme.rs:65`, from `THEME_SCHEME`, `WINDOW_CORNERS`, `CARD_OPACITY`); a card has no colour of its own |
 
 ## 9. Compatibility
 
@@ -770,7 +770,7 @@ that calls `infynitae-edge` must not be able to tell which edge answered.
 | What | Used by | How the new crate keeps it |
 |---|---|---|
 | `infynitae-edge ask [--title-stdin] [--text] [--secret] [--default TEXT] [TITLE]`; choices on standard input, the answer on standard output; exit 0 answered, 1 cancelled, 3 no edge running (2: wrong use) | infynitae-keyring's permission and password cards, `live/infynitae-format-drive`, `live/screenshare-chooser`, `live/launch.sh` (not responding) | `ask.rs` with unit tests and VM test `tools/vm-edge/pask.py`. The prompt is not a card: the shell draws it over everything, queues requests, and closes it when the asker is gone |
-| The ask files in `$XDG_RUNTIME_DIR`: `infynitae-edge-rs.ask`, `.ask.<pid>` pipes, `.ask-cancel`, and `infynitae-edge-rs.features` holding the line `ask` | `live/infynitae-format-drive`, `live/launch.sh` | the same file names (only one edge runs at a time); the features file is written at start and removed at exit |
+| The ask files in `$XDG_RUNTIME_DIR`: `infynitae-edge-rs.ask`, `.ask.<pid>` pipes, `.ask-cancel`, and `infynitae-edge.features` holding the line `ask` (an edge installed before 2026-12-06 writes `infynitae-edge-rs.features`; the scripts read both) | `live/infynitae-format-drive`, `live/launch.sh` | the same file names (only one edge runs at a time); the features file is written at start and removed at exit |
 | `infynitae-edge panel NAME`, `control`, `apps`, `clipboard`, `toggle` / `center` / `open` (the windows panel), `shortcuts` (shortcut help overlay), `--crop-face SRC DST`, `stop` | the compositor's keys through `live/launch.sh`, `live/session.sh`, `live/infynitae-reload` | `main.rs`; a second call finds the running edge by `infynitae-edge-rs.pid` (accepting any `infynitae-edge-*`), writes the panel's name to `infynitae-edge-rs.panel` and sends SIGRTMIN+2 |
 | Signals: SIGUSR1 windows, SIGUSR2 control, SIGRTMIN clipboard, SIGRTMIN+1 apps, SIGRTMIN+2 the panel named in the file, SIGRTMIN+3 an ask request or a refresh, SIGTERM / SIGINT stop | the same callers, and scripts that refresh the open panel after changing something | `wayland.rs`; "refresh" fetches the open panel's sources again |
 | `--print-panels` | `live/edge-apps/src/panel.rs` unit tests | prints the panels, with cards as new words; an old line prints mapped |
@@ -779,7 +779,7 @@ that calls `infynitae-edge` must not be able to tell which edge answered.
 | `INFYNITAE_EDGE_BOXES`: after each drawing a file with `panel NAME x y w h editing|locked SIDE`, optional `query TEXT`, one `module WORD x y w h` per card, `card OWNER/KIND x y w h`, `hit OWNER/KIND ID x y w h`, `label OWNER/KIND ID TEXT` / `note OWNER/KIND TEXT`, `bar`, `barbutton`, the open list's and the add sheet's boxes; `closed` when closed | `tools/vm-edge/*.py` | `boxes.rs`. For a card that came from an old word the line keeps `module <old word>` so VM scripts pass; every card also gets `card OWNER/KIND x y w h`, each hit `hit OWNER/KIND ID x y w h`, and optional `query` / `label` / `note` lines so search and settings scripts check hit ids and row text |
 | The notification server: `org.freedesktop.Notifications` on the session bus (Notify, CloseNotification, GetCapabilities, GetServerInformation; the signals NotificationClosed and ActionInvoked), the name asked for without queueing so another daemon that holds it keeps working | every app that sends notifications; `live/session.sh` and `live/infynitae-reload` decide whether to start mako | `notify_server.rs` and `notify.rs`, started in `wayland.rs`. Its history is `cx.notes`, read by the Notifications, chat and simple cards; synchronous volume/brightness notes render as the bottom-centre OSD |
 | The tray watcher: `org.kde.StatusNotifierWatcher` at `/StatusNotifierWatcher` (RegisterStatusNotifierItem by bus name or object path, RegisterStatusNotifierHost, RegisteredStatusNotifierItems, IsStatusNotifierHostRegistered, ProtocolVersion; the signals StatusNotifierItemRegistered, StatusNotifierItemUnregistered and StatusNotifierHostRegistered; an item goes when its bus name does). The name is asked for in the queue and may be taken over, so a bar or desktop that serves the watcher keeps it; the edge registers as a host with whichever watcher serves | tray apps (Discord, Steam, Telegram...); the Background card reads the list back over the bus | `tray_watcher.rs`, started in `wayland.rs` |
-| `PANEL_<NAME>`, `WIDGETS`, `FAVORITES`, `CONTROL_MODULES`, `EDGE_POSITION`, `EDGE_CONTROL_SIDE`, the look settings | the owner's config | `config.rs`; section 1 for the card words |
+| `PANEL_<NAME>`, `WIDGETS`, `FAVORITES`, `EDGE_POSITION`, `EDGE_CONTROL_SIDE`, the look settings | the owner's config | `config.rs`; section 1 for the card words |
 | The layer names `infynitae-edge`, `infynitae-widgets`, `infynitae-notifications` and `infynitae-osd` | the compositor's rules for layers | `wayland.rs` and `wayland/surfaces.rs` |
 
 ## 10. Decisions made here, and what is still open
@@ -832,11 +832,11 @@ nothing run.
 | Power mode | rs/modules/child.rs:676; c:1455, 4310 | ea/cards/settings.rs:1115, 1211 | settings.rs `power_modes_in_order_and_a_click_sets_one` | same (a list, the C edge cycled) |
 | Do not disturb | rs/modules/switches.rs:457-465; c:4292-4308 | ea/cards/quick.rs:155, 215-219 | quick.rs `clicks_switch_at_once_and_run_todays_commands` | different: no `swaync-client` fallback, `makoctl` only |
 | Night light, keyboard layout, screen keyboard | rs/modules/switches.rs:31-39, 472-482; c:1251 | ea/cards/quick.rs:162-165, 423-432 | quick.rs `quick_source_reads_files_in_rust_without_spawning_shell` | same |
-| `SWITCH_LOOK` (rows, icons, tiles) | rs/modules/switches.rs:538-678 | read at ea/config.rs:728, used nowhere | none | different: always rows |
+| `SWITCH_LOOK` (rows, icons, tiles) | rs/modules/switches.rs:538-678 | none | none | dropped 2026-12-06: always rows (`live/config-renames`) |
 | Replay: on and off, save a clip, open the folder | rs/modules/child.rs:127-153, switches.rs:508; c:4328-4339 | ea/cards/quick.rs:224-234 | quick.rs `height_counts_rows_and_the_replay_buttons`; VM `pcards.py` | same commands |
 | Drives: list, eject | rs/modules/drives.rs:25, 466 | ea/cards/files.rs:24, 493 | files.rs `parse_mountinfo_and_fstab_picks_exactly_gvfs_show_and_user_removable_mounts` | same |
 | Memory: RAM, top apps, close background apps | rs/modules/memory.rs:17-379 | ea/cards/monitor.rs:35, 240 | monitor.rs `memory_card_status_and_events_with_cx_windows` | same |
-| System: GPU, the lab's line, Pause | rs/modules/system.rs:15-577 | ea/cards/monitor.rs:44, 1175, 1680 | monitor.rs `parses_real_amd_sysfs_and_lab_outputs` | same |
+| System: GPU | rs/modules/system.rs:15-577 | ea/cards/monitor.rs | monitor.rs `parses_real_amd_sysfs_outputs` | same; the lab's line and Pause removed 2026-12-06 |
 | Tray items, Activate, the app's own menu (dbusmenu) | rs/modules/tray.rs:735-842; c:618-855 | ea/cards/apps.rs:1156, 1352-1392, ea/cards/tray_menu.rs:81, 133 | apps.rs `background_parser_captures_folder_statuses_and_activation`; tray_menu.rs `a_click_sends_the_entry_and_unsafe_names_send_nothing` | same |
 | Tray menu for apps without one: Open, Quit, Force Kill | rs/modules/tray.rs:98-124, 844-880; c:3973-3986 (`control-menu apps-kill`) | none (the app's card instead) | none | missing |
 | Background apps without a tray icon | c:1457 (`control-menu apps-list`) | none (tray items and capture only, ea/cards/apps.rs:1452-1476) | none | missing (C edge only) |
@@ -862,8 +862,8 @@ nothing run.
 | `org.freedesktop.Notifications` (owned) | rs/notify_server.rs:19 | ea/notify_server.rs:19 | same |
 | `org.kde.StatusNotifierWatcher` (owned by the C edge, used by the Rust one) | c:594-755 | ea/tray_watcher.rs:17, 68-96 (#142) | same; tray_watcher.rs `an_item_registers_by_path_or_by_bus_name`, apps.rs `a_tray_app_registers_with_the_edge_s_watcher_and_leaves_with_its_name` |
 | `org.kde.StatusNotifierItem`, `org.ayatana.StatusNotifierItem`, `com.canonical.dbusmenu`, `org.mpris.MediaPlayer2.*` (called) | rs/modules/tray.rs, media.rs; c:618-855, 1285 | ea/cards/apps.rs, tray_menu.rs, music.rs | same |
-| `$XDG_RUNTIME_DIR/infynitae-edge-rs.{pid,panel,ask,ask.N,ask-cancel,features}` | rs/wayland.rs:57-58, modules/ask.rs:18-21 | ea/wayland.rs:72-73, ea/ask.rs:37-40 | same names, kept: crates/infynitae/src/msg.rs, live/launch.sh:319, infynitae-automount:356 and infynitae-format-drive:54 read them |
-| `$XDG_RUNTIME_DIR/infynitae-edge.{pid,panel,ask,features}` | c:490-540 | not written | C edge only; `live/launch.sh`, `infynitae-automount` and `infynitae-format-drive` still read its `features` file beside the new one |
+| `$XDG_RUNTIME_DIR/infynitae-edge-rs.{pid,panel,ask,ask.N,ask-cancel,features}` | rs/wayland.rs:57-58, modules/ask.rs:18-21 | ea/wayland.rs:81-82, ea/ask.rs:37-42; `features` written as `infynitae-edge.features` since 2026-12-06 (audit U11) | the other names kept: crates/infynitae/src/msg.rs reads the pid file; `live/launch.sh`, `infynitae-automount` and `infynitae-format-drive` read both features files, the old one for an edge installed before the rename |
+| `$XDG_RUNTIME_DIR/infynitae-edge.{pid,panel,ask,features}` | c:490-540 | `features` only (above) | the C edge's names |
 | `$XDG_RUNTIME_DIR/infynitae/{do-not-disturb,night-light,keyboard-layout,osk-visible,capturing}`, recorder pid files | rs/modules/switches.rs:26-44, tray.rs:135; c:1251-1394 | ea/cards/quick.rs:155-167, ea/cards/apps.rs:1261 | same |
 | `~/.config/infynitae/config` (`PANEL_`, `FAVORITES`, `PANELS_SNAP`/`OVERLAP`, `WIDGETS` written), `panels.backup` | rs/modules/mod.rs:714-726; c:2050, 4518-4667 | ea/edit.rs:1542-1563 (`PANEL_` and backup only) | different: see the missing rows above |
 | `INFYNITAE_EDGE_RENDER_RECT`, `INFYNITAE_EDGE_STATS` (test and debug) | rs/main.rs:2514; c:3737 | none | used only by tools/test-edge-render, which builds the C edge |
@@ -876,7 +876,7 @@ The owner deleted the old edges without these; each can be asked for again:
 - Do not disturb through `swaync-client` when mako is not running.
 - The battery level beside the clock.
 - Pinning or unpinning a favorite from the panel.
-- `SWITCH_LOOK` (switches as rows, icons or tiles).
+- `SWITCH_LOOK` (switches as rows, icons or tiles); the setting was dropped 2026-12-06.
 - VPN rows in the Network card.
 - The tray menu for apps without one (Open, Quit, Force Kill).
 - Background apps without a tray icon.

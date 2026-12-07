@@ -509,8 +509,8 @@ static void load_theme_config(LockApp *app) {
         snprintf(path, sizeof(path), "%s/.config/infynitae/config", home);
         FILE *f = fopen(path, "r");
         if (f) {
-            double accent_cfg[3], border_cfg[3];
-            bool has_accent_cfg = false, has_border_cfg = false;
+            double accent_cfg[3];
+            bool has_accent_cfg = false;
             char line[256];
             while (fgets(line, sizeof(line), f)) {
                 char *p = line;
@@ -520,14 +520,11 @@ static void load_theme_config(LockApp *app) {
                 else if (strncmp(p, "SURFACE_COLOR=", 14) == 0) parse_hex_rgb(p + 14, app->surface_rgb);
                 else if (strncmp(p, "ACCENT=", 7) == 0) {
                     if (parse_hex_rgb(p + 7, accent_cfg)) has_accent_cfg = true;
-                } else if (strncmp(p, "BORDER_ACTIVE=", 14) == 0) {
-                    if (parse_hex_rgb(p + 14, border_cfg)) has_border_cfg = true;
                 } else if (strncmp(p, "BORDER_INACTIVE=", 16) == 0) parse_hex_rgb(p + 16, app->border_inact_rgb);
                 else if (strncmp(p, "TEXT_COLOR=", 11) == 0) parse_hex_rgb(p + 11, app->text_rgb);
             }
             fclose(f);
             if (has_accent_cfg) memcpy(app->border_act_rgb, accent_cfg, sizeof(accent_cfg));
-            else if (has_border_cfg) memcpy(app->border_act_rgb, border_cfg, sizeof(border_cfg));
         }
         read_look(app, home, &has_muted, &has_accent_text, &has_alert, &has_small);
     }
