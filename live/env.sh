@@ -45,7 +45,8 @@ export QT_WAYLAND_RECONNECT="1"
 # 4. Standard toolkit Wayland backends (with X11 fallback for Xwayland)
 export GDK_BACKEND="wayland,x11,*"
 export MOZ_ENABLE_WAYLAND="1"
-export SDL_VIDEODRIVER="wayland,x11"
+# Leave SDL_VIDEODRIVER unset: older SDL2 builds bundled in Steam/Source games (such as Garry's Mod)
+# treat a comma-separated list like "wayland,x11" as a single literal driver name and fail to init.
 # SDL3 name; Valve's dota.sh / cs2.sh force x11 unless this one is set
 export SDL_VIDEO_DRIVER="wayland,x11"
 export CLUTTER_BACKEND="wayland"

@@ -263,3 +263,19 @@ if [ "${got%|*}" != "|" ]; then
     exit 1
 fi
 echo "ok app dialogs: GTK, Firefox and Qt ask the portal unless FILE_PICKER=gtk"
+
+# ---- 8. SDL_VIDEODRIVER stays unset (older SDL2 games fail on comma-separated lists like
+# "wayland,x11"), while SDL_VIDEO_DRIVER (SDL3) keeps "wayland,x11".
+sdl_got=$(
+    unset SDL_VIDEODRIVER SDL_VIDEO_DRIVER
+    export HOME="$TMP/home6" XDG_RUNTIME_DIR="$TMP/run6"
+    mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+    set +eu
+    . "$ENV_SCRIPT" >/dev/null 2>&1
+    printf '%s|%s\n' "${SDL_VIDEODRIVER-UNSET}" "${SDL_VIDEO_DRIVER-UNSET}"
+)
+if [ "$sdl_got" != "UNSET|wayland,x11" ]; then
+    echo "FAIL SDL env: got '$sdl_got', expected 'UNSET|wayland,x11'"
+    exit 1
+fi
+echo "ok SDL env: SDL_VIDEODRIVER left unset, SDL_VIDEO_DRIVER=wayland,x11"
