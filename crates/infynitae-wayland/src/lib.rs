@@ -1408,8 +1408,8 @@ impl WaylandState {
                 let mut night_light_temp = desk::DEFAULT_NIGHT_TEMP;
                 // one corner for windows and the interface (owner 2026-11-13): WINDOW_CORNERS, else 8
                 let mut window_corners = 8.0f32;
-                // the edge has a Settings panel of its own: Super+I unless a PANEL_SETTINGS line
-                // says otherwise
+                // Super+I opens the System window's settings unless a PANEL_SETTINGS line says
+                // otherwise
                 let mut settings_panel_line = false;
                 for line in content.lines() {
                     if let Some((key, val)) = config_line(line) {
@@ -1738,7 +1738,7 @@ impl WaylandState {
                     self.set_keymap_names(&xkb_names.0, &xkb_names.1);
                     self.xkb_names = xkb_names;
                 }
-                if let Some(line) = default_settings_panel(settings_panel_line) {
+                if let Some(line) = default_settings_key(settings_panel_line) {
                     exec_lines.push(line);
                 }
                 let (bindings, commands, problems) = user_key_bindings(&bind_lines, &exec_lines);
@@ -2480,14 +2480,14 @@ pub fn place_key(name: &str, value: &str) -> Option<(String, String)> {
     ))
 }
 
-/// The edge's Settings panel is built into the edge, so no PANEL_SETTINGS line names its key:
-/// Super+I opens it unless such a line exists (then that line decides, as for any panel). Added
-/// after the user's lines, so a key they bound wins. Pure.
-pub fn default_settings_panel(line_given: bool) -> Option<(String, String)> {
+/// The settings are a page of the System window (`live/tasks`), not an edge panel: Super+I opens
+/// it on Display unless a PANEL_SETTINGS line exists (then that line decides, as for any panel).
+/// Added after the user's lines, so a key they bound wins. Pure.
+pub fn default_settings_key(line_given: bool) -> Option<(String, String)> {
     (!line_given).then(|| {
         (
             "PANEL_SETTINGS".to_string(),
-            "SUPER+I:\"$HOME/.local/bin/infynitae-edge\" panel settings".to_string(),
+            "SUPER+I:\"$HOME/.local/bin/infynitae-tasks\" --page display".to_string(),
         )
     })
 }
@@ -2665,16 +2665,16 @@ mod key_binding_config_tests {
     /// BIND_ moves actions (several chords allowed) or frees them with "none"; EXEC_ adds
     /// commands in order; lines that cannot be understood are reported, not applied.
     #[test]
-    fn the_settings_panel_gets_super_i_unless_a_line_names_its_key() {
-        use super::default_settings_panel;
+    fn super_i_opens_the_system_window_settings_unless_a_line_names_its_key() {
+        use super::default_settings_key;
         assert_eq!(
-            default_settings_panel(false),
+            default_settings_key(false),
             Some((
                 "PANEL_SETTINGS".to_string(),
-                "SUPER+I:\"$HOME/.local/bin/infynitae-edge\" panel settings".to_string()
+                "SUPER+I:\"$HOME/.local/bin/infynitae-tasks\" --page display".to_string()
             ))
         );
-        assert_eq!(default_settings_panel(true), None);
+        assert_eq!(default_settings_key(true), None);
     }
 
     #[test]

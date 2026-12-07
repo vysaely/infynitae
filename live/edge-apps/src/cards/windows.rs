@@ -4,13 +4,15 @@
 //! `Action::CloseWindow`, `Action::Run` (for places), and `Action::ClosePanel`.
 
 use crate::app::App;
-use crate::card::{Action, Button, Card, Cx, Event, Hits, Rect, Source, Status, Window};
+use crate::card::{Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status, Window};
 use crate::cards::simple::app_matches_window_id;
 use crate::draw::{self, Text};
 use crate::provider::{CardKind, Claim, Listed, Provider, Size};
 use crate::ui;
 use cairo::Context;
+use infynitae_settings::config::ConfigData;
 use std::any::Any;
+use std::path::PathBuf;
 
 const ROW_H: f64 = 44.0;
 const EMPTY_H: f64 = 26.0;
@@ -63,9 +65,36 @@ impl Provider for Windows {
     }
 
     fn source(&self, key: &str) -> Option<Box<dyn Source>> {
-        (key == "config").then(|| {
-            Box::new(crate::cards::settings_rows::ConfigSource::system()) as Box<dyn Source>
-        })
+        (key == "config").then(|| Box::new(ConfigSource::system()) as Box<dyn Source>)
+    }
+}
+
+/// The config files and PATH, read off the UI thread, once each time the panel opens.
+pub struct ConfigSource {
+    pub config: PathBuf,
+    pub defaults: PathBuf,
+    pub path: String,
+}
+
+impl ConfigSource {
+    pub fn system() -> ConfigSource {
+        ConfigSource {
+            config: crate::config::config_path().unwrap_or_default(),
+            defaults: crate::paths::home()
+                .map(|h| crate::paths::checkout_dir(&h).join("config/config"))
+                .unwrap_or_default(),
+            path: std::env::var("PATH").unwrap_or_default(),
+        }
+    }
+}
+
+impl Source for ConfigSource {
+    fn fetch(&mut self) -> Data {
+        Box::new(ConfigData::read(&self.config, &self.defaults, &self.path))
+    }
+
+    fn every(&self) -> Option<std::time::Duration> {
+        None
     }
 }
 
@@ -122,7 +151,7 @@ fn parse_place(key: &str, val: &str) -> Option<Place> {
     })
 }
 
-fn parse_places(cfg: &crate::cards::settings_rows::ConfigData) -> Vec<Place> {
+fn parse_places(cfg: &ConfigData) -> Vec<Place> {
     let mut places: Vec<Place> = cfg
         .now
         .iter()
@@ -289,7 +318,7 @@ impl Card for WindowsCard {
         if key != "config" {
             return false;
         }
-        let Some(cfg) = data.downcast_ref::<crate::cards::settings_rows::ConfigData>() else {
+        let Some(cfg) = data.downcast_ref::<ConfigData>() else {
             return false;
         };
         let next = parse_places(cfg);
@@ -955,7 +984,7 @@ mod tests {
 
     #[test]
     fn config_places_parse_filter_draw_click_and_enter() {
-        use crate::cards::settings_rows::{parse_config, ConfigData};
+        use infynitae_settings::config::parse_config;
         use std::collections::{HashMap, HashSet};
 
         let th = test_theme();

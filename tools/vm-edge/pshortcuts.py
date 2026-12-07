@@ -79,20 +79,21 @@ if box_out:
 raw_outside, _, _, _ = dump_state()
 check("clicking outside closes the overlay", raw_outside == "closed", raw_outside)
 
-# 6. Clicking "Change shortcuts" closes overlay and opens Settings > Keys
+# 6. Clicking "Change shortcuts" closes the overlay and starts the System window on Shortcuts
 chord("super+/"); wait(0.8)
 _, _, _, d2 = dump_state()
 btn = d2.get(("shortcuts/change", 1))
 if btn:
     click_at(*mid(btn)); wait(1.5); shot("sh-3-keys")
 raw_keys, box_after, panel_name, hits_keys = dump_state()
+running = sh("pgrep -af 'infynitae-tasks --page keys' | head -1")
 check(
-    "Change shortcuts opens Settings with Keys expanded",
-    box_after is None and panel_name == "settings" and ("settings/all", 700010) in hits_keys,
-    f"panel={panel_name} keys_hit={('settings/all', 700010) in hits_keys}",
+    "Change shortcuts closes the overlay and opens the System window on Shortcuts",
+    box_after is None and panel_name is None and running != "",
+    f"panel={panel_name} tasks={running!r}",
 )
 
-chord("esc"); wait(0.6)
+sh("pkill -f 'infynitae-tasks --page keys'; true")
 sh(f"sed -i '/^BIND_TERMINAL=/d;/^EXEC_SHORTCUTTEST=/d' {CFG}; pkill -f '{P}-apps'; true"); restart_edge()
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
 for n_, ok in RES:

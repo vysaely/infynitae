@@ -387,6 +387,7 @@ impl ThumbCache {
         decoded
     }
 
+    #[cfg(test)]
     pub fn get_or_decode(&self, path: &Path, width: i32, height: i32) -> Option<Arc<DecodedImage>> {
         self.get_or_decode_with(path, width, height, decode_cover_image)
     }
@@ -409,14 +410,6 @@ fn file_stamp(path: &Path) -> Option<(u64, i64, u32)> {
         .map(|d| (d.as_secs() as i64, d.subsec_nanos()))
         .unwrap_or((0, 0));
     Some((meta.len(), secs, nanos))
-}
-
-/// Shared thumbnail cache used by `WallpapersSource` so each `(file, size)` decodes and scales once.
-pub fn cached_wallpaper_thumb(path: &Path, width: i32, height: i32) -> Option<Arc<DecodedImage>> {
-    static THUMB_CACHE: OnceLock<ThumbCache> = OnceLock::new();
-    THUMB_CACHE
-        .get_or_init(ThumbCache::default)
-        .get_or_decode(path, width, height)
 }
 
 fn pixbuf_fns() -> Option<&'static PixbufFns> {

@@ -327,7 +327,7 @@ impl Shell {
             if button == Button::Left {
                 if let Some((_, hit)) = self.hit_at_on(output, (x, y)) {
                     if hit == crate::shortcuts::HIT_CHANGE {
-                        return self.open_settings_keys(Some(output));
+                        return self.open_keys_page();
                     }
                 }
             }

@@ -1,4 +1,4 @@
-//! System health card `monitor/health` and embedded Health view for `settings/about`.
+//! System health card `monitor/health`.
 //!
 //! Reads JSON from `infynitae-health now --json` and `infynitae-health log --since 24h --json`
 //! (schema documented in `docs/HEALTH.md`) using a self-contained JSON parser so the edge crate
@@ -107,68 +107,6 @@ impl HealthData {
             error: Some(msg.into()),
             ..Self::default()
         }
-    }
-
-    pub(crate) fn summary_text(&self) -> (String, HealthState) {
-        if !self.available {
-            return (
-                self.error
-                    .clone()
-                    .unwrap_or_else(|| "Unavailable".to_string()),
-                HealthState::Ok,
-            );
-        }
-        let mut problems = 0usize;
-        let mut watches = 0usize;
-        let mut first_problem: Option<&str> = None;
-        for item in &self.items {
-            match item.state {
-                HealthState::Problem => {
-                    problems += 1;
-                    if first_problem.is_none() {
-                        first_problem = Some(&item.label);
-                    }
-                }
-                HealthState::Watch => watches += 1,
-                HealthState::Ok => {}
-            }
-        }
-        if problems > 0 {
-            let text = if problems == 1 && watches == 0 {
-                if let Some(lbl) = first_problem {
-                    format!("1 problem: {lbl}")
-                } else {
-                    "1 problem".to_string()
-                }
-            } else if watches > 0 {
-                let p_word = if problems == 1 { "problem" } else { "problems" };
-                format!("{problems} {p_word}, {watches} to watch")
-            } else {
-                format!("{problems} problems")
-            };
-            (text, HealthState::Problem)
-        } else if watches > 0 {
-            (format!("{watches} to watch"), HealthState::Watch)
-        } else {
-            ("All ok".to_string(), HealthState::Ok)
-        }
-    }
-
-    pub(crate) fn search_haystack(&self) -> String {
-        let mut out = String::from("health disk memory cpu gpu btrfs services compositor log ");
-        let (sum, _) = self.summary_text();
-        out.push_str(&sum);
-        for item in &self.items {
-            out.push(' ');
-            out.push_str(&item.label);
-            out.push(' ');
-            out.push_str(&item.summary);
-            if item.state != HealthState::Ok {
-                out.push(' ');
-                out.push_str(&item.reason);
-            }
-        }
-        out
     }
 }
 
@@ -487,44 +425,6 @@ impl HealthCard {
         draw::with_font(&cx.theme.font, || {
             self.measure_and_draw_inner(cr, cx, body, hits, hit_offset)
         })
-    }
-
-    pub(crate) fn measure_and_draw_embedded(
-        &self,
-        cr: &Context,
-        cx: &Cx,
-        body: Rect,
-        hits: Option<&mut Hits>,
-        hit_offset: u32,
-    ) -> f64 {
-        if !self.data.available {
-            let msg = self
-                .data
-                .error
-                .as_deref()
-                .unwrap_or("Install infynitae-health to see PC health");
-            let left = body.0 + SIDE_PAD;
-            let inner_w = (body.2 - 2.0 * SIDE_PAD).max(40.0);
-            if let Some(h) = hits {
-                draw::with_font(&cx.theme.font, || {
-                    draw::text_max(
-                        cr,
-                        left,
-                        body.1 + 4.0,
-                        inner_w,
-                        &Text {
-                            size: draw::SIZE_SMALL,
-                            bold: false,
-                            color: cx.theme.muted,
-                            text: msg,
-                        },
-                    );
-                });
-                h.note(msg);
-            }
-            return OK_ROW_H;
-        }
-        self.measure_and_draw(cr, cx, body, hits, hit_offset)
     }
 
     fn measure_and_draw_inner(
@@ -1352,10 +1252,6 @@ mod tests {
         assert_eq!(data.events.len(), 3);
         assert_eq!(data.events[0].severity, HealthState::Problem);
         assert_eq!(data.events[0].local_time, "08:55");
-
-        let (sum, st) = data.summary_text();
-        assert_eq!(st, HealthState::Problem);
-        assert_eq!(sum, "1 problem, 2 to watch");
 
         assert!(parse_health_now_json("not json").is_none());
         assert!(parse_health_now_json("{}").is_none());

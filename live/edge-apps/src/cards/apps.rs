@@ -123,10 +123,6 @@ impl Provider for Apps {
             "list" if argument.is_none() => Some(Box::new(AppsListCard::default())),
             "favorites" => Some(Box::new(FavoritesCard::new(argument))),
             "search" if argument.is_none() => Some(Box::new(SearchCard::default())),
-            "search" if argument == Some("settings") => Some(Box::new(SearchCard {
-                settings: true,
-                ..SearchCard::default()
-            })),
             "background" if argument.is_none() => Some(Box::new(BackgroundCard::default())),
             "results" if argument.is_none() => {
                 Some(Box::new(crate::cards::search::ResultsCard::default()))
@@ -1117,8 +1113,6 @@ pub fn search_apps<'a>(
 #[derive(Default)]
 struct SearchCard {
     query: String,
-    /// "settings" (`apps/search=settings`, the Settings panel): the field says what it searches
-    settings: bool,
 }
 
 impl Card for SearchCard {
@@ -1209,18 +1203,13 @@ impl Card for SearchCard {
         let field_sel = hits.selected(H_SEARCH_FIELD);
 
         let clear_w = if self.query.is_empty() { 0.0 } else { 48.0 };
-        let placeholder = if self.settings {
-            "Search settings"
-        } else {
-            "Search apps"
-        };
         ui::text_field(
             cr,
             th,
             bar,
             &ui::TextField {
                 value: &self.query,
-                placeholder,
+                placeholder: "Search apps",
                 focused: active || field_hot || field_sel,
                 show_caret: !self.query.is_empty(),
                 left_pad: 34.0,
@@ -1966,7 +1955,7 @@ mod tests {
         assert!(Apps.card("favorites", Some("firefox,steam")).is_some());
         assert!(Apps.card("search", None).is_some());
         assert!(Apps.card("search", Some("arg")).is_none());
-        assert!(Apps.card("search", Some("settings")).is_some());
+        assert!(Apps.card("search", Some("settings")).is_none());
         assert!(Apps.card("background", None).is_some());
         assert!(Apps.card("background", Some("arg")).is_none());
         assert!(Apps.card("results", None).is_some());

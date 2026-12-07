@@ -1,15 +1,23 @@
-//! Draws the window (docs/design/EDGE_DESIGN.md, "One style for every module"): the tabs on the
-//! left, then the tab's cards. Returns where each control is, for the pointer.
+//! Draws the window (docs/design/EDGE_DESIGN.md, "One style for every module"): the search and
+//! the pages on the left, then the page's cards, or the search's results. Returns where each
+//! control is, for the pointer.
 
+use crate::about;
 use crate::apps::{Group, Kind};
 use crate::draw::{self, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
 use crate::history::{self, History, Use};
 use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
-use crate::procs::Proc;
-use crate::state::{Column, Hit, Row, State, Tab, TABS};
+use crate::procs::{user_name, Details, Proc};
+use crate::screens::Field;
+use crate::settings::{self as edits, Edit};
+use crate::state::{lower, Act, Answer, Column, Detail, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
+use infynitae_settings::config::is_on;
+use infynitae_settings::pages::{self, keys, Page};
+use infynitae_settings::search::Group as Heading;
+use infynitae_settings::After;
 
 pub const MIN_W: u32 = 960;
 pub const MIN_H: u32 = 620;
@@ -24,6 +32,17 @@ const MEASURE_W: f64 = 220.0;
 const MEASURE_BAR_W: f64 = MEASURE_W - 80.0;
 pub const ROW_H: f64 = 42.0;
 const BIG: f64 = 22.0;
+/// a sidebar entry, a choice under an open pick, a heading over Settings rows
+const LINE_H: f64 = 32.0;
+/// a row of the Details table
+const TABLE_ROW_H: f64 = 26.0;
+/// a Settings row and a search result (the edge's row height)
+const SETTING_H: f64 = 40.0;
+const SWITCH_W: f64 = 30.0;
+const SWITCH_H: f64 = 16.0;
+/// a slider's track, left of its value
+const SLIDER_W: f64 = 180.0;
+const VALUE_W: f64 = 70.0;
 
 /// What is drawn besides the window's own state.
 pub struct Facts<'a> {
@@ -36,6 +55,10 @@ pub struct Facts<'a> {
     pub service_mem: &'a [Option<u64>],
     /// when the selected app started, in words
     pub started: Option<&'a str>,
+    /// the chosen process's details
+    pub details: Option<&'a Details>,
+    /// the passwd file's text, for the Details table's users; empty while the table is hidden
+    pub passwd: &'a str,
 }
 
 #[derive(Default)]
@@ -57,6 +80,15 @@ impl Hits {
             .rev()
             .find(|(x, y, w, h, _)| px >= *x && px < x + w && py >= *y && py < y + h)
             .map(|r| r.4)
+    }
+
+    /// How far along the control at a point the point is, 0 to 1: where a slider was clicked.
+    pub fn along(&self, px: f64, py: f64) -> f64 {
+        self.rects
+            .iter()
+            .rev()
+            .find(|(x, y, w, h, _)| px >= *x && px < x + w && py >= *y && py < y + h)
+            .map_or(0.0, |(x, _, w, _, _)| ((px - x) / w).clamp(0.0, 1.0))
     }
 
     #[cfg(test)]
@@ -253,62 +285,10 @@ impl Paint<'_> {
     }
 }
 
-fn tab_name(t: Tab) -> &'static str {
-    match t {
-        Tab::Processes => "Processes",
-        Tab::Performance => "Performance",
-        Tab::Startup => "Startup",
-        Tab::Services => "Services",
-        Tab::History => "History",
-    }
-}
-
-/// The tabs' 16 px line icons, as in the design's mock-up.
-fn tab_icon(cr: &Context, t: Tab, x: f64, y: f64, color: Rgba) {
-    let _ = cr.save();
-    cr.translate(x, y);
-    cr.scale(16.0 / 24.0, 16.0 / 24.0);
-    draw::set(cr, color);
-    cr.set_line_width(2.0);
-    cr.set_line_cap(cairo::LineCap::Round);
-    cr.set_line_join(cairo::LineJoin::Round);
-    cr.new_path();
-    let line = |points: &[(f64, f64)]| {
-        cr.move_to(points[0].0, points[0].1);
-        for p in &points[1..] {
-            cr.line_to(p.0, p.1);
-        }
-    };
-    match t {
-        Tab::Processes => {
-            line(&[(4.0, 6.0), (20.0, 6.0)]);
-            line(&[(4.0, 12.0), (20.0, 12.0)]);
-            line(&[(4.0, 18.0), (14.0, 18.0)]);
-        }
-        Tab::Performance => line(&[(3.0, 17.0), (8.0, 11.0), (12.0, 15.0), (20.0, 6.0)]),
-        Tab::Startup => {
-            line(&[(12.0, 3.0), (12.0, 12.0)]);
-            cr.new_sub_path();
-            cr.arc(12.0, 13.0, 8.0, -0.85, std::f64::consts::PI + 0.85);
-        }
-        Tab::Services => {
-            cr.rectangle(4.0, 5.0, 16.0, 6.0);
-            cr.rectangle(4.0, 13.0, 16.0, 6.0);
-        }
-        Tab::History => {
-            line(&[(12.0, 7.0), (12.0, 12.0), (15.0, 14.0)]);
-            cr.new_sub_path();
-            cr.arc(12.0, 12.0, 9.0, 0.0, 1.5 * std::f64::consts::PI);
-        }
-    }
-    let _ = cr.stroke();
-    let _ = cr.restore();
-}
-
-fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
+fn tab_hint(state: &State, facts: &Facts, tab: Page) -> (String, bool) {
     match tab {
-        Tab::Processes => (facts.procs.len().to_string(), false),
-        Tab::Performance => (
+        Page::Processes => (facts.procs.len().to_string(), false),
+        Page::Performance => (
             facts
                 .system
                 .now
@@ -316,7 +296,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 .map_or_else(String::new, |c| format!("{c}%")),
             false,
         ),
-        Tab::Startup => (
+        Page::Startup => (
             state
                 .startup
                 .as_ref()
@@ -324,7 +304,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 .map_or_else(String::new, |s| format!("{s:.1} s")),
             false,
         ),
-        Tab::Services => {
+        Page::Services => {
             let failed = state
                 .services
                 .as_ref()
@@ -335,7 +315,7 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
                 (String::new(), false)
             }
         }
-        Tab::History => (String::new(), false),
+        _ => (String::new(), false),
     }
 }
 
@@ -343,11 +323,11 @@ fn tab_hint(state: &State, facts: &Facts, tab: Tab) -> (String, bool) {
 /// History has counted, and each service's memory as written and as a bar. While it stays the
 /// same the window is not drawn again. None on the tabs whose figures move with every read.
 pub fn read_view(state: &State, facts: &Facts, now: u64) -> Option<String> {
-    if matches!(state.tab, Tab::Processes | Tab::Performance) {
+    if matches!(state.tab, Page::Processes | Page::Performance) || !state.search.is_empty() {
         return None;
     }
     let hints = TABS.map(|t| tab_hint(state, facts, t));
-    let counted = (state.tab == Tab::History).then(|| history_hint(state.history.as_ref(), now));
+    let counted = (state.tab == Page::History).then(|| history_hint(state.history.as_ref(), now));
     let largest = facts
         .service_mem
         .iter()
@@ -368,42 +348,52 @@ pub fn read_view(state: &State, facts: &Facts, now: u64) -> Option<String> {
     Some(format!("{hints:?}{counted:?}{memory:?}"))
 }
 
+/// The search box, then the Tasks and the Settings pages under their headings.
 fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
     let look = p.look;
-    p.bold(
-        PAD + 12.0,
-        PAD + 12.0,
-        NAV_W,
-        SIZE_TITLE,
-        look.text,
-        "Tasks",
-    );
-    let mut y = PAD + 50.0;
-    for tab in TABS {
-        let on = state.tab == tab;
-        if on || p.hovered(PAD, y, NAV_W, 36.0) {
-            let fill = if on {
-                look.box_fill()
-            } else {
-                look.hover_fill()
-            };
-            draw::fill_round_rect(p.cr, PAD, y, NAV_W, 36.0, look.corners, fill);
+    let (sy, sh) = (PAD, 30.0);
+    let edge = if state.search.is_empty() {
+        look.edge
+    } else {
+        look.accent
+    };
+    draw::stroke_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, edge);
+    draw::icon(p.cr, draw::Icon::Search, PAD + 10.0, sy + 7.0, look.muted);
+    let (shown, color) = if state.search.is_empty() {
+        ("Search", look.muted)
+    } else {
+        (state.search.as_str(), look.text)
+    };
+    p.text(PAD + 34.0, sy + 6.0, NAV_W - 44.0, SIZE_BODY, color, shown);
+    let mut y = sy + sh + 10.0;
+    for (heading, task) in [("Tasks", true), ("Settings", false)] {
+        p.text(PAD + 12.0, y + 12.0, NAV_W, SIZE_SMALL, look.muted, heading);
+        y += LINE_H;
+        for tab in Page::ALL.into_iter().filter(|t| t.is_task() == task) {
+            let on = state.tab == tab && state.search.is_empty();
+            if on || p.hovered(PAD, y, NAV_W, LINE_H) {
+                let fill = if on {
+                    look.chosen_fill()
+                } else {
+                    look.hover_fill()
+                };
+                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.corners, fill);
+            }
+            let color = if on { look.accent_text } else { look.text };
+            p.text(
+                PAD + 12.0,
+                y + 7.0,
+                NAV_W - 60.0,
+                SIZE_BODY,
+                color,
+                tab.title(),
+            );
+            let (hint, alert) = tab_hint(state, facts, tab);
+            let hint_color = if alert { look.accent_text } else { look.muted };
+            p.right(PAD + NAV_W - 12.0, y + 8.0, SIZE_SMALL, hint_color, &hint);
+            p.hits.add(PAD, y, NAV_W, LINE_H, Hit::Tab(tab));
+            y += LINE_H;
         }
-        let color = if on { look.accent_text } else { look.text };
-        tab_icon(p.cr, tab, PAD + 12.0, y + 10.0, color);
-        p.text(
-            PAD + 38.0,
-            y + 9.0,
-            NAV_W - 40.0,
-            SIZE_BODY,
-            color,
-            tab_name(tab),
-        );
-        let (hint, alert) = tab_hint(state, facts, tab);
-        let hint_color = if alert { look.accent_text } else { look.muted };
-        p.right(PAD + NAV_W - 12.0, y + 10.0, SIZE_SMALL, hint_color, &hint);
-        p.hits.add(PAD, y, NAV_W, 36.0, Hit::Tab(tab));
-        y += 38.0;
     }
     if let Some(m) = &state.message {
         draw::text_wrapped_clipped(
@@ -437,11 +427,23 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         look.text,
         "Processes",
     );
-    let sorted = match state.sort {
-        Column::Name => "sorted by name",
-        Column::Cpu => "sorted by CPU",
-        Column::Memory => "sorted by memory",
-        Column::Gpu => "sorted by GPU",
+    let sorted = if state.table_on {
+        let t = state.table_sort.title();
+        // "PID" and "CPU" stay as they are written
+        let t = if t.chars().all(|c| c.is_ascii_uppercase()) {
+            t.to_string()
+        } else {
+            t.to_lowercase()
+        };
+        format!("sorted by {t}")
+    } else {
+        match state.sort {
+            Column::Name => "sorted by name",
+            Column::Cpu => "sorted by CPU",
+            Column::Memory => "sorted by memory",
+            Column::Gpu => "sorted by GPU",
+        }
+        .to_string()
     };
     p.text(
         x + INSET_X + used + 12.0,
@@ -449,23 +451,42 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         160.0,
         SIZE_SMALL,
         look.muted,
-        sorted,
+        &sorted,
     );
-    let (sx, sw) = (x + w - INSET_X - 200.0, 200.0);
-    draw::stroke_round_rect(p.cr, sx, y + 11.0, sw, 30.0, look.corners, look.edge);
-    draw::icon(p.cr, draw::Icon::Search, sx + 10.0, y + 18.0, look.muted);
-    let (shown, color) = if state.search.is_empty() {
-        ("Search", look.muted)
+    let right = x + w - INSET_X;
+    let on = if state.table_on {
+        look.accent_text
     } else {
-        (state.search.as_str(), look.text)
+        look.muted
     };
-    p.text(sx + 34.0, y + 17.0, sw - 44.0, SIZE_BODY, color, shown);
+    let used = p.button(
+        right,
+        y + INSET_Y + 2.0,
+        Side::Right,
+        quiet("Details", on),
+        Hit::Table,
+    );
+    if state.table_on {
+        let choosing = if state.choosing_columns {
+            look.accent_text
+        } else {
+            look.muted
+        };
+        p.button(
+            right - used - 24.0,
+            y + INSET_Y + 2.0,
+            Side::Right,
+            quiet("Columns", choosing),
+            Hit::Columns,
+        );
+        process_table(p, state, facts, x, w, h);
+        return;
+    }
 
     let has_gpu = facts.system.now.gpu.is_some();
     let narrow = w < 560.0;
     let (cw, gap) = if narrow { (84.0, 14.0) } else { (110.0, 20.0) };
     let gpu_w = if has_gpu { 60.0 } else { 0.0 };
-    let right = x + w - INSET_X;
     let gpu_x = right - gpu_w;
     let mem_x = gpu_x - if has_gpu { gap } else { 0.0 } - cw;
     let cpu_x = mem_x - gap - cw;
@@ -492,11 +513,7 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
     let top = head_y + 22.0;
     p.hits.page = (((y + h - 8.0 - top) / ROW_H).floor().max(1.0)) as usize;
     if state.rows.is_empty() {
-        let none = if state.search.is_empty() {
-            "No processes could be read"
-        } else {
-            "Nothing matches the search"
-        };
+        let none = "No processes could be read";
         p.text(name_x, top + 12.0, w, SIZE_BODY, look.muted, none);
     }
     let total_mem = facts.system.now.mem.2.saturating_mul(1024);
@@ -519,6 +536,30 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
                 continue;
             }
             Row::Group(i) => *i,
+            Row::Proc(i) => {
+                let pr = &facts.procs[*i];
+                let on = state.chosen == Some((pr.pid, pr.start));
+                // set in under its app
+                let (bx, bw) = (x + 28.0, w - 36.0);
+                row_light(p, bx, ry, bw, ROW_H - 2.0, on);
+                p.hits.add(bx, ry, bw, ROW_H, Hit::Row(r));
+                let px = name_x + 20.0;
+                let name_w = cpu_x - px - gap;
+                let color = if on { look.accent_text } else { look.text };
+                p.text(px, ry + 4.0, name_w, SIZE_BODY, color, &pr.name);
+                let pid = format!("PID {}", pr.pid);
+                p.text(px, ry + 22.0, name_w, SIZE_NOTE, look.muted, &pid);
+                p.text(cpu_x, ry + 12.0, cw, SIZE_BODY, look.text, &percent(pr.cpu));
+                p.text(mem_x, ry + 12.0, cw, SIZE_BODY, look.text, &bytes(pr.mem));
+                if has_gpu {
+                    let (s, c) = match pr.gpu.filter(|v| *v >= 0.5) {
+                        Some(v) => (format!("{v:.0}%"), look.text),
+                        None => ("—".to_string(), look.muted),
+                    };
+                    p.text(gpu_x, ry + 12.0, gpu_w, SIZE_BODY, c, &s);
+                }
+                continue;
+            }
         };
         let g = &state.groups[i];
         let on = state.selected.as_ref() == Some(&g.key);
@@ -577,6 +618,108 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
     }
 }
 
+fn detail_width(d: Detail) -> f64 {
+    match d {
+        Detail::Name => 0.0,
+        Detail::Pid | Detail::Parent | Detail::Cpu => 64.0,
+        Detail::Gpu => 56.0,
+        Detail::Memory => 84.0,
+        Detail::User | Detail::Vram => 96.0,
+        Detail::State => 120.0,
+    }
+}
+
+fn detail_value(d: Detail, pr: &Proc, passwd: &str) -> String {
+    match d {
+        Detail::Name => pr.name.to_string(),
+        Detail::Pid => pr.pid.to_string(),
+        Detail::Parent => pr.ppid.to_string(),
+        Detail::User => user_name(passwd, pr.uid).unwrap_or_else(|| pr.uid.to_string()),
+        Detail::State => state_words(pr.state).to_string(),
+        Detail::Cpu => percent(pr.cpu),
+        Detail::Memory => bytes(pr.mem),
+        Detail::Gpu => percent(pr.gpu),
+        Detail::Vram => pr.vram.map_or_else(|| "—".to_string(), bytes),
+    }
+}
+
+/// The Details table under the Processes title: every process on its own row, with the
+/// columns chosen, and the chooser's words above them while it is open.
+fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
+    let look = p.look;
+    let y = PAD;
+    let name_x = x + INSET_X;
+    let right = x + w - INSET_X;
+    let has_gpu = facts.system.now.gpu.is_some();
+    let offered = |d: &Detail| has_gpu || !matches!(d, Detail::Gpu | Detail::Vram);
+    let mut head_y = y + 54.0;
+    if state.choosing_columns {
+        let mut cx = name_x;
+        for d in Detail::CHOICES.into_iter().filter(offered) {
+            let color = if state.columns.contains(&d) {
+                look.accent_text
+            } else {
+                look.muted
+            };
+            cx += p.button(
+                cx,
+                head_y,
+                Side::Left,
+                quiet(d.title(), color),
+                Hit::Column(d),
+            ) + 18.0;
+        }
+        head_y += 34.0;
+    }
+    let shown: Vec<Detail> = state.columns.iter().copied().filter(offered).collect();
+    let gap = 14.0;
+    let mut cx = right - shown.iter().map(|&d| detail_width(d) + gap).sum::<f64>() + gap;
+    let mut columns = vec![(Detail::Name, name_x, (cx - gap - name_x).max(0.0))];
+    for &d in &shown {
+        columns.push((d, cx, detail_width(d)));
+        cx += detail_width(d) + gap;
+    }
+    for &(d, hx, hw) in &columns {
+        let color = if state.table_sort == d || p.hovered(hx, head_y - 4.0, hw, 22.0) {
+            look.text
+        } else {
+            look.muted
+        };
+        p.text(hx, head_y, hw, SIZE_SMALL, color, d.title());
+        p.hits.add(hx, head_y - 4.0, hw, 22.0, Hit::SortTable(d));
+    }
+    let top = head_y + 22.0;
+    p.hits.page = (((y + h - 8.0 - top) / TABLE_ROW_H).floor().max(1.0)) as usize;
+    if state.table.is_empty() {
+        let none = "No processes could be read";
+        p.text(name_x, top + 8.0, w, SIZE_BODY, look.muted, none);
+    }
+    for (n, (r, &i)) in state
+        .table
+        .iter()
+        .enumerate()
+        .skip(state.scroll)
+        .take(p.hits.page)
+        .enumerate()
+    {
+        let ry = top + n as f64 * TABLE_ROW_H;
+        let pr = &facts.procs[i];
+        let on = state.chosen == Some((pr.pid, pr.start));
+        let (bx, bw) = (x + 8.0, w - 16.0);
+        row_light(p, bx, ry, bw, TABLE_ROW_H - 2.0, on);
+        p.hits.add(bx, ry, bw, TABLE_ROW_H, Hit::TableRow(r));
+        for &(d, cx, cw) in &columns {
+            let color = if on && d == Detail::Name {
+                look.accent_text
+            } else {
+                look.text
+            };
+            let v = detail_value(d, pr, facts.passwd);
+            p.text(cx, ry + 4.0, cw, SIZE_SMALL, color, &v);
+        }
+    }
+}
+
 /// An app's processes by name, the one that holds the most first.
 pub fn children(g: &Group, procs: &[Proc]) -> Vec<(String, u64)> {
     let mut by_name: Vec<(&str, usize, u64)> = Vec::new();
@@ -629,52 +772,61 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
         &g.name,
         if stopped { "Stopped" } else { "Running" },
     );
-    let mut cy = y + 54.0;
-    p.text(ix, cy, iw, SIZE_SMALL, look.muted, "CPU, last minute");
-    p.right(right, cy, SIZE_SMALL, look.muted, &percent(g.cpu));
-    if let Some(line) = state.lines.get(&g.key) {
-        // scaled to the app's own busiest second, 10% at least so idle noise stays low
-        p.chart(ix, cy + 20.0, iw, 56.0, line, line.max().max(10.0));
-    }
-    cy += 90.0;
-    let mut rows: Vec<(&str, String)> = vec![("Memory", bytes(g.mem))];
-    if facts.system.now.gpu.is_some() {
-        let mut gpu = percent(g.gpu);
-        if let Some(v) = g.vram.filter(|v| *v > 0) {
-            gpu = format!("{gpu}, {}", bytes(v));
-        }
-        rows.push(("GPU", gpu));
-    }
-    if let Some(d) = g.disk {
-        rows.push(("Disk", format!("{}/s", bytes(d))));
-    }
-    if let Some(s) = facts.started {
-        rows.push(("Started", s.to_string()));
-    }
-    for (k, v) in rows {
-        p.text(ix, cy, iw, SIZE_BODY, look.muted, k);
-        p.right(right, cy, SIZE_BODY, look.text, &v);
-        cy += 24.0;
-    }
-    cy += 10.0;
-    p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Processes");
-    cy += 22.0;
     let bottom = y + h - 70.0;
-    let kids = children(g, facts.procs);
-    let fit = ((bottom - cy) / 19.0).floor().max(0.0) as usize;
-    let shown = if kids.len() > fit {
-        fit.saturating_sub(1)
+    let chosen = facts
+        .details
+        .filter(|d| state.chosen == Some((d.pid, d.start)));
+    let child = chosen.and_then(|d| facts.procs.iter().find(|pr| pr.pid == d.pid));
+    if let (Some(d), Some(pr)) = (chosen, child) {
+        process_details(p, facts, pr, d, (ix, y + 54.0, iw), bottom);
     } else {
-        kids.len()
-    };
-    for (name, mem) in kids.iter().take(shown) {
-        p.text(ix, cy, iw - 70.0, SIZE_SMALL, look.text, name);
-        p.right(right, cy, SIZE_SMALL, look.muted, &bytes(*mem));
-        cy += 19.0;
-    }
-    if shown < kids.len() && fit > 0 {
-        let more = format!("{} more", kids.len() - shown);
-        p.text(ix, cy, iw, SIZE_SMALL, look.muted, &more);
+        let mut cy = y + 54.0;
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, "CPU, last minute");
+        p.right(right, cy, SIZE_SMALL, look.muted, &percent(g.cpu));
+        if let Some(line) = state.lines.get(&g.key) {
+            // scaled to the app's own busiest second, 10% at least so idle noise stays low
+            p.chart(ix, cy + 20.0, iw, 56.0, line, line.max().max(10.0));
+        }
+        cy += 90.0;
+        let mut rows: Vec<(&str, String)> = vec![("Memory", bytes(g.mem))];
+        if facts.system.now.gpu.is_some() {
+            let mut gpu = percent(g.gpu);
+            if let Some(v) = g.vram.filter(|v| *v > 0) {
+                gpu = format!("{gpu}, {}", bytes(v));
+            }
+            rows.push(("GPU", gpu));
+        }
+        if let Some(d) = g.disk {
+            rows.push(("Disk", format!("{}/s", bytes(d))));
+        }
+        if let Some(s) = facts.started {
+            rows.push(("Started", s.to_string()));
+        }
+        for (k, v) in rows {
+            p.text(ix, cy, iw, SIZE_BODY, look.muted, k);
+            p.right(right, cy, SIZE_BODY, look.text, &v);
+            cy += 24.0;
+        }
+        cy += 10.0;
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Processes");
+        p.right(right, cy, SIZE_SMALL, look.muted, "Enter lists them");
+        cy += 22.0;
+        let kids = children(g, facts.procs);
+        let fit = ((bottom - cy) / 19.0).floor().max(0.0) as usize;
+        let shown = if kids.len() > fit {
+            fit.saturating_sub(1)
+        } else {
+            kids.len()
+        };
+        for (name, mem) in kids.iter().take(shown) {
+            p.text(ix, cy, iw - 70.0, SIZE_SMALL, look.text, name);
+            p.right(right, cy, SIZE_SMALL, look.muted, &bytes(*mem));
+            cy += 19.0;
+        }
+        if shown < kids.len() && fit > 0 {
+            let more = format!("{} more", kids.len() - shown);
+            p.text(ix, cy, iw, SIZE_SMALL, look.muted, &more);
+        }
     }
 
     let by = y + h - 56.0;
@@ -705,6 +857,158 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
         "Belongs to the system or another user"
     };
     p.text(ix, by + 28.0, iw, SIZE_NOTE, look.muted, note);
+}
+
+/// A process state letter of `/proc/<pid>/stat` in words.
+fn state_words(state: char) -> &'static str {
+    match state {
+        'R' => "Running",
+        'S' => "Sleeping",
+        'D' => "Waiting for the disk",
+        'T' | 't' => "Stopped",
+        'Z' => "Ended, not yet collected",
+        'I' => "Idle",
+        _ => "Other",
+    }
+}
+
+/// The chosen process's lines in the right card, from `top` down to `bottom`: a line that does
+/// not fit is left out.
+fn process_details(
+    p: &mut Paint,
+    facts: &Facts,
+    pr: &Proc,
+    d: &Details,
+    (ix, top, iw): (f64, f64, f64),
+    bottom: f64,
+) {
+    let look = p.look;
+    let right = ix + iw;
+    let parent = facts.procs.iter().find(|q| q.pid == pr.ppid);
+    let mut pairs: Vec<(&str, String)> = vec![
+        ("PID", pr.pid.to_string()),
+        (
+            "Parent",
+            parent.map_or(pr.ppid.to_string(), |q| format!("{} ({})", q.name, q.pid)),
+        ),
+        ("User", d.user.clone().unwrap_or_else(|| pr.uid.to_string())),
+        ("State", state_words(pr.state).to_string()),
+    ];
+    if let Some(s) = facts.started {
+        pairs.push(("Started", s.to_string()));
+    }
+    if let Some(n) = d.threads {
+        pairs.push(("Threads", n.to_string()));
+    }
+    if let Some(n) = d.nice {
+        let words = match n {
+            0 => "Normal".to_string(),
+            n if n > 0 => format!("Lower ({n})"),
+            n => format!("Higher ({n})"),
+        };
+        pairs.push(("Priority", words));
+    }
+    pairs.push(("CPU", percent(pr.cpu)));
+    if let Some((own, files, shared)) = d.memory {
+        pairs.push(("Own memory", bytes(own)));
+        pairs.push(("Mapped files", bytes(files)));
+        pairs.push(("Shared memory", bytes(shared)));
+    }
+    if let Some(swap) = d.swap {
+        pairs.push(("Swap", bytes(swap)));
+    }
+    if facts.system.now.gpu.is_some() {
+        let mut gpu = percent(pr.gpu);
+        if let Some(v) = pr.vram.filter(|v| *v > 0) {
+            gpu = format!("{gpu}, {}", bytes(v));
+        }
+        pairs.push(("GPU", gpu));
+    }
+    if let Some(rate) = pr.disk {
+        pairs.push(("Disk", format!("{}/s", bytes(rate))));
+    }
+    if let Some((read, written)) = pr.io {
+        pairs.push(("Disk read", bytes(read)));
+        pairs.push(("Disk written", bytes(written)));
+    }
+    if let Some((files, sockets)) = d.files {
+        pairs.push(("Open files", files.to_string()));
+        // network and local (unix) sockets alike: /proc/<pid>/fd does not tell them apart
+        pairs.push(("Sockets", sockets.to_string()));
+    }
+    let long: Vec<(&str, &str)> = [
+        ("Program", d.exe.as_deref()),
+        ("Folder", d.cwd.as_deref()),
+        ("Unit", d.unit.as_deref()),
+        ("Flatpak", d.flatpak.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k, v?)))
+    .collect();
+
+    let mut cy = top;
+    let title = format!("Process {}", pr.name);
+    p.text(ix, cy, iw, SIZE_SMALL, look.muted, &title);
+    cy += 22.0;
+    for (k, v) in pairs {
+        if cy + 19.0 > bottom {
+            return;
+        }
+        let link = k == "Parent" && parent.is_some();
+        let color = if link { look.accent_text } else { look.text };
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, k);
+        p.right(right, cy, SIZE_SMALL, color, &v);
+        if link {
+            p.hits.add(ix, cy - 2.0, iw, 19.0, Hit::Parent);
+        }
+        cy += 19.0;
+    }
+    if let Some(n) = d.nice.filter(|&n| lower(n).is_some()) {
+        if cy + 34.0 > bottom {
+            return;
+        }
+        cy += 8.0;
+        p.button(
+            ix,
+            cy,
+            Side::Left,
+            quiet("Lower priority", look.muted),
+            Hit::Lower(n),
+        );
+        cy += 26.0;
+    }
+    for (k, v) in long {
+        if cy + 38.0 > bottom {
+            return;
+        }
+        let link = k == "Unit";
+        let color = if link { look.accent_text } else { look.text };
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, k);
+        p.text(ix, cy + 17.0, iw, SIZE_SMALL, color, v);
+        if link {
+            p.hits.add(ix, cy + 15.0, iw, 19.0, Hit::Unit);
+        }
+        cy += 40.0;
+    }
+    // last, so the whole line can wrap into the room left
+    if d.command.is_empty() || cy + 38.0 > bottom {
+        return;
+    }
+    p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Command line");
+    p.button(
+        right,
+        cy,
+        Side::Right,
+        quiet("Copy", look.muted),
+        Hit::CopyCommand,
+    );
+    draw::text_wrapped_clipped(
+        p.cr,
+        (ix, cy + 24.0, iw, bottom - cy - 24.0),
+        SIZE_SMALL,
+        look.text,
+        &d.command,
+    );
 }
 
 struct Stat {
@@ -1017,13 +1321,13 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
     let y = PAD;
     p.card(x, y, w, h);
     let (title, hint, loaded, none) = match state.tab {
-        Tab::Services => (
+        Page::Services => (
             "Services",
             "what runs without a window".to_string(),
             state.services.is_some(),
             "No services",
         ),
-        Tab::History => (
+        Page::History => (
             "Last 30 days",
             history_hint(state.history.as_ref(), history::minute_now()),
             state.history.is_some(),
@@ -1072,12 +1376,12 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
         .map_or(0, |u| u.cpu_s);
     for (n, i) in (state.scroll..len).take(p.hits.page).enumerate() {
         let e = match state.tab {
-            Tab::Services => {
+            Page::Services => {
                 let Some(list) = &state.services else { break };
                 let mem = facts.service_mem.get(i).copied().flatten();
                 service_entry(i, &list[i], mem, largest)
             }
-            Tab::History => {
+            Page::History => {
                 let Some(h) = &state.history else { break };
                 history_entry(&h.apps[i], most_cpu)
             }
@@ -1147,6 +1451,498 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
     }
 }
 
+/// A row's name with its note under it, or alone level with the control.
+fn name_and_note(p: &Paint, x: f64, y: f64, w: f64, name: &str, note: &str, color: Rgba) {
+    let name_y = if note.is_empty() { 12.0 } else { 4.0 };
+    p.text(x, y + name_y, w, SIZE_BODY, color, name);
+    p.text(x, y + 22.0, w, SIZE_NOTE, p.look.muted, note);
+}
+
+/// A row's light: the chosen tint when `on`, the hover light under the pointer.
+fn row_light(p: &Paint, x: f64, y: f64, w: f64, h: f64, on: bool) {
+    let look = p.look;
+    if on {
+        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.chosen_fill());
+    } else if p.hovered(x, y, w, h) {
+        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.hover_fill());
+    }
+}
+
+fn switch(p: &Paint, right: f64, y: f64, on: bool) {
+    let look = p.look;
+    let (x, y) = (right - SWITCH_W, y + (SETTING_H - SWITCH_H) / 2.0);
+    let track = if on { look.accent } else { look.track };
+    draw::fill_round_rect(p.cr, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2.0, track);
+    let kx = if on { x + SWITCH_W - 8.0 } else { x + 8.0 };
+    p.cr.new_sub_path();
+    p.cr.arc(kx, y + SWITCH_H / 2.0, 5.5, 0.0, std::f64::consts::TAU);
+    draw::set(p.cr, if on { look.on_accent } else { look.text });
+    let _ = p.cr.fill();
+}
+
+/// A value in a tinted box, its right edge at `right`.
+fn value_box(p: &Paint, right: f64, y: f64, word: &str, color: Rgba) {
+    let look = p.look;
+    let t = Text {
+        size: SIZE_SMALL,
+        bold: false,
+        color,
+        text: word,
+    };
+    let w = (draw::measure(p.cr, &t).0 + 20.0).min(260.0);
+    let (bx, by) = (right - w, y + (SETTING_H - 26.0) / 2.0);
+    draw::fill_round_rect(p.cr, bx, by, w, 26.0, look.small_radius, look.chosen_fill());
+    draw::text_max(p.cr, bx + 10.0, by + 5.0, w - 20.0, &t);
+}
+
+/// What a Settings row says under its name: which shortcut has the keys just pressed, that a
+/// change waits for a restart or a login, or the table's words.
+fn row_note(state: &State, r: &pages::Row) -> String {
+    if let Some(c) = state.conflict.as_ref().filter(|c| c.key == r.key) {
+        return format!(
+            "{} is used by {}",
+            keys::chord_words(&c.chord),
+            c.other.name
+        );
+    }
+    if state.waiting.contains(&r.key) {
+        match r.after {
+            After::Login => return "At the next login".into(),
+            After::Restart => return "At the next start".into(),
+            _ => {}
+        }
+    }
+    r.says.into()
+}
+
+/// The About page's facts, the updates and its buttons, above its one row; returns where the
+/// rows start.
+fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top: f64) -> f64 {
+    let look = p.look;
+    let (tx, vx, right) = (x + INSET_X, x + INSET_X + 140.0, x + w - INSET_X);
+    let Some(a) = &state.about else {
+        p.text(tx, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        return top + LINE_H;
+    };
+    let sys = facts.system;
+    let cpu = (sys.cpu_name.as_ref()).map(|n| format!("{n}, {} threads", sys.threads));
+    let mem = (sys.now.mem.2 > 0).then(|| bytes(sys.now.mem.2 * 1024));
+    let rows = [
+        ("System", a.system.clone()),
+        ("Processor", cpu),
+        ("Memory", mem),
+        ("Graphics", sys.gpu_name.clone()),
+        ("Infynitae", a.version.clone()),
+        ("Time zone", a.time_zone.clone()),
+    ];
+    let mut y = top;
+    // a fact nothing could read is left out
+    for (name, value) in rows.iter().filter_map(|(n, v)| Some((n, v.as_ref()?))) {
+        p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, name);
+        p.text(vx, y + 7.0, right - vx, SIZE_BODY, look.text, value);
+        y += LINE_H;
+    }
+    // the status file stays as it was when the checks were turned off
+    let checking = (state.config.as_ref()).is_none_or(|c| is_on(c.value("UPDATE_CHECK")));
+    let words = if checking {
+        about::updates_words(&a.updates)
+    } else {
+        String::new()
+    };
+    let u = a.updates;
+    let waiting = checking && u.system.unwrap_or(0) + u.infynitae.unwrap_or(0) > 0;
+    p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, "Updates");
+    p.text(
+        vx,
+        y + 7.0,
+        right - vx - 100.0,
+        SIZE_BODY,
+        look.text,
+        &words,
+    );
+    let update = if waiting {
+        strong("Update", look.accent_text)
+    } else {
+        quiet("Update", look.text)
+    };
+    p.button(right, y + 7.0, Side::Right, update, Hit::Run(Act::Update));
+    y += LINE_H + 8.0;
+    let mut bx = tx;
+    let undo = (a.last_change.as_ref()).map(|(k, old)| about::undo_words(k, old));
+    let buttons = [
+        Some(("Open the config file".to_string(), Act::OpenConfig)),
+        Some(("Save my settings".to_string(), Act::Save)),
+        undo.map(|u| (u, Act::Undo)),
+    ];
+    for (word, act) in buttons.iter().flatten() {
+        bx += p.button(
+            bx,
+            y + 7.0,
+            Side::Left,
+            quiet(word, look.text),
+            Hit::Run(*act),
+        ) + 24.0;
+    }
+    y += LINE_H;
+    if let Some(name) = &a.saved {
+        let saved = format!("Last saved to Documents/Infynitae/{name}");
+        p.text(tx, y + 4.0, right - tx, SIZE_SMALL, look.muted, &saved);
+        y += LINE_H;
+    }
+    y + 8.0
+}
+
+/// Each screen's name and what it shows, then a line per field with its choices in a row,
+/// wrapped where the card ends; the choice in effect in the accent colour.
+fn screens_block(p: &mut Paint, state: &State, x: f64, w: f64, top: f64) -> f64 {
+    let look = p.look;
+    let (tx, vx, right) = (x + INSET_X, x + INSET_X + 140.0, x + w - INSET_X);
+    let (Some(screens), Some(cfg)) = (&state.screens, &state.config) else {
+        p.text(tx, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        return top + LINE_H;
+    };
+    let mut y = top;
+    for (i, s) in screens.iter().enumerate() {
+        let used = p.text(tx, y + 7.0, w, SIZE_BODY, look.text, &s.title());
+        p.text(
+            tx + used + 16.0,
+            y + 7.0,
+            right - tx - used - 16.0,
+            SIZE_BODY,
+            look.muted,
+            &s.model,
+        );
+        y += LINE_H;
+        for field in Field::ALL {
+            let Some(choices) = s.choices(field, cfg, screens.len() == 1) else {
+                continue;
+            };
+            p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, field.name());
+            let mut bx = vx;
+            for (c, (_, word)) in choices.words.iter().enumerate() {
+                let t = Text {
+                    size: SIZE_BODY,
+                    bold: false,
+                    color: look.text,
+                    text: word,
+                };
+                if bx > vx && bx + draw::measure(p.cr, &t).0 > right {
+                    (bx, y) = (vx, y + LINE_H);
+                }
+                let word = if choices.on == Some(c) {
+                    strong(word, look.accent_text)
+                } else {
+                    quiet(word, look.text)
+                };
+                bx += p.button(bx, y + 7.0, Side::Left, word, Hit::Screen(i, field, c)) + 24.0;
+            }
+            y += LINE_H;
+        }
+        y += 8.0;
+    }
+    y
+}
+
+/// The open Settings page: its rows under their headings, each with its control at the right.
+fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
+    let look = p.look;
+    let y = PAD;
+    p.card(x, y, w, h);
+    p.title(x, y, w, state.tab.title(), "");
+    let top = y + 50.0;
+    let top = match state.tab {
+        Page::About => about_facts(p, state, facts, x, w, top),
+        Page::Display => screens_block(p, state, x, w, top),
+        _ => top,
+    };
+    let bottom = y + h - 8.0;
+    p.hits.page = ((bottom - top) / SETTING_H).floor().max(1.0) as usize;
+    let Some(cfg) = &state.config else {
+        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        return;
+    };
+    let lines = state.lines();
+    if lines.is_empty() {
+        let none = "Nothing on this page applies to this computer";
+        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, none);
+    }
+    let (lx, lw) = (x + 8.0, w - 16.0);
+    let right = x + w - INSET_X;
+    let mut ly = top;
+    for line in lines.iter().skip(state.scroll) {
+        let lh = match line {
+            Line::Setting(_) => SETTING_H,
+            _ => LINE_H,
+        };
+        if ly + lh > bottom {
+            break;
+        }
+        match *line {
+            Line::Heading(hd) => {
+                p.text(x + INSET_X, ly + 14.0, w, SIZE_SMALL, look.muted, hd);
+            }
+            Line::Choice(i, c) => {
+                let r = &state.shown[i];
+                let (value, word) = r.choices()[c];
+                let on = cfg.value(r.key) == value;
+                row_light(p, lx + 24.0, ly, lw - 24.0, LINE_H - 2.0, on);
+                let color = if on { look.accent_text } else { look.text };
+                p.text(x + INSET_X + 24.0, ly + 7.0, w, SIZE_BODY, color, word);
+                p.hits
+                    .add(lx + 24.0, ly, lw - 24.0, LINE_H, Hit::Choice(r.key, c));
+            }
+            Line::Setting(i) => {
+                let r = &state.shown[i];
+                row_light(p, lx, ly, lw, SETTING_H - 2.0, state.marked == Some(r.key));
+                let edit = edits::edit(r);
+                let value = edits::shown_value(r, cfg);
+                let control_w = match edit {
+                    Edit::Switch { .. } => SWITCH_W,
+                    Edit::Slide { .. } => SLIDER_W + VALUE_W,
+                    _ => 270.0,
+                };
+                let name_w = right - control_w - 20.0 - (x + INSET_X);
+                name_and_note(
+                    p,
+                    x + INSET_X,
+                    ly,
+                    name_w,
+                    r.name,
+                    &row_note(state, r),
+                    look.text,
+                );
+                let row = (lx, ly, lw, SETTING_H);
+                match edit {
+                    Edit::Switch { .. } => {
+                        switch(p, right, ly, edits::is_switched_on(r, cfg));
+                        p.hits.add(row.0, row.1, row.2, row.3, Hit::Switch(r.key));
+                    }
+                    Edit::Pick(_) => {
+                        value_box(p, right, ly, &value, look.accent_text);
+                        p.hits.add(row.0, row.1, row.2, row.3, Hit::Pick(r.key));
+                    }
+                    Edit::Slide { .. } => {
+                        let tx = right - VALUE_W - SLIDER_W;
+                        let mid = ly + SETTING_H / 2.0;
+                        let part = edits::slide_part(r, cfg);
+                        draw::fill_round_rect(p.cr, tx, mid - 2.0, SLIDER_W, 4.0, 2.0, look.track);
+                        let filled = (SLIDER_W * part).max(4.0);
+                        draw::fill_round_rect(p.cr, tx, mid - 2.0, filled, 4.0, 2.0, look.accent);
+                        p.cr.new_sub_path();
+                        p.cr.arc(tx + SLIDER_W * part, mid, 6.0, 0.0, std::f64::consts::TAU);
+                        draw::set(p.cr, look.text);
+                        let _ = p.cr.fill();
+                        p.right(right, ly + 12.0, SIZE_BODY, look.text, &value);
+                        p.hits.add(tx, ly, SLIDER_W, SETTING_H, Hit::Slide(r.key));
+                    }
+                    Edit::Step { .. } => {
+                        let mut bx = right;
+                        bx -= p.button(
+                            bx,
+                            ly + 12.0,
+                            Side::Right,
+                            quiet("+", look.text),
+                            Hit::Step(r.key, 1),
+                        ) + 14.0;
+                        bx -= p.right(bx, ly + 12.0, SIZE_BODY, look.text, &value) + 14.0;
+                        p.button(
+                            bx,
+                            ly + 12.0,
+                            Side::Right,
+                            quiet("−", look.text),
+                            Hit::Step(r.key, -1),
+                        );
+                    }
+                    Edit::Chord(_) if state.conflict.as_ref().is_some_and(|c| c.key == r.key) => {
+                        let swap = strong("Swap", look.accent_text);
+                        let bx = right - p.button(right, ly + 12.0, Side::Right, swap, Hit::Swap);
+                        let cancel = quiet("Cancel", look.muted);
+                        p.button(bx - 20.0, ly + 12.0, Side::Right, cancel, Hit::Cancel);
+                    }
+                    Edit::Chord(_) if state.capturing == Some(r.key) => {
+                        let (bw, by) = (260.0, ly + (SETTING_H - 26.0) / 2.0);
+                        let bx = right - bw;
+                        draw::stroke_round_rect(
+                            p.cr,
+                            bx,
+                            by,
+                            bw,
+                            26.0,
+                            look.small_radius,
+                            look.accent,
+                        );
+                        p.text(
+                            bx + 10.0,
+                            by + 5.0,
+                            bw - 20.0,
+                            SIZE_SMALL,
+                            look.muted,
+                            "Press the new keys",
+                        );
+                    }
+                    Edit::Chord(_) => {
+                        let (word, color) = if value.is_empty() {
+                            ("Not set", look.muted)
+                        } else {
+                            (value.as_str(), look.accent_text)
+                        };
+                        value_box(p, right, ly, word, color);
+                        p.hits.add(row.0, row.1, row.2, row.3, Hit::Capture(r.key));
+                    }
+                    Edit::Text => match &state.typing {
+                        Some((key, text)) if *key == r.key => {
+                            let (bw, by) = (260.0, ly + (SETTING_H - 26.0) / 2.0);
+                            let bx = right - bw;
+                            draw::stroke_round_rect(
+                                p.cr,
+                                bx,
+                                by,
+                                bw,
+                                26.0,
+                                look.small_radius,
+                                look.accent,
+                            );
+                            let used =
+                                p.text(bx + 10.0, by + 5.0, bw - 24.0, SIZE_SMALL, look.text, text);
+                            draw::vline(p.cr, bx + 11.0 + used, by + 5.0, 16.0, look.text);
+                            p.hits.add(row.0, row.1, row.2, row.3, Hit::Type(r.key));
+                        }
+                        _ => {
+                            let (word, color) = if value.is_empty() {
+                                ("Not set", look.muted)
+                            } else {
+                                (value.as_str(), look.accent_text)
+                            };
+                            value_box(p, right, ly, word, color);
+                            p.hits.add(row.0, row.1, row.2, row.3, Hit::Type(r.key));
+                        }
+                    },
+                }
+            }
+        }
+        ly += lh;
+    }
+}
+
+/// What a result says: its name, the line under it, and its value at the right.
+fn answer_words(state: &State, facts: &Facts, a: &Answer) -> (String, String, String) {
+    match a {
+        Answer::Setting(page, key) => {
+            let Some(r) = state.shown.iter().find(|r| r.key == *key) else {
+                return (key.to_string(), String::new(), String::new());
+            };
+            let section = if r.heading.is_empty() {
+                page.title().to_string()
+            } else {
+                format!("{}, {}", page.title(), r.heading)
+            };
+            let value = match (&state.config, edits::edit(r)) {
+                (Some(cfg), Edit::Switch { .. }) if edits::is_switched_on(r, cfg) => "On".into(),
+                (Some(_), Edit::Switch { .. }) => "Off".into(),
+                (Some(cfg), _) => edits::shown_value(r, cfg),
+                (None, _) => String::new(),
+            };
+            (r.name.to_string(), section, value)
+        }
+        Answer::Page(page) => (page.title().to_string(), String::new(), String::new()),
+        Answer::File(i) => {
+            let e = &state.file_keys[*i];
+            let value = state
+                .config
+                .as_ref()
+                .map_or(String::new(), |c| c.value(&e.key).to_string());
+            let name = if e.comment.is_empty() {
+                &e.key
+            } else {
+                &e.comment
+            };
+            (
+                name.clone(),
+                format!("In the config file as {}", e.key),
+                value,
+            )
+        }
+        Answer::App(key) => match state.group_of(key) {
+            Some(g) => (
+                g.name.to_string(),
+                group_note(g, facts.procs),
+                percent(g.cpu),
+            ),
+            None => (String::new(), String::new(), String::new()),
+        },
+        Answer::Service(i) => match state.services.as_ref().and_then(|v| v.get(*i)) {
+            Some(s) => (s.name.clone(), s.unit.clone(), String::new()),
+            None => (String::new(), String::new(), String::new()),
+        },
+        Answer::Start(i) => match state.startup.as_ref().and_then(|s| s.items.get(*i)) {
+            Some(item) => (item.name.clone(), "Starts at login".into(), String::new()),
+            None => (String::new(), String::new(), String::new()),
+        },
+    }
+}
+
+/// The search's results under Settings, Tasks and Running now, the one Enter opens tinted.
+fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
+    let look = p.look;
+    let y = PAD;
+    p.card(x, y, w, h);
+    p.title(x, y, w, "Search", "Enter opens, Escape clears");
+    let top = y + 50.0;
+    let bottom = y + h - 8.0;
+    if state.found.is_empty() {
+        let none = if state.config.is_none() {
+            "Reading"
+        } else {
+            "Nothing matches"
+        };
+        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, none);
+        return;
+    }
+    // each result's top, with a heading line where its group starts
+    let mut tops = Vec::with_capacity(state.found.len());
+    let mut ly = 0.0;
+    for (n, f) in state.found.iter().enumerate() {
+        if n == 0 || state.found[n - 1].group != f.group {
+            ly += LINE_H;
+        }
+        tops.push(ly);
+        ly += SETTING_H;
+    }
+    // the result Enter opens stays in sight
+    let shift = (tops[state.found_at] + SETTING_H - (bottom - top)).max(0.0);
+    let right = x + w - INSET_X;
+    for (n, f) in state.found.iter().enumerate() {
+        let ry = top + tops[n] - shift;
+        if n == 0 || state.found[n - 1].group != f.group {
+            let hy = ry - LINE_H;
+            if hy >= top {
+                let heading = match f.group {
+                    Heading::Settings => "Settings",
+                    Heading::Tasks => "Tasks",
+                    Heading::Running => "Running now",
+                };
+                p.text(x + INSET_X, hy + 14.0, w, SIZE_SMALL, look.muted, heading);
+            }
+        }
+        if ry < top || ry + SETTING_H > bottom {
+            continue;
+        }
+        row_light(
+            p,
+            x + 8.0,
+            ry,
+            w - 16.0,
+            SETTING_H - 2.0,
+            n == state.found_at,
+        );
+        let (name, note, value) = answer_words(state, facts, &f.item);
+        let value_w = p.right(right, ry + 12.0, SIZE_BODY, look.muted, &value);
+        let name_w = right - value_w - 20.0 - (x + INSET_X);
+        name_and_note(p, x + INSET_X, ry, name_w, &name, &note, look.text);
+        p.hits.add(x + 8.0, ry, w - 16.0, SETTING_H, Hit::Found(n));
+    }
+}
+
 pub fn render(
     cr: &Context,
     look: &Look,
@@ -1172,16 +1968,21 @@ pub fn render(
         let x = PAD + NAV_W + PAD;
         let w = width - x - PAD;
         let h = height - 2.0 * PAD;
+        if !state.search.is_empty() {
+            results(&mut p, state, facts, x, w, h);
+            return p.hits;
+        }
         match state.tab {
-            Tab::Processes => {
+            Page::Processes => {
                 let list_w = w - ASIDE_W - PAD;
                 process_list(&mut p, state, facts, x, list_w, h);
                 aside(&mut p, state, facts, x + list_w + PAD, h);
             }
-            Tab::Performance => performance(&mut p, state, facts, x, w),
-            Tab::Startup | Tab::Services | Tab::History => {
+            Page::Performance => performance(&mut p, state, facts, x, w),
+            Page::Startup | Page::Services | Page::History => {
                 entry_list(&mut p, state, facts, x, w, h)
             }
+            _ => settings_page(&mut p, state, facts, x, w, h),
         }
         p.hits
     })
@@ -1191,7 +1992,7 @@ pub fn render(
 mod tests {
     use super::*;
     use crate::lists::Startup;
-    use crate::state::tests::sample;
+    use crate::state::tests::{sample, with_config};
 
     #[test]
     fn writes_sizes_the_way_the_list_shows_them() {
@@ -1217,6 +2018,8 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            passwd: "",
+            details: None,
         };
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
         let cr = Context::new(&surface).unwrap();
@@ -1224,9 +2027,9 @@ mod tests {
         let hits = render(&cr, &look, &state, &facts, 1280.0, 820.0, None);
         let (x, y) = hits.center_of(Hit::End).unwrap();
         assert_eq!(hits.at(x, y), Some(Hit::End));
-        assert!(hits.center_of(Hit::Tab(Tab::Services)).is_some());
+        assert!(hits.center_of(Hit::Tab(Page::Services)).is_some());
 
-        state.tab = Tab::Startup;
+        state.tab = Page::Startup;
         state.startup = Some(Startup {
             items: vec![StartItem {
                 name: "Discord".into(),
@@ -1238,9 +2041,9 @@ mod tests {
         });
         let hits = render(&cr, &look, &state, &facts, 960.0, 620.0, None);
         assert!(hits.center_of(Hit::Toggle(0)).is_some());
-        state.tab = Tab::Performance;
+        state.tab = Page::Performance;
         render(&cr, &look, &state, &facts, 960.0, 620.0, None);
-        state.tab = Tab::History;
+        state.tab = Page::History;
         state.history = Some(History {
             apps: vec![Use {
                 name: "Firefox".into(),
@@ -1250,7 +2053,7 @@ mod tests {
             since: Some(0),
         });
         let hits = render(&cr, &look, &state, &facts, 960.0, 620.0, None);
-        assert!(hits.center_of(Hit::Tab(Tab::History)).is_some());
+        assert!(hits.center_of(Hit::Tab(Page::History)).is_some());
     }
 
     #[test]
@@ -1270,8 +2073,10 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            passwd: "",
+            details: None,
         };
-        state.tab = Tab::History;
+        state.tab = Page::History;
         state.history = Some(History {
             apps: vec![Use {
                 name: "Firefox".into(),
@@ -1319,14 +2124,16 @@ mod tests {
                 spaces: &[],
                 service_mem,
                 started: None,
+                passwd: "",
+                details: None,
             };
             read_view(state, &facts, 0)
         };
         let mb = 1024 * 1024;
         assert_eq!(view(&state, &procs, &[]), None);
-        state.tab = Tab::Performance;
+        state.tab = Page::Performance;
         assert_eq!(view(&state, &procs, &[]), None);
-        state.tab = Tab::Services;
+        state.tab = Page::Services;
         let first = view(&state, &procs, &[Some(100 * mb), Some(10 * mb)]);
         assert!(first.is_some());
         assert_eq!(
@@ -1372,5 +2179,250 @@ mod tests {
             history_hint(Some(&h(now - 29 * day)), now),
             "CPU time per app"
         );
+    }
+
+    fn no_facts<R>(procs: &[Proc], then: impl FnOnce(&Facts) -> R) -> R {
+        let system = SystemReader::new(
+            "/nonexistent".into(),
+            std::path::Path::new("/nonexistent"),
+            "",
+            std::path::Path::new("/nonexistent"),
+        );
+        let lines = Lines::default();
+        then(&Facts {
+            procs,
+            system: &system,
+            lines: &lines,
+            spaces: &[],
+            service_mem: &[],
+            started: None,
+            passwd: "",
+            details: None,
+        })
+    }
+
+    #[test]
+    fn every_settings_page_draws_each_control_where_its_click_lands() {
+        let (mut state, procs) = with_config();
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        for page in Page::ALL.into_iter().filter(|p| !p.is_task()) {
+            state.open_page(page);
+            let hits = no_facts(&procs, |f| {
+                render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+            });
+            let shown = state.lines().into_iter().take(hits.page);
+            for line in shown {
+                let Line::Setting(i) = line else { continue };
+                let r = &state.shown[i];
+                let hit = match edits::edit(r) {
+                    Edit::Switch { .. } => Hit::Switch(r.key),
+                    Edit::Pick(_) => Hit::Pick(r.key),
+                    Edit::Slide { .. } => Hit::Slide(r.key),
+                    Edit::Step { .. } => Hit::Step(r.key, 1),
+                    Edit::Text => Hit::Type(r.key),
+                    Edit::Chord(_) => Hit::Capture(r.key),
+                };
+                let (x, y) = hits
+                    .center_of(hit)
+                    .unwrap_or_else(|| panic!("{page:?}: no {hit:?} drawn"));
+                assert_eq!(hits.at(x, y), Some(hit));
+            }
+        }
+    }
+
+    #[test]
+    fn display_draws_each_screens_choices_where_their_clicks_land() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::Display);
+        let snapshot = r#"{"outputs":[{"name":"DP-1","mode":[2560,1440],"refresh_mhz":144000},
+            {"name":"DP-2","mode":[1920,1080],"refresh_mhz":60000}]}"#;
+        let wlr = r#"[{"name":"DP-1","modes":[{"width":2560,"height":1440,"refresh":144.0},
+            {"width":2560,"height":1440,"refresh":60.0},{"width":1920,"height":1080,"refresh":60.0}]}]"#;
+        state.screens = crate::screens::parse(snapshot, wlr);
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        // DP-1 has wlr-randr's lists; DP-2 only its scale
+        let drawn = [
+            Hit::Screen(0, Field::Resolution, 1),
+            Hit::Screen(0, Field::Rate, 1),
+            Hit::Screen(0, Field::Scale, 3),
+            Hit::Screen(0, Field::Turned, 3),
+            Hit::Screen(1, Field::Scale, 2),
+        ];
+        for hit in drawn {
+            let (x, y) = hits
+                .center_of(hit)
+                .unwrap_or_else(|| panic!("no {hit:?} drawn"));
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
+        assert_eq!(hits.center_of(Hit::Screen(1, Field::Resolution, 0)), None);
+    }
+
+    #[test]
+    fn about_draws_its_facts_and_each_button_where_its_click_lands() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::About);
+        state.about = Some(about::About {
+            system: Some("CachyOS, kernel 7.3.7".into()),
+            last_change: Some(("DARK".into(), "true".into())),
+            ..Default::default()
+        });
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        let acts = [Act::Update, Act::OpenConfig, Act::Save, Act::Undo];
+        for hit in acts
+            .map(Hit::Run)
+            .into_iter()
+            .chain([Hit::Switch("UPDATE_CHECK")])
+        {
+            let (x, y) = hits.center_of(hit).unwrap_or_else(|| panic!("no {hit:?}"));
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
+    }
+
+    #[test]
+    fn a_slider_click_writes_the_value_at_that_point() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::Display);
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        let hit = Hit::Slide("NIGHT_LIGHT_TEMP");
+        let (x, y) = hits.center_of(hit).unwrap();
+        assert!((hits.along(x, y) - 0.5).abs() < 0.01);
+        let r = *state
+            .shown
+            .iter()
+            .find(|r| r.key == "NIGHT_LIGHT_TEMP")
+            .unwrap();
+        let Edit::Slide { min, max, .. } = edits::edit(&r) else {
+            panic!("NIGHT_LIGHT_TEMP is not a slider")
+        };
+        state.slide("NIGHT_LIGHT_TEMP", hits.along(x, y));
+        let now: f64 = state
+            .config
+            .as_ref()
+            .unwrap()
+            .value("NIGHT_LIGHT_TEMP")
+            .parse()
+            .unwrap();
+        assert!(
+            (now - (min + max) / 2.0).abs() <= (max - min) / 20.0,
+            "{now}"
+        );
+    }
+
+    #[test]
+    fn search_results_draw_in_place_of_the_page_and_open_on_click() {
+        let (mut state, procs) = with_config();
+        for c in "wallpaer".chars() {
+            state.press(crate::state::Press::Char(c), 10, &procs);
+        }
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        let hits = no_facts(&procs, |f| {
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        assert!(hits.center_of(Hit::End).is_none());
+        let (x, y) = hits.center_of(Hit::Found(0)).unwrap();
+        let hit = hits.at(x, y).unwrap();
+        assert_eq!(hit, Hit::Found(0));
+        state.click(hit, &procs);
+        assert_eq!(state.tab, Page::Appearance);
+    }
+
+    #[test]
+    fn a_chosen_process_shows_its_details_and_its_links_land_where_drawn() {
+        let (mut state, procs) = sample();
+        let firefox = state
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if &*state.groups[*i].name == "Firefox"))
+            .unwrap();
+        state.click(Hit::Row(firefox), &procs);
+        state.click(Hit::Row(firefox), &procs);
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        let draw = |state: &State, details: Option<&Details>| {
+            let system = SystemReader::new(
+                "/nonexistent".into(),
+                std::path::Path::new("/nonexistent"),
+                "",
+                std::path::Path::new("/nonexistent"),
+            );
+            let facts = Facts {
+                procs: &procs,
+                system: &system,
+                lines: &Lines::default(),
+                spaces: &[],
+                service_mem: &[],
+                started: None,
+                passwd: "",
+                details,
+            };
+            render(&cr, &Look::default(), state, &facts, 1280.0, 820.0, None)
+        };
+        // the process row lands where it is drawn
+        let hits = draw(&state, None);
+        let (x, y) = hits.center_of(Hit::Row(firefox + 2)).unwrap();
+        state.click(hits.at(x, y).unwrap(), &procs);
+        assert_eq!(state.chosen, Some((21, 21)));
+        assert!(draw(&state, None).center_of(Hit::Parent).is_none());
+
+        let details = Details {
+            pid: 21,
+            start: 21,
+            user: Some("vy".to_string()),
+            threads: Some(31),
+            nice: Some(0),
+            memory: Some((200 << 20, 10 << 20, 2 << 20)),
+            swap: Some(0),
+            files: Some((12, 3)),
+            command: "/usr/lib/firefox/firefox -contentproc".to_string(),
+            exe: Some("/usr/lib/firefox/firefox".to_string()),
+            cwd: Some("/home/vy".to_string()),
+            unit: Some("app-firefox@1.service".to_string()),
+            flatpak: None,
+        };
+        let hits = draw(&state, Some(&details));
+        // the window acts on these: it holds the details they name
+        for hit in [Hit::Unit, Hit::CopyCommand, Hit::Lower(0)] {
+            let (x, y) = hits.center_of(hit).unwrap();
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
+        let (x, y) = hits.center_of(Hit::Parent).unwrap();
+        state.click(hits.at(x, y).unwrap(), &procs);
+        assert_eq!(state.chosen, Some((20, 20)));
+    }
+
+    #[test]
+    fn the_details_table_and_its_chooser_land_where_drawn() {
+        let (mut state, procs) = sample();
+        state.click(Hit::Table, &procs);
+        state.click(Hit::Columns, &procs);
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        assert!(hits.center_of(Hit::Row(1)).is_none());
+        for hit in [
+            Hit::Table,
+            Hit::Column(Detail::Parent),
+            Hit::SortTable(Detail::Memory),
+            Hit::TableRow(4),
+        ] {
+            let (x, y) = hits.center_of(hit).unwrap();
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
     }
 }

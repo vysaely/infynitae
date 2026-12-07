@@ -1,5 +1,5 @@
-//! What reaches past the window: signals to processes, a folder opened in the file manager, a
-//! unit's log in the terminal.
+//! What reaches past the window: signals and priorities of processes, a folder opened in the file
+//! manager, a unit's log in the terminal, the clipboard.
 
 use crate::procs::parse_pid_stat;
 use crate::state::Signal;
@@ -16,11 +16,7 @@ pub fn send(proc_dir: &Path, signal: Signal, name: &str, pids: &[(u32, u64)]) ->
     let mut denied = 0;
     let mut failed = None;
     for &(pid, start) in pids {
-        let same = std::fs::read_to_string(proc_dir.join(pid.to_string()).join("stat"))
-            .ok()
-            .as_deref()
-            .and_then(parse_pid_stat)
-            .is_some_and(|s| s.start == start);
+        let same = same_process(proc_dir, pid, start);
         let Ok(raw) = libc::pid_t::try_from(pid) else {
             continue;
         };
@@ -51,6 +47,43 @@ pub fn send(proc_dir: &Path, signal: Signal, name: &str, pids: &[(u32, u64)]) ->
     }
 }
 
+/// Whether `pid` is still the process that started at `start`, not a new one that took its number.
+fn same_process(proc_dir: &Path, pid: u32, start: u64) -> bool {
+    std::fs::read_to_string(proc_dir.join(pid.to_string()).join("stat"))
+        .ok()
+        .as_deref()
+        .and_then(parse_pid_stat)
+        .is_some_and(|s| s.start == start)
+}
+
+/// Gives `(pid, start)` the nice value `nice`. Only a higher value (a lower priority) is asked for:
+/// anyone may lower their own processes, and raising one back needs root.
+pub fn lower_priority(proc_dir: &Path, pid: u32, start: u64, nice: i32) -> Result<(), String> {
+    if !same_process(proc_dir, pid, start) {
+        return Err("The process has ended".into());
+    }
+    let who = libc::id_t::try_from(pid).map_err(|e| e.to_string())?;
+    // SAFETY: setpriority(2) takes plain integers and touches no memory of ours
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, who, nice) } == 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    Err(match err.raw_os_error() {
+        Some(libc::EPERM) | Some(libc::EACCES) => {
+            "Not allowed to change its priority: it belongs to another user or the system".into()
+        }
+        Some(libc::ESRCH) => "The process has ended".into(),
+        _ => format!("Could not change its priority: {err}"),
+    })
+}
+
+/// Puts `text` on the clipboard through wl-copy, which stays to serve it.
+pub fn copy(text: &str) -> Result<(), String> {
+    let mut c = Command::new("wl-copy");
+    c.arg("--").arg(text);
+    start(c, "wl-copy")
+}
+
 /// The folder of the program `pid` runs.
 pub fn program_folder(proc_dir: &Path, pid: u32) -> Result<PathBuf, String> {
     let exe = std::fs::read_link(proc_dir.join(pid.to_string()).join("exe")).map_err(|_| {
@@ -72,6 +105,50 @@ fn start(mut command: Command, what: &str) -> Result<(), String> {
     // reaped off the window's thread: it lasts as long as what it opened
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// Starts a shell command line and lets it run on its own.
+pub fn open_shell(line: &str, what: &str) -> Result<(), String> {
+    let mut c = Command::new("sh");
+    c.arg("-c").arg(line);
+    start(c, what)
+}
+
+/// Runs a shell line and waits for it (a Settings change, a save, an undo): call it off the
+/// window's thread. `what` says what failed ("Could not change DARK").
+pub fn run_waiting(line: &str, what: &str) -> Result<(), String> {
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg(line)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("{what}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{what}: the command ended with {status}"))
+    }
+}
+
+/// The next keys pressed, as the compositor reads them without acting on them (`infynitae msg
+/// capture-chord`, which gives up after 10 seconds): call it off the window's thread. None when
+/// the capture was cancelled.
+pub fn capture_chord() -> Result<Option<String>, String> {
+    let out = Command::new("infynitae")
+        .args(["msg", "capture-chord"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not ask the compositor for the keys: {e}"))?;
+    if out.status.success() {
+        return Ok(Some(
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ));
+    }
+    match String::from_utf8_lossy(&out.stderr).trim() {
+        "cancelled" => Ok(None),
+        "timeout" => Err("No keys were pressed within 10 seconds".into()),
+        e => Err(format!("Could not take the keys: {e}")),
+    }
 }
 
 /// Opens `dir` in the file manager the desktop uses for folders.
@@ -147,6 +224,43 @@ mod tests {
         assert!(today.ends_with(" today"), "{today}");
         let earlier = started_words(boot, 6000, 100.0, boot + 3 * 86400).unwrap();
         assert!(earlier.contains(", "), "{earlier}");
+    }
+
+    fn nice_of(pid: u32) -> i32 {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        // the 19th field; the name before it is in parentheses and may hold spaces
+        let rest = &stat[stat.rfind(')').unwrap() + 2..];
+        rest.split(' ').nth(16).unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn lowers_the_priority_of_the_listed_process() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let start = parse_pid_stat(&stat).unwrap().start;
+        let before = nice_of(pid);
+        assert!(before < 19, "at nice 19 there is no lower priority to give");
+        let to = before + 1;
+        assert_eq!(lower_priority(Path::new("/proc"), pid, start, to), Ok(()));
+        assert_eq!(nice_of(pid), to);
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn leaves_the_priority_of_a_new_process_on_the_same_pid() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let start = parse_pid_stat(&stat).unwrap().start;
+        let before = nice_of(pid);
+        assert!(before < 19, "at nice 19 there is no lower priority to give");
+        let to = before + 1;
+        assert!(lower_priority(Path::new("/proc"), pid, start + 1, to).is_err());
+        assert_eq!(nice_of(pid), before);
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     /// A stand-in /proc: a pid whose start differs is another process and gets no signal.

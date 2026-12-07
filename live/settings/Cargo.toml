@@ -1,0 +1,15 @@
+# The settings' row tables (and their search) that the edge's Settings cards (live/edge-apps) and
+# the System window (live/tasks) share: a library of their own, std only, outside the compositor
+# workspace.
+[package]
+name = "infynitae-settings"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Infynitae's settings as tables: key, label, control, reload"
+
+[lib]
+path = "src/lib.rs"
+
+# not a member of the compositor's workspace
+[workspace]

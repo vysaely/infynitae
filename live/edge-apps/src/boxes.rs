@@ -294,21 +294,6 @@ mod tests {
         );
     }
 
-    fn hit_center(dump: &str, prefix: &str) -> (f64, f64) {
-        let line = dump
-            .lines()
-            .find(|l| l.starts_with(prefix))
-            .unwrap_or_else(|| panic!("missing line starting with {prefix:?} in:\n{dump}"));
-        let nums: Vec<f64> = line
-            .split_whitespace()
-            .rev()
-            .take(4)
-            .filter_map(|s| s.parse().ok())
-            .collect();
-        assert_eq!(nums.len(), 4, "bad box coordinates on line: {line}");
-        (nums[3] + nums[1] * 0.5, nums[2] + nums[0] * 0.5)
-    }
-
     fn draw_dump(sh: &mut Shell) -> String {
         sh.open_ms = f64::INFINITY;
         let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1920, 1080).unwrap();
@@ -318,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn text_dumps_query_labels_and_plocate_note() {
+    fn text_dumps_query_and_labels() {
         let apps = vec![crate::app::App {
             id: "org.alacritty.Alacritty".into(),
             name: "Alacritty".into(),
@@ -369,50 +354,6 @@ mod tests {
                 |l| l.starts_with("label apps/results ") && l.ends_with(" files alpha-doc.txt")
             ),
             "{res_dump}"
-        );
-
-        let mut cfg = crate::cards::settings_rows::ConfigData {
-            now: std::collections::HashMap::new(),
-            default: std::collections::HashMap::new(),
-            programs: std::collections::HashSet::new(),
-        };
-        let screens = crate::cards::settings_display::ScreensData::default();
-        assert!(sh.toggle_named_on(None, "settings"));
-        sh.apply("settings", "config", &cfg as &dyn std::any::Any);
-        sh.apply("settings", "screens", &screens as &dyn std::any::Any);
-        sh.type_text("night light");
-        let disp_dump = draw_dump(&mut sh);
-        assert!(disp_dump.contains("query night light\n"), "{disp_dump}");
-        assert!(
-            disp_dump.contains("label settings/all 400100 Night light warmth\n"),
-            "{disp_dump}"
-        );
-
-        assert!(sh.toggle_named_on(None, "settings"));
-        assert!(sh.toggle_named_on(None, "settings"));
-        sh.apply("settings", "config", &cfg as &dyn std::any::Any);
-        sh.apply("settings", "screens", &screens as &dyn std::any::Any);
-        let groups_dump = draw_dump(&mut sh);
-        assert!(
-            groups_dump.contains("label settings/all 6 Apps\n"),
-            "{groups_dump}"
-        );
-        let (ax, ay) = hit_center(&groups_dump, "hit settings/all 6 ");
-        assert!(sh.click(1920.0, 1080.0, ax, ay, crate::card::Button::Left));
-        let missing_dump = draw_dump(&mut sh);
-        assert!(
-            missing_dump.contains(
-                "note settings/all Searching files by name needs plocate, which is not installed\n"
-            ),
-            "{missing_dump}"
-        );
-
-        cfg.programs.insert("plocate".into());
-        sh.apply("settings", "config", &cfg as &dyn std::any::Any);
-        let present_dump = draw_dump(&mut sh);
-        assert!(
-            !present_dump.contains("Searching files by name needs plocate"),
-            "{present_dump}"
         );
     }
 }

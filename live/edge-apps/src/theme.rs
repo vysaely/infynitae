@@ -102,11 +102,6 @@ pub struct Theme {
     pub font: String,
 }
 
-/// `true` when `fg` has at least 3:1 WCAG contrast on opaque `bg` (`Theme`'s readable check).
-pub fn is_readable(fg: Rgba, bg: Rgba) -> bool {
-    fg.contrast(bg.alpha(1.0)) >= 3.0
-}
-
 /// `fg` mixed toward `toward` in tenths until WCAG contrast on opaque `bg` reaches `min`.
 fn readable_contrast(fg: Rgba, bg: Rgba, toward: Rgba, min: f64) -> Rgba {
     let opaque = bg.alpha(1.0);
@@ -255,6 +250,11 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `true` when `fg` has at least 3:1 WCAG contrast on opaque `bg`.
+    fn is_readable(fg: Rgba, bg: Rgba) -> bool {
+        fg.contrast(bg.alpha(1.0)) >= 3.0
+    }
 
     #[test]
     fn the_look_prints_as_shell_lines() {

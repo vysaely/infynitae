@@ -1,9 +1,11 @@
 //! One window: started again, it focuses the open one through the compositor's shell socket
-//! (`$XDG_RUNTIME_DIR/infynitae/shell.sock`, the one `infynitae msg` talks to) and exits.
+//! (`$XDG_RUNTIME_DIR/infynitae/shell.sock`, the one `infynitae msg` talks to) and exits. With
+//! `--page` it first tells the open window which page to show, over a socket of its own.
 
+use infynitae_settings::pages::Page;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,6 +17,61 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 pub fn shell_socket() -> Option<PathBuf> {
     let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
     Some(PathBuf::from(run).join("infynitae/shell.sock"))
+}
+
+/// Where an open window takes the page a later `--page` asks for.
+pub fn page_socket() -> Option<PathBuf> {
+    let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
+    Some(PathBuf::from(run).join("infynitae/tasks-page.sock"))
+}
+
+/// Tells the open window to show `page`; false when no window listens.
+pub fn send_page(socket: &Path, page: Page) -> bool {
+    UnixStream::connect(socket)
+        .and_then(|mut s| {
+            s.set_write_timeout(Some(TIMEOUT))?;
+            s.write_all(format!("{}\n", page.id()).as_bytes())
+        })
+        .is_ok()
+}
+
+/// Listens for later `--page` starts. A socket file nobody answers on is left from a window
+/// that ended without removing it, and is replaced.
+pub fn listen(socket: &Path) -> std::io::Result<UnixListener> {
+    if UnixStream::connect(socket).is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "another task manager window takes --page",
+        ));
+    }
+    match std::fs::remove_file(socket) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    if let Some(dir) = socket.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let listener = UnixListener::bind(socket)?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+/// The page a later start sent, from its one line; none from a window's `listen` that only
+/// looked whether another window listens.
+pub fn read_page(stream: UnixStream) -> Result<Option<Page>, String> {
+    let failed = |e: std::io::Error| format!("Could not read the page asked for: {e}");
+    stream.set_nonblocking(false).map_err(failed)?;
+    stream.set_read_timeout(Some(TIMEOUT)).map_err(failed)?;
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(failed)?;
+    match line.trim() {
+        "" => Ok(None),
+        id => Page::from_id(id)
+            .map(Some)
+            .ok_or_else(|| format!("No page is called {id}")),
+    }
 }
 
 /// The `[instance, element]` id of a window of this app in a `snapshot` reply.
@@ -102,6 +159,32 @@ mod tests {
         assert_eq!(asked[1]["cmd"], "focus");
         assert_eq!(asked[1]["element"], json!([4, 9]));
         assert!(!focus_open_window(&dir.join("missing.sock")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_later_start_hands_its_page_to_the_open_window() {
+        let dir = std::env::temp_dir().join(format!("infynitae_tasks_page_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("infynitae/tasks-page.sock");
+        assert!(!send_page(&path, Page::Windows));
+        // a window that ended left its socket file behind. A datagram socket stands in for it: a
+        // closed listener's copy can live on for a moment in a child another test is starting
+        // (between its fork and exec), and a connect to it would then succeed
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        drop(std::os::unix::net::UnixDatagram::bind(&path).unwrap());
+        assert!(path.exists());
+        let listener = listen(&path).unwrap();
+        assert_eq!(
+            listen(&path).unwrap_err().kind(),
+            std::io::ErrorKind::AddrInUse
+        );
+        assert!(send_page(&path, Page::Windows));
+        // first the third listen's look, then the page
+        let (stream, _) = listener.accept().unwrap();
+        assert_eq!(read_page(stream), Ok(None));
+        let (stream, _) = listener.accept().unwrap();
+        assert_eq!(read_page(stream), Ok(Some(Page::Windows)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

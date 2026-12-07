@@ -15,6 +15,8 @@ path = "src/main.rs"
 cairo-rs = "0.20"
 # the /proc and sysfs readers it shares with the edge's monitor cards
 infynitae-sysread = { path = "../sysread" }
+# the settings tables, their search and the config reading and writing it shares with the edge
+infynitae-settings = { path = "../settings" }
 libc = "0.2"
 pango = "0.20"
 pangocairo = "0.20"

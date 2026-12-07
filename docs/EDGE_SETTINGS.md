@@ -1,12 +1,10 @@
 # Settings in the edge (2026-11-13)
 
-State (2026-11-28): all 14 Settings cards (`settings/all`, `settings/appearance`, `settings/wallpaper`,
-`settings/fonts`, `settings/display`, `settings/input`, `settings/windows`, `settings/keys`,
-`settings/defaults`, `settings/games`, `settings/lock`, `settings/privacy`, `settings/recording`,
-`settings/advanced`, plus `settings/about`) are built in `live/edge-apps/src/cards/settings*.rs`
-with VM tests (`tools/vm-edge/psettings.py`, `pkeys.py`, `ppicker.py`, `pprofile.py`). `settings/all`
-groups Appearance, Wallpaper and Fonts under one `Personalization` row (11 groups covering 13 child
-cards), and `settings/about` also handles Save/Load settings and waiting update counts.
+State (2026-12-07): the `settings/*` cards and the Settings panel are removed. Their rows are the
+System window's Settings pages (`infynitae-tasks`, Super+Shift+Escape, `--page <id>`), built from the
+same tables, now in `live/settings/src/pages/`; one search there replaces "In the file", and a config
+key on no page opens the editor at its line. The edge keeps the Network, Bluetooth, Power mode, Quick
+and Sound cards; links that opened a Settings card open the System window at that page.
 
 The rest of this document is the plan as written before building. Infynitae has no settings window: the settings are lines in
 `~/.config/infynitae/config` (defaults and comments in `config/config`) and `live/settings.sh` changes

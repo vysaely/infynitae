@@ -16,14 +16,8 @@ pub(crate) fn home_from(val: Option<&OsStr>) -> Option<PathBuf> {
     val.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Expands a leading `~`, `$HOME`, or `${HOME}` (exact match or followed by `/`) against `$HOME`,
-/// returning the trimmed input as a `PathBuf` when `HOME` is unset or empty or no prefix matches.
-pub fn expand_home(raw: &str) -> PathBuf {
-    expand_home_with(raw, home().as_deref())
-}
-
-/// Like [`expand_home`], using `home` instead of reading `$HOME`. An empty `home` path is treated
-/// the same as `None`.
+/// Expands a leading `~`, `$HOME`, or `${HOME}` (exact match or followed by `/`) against `home`,
+/// returning the trimmed input as a `PathBuf` when `home` is `None` or empty or no prefix matches.
 pub fn expand_home_with(raw: &str, home: Option<&Path>) -> PathBuf {
     let trimmed = raw.trim();
     let Some(base) = home.filter(|h| !h.as_os_str().is_empty()).map(clean_base) else {
@@ -77,27 +71,6 @@ pub fn runtime_path(name: &str) -> PathBuf {
     runtime_dir().join(name)
 }
 
-/// `$XDG_RUNTIME_DIR` when non-empty, otherwise `$HOME/.cache`, or [`runtime_dir`] (`/tmp`) when
-/// both `XDG_RUNTIME_DIR` and `HOME` are unset or empty. Matches `${XDG_RUNTIME_DIR:-$HOME/.cache}`
-/// in the shell helpers while avoiding a relative `.cache` path when `HOME` is missing.
-pub fn runtime_or_cache_dir() -> PathBuf {
-    runtime_or_cache_dir_from(
-        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-        home().as_deref(),
-    )
-}
-
-pub(crate) fn runtime_or_cache_dir_from(
-    xdg_runtime_dir: Option<&OsStr>,
-    home: Option<&Path>,
-) -> PathBuf {
-    if let Some(dir) = xdg_runtime_dir.filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    home.filter(|h| !h.as_os_str().is_empty())
-        .map_or_else(|| runtime_dir_from(xdg_runtime_dir), |h| h.join(".cache"))
-}
-
 /// `$XDG_STATE_HOME` when non-empty, otherwise `$HOME/.local/state`, or `None` when both
 /// `XDG_STATE_HOME` and `HOME` are unset or empty.
 pub fn state_dir() -> Option<PathBuf> {
@@ -118,19 +91,7 @@ pub(crate) fn state_dir_from(
         .map(|h| h.join(".local/state"))
 }
 
-/// The Infynitae checkout the desktop scripts run from, as they resolve it: the one install.sh
-/// recorded in `~/.config/infynitae/checkout` (its first line), else `~/infynitae`.
-pub fn checkout_dir(home: &Path) -> PathBuf {
-    std::fs::read_to_string(home.join(".config/infynitae/checkout"))
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .next()
-                .filter(|l| !l.is_empty())
-                .map(PathBuf::from)
-        })
-        .unwrap_or_else(|| home.join("infynitae"))
-}
+pub use infynitae_settings::config::checkout_dir;
 
 #[cfg(test)]
 mod tests {
@@ -170,10 +131,6 @@ mod tests {
                 state_dir_from(Some(OsStr::new("")), no_home),
                 None,
                 "empty XDG_STATE_HOME falls back to HOME, yielding None when HOME is missing"
-            );
-            assert_eq!(
-                runtime_or_cache_dir_from(None, no_home),
-                PathBuf::from("/tmp")
             );
         }
     }
@@ -242,15 +199,6 @@ mod tests {
         assert_eq!(
             state_dir_from(Some(OsStr::new("/custom/state")), home),
             Some(PathBuf::from("/custom/state"))
-        );
-
-        assert_eq!(
-            runtime_or_cache_dir_from(None, home),
-            PathBuf::from("/home/alice/.cache")
-        );
-        assert_eq!(
-            runtime_or_cache_dir_from(Some(OsStr::new("/run/user/1000")), home),
-            PathBuf::from("/run/user/1000")
         );
     }
 

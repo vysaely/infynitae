@@ -2,14 +2,13 @@
 //! grouped by area with live `BIND_*` / `EXEC_*` overrides from the config.
 
 use crate::card::{Cx, Hits, Rect};
-use crate::cards::settings_keys::{
-    self, chord_cap_labels, draw_key_caps, measure_caps_width, row_matches, KeyRow, ShortcutGroup,
-    CAP_GAP,
-};
 use crate::draw::{self, Text, PAD_X, PAD_Y};
 use crate::shell::OutputId;
 use crate::ui::{self, TextField};
 use cairo::Context;
+use infynitae_settings::pages::keys::{
+    chord_cap_labels, row_matches, shortcut_rows, KeyRow, TABLES,
+};
 use std::collections::HashMap;
 
 pub const HIT_CHANGE: u32 = 1;
@@ -57,7 +56,7 @@ impl ShortcutsOverlay {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GroupSection {
-    pub group: ShortcutGroup,
+    pub heading: &'static str,
     pub rows: Vec<KeyRow>,
 }
 
@@ -69,14 +68,14 @@ fn is_modifier_word(w: &str) -> bool {
 }
 
 pub(crate) fn visible_sections(keys: &HashMap<String, String>, query: &str) -> Vec<GroupSection> {
-    let all = settings_keys::shortcut_rows(Some(keys), None);
+    let all = shortcut_rows(keys);
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut out = Vec::new();
-    for group in ShortcutGroup::ALL {
-        let group_title = group.title().to_lowercase();
+    for (heading, _) in TABLES {
+        let group_title = heading.to_lowercase();
         let rows: Vec<KeyRow> = all
             .iter()
-            .filter(|r| r.group == group && !r.chords.is_empty())
+            .filter(|r| r.heading == heading && !r.chords.is_empty())
             .filter(|r| {
                 if words.is_empty() {
                     return true;
@@ -95,7 +94,7 @@ pub(crate) fn visible_sections(keys: &HashMap<String, String>, query: &str) -> V
             .cloned()
             .collect();
         if !rows.is_empty() {
-            out.push(GroupSection { group, rows });
+            out.push(GroupSection { heading, rows });
         }
     }
     out
@@ -249,7 +248,7 @@ pub fn draw(
                         size: draw::SIZE_SMALL,
                         bold: true,
                         color: th.muted,
-                        text: section.group.title(),
+                        text: section.heading,
                     },
                 );
             }
@@ -274,7 +273,7 @@ pub fn draw(
                         }
                         let caps = chord_cap_labels(chord);
                         let caps_w = measure_caps_width(cr, cx, &caps);
-                        draw_key_caps(cr, cx, row_r, x_right, &caps, false);
+                        draw_key_caps(cr, cx, row_r, x_right, &caps);
                         x_right -= caps_w;
                     }
                     let label_max_w = (x_right - CAP_GAP - view.0 - 8.0).max(60.0);
@@ -301,6 +300,79 @@ pub fn draw(
     r
 }
 
+const CAP_H: f64 = 22.0;
+const CAP_PAD_X: f64 = 6.0;
+const CAP_GAP: f64 = 4.0;
+const CAP_MIN_W: f64 = 22.0;
+
+fn cap_widths(cr: &Context, cx: &Cx, caps: &[&str]) -> Vec<f64> {
+    caps.iter()
+        .map(|label| {
+            let tw = draw::measure(
+                cr,
+                &Text {
+                    size: draw::SIZE_NOTE,
+                    bold: false,
+                    color: cx.theme.text,
+                    text: label,
+                },
+            )
+            .0;
+            (tw + 2.0 * CAP_PAD_X).max(CAP_MIN_W)
+        })
+        .collect()
+}
+
+fn measure_caps_width(cr: &Context, cx: &Cx, caps: &[&str]) -> f64 {
+    if caps.is_empty() {
+        return 0.0;
+    }
+    let ws = cap_widths(cr, cx, caps);
+    ws.iter().sum::<f64>() + CAP_GAP * (ws.len().saturating_sub(1) as f64)
+}
+
+/// A chord's keys as caps, right-aligned at `x_right` and centred in `row_rect`'s height.
+fn draw_key_caps(cr: &Context, cx: &Cx, row_rect: Rect, x_right: f64, caps: &[&str]) {
+    if caps.is_empty() {
+        return;
+    }
+    let th = cx.theme;
+    let ws = cap_widths(cr, cx, caps);
+    let cy = row_rect.1 + (row_rect.3 - CAP_H) / 2.0;
+    let r = th.small_radius().min(5.0);
+    let mut x = x_right;
+    for (&label, &cw) in caps.iter().rev().zip(ws.iter().rev()) {
+        x -= cw;
+        draw::round_rect(cr, x.round(), cy.round(), cw.round(), CAP_H, r);
+        draw::set(cr, th.track);
+        let _ = cr.fill_preserve();
+        cr.new_path();
+        draw::round_rect(
+            cr,
+            x.round() + 0.5,
+            cy.round() + 0.5,
+            cw.round() - 1.0,
+            CAP_H - 1.0,
+            (r - 0.5).max(0.0),
+        );
+        draw::set(cr, th.edge);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+        draw::text_center(
+            cr,
+            x + cw / 2.0,
+            cy + (CAP_H - 14.0) / 2.0,
+            &Text {
+                size: draw::SIZE_NOTE,
+                bold: false,
+                color: th.text,
+                text: label,
+            },
+        );
+        x -= CAP_GAP;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,7 +388,7 @@ mod tests {
     fn groups_all_five_categories_and_includes_shortcuts_key() {
         let keys = HashMap::new();
         let sections = visible_sections(&keys, "");
-        let titles: Vec<&str> = sections.iter().map(|s| s.group.title()).collect();
+        let titles: Vec<&str> = sections.iter().map(|s| s.heading).collect();
         assert_eq!(
             titles,
             [
@@ -327,10 +399,7 @@ mod tests {
                 "System",
             ]
         );
-        let sys = sections
-            .iter()
-            .find(|s| s.group == ShortcutGroup::System)
-            .unwrap();
+        let sys = sections.iter().find(|s| s.heading == "System").unwrap();
         let self_row = sys.rows.iter().find(|r| r.key == "BIND_SHORTCUTS").unwrap();
         assert_eq!(
             self_row.chords,
@@ -344,10 +413,7 @@ mod tests {
             "BIND_TERMINAL=\"SUPER+T\"\nBIND_RELOAD=\"none\"\nEXEC_BROWSER=\"SUPER+B:firefox\"\n",
         );
         let sections = visible_sections(&cfg.keys, "");
-        let apps = sections
-            .iter()
-            .find(|s| s.group == ShortcutGroup::Apps)
-            .unwrap();
+        let apps = sections.iter().find(|s| s.heading == "Apps").unwrap();
         let term = apps.rows.iter().find(|r| r.key == "BIND_TERMINAL").unwrap();
         assert_eq!(term.chords, vec!["SUPER+T".to_string()]);
         assert!(!visible_sections(&cfg.keys, "super+q")
@@ -357,10 +423,7 @@ mod tests {
         assert_eq!(browser.name, "firefox");
         assert_eq!(browser.chords, vec!["SUPER+B".to_string()]);
 
-        let sys = sections
-            .iter()
-            .find(|s| s.group == ShortcutGroup::System)
-            .unwrap();
+        let sys = sections.iter().find(|s| s.heading == "System").unwrap();
         assert!(!sys.rows.iter().any(|r| r.key == "BIND_RELOAD"));
     }
 
@@ -369,7 +432,7 @@ mod tests {
         let keys = HashMap::new();
         let sections = visible_sections(&keys, "screenshot");
         assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].group, ShortcutGroup::Screenshots);
+        assert_eq!(sections[0].heading, "Screenshots and recording");
 
         assert!(visible_sections(&keys, "zzzznotashortcut").is_empty());
     }

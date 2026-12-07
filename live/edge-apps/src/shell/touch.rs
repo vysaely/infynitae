@@ -352,12 +352,12 @@ mod tests {
     #[test]
     fn touch_tap_toggles_switch_and_clears_hover_without_sticking() {
         // B4: touch down/up on a switch taps it and leaves no pointer/hover stuck.
-        use crate::cards::settings_rows::ConfigData;
-        let mut sh = shell("SUPER+A top right 380 settings/games");
-        let mut data = ConfigData::default();
-        data.programs.insert("gamemoded".into());
-        data.default.insert("GAME_MODE".into(), "false".into());
-        sh.apply("settings", "config", &data as &dyn std::any::Any);
+        let mut sh = shell("SUPER+A top right 380 settings/quick=dnd");
+        sh.apply(
+            "settings",
+            "quick",
+            &crate::cards::quick::QuickData::default() as &dyn std::any::Any,
+        );
         let idx = sh
             .panels
             .iter()
@@ -375,8 +375,8 @@ mod tests {
             f[0].2
                 .list
                 .iter()
-                .find(|(id, _)| *id == 101)
-                .expect("GAME_MODE switch hit")
+                .find(|(id, _)| *id == 30)
+                .expect("do-not-disturb switch hit")
                 .1
         };
         let sx = switch_r.0 + switch_r.2 / 2.0;
@@ -389,7 +389,7 @@ mod tests {
         assert!(
             sh.actions
                 .iter()
-                .any(|(a, ..)| matches!(a, Action::Run(cmd) if cmd.contains("GAME_MODE") && cmd.contains("true"))),
+                .any(|(a, ..)| matches!(a, Action::Run(cmd) if cmd.contains("do-not-disturb"))),
             "tap on switch must queue toggle command: {:?}",
             sh.actions
         );
@@ -401,17 +401,17 @@ mod tests {
     #[test]
     fn touch_vertical_drag_on_non_draggable_scrolls_panel_without_tapping() {
         // B4: vertical touch drag starting on a switch/button scrolls the panel and does not click.
-        use crate::cards::settings_rows::ConfigData;
         let mut sh = Shell::new(
             Config::from_text(
-                "PANEL_CONTROL=\"SUPER+A top right 380 settings/games settings/power settings/session\"\n",
+                "PANEL_CONTROL=\"SUPER+A top right 380 settings/quick=dnd,nightlight,keyboard,replay settings/power settings/session\"\n",
             ),
             Vec::new(),
         );
-        let mut data = ConfigData::default();
-        data.programs.insert("gamemoded".into());
-        data.default.insert("GAME_MODE".into(), "false".into());
-        sh.apply("settings", "config", &data as &dyn std::any::Any);
+        sh.apply(
+            "settings",
+            "quick",
+            &crate::cards::quick::QuickData::default() as &dyn std::any::Any,
+        );
         sh.apply(
             "settings",
             "power",
@@ -433,7 +433,7 @@ mod tests {
             .2
             .list
             .iter()
-            .find(|(id, _)| *id == 101)
+            .find(|(id, _)| *id == 30)
             .unwrap()
             .1;
         let sx = switch_r.0 + switch_r.2 / 2.0;
@@ -452,9 +452,8 @@ mod tests {
     #[test]
     fn touch_drag_on_slider_moves_it_and_cancel_clears_state() {
         // B4: touch drag on a slider moves it; touch_cancel drops pressed/drag state without sticking.
-        use crate::cards::settings_rows::ConfigData;
         use crate::cards::sound::{Brightness, VolumeData};
-        let mut sh = shell("SUPER+A top right 380 sound/volume settings/input");
+        let mut sh = shell("SUPER+A top right 380 sound/volume");
         sh.apply(
             "sound",
             "volume",
@@ -470,10 +469,6 @@ mod tests {
             "brightness",
             &Brightness(None) as &dyn std::any::Any,
         );
-        let mut data = ConfigData::default();
-        data.default
-            .insert("KEYBOARD_REPEAT_DELAY".into(), "400".into());
-        sh.apply("settings", "config", &data as &dyn std::any::Any);
         let idx = sh
             .panels
             .iter()
@@ -506,35 +501,23 @@ mod tests {
         assert_eq!(sh.pointer, None);
         sh.actions.clear();
 
-        // 2) Start touch drag on settings/input slider (commits only on release), then touch_cancel.
-        let input_slider_r = sh.frame.borrow()[1]
-            .2
-            .list
-            .iter()
-            .find(|(id, _)| sh.frame.borrow()[1].2.is_draggable(*id))
-            .expect("input slider marked draggable")
-            .1;
-        let iy = input_slider_r.1 + input_slider_r.3 / 2.0;
-        assert!(sh.touch_down(
-            1280.0,
-            800.0,
-            2,
-            input_slider_r.0 + input_slider_r.2 * 0.2,
-            iy
-        ));
-        assert!(sh.touch_motion(2, input_slider_r.0 + input_slider_r.2 * 0.9, iy));
+        // 2) Start another touch drag on it, then touch_cancel: nothing stays pressed or hovered
+        // and nothing more is sent.
+        assert!(sh.touch_down(1280.0, 800.0, 2, vol_r.0 + vol_r.2 * 0.2, sy));
+        assert!(sh.touch_motion(2, vol_r.0 + vol_r.2 * 0.9, sy));
         assert!(sh.pressed.is_some());
+        sh.actions.clear();
         assert!(sh.touch_cancel());
         assert_eq!(sh.pressed, None);
         assert_eq!(sh.pointer, None);
         assert!(sh.hovered.is_empty());
         assert!(
             sh.actions.is_empty(),
-            "cancelled slider drag must not commit: {:?}",
+            "a cancel sends nothing: {:?}",
             sh.actions
         );
-        // Subsequent pointer motion only hovers and must not drag or commit the cancelled slider.
-        assert!(sh.pointer_motion(1280.0, 800.0, input_slider_r.0 + 10.0, iy));
+        // Subsequent pointer motion only hovers and must not drag the cancelled slider.
+        assert!(sh.pointer_motion(1280.0, 800.0, vol_r.0 + 10.0, sy));
         assert_eq!(sh.pressed, None);
         assert!(!sh.release());
         assert!(sh.actions.is_empty());

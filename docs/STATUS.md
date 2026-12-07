@@ -221,6 +221,18 @@ These pass the test suite but have not run on a real screen or device yet:
   it. Display tools and VNC servers (wayvnc) can also drive the pointer
   (`zwlr_virtual_pointer_v1`). Tested end to end on a private bus against a headless compositor,
   not yet with a real app.
+- **System window** (2026-12-07, branch `claude/inf-system-window`): `infynitae-tasks` (Super+Shift+Escape)
+  has the Tasks pages and 12 Settings pages (Display, Appearance, Windows, Keyboard and mouse,
+  Shortcuts, Default apps, Games, Recording, Lock and sleep, Privacy, Advanced, About and updates)
+  built from the shared tables in `live/settings`, and one search in the sidebar over settings,
+  pages and running apps. `infynitae-tasks --page <id>` opens a page, or hands it to the open
+  window; Super+I opens Display. The edge `settings/*` cards and the Settings panel are removed;
+  the edge's links open the System window at the page. On Processes, a chosen process shows its
+  start, swap, open files and sockets; it can be given a lower priority (nice 10, then 19; raising
+  is not offered), its command line copied, and its unit opened on Services. "Details" in the
+  Processes header swaps the apps for a table of every process with sortable, chosen columns
+  (off by default). Tested by the crate tests of `live/tasks`,
+  `live/settings` and `live/edge-apps`; not tried on a screen.
 - **Screen sharing and app screenshots without xdg-desktop-portal-wlr** (2026-11-28):
   `infynitae-portal` streams a screen or a window to PipeWire itself (GPU buffers when the app
   takes them) and takes an app's screenshot with `infynitae-shot`; wlr is no longer started.

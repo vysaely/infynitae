@@ -558,7 +558,7 @@ DRIVE_NAMES="roman"
     # options: roman  · label (mounted under /run/media by the drive's label)
 
 UPDATE_CHECK="true"
-    # Check for waiting Arch and Infynitae updates every 6 hours and show them in This PC [use]
+    # Check for waiting Arch and Infynitae updates every 6 hours and show them in About and updates [use]
     # default: true
     # options: true  · false
 
@@ -623,14 +623,13 @@ FAVORITES=""
 #   (module@half for a half); the line from before is kept in ~/.config/infynitae/panels.backup.
 #   A line written with places (module@x,y,WxH, the older editor) is read in order, side by side
 #   modules as halves. An open list (networks, devices, sound, replay) opens beside the panel.
-# Five panels are built in (the first four follow EDGE_POSITION, bottom by default); a line for one
-# of them changes only what it says (PANEL_CONTROL="left" moves it and keeps its key and modules).
+# Four panels are built in (they follow EDGE_POSITION, bottom by default); a line for one of them
+# changes only what it says (PANEL_CONTROL="left" moves it and keeps its key and modules).
 # Any other name is a new panel:
 #   PANEL_APPS="SUPER+W bottom center search favorites apps"
 #   PANEL_CONTROL="SUPER+A bottom right hover clock volume media wifi bluetooth dnd nightlight keyboard osk power replay tray notifications session"
 #   PANEL_WINDOWS="SUPER+L bottom center hover search windows"
 #   PANEL_CLIPBOARD="SUPER+V bottom center search clipboard"
-#   PANEL_SETTINGS="SUPER+I top center 440 apps/search=settings settings/all settings/about"
 #   PANEL_MEDIA="SUPER+N right center 320 volume tray"      a panel of your own
 # In every panel: arrows move to the nearest item, Enter does it, Shift+Enter or a right click its
 # second action (a switch's list, a tray app's menu), typing searches, Escape closes.
@@ -894,7 +893,7 @@ XWAYLAND_KEYS="modifiers"
 
 # ═══ Advanced ═════════════════════════════════════════════════════════════════════ [save] ═══
 # Workarounds for particular apps, drivers and GPUs, and commands that replace a built-in part.
-# The Settings app shows them under Advanced.
+# The System window shows them on its Advanced page.
 
 CLIP_TO_GEOMETRY="true"
     # Windows are drawn only inside their own edges, not in the margins apps keep for shadows

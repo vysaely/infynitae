@@ -52,7 +52,7 @@ impl Locator {
     }
 
     /// Cancels the run before and searches `query` (nothing for an empty one); `done` gets the
-    /// answer on the worker thread. plocate not installed: no answer (Settings, Apps says so).
+    /// answer on the worker thread. plocate not installed: no answer.
     pub fn start(&mut self, query: &str, done: impl FnOnce(Located) + Send + 'static) {
         self.cancel();
         let terms: Vec<String> = query.split_whitespace().map(str::to_string).collect();

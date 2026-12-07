@@ -697,44 +697,46 @@ pub fn resolve_key_binding(
 mod tests {
     use super::*;
 
-    /// The edge's Shortcuts card keeps its own list of these actions with their default chords
-    /// (`live/edge-apps/src/cards/settings_keys.rs`, `ACTIONS`). This reads that file and fails
-    /// when it names an action or a chord this module does not have (audit U12).
+    /// The System window's Shortcuts page keeps its own list of these actions with their default
+    /// chords (`live/settings/src/pages/keys.rs`, one `bind("BIND_<action>", name, &[chords])`
+    /// each). This reads that file and fails when it names an action or a chord this module does
+    /// not have (audit U12).
     #[test]
-    fn edge_shortcut_list_matches_the_built_in_chords() {
-        let edge = include_str!("../../../../live/edge-apps/src/cards/settings_keys.rs");
+    fn shortcuts_page_list_matches_the_built_in_chords() {
+        let page = include_str!("../../../../live/settings/src/pages/keys.rs");
         let mut listed = Vec::new();
-        let mut action = None;
-        for line in edge.lines().map(str::trim) {
-            if let Some(rest) = line.strip_prefix("action: \"") {
-                action = rest.split('"').next();
-            } else if let Some(rest) = line.strip_prefix("defaults: &[") {
-                let name = action
-                    .take()
-                    .expect("an action line before each defaults line");
-                let chords: Vec<&str> = rest.split('"').skip(1).step_by(2).collect();
-                listed.push((name, chords));
-            }
+        for call in page
+            .split("bind(")
+            .filter(|c| c.trim_start().starts_with("\"BIND_"))
+        {
+            let call = &call[..call.find(']').expect("each bind call ends with its chords")];
+            let strings: Vec<&str> = call.split('"').skip(1).step_by(2).collect();
+            let name = strings[0]
+                .strip_prefix("BIND_")
+                .expect("a bind key starts with BIND_");
+            listed.push((name, strings[2..].to_vec()));
         }
         for (name, chords) in &listed {
             let (_, want) = ACTION_NAMES
                 .iter()
                 .find(|(n, _)| n == name)
-                .unwrap_or_else(|| panic!("the edge lists {name}, which ACTION_NAMES lacks"));
+                .unwrap_or_else(|| {
+                    panic!("the Shortcuts page lists {name}, which ACTION_NAMES lacks")
+                });
             for text in chords {
                 let c =
                     parse_chord(text).unwrap_or_else(|| panic!("{name}: {text} does not parse"));
                 assert_eq!(
                     resolve_key_binding(c.key, c.mods, false),
                     Some(*want),
-                    "the edge shows {text} for {name}"
+                    "the Shortcuts page shows {text} for {name}"
                 );
             }
         }
         for (name, _) in ACTION_NAMES {
             assert!(
                 listed.iter().any(|(n, _)| n == name),
-                "the edge's list lacks {name}"
+                "the Shortcuts page lacks {name}"
             );
         }
         // and every chord this module binds to a named action is shown for it; a key that does the
@@ -766,7 +768,7 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "bound here, not shown by the edge: {missing:?}"
+            "bound here, not shown on the Shortcuts page: {missing:?}"
         );
     }
 

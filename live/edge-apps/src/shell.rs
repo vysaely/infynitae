@@ -1219,30 +1219,15 @@ impl Shell {
         }
     }
 
-    pub fn open_settings_keys(&mut self, output: Option<OutputId>) -> bool {
-        let target = output.or(self.shortcuts.output).or(self.last_output);
-        let idx = self
-            .panels
-            .iter()
-            .position(|p| p.panel.name == "settings")
-            .or_else(|| {
-                self.panels.iter().position(|p| {
-                    p.cards
-                        .iter()
-                        .any(|c| c.word.owner == "settings" && c.word.kind == "all")
-                })
-            });
-        let Some(idx) = idx else {
-            return false;
-        };
+    /// The overlay's Change: the System window's Shortcuts page, the overlay closed.
+    pub fn open_keys_page(&mut self) -> bool {
         let _ = self.close_shortcuts();
-        if !self.open_panel_on(target, idx, false, Instant::now()) {
-            return false;
-        }
-        let key_kind = crate::cards::settings_keys::KIND.id;
-        for pc in &mut self.panels[idx].cards {
-            pc.card.apply("open_child", &key_kind);
-        }
+        self.actions.push((
+            Action::RunBackground(crate::cards::settings::open_system_page("keys")),
+            "shortcuts".into(),
+            "settings",
+            &[],
+        ));
         true
     }
 
@@ -1265,9 +1250,6 @@ impl Shell {
                     pc.card.panel_closed();
                 }
             }
-        }
-        if was && self.live {
-            crate::cards::settings_about::clear_load_state();
         }
         let had_wm = self.window_menu.take().is_some();
         let had_shortcuts = self.shortcuts.close();
@@ -1807,7 +1789,7 @@ mod tests {
     #[test]
     fn a_card_of_an_extra_left_out_of_the_build_is_not_shown() {
         let sh = shell(
-            "SUPER+A top right media steam/games settings/games discord/messages calendar/clock",
+            "SUPER+A top right media steam/games settings/power discord/messages calendar/clock",
         );
         let control = sh.panels.iter().find(|p| p.panel.name == "control");
         let shown: Vec<String> = control
@@ -1819,7 +1801,7 @@ mod tests {
         let want: Vec<&str> = [
             ("music/playing", cfg!(feature = "music")),
             ("steam/games", cfg!(feature = "games")),
-            ("settings/games", true),
+            ("settings/power", true),
             // no Discord installed: with the chat card built, the card that says so
             ("discord/messages", cfg!(feature = "chat")),
             ("calendar/clock", true),
@@ -2657,8 +2639,16 @@ mod tests {
         assert!(!sh.shortcuts.open);
     }
 
+    /// The one action left after the overlay's Change: the System window on its Shortcuts page.
+    fn opens_keys_page(sh: &Shell) -> bool {
+        matches!(
+            sh.actions.as_slice(),
+            [(Action::RunBackground(cmd), ..)] if cmd.contains("infynitae-tasks --page keys")
+        )
+    }
+
     #[test]
-    fn shortcuts_change_button_opens_settings_panel_with_keys_expanded() {
+    fn shortcuts_change_button_opens_the_shortcuts_page() {
         let mut sh = Shell::new(Config::from_text(""), Vec::new());
         assert!(sh.toggle_named_on(None, "shortcuts"));
         frame(&sh);
@@ -2673,26 +2663,12 @@ mod tests {
         let (bx, by) = (btn_rect.0 + btn_rect.2 / 2.0, btn_rect.1 + btn_rect.3 / 2.0);
         assert!(sh.click(1280.0, 800.0, bx, by, Button::Left));
         assert!(!sh.shortcuts.open);
-        let idx = sh.open.expect("settings panel should open");
-        assert_eq!(sh.panels[idx].panel.name, "settings");
-
-        sh.open_ms = f64::INFINITY;
-        sh.apply(
-            "settings",
-            "config",
-            &crate::cards::settings_rows::ConfigData::default(),
-        );
-        frame(&sh);
-        let dump = crate::boxes::text(&sh, 1280.0, 800.0);
-        assert!(dump.contains("card settings/all "), "{dump}");
-        assert!(
-            dump.contains("hit settings/all 700010 "),
-            "Keys group (child 6 -> 700000 + 10) should be expanded:\n{dump}"
-        );
+        assert!(sh.open.is_none());
+        assert!(opens_keys_page(&sh), "{:?}", sh.actions);
     }
 
     #[test]
-    fn shortcuts_overlay_scrolls_and_tab_enter_opens_settings_keys() {
+    fn shortcuts_overlay_scrolls_and_tab_enter_opens_the_shortcuts_page() {
         let mut sh = Shell::new(Config::from_text(""), Vec::new());
         assert!(sh.toggle_named_on(None, "shortcuts"));
         let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 720).unwrap();
@@ -2707,7 +2683,6 @@ mod tests {
         assert_eq!(sh.selected, Some((0, crate::shortcuts::HIT_CHANGE)));
         assert!(sh.key(Key::Enter));
         assert!(!sh.shortcuts.open);
-        let idx = sh.open.expect("settings panel should open on Enter");
-        assert_eq!(sh.panels[idx].panel.name, "settings");
+        assert!(opens_keys_page(&sh), "{:?}", sh.actions);
     }
 }

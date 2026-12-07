@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COPY_ITEMS = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates", "enforcement", "vendor", "patches",
               "config",  # t1_clip_border reads config/config (include_str!)
               "tools/config-cases",  # the compositor's config test reads it (include_str!)
-              "live/edge-apps/src/cards/settings_keys.rs"]  # a keys.rs test reads the edge's shortcut list
+              "live/settings/src/pages/keys.rs"]  # a keys.rs test reads the System window's shortcut list
 DEFAULT_TIMEOUT = int(os.environ.get("VERIFY_TEST_EFFICACY_TIMEOUT", 15 * 60))
 
 CORE = "crates/infynitae-core/src"
