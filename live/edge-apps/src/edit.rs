@@ -116,8 +116,8 @@ impl AddGroup {
     pub fn title(self) -> &'static str {
         match self {
             AddGroup::Infynitae => "Infynitae",
-            AddGroup::RichCards => "Rich cards",
-            AddGroup::SimpleCard => "Simple card",
+            AddGroup::RichCards => "App cards",
+            AddGroup::SimpleCard => "Other apps",
         }
     }
 }

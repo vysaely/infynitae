@@ -44,7 +44,7 @@ are the reference. Everything else moves to them.
 | **chosen** | accent at 16% behind the chosen list item and a list's value | `edge/ui.rs:580`, `378-379` |
 | **corner** | `CORNERS`, else `WINDOW_CORNERS`, else 8 | `edge/config.rs:737-747` |
 | **small corner** | corner x 0.55, rounded: buttons, fields, list rows | `edge/theme.rs:182-184` |
-| **pill** | half the height: switches, sliders | `edge/ui.rs:280`, `463` |
+| **full** | half the height: switches, sliders | `edge/ui.rs:280`, `463` |
 | **spacing** | 12 between cards and parts, 18 x 16 inside a card, 24 from the screen's edge | `edge/draw.rs:7-9`, `edge/shell.rs:17-21` |
 | **type** | 15 semibold title, 13 body, 12 controls and secondary, 11 notes, in px | `edge/draw.rs:133`, `edge/ui.rs:239`, `332`, `252` |
 | **rows** | 40 px row, 32 px list row, 16 px icon, 30 x 16 switch | `edge/ui.rs:15-21` |

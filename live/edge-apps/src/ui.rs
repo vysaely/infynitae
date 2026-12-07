@@ -451,7 +451,7 @@ pub fn value_box(
     w
 }
 
-/// One option pill in a horizontal choice strip, drawn without an outline stroke.
+/// One option button in a horizontal choice strip, drawn without an outline stroke.
 pub fn choice_button(
     cr: &Context,
     cx: &Cx,
