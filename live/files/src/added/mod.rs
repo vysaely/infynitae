@@ -657,12 +657,10 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
         .ok_or_else(|| format!("{} is not in the apps", name_of(file)))?;
     let work = WorkDir::new()?;
     if let Some(package) = field(&text, PACKAGE_KEY).and_then(id) {
-        let waydroid = env.tool("waydroid")?;
-        run(
-            &waydroid,
-            &["app".as_ref(), "remove".as_ref(), package.as_ref()],
-            &work,
-        )?;
+        // the runner starts the session and checks the app is gone: Waydroid's `app remove`
+        // does neither and exits 0 when Android refused
+        let android = env.tool("infynitae-android-run")?;
+        run(&android, &["--remove".as_ref(), package.as_ref()], &work)?;
     }
     if let Some(app) = field(&text, FLATPAK_KEY).and_then(id) {
         let flatpak = env.tool("flatpak")?;

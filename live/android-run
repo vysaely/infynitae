@@ -11,6 +11,10 @@
 #
 # --record OUT (Files' "Add to apps") writes that package name into OUT, which stays empty when
 # Waydroid shows no single new one, so that "Remove from apps" knows what to remove.
+#
+# --remove PACKAGE (Files' "Remove from apps") uninstalls it. `waydroid app remove` exits 0 also
+# when Android refused (in a test VM it always answered "Failed with code: -3"), so the app list
+# is asked afterwards.
 
 # made by `sudo waydroid init` (Waydroid's tools/actions/initializer.py checks it)
 WAYDROID_ROOTFS=/var/lib/waydroid/rootfs
@@ -55,15 +59,8 @@ wait_for_boot() {
     fail "Android did not finish starting in 120 seconds" "See: waydroid log"
 }
 
-main() {
-    local record="" file before after new
-    if [ "${1:-}" = --record ] && [ $# -eq 3 ]; then
-        record=$2
-        shift 2
-    fi
-    [ $# -eq 1 ] || { echo "usage: infynitae-android-run [--record OUT] FILE.apk" >&2; exit 2; }
-    file=$(realpath -e "$1") || fail "Cannot open" "$1"
-
+# Waydroid installed and set up, in a Wayland session, the session running.
+start() {
     command -v waydroid >/dev/null 2>&1 \
         || fail "Android apps need Waydroid" "Install it: sudo pacman -S waydroid, then sudo waydroid init"
     [ -d "$WAYDROID_ROOTFS" ] \
@@ -72,8 +69,31 @@ main() {
         || fail "infynitae-sandbox-socket is not installed" "Run infynitae-update"
     [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
         || fail "Not in a Wayland session" "Start Android apps from Infynitae"
-
     session_running || start_session
+}
+
+remove() {
+    start
+    wait_for_boot
+    waydroid app remove "$1"
+    ! packages | grep -qxF -- "$1" \
+        || fail "Android did not remove $1" "Remove it in Android's Settings, Apps"
+}
+
+main() {
+    local record="" file before after new
+    if [ "${1:-}" = --remove ] && [ $# -eq 2 ]; then
+        remove "$2"
+        return
+    fi
+    if [ "${1:-}" = --record ] && [ $# -eq 3 ]; then
+        record=$2
+        shift 2
+    fi
+    [ $# -eq 1 ] || { echo "usage: infynitae-android-run [--record OUT] FILE.apk | --remove PACKAGE" >&2; exit 2; }
+    file=$(realpath -e "$1") || fail "Cannot open" "$1"
+
+    start
     if [ "$(waydroid prop get persist.waydroid.multi_windows 2>/dev/null)" != true ]; then
         waydroid prop set persist.waydroid.multi_windows true \
             || fail "Could not turn on Waydroid's window mode" "waydroid prop set persist.waydroid.multi_windows true"

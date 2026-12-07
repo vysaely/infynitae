@@ -2,8 +2,8 @@
 # tools/test-android-run: what live/android-run asks Waydroid to do, with a stand-in `waydroid`,
 # `infynitae-sandbox-socket` and `notify-send` that write down their calls (Waydroid itself is
 # never run): the messages when Waydroid is missing or not set up, the session started through
-# the sandbox socket, window mode turned on once, Android's boot waited for, and the newly
-# installed app opened.
+# the sandbox socket, window mode turned on once, Android's boot waited for, the newly
+# installed app opened, and a removal checked in Android's app list.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,6 +41,8 @@ case "$1 ${2:-}" in
     # while Android boots, the user's apps are not listed yet
     "app list") [ -f "$s/booting" ] || while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n' "$p" "$p"; done < "$s/packages" ;;
     "app install") cat "$s/installs" >> "$s/packages"; sort -u -o "$s/packages" "$s/packages" ;;
+    # Waydroid exits 0 also when Android refused (seen in a VM: "Failed with code: -3")
+    "app remove") [ -f "$s/refuse" ] || { grep -vx "$3" "$s/packages" > "$s/left"; mv "$s/left" "$s/packages"; } ;;
 esac
 EOF
 cat > "$BIN/infynitae-sandbox-socket" <<'EOF'
@@ -124,5 +126,25 @@ check "update: says where the app is" "$(cut -c1-20 "$STATE/notes")" "Installed 
 status=0; run --record "$TMP/record" "$APK" || status=$?
 check "record of an update: succeeds" "$status" 0
 check "record of an update: written, empty" "$(wc -c < "$TMP/record")" 0
+
+# --remove: the session is started and Android's boot waited for, as for an install
+reset
+printf 'org.example.notes\norg.example.weather\n' > "$STATE/packages"
+status=0; run --remove org.example.notes || status=$?
+check "remove: succeeds" "$status" 0
+check "remove: the session starts through the sandbox socket" "$(grep -c '^sandbox-socket' "$STATE/calls")" 1
+check "remove: asked of Waydroid after Android booted" \
+    "$(grep -A1 'prop get sys.boot_completed' "$STATE/calls" | tail -1)" "waydroid app remove org.example.notes"
+check "remove: only that app is gone" "$(cat "$STATE/packages")" org.example.weather
+
+# Android refuses and Waydroid exits 0: the app is still listed
+reset
+: > "$STATE/running"; : > "$STATE/refuse"
+echo 1 > "$STATE/prop.sys.boot_completed"
+echo org.example.notes > "$STATE/packages"
+status=0; run --remove org.example.notes || status=$?
+check "refused removal: fails" "$status" 1
+check "refused removal: says where to remove it" "$(cat "$STATE/notes")" \
+    "Android did not remove org.example.notes Remove it in Android's Settings, Apps"
 
 exit $fail

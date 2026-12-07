@@ -391,17 +391,35 @@ fn apk_is_installed_and_removed_through_android() {
     let s = Sandbox::new("apk");
     let file = s.file("app.apk", b"PK");
     assert!(!s.env.offers(Kind::Apk, &file));
-    s.tool("infynitae-android-run", "echo org.example.paint > \"$2\"");
+    let runner = |remove: &str| {
+        s.tool(
+            "infynitae-android-run",
+            &format!("case $1 in --record) echo org.example.paint > \"$2\" ;; --remove) {remove} ;; esac"),
+        )
+    };
+    runner("");
     s.tool("waydroid", "");
     assert!(s.env.offers(Kind::Apk, &file));
     add(&s.env, &file, false).unwrap();
     let entry = s.entry("infynitae-added-app.desktop");
     assert!(entry.contains("\nNoDisplay=true\n"));
     assert!(entry.contains("\nX-Infynitae-Package=org.example.paint\n"));
+
+    // Waydroid's own `app remove` exits 0 when Android refused: the runner checks, Files keeps
+    // the entry and says why
+    runner("echo 'Android did not remove org.example.paint' >&2; exit 1");
+    assert_eq!(
+        remove(&s.env, &file).unwrap_err(),
+        "Android did not remove org.example.paint"
+    );
+    assert_eq!(s.entries(), 1);
+
+    runner("");
     remove(&s.env, &file).unwrap();
     assert!(s
         .calls()
-        .contains("waydroid app remove org.example.paint\n"));
+        .contains("infynitae-android-run --remove org.example.paint\n"));
+    assert!(!s.calls().contains("waydroid app remove"));
     assert_eq!(s.entries(), 0);
 
     // an update: Android names no new package
