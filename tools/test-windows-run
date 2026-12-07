@@ -267,4 +267,13 @@ check "an entry starts the shortcut through windows-run with its prefix" \
     "$(grep -h '^Exec=' "$apps"/infynitae-windows-"${NAME}"_*.desktop | grep -F 'Tool.lnk')" \
     "Exec=\"$self\" --prefix $NAME \"$menu/Tool.lnk\""
 
+# Files gave an entry the icon of its program; the entries written after the next run keep it
+tool=$(grep -lF 'Tool.lnk' "$apps"/infynitae-windows-"${NAME}"_*.desktop)
+icon="$HOME/.local/share/infynitae/added-icons/$(basename "$tool" .desktop).png"
+echo "Icon=$icon" >> "$tool"
+write_shortcuts
+check "an entry written again keeps the icon Files gave it" \
+    "$(grep -h '^Icon=' "$apps"/infynitae-windows-"${NAME}"_*.desktop)" \
+    "Icon=$icon"
+
 exit "$fail"
