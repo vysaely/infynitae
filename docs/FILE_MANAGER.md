@@ -136,7 +136,9 @@ inline conflict prompts.
 One file selected: **Add to apps** puts it in the launcher as
 `~/.local/share/applications/infynitae-added-<name>.desktop`, and **Remove from
 apps** takes it out, with any entry the program wrote there itself to run the
-file (KeePassXC's AppImage does on its first start). The file stays where it is.
+file and the icons in `~/.local/share/icons/hicolor` that only those entries
+name (KeePassXC's AppImage writes both on its first start). The file stays where
+it is.
 
 | File | What happens | Row shown when |
 |---|---|---|
