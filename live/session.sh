@@ -169,12 +169,21 @@ if [ -n "$RELOAD_BIN" ]; then
     "$RELOAD_BIN" screenshare >/dev/null 2>&1 || true
 fi
 
+SUPERVISE_BIN=$(infy_bin infynitae-supervise || true)
+infy_run_supervised() {
+    if [ -n "$SUPERVISE_BIN" ]; then
+        "$SUPERVISE_BIN" "$@" >/dev/null 2>&1 &
+    else
+        "$@" >/dev/null 2>&1 &
+    fi
+}
+
 # 3. Native Polkit authentication agent (for sudo / system prompts in GUI)
 case "${POLKIT_AGENT:-auto}" in
     none|off|false|0|FALSE|False) ;;
     auto|"")
         if [ -x "$HOME/.local/bin/infynitae-polkit" ]; then
-            "$HOME/.local/bin/infynitae-polkit" >/dev/null 2>&1 &
+            infy_run_supervised "$HOME/.local/bin/infynitae-polkit"
         fi
         ;;
     *)
@@ -198,7 +207,7 @@ fi
 if infy_on "${ENABLE_EDGE:-true}"; then
     EDGE_BIN=$(infy_bin infynitae-edge infynitae-island || true)
     if [ -n "$EDGE_BIN" ]; then
-        "$EDGE_BIN" >/dev/null 2>&1 &
+        infy_run_supervised "$EDGE_BIN"
     fi
 fi
 
@@ -352,6 +361,9 @@ if [ -n "$AUTOMOUNT_BIN$SLEEP_LOCK_BIN" ]; then
         set --
         [ -n "$AUTOMOUNT_BIN" ] && set -- --udisks "$AUTOMOUNT_BIN"
         [ -n "$SLEEP_LOCK_BIN" ] && set -- "$@" --sleep "$SLEEP_LOCK_BIN"
+        if [ -n "$SUPERVISE_BIN" ]; then
+            exec "$SUPERVISE_BIN" "$BUS_WATCH_BIN" "$@"
+        fi
         exec "$BUS_WATCH_BIN" "$@"
     ) >/dev/null 2>&1 &
 fi

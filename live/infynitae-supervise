@@ -1,0 +1,110 @@
+#!/bin/sh
+# Supervises a long-lived session helper (infynitae-edge, infynitae-polkit, infynitae-bus-watch).
+# Restarts the helper after an unexpected crash with backoff, stops cleanly on intentional exit
+# (0, SIGHUP, SIGINT, SIGTERM) or when the Wayland compositor socket goes away, and gives up after
+# repeated rapid crashes so it never spins CPU.
+#
+# Usage: infynitae-supervise <program> [args...]
+set -u
+
+if [ $# -lt 1 ]; then
+    echo "usage: infynitae-supervise <program> [args...]" >&2
+    exit 2
+fi
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
+LOG="$STATE_DIR/helpers.log"
+MAX_CRASHES="${INFYNITAE_SUPERVISE_MAX_CRASHES:-5}"
+STABLE_SECS="${INFYNITAE_SUPERVISE_STABLE_SECS:-30}"
+BASE_DELAY="${INFYNITAE_SUPERVISE_DELAY:-1}"
+MAX_DELAY="${INFYNITAE_SUPERVISE_MAX_DELAY:-8}"
+
+PROG_NAME="${1##*/}"
+
+wl_socket_path() {
+    [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
+    case "$WAYLAND_DISPLAY" in
+        /*) printf '%s\n' "$WAYLAND_DISPLAY" ;;
+        *)
+            [ -n "${XDG_RUNTIME_DIR:-}" ] || return 1
+            printf '%s/%s\n' "$XDG_RUNTIME_DIR" "$WAYLAND_DISPLAY"
+            ;;
+    esac
+}
+
+WL_SOCK=""
+HAD_WL_SOCK=0
+if WL_SOCK=$(wl_socket_path) && [ -S "$WL_SOCK" ]; then
+    HAD_WL_SOCK=1
+fi
+
+log_note() {
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    printf '[%s] supervise: %s\n' "$(date '+%F %T')" "$1" >> "$LOG" 2>/dev/null || true
+}
+
+CHILD=""
+SLEEP_PID=""
+STOPPING=0
+
+on_stop() {
+    STOPPING=1
+    [ -n "$CHILD" ] && kill -TERM "$CHILD" 2>/dev/null || true
+    [ -n "$SLEEP_PID" ] && kill -TERM "$SLEEP_PID" 2>/dev/null || true
+}
+
+trap on_stop TERM INT HUP
+
+crashes=0
+delay="$BASE_DELAY"
+
+while :; do
+    [ "$STOPPING" -eq 1 ] && exit 0
+    start_ts=$(date +%s)
+
+    "$@" &
+    CHILD=$!
+    rc=0
+    wait "$CHILD" || rc=$?
+    CHILD=""
+
+    [ "$STOPPING" -eq 1 ] && exit 0
+
+    # Clean exit or intentional stop (HUP=129, INT=130, TERM=143): do not restart.
+    case "$rc" in
+        0|129|130|143) exit 0 ;;
+    esac
+
+    # Compositor socket was present at start and is now gone: session ended or restarted.
+    if [ "$HAD_WL_SOCK" -eq 1 ] && [ ! -S "$WL_SOCK" ]; then
+        exit 0
+    fi
+
+    now_ts=$(date +%s)
+    elapsed=$((now_ts - start_ts))
+    if [ "$elapsed" -ge "$STABLE_SECS" ]; then
+        crashes=0
+        delay="$BASE_DELAY"
+    fi
+
+    crashes=$((crashes + 1))
+    if [ "$crashes" -ge "$MAX_CRASHES" ]; then
+        log_note "$PROG_NAME crashed $crashes times in a row (last exit $rc); giving up"
+        exit 1
+    fi
+
+    log_note "$PROG_NAME exited ($rc), restarting in ${delay}s ($crashes/$MAX_CRASHES)"
+    sleep "$delay" &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" 2>/dev/null || true
+    SLEEP_PID=""
+
+    [ "$STOPPING" -eq 1 ] && exit 0
+
+    next_delay=$((delay * 2))
+    if [ "$next_delay" -gt "$MAX_DELAY" ]; then
+        delay="$MAX_DELAY"
+    else
+        delay="$next_delay"
+    fi
+done

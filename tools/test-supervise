@@ -1,0 +1,147 @@
+#!/bin/sh
+# tools/test-supervise: offline tests for live/infynitae-supervise (crash restart, backoff,
+# clean exit / SIGTERM no-restart, Wayland socket disappearance stop, crash-loop cap, and
+# supervisor SIGTERM forwarding to child). Never touches the live desktop.
+set -eu
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+SUP="$REPO_DIR/live/infynitae-supervise"
+TMP=$(mktemp -d "/tmp/infynitae-test-supervise.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS || true
+export HOME="$TMP/home"
+export XDG_STATE_HOME="$TMP/state"
+export XDG_RUNTIME_DIR="$TMP/run"
+mkdir -p "$HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1: $2"; fail=1; }
+
+# 1. Syntax check
+if sh -n "$SUP"; then
+    ok "sh -n live/infynitae-supervise"
+else
+    bad "sh -n" "syntax error"
+    exit 1
+fi
+
+# 2. Clean exit (0) does not restart
+cat > "$TMP/clean.sh" <<'SH'
+#!/bin/sh
+echo x >> "$1"
+exit 0
+SH
+chmod +x "$TMP/clean.sh"
+INFYNITAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/clean.sh" "$TMP/clean.count"
+n=$(wc -l < "$TMP/clean.count")
+if [ "$n" -eq 1 ]; then
+    ok "clean exit 0 runs once without restarting"
+else
+    bad "clean exit 0" "expected 1 run, got $n"
+fi
+
+# 3. Crash twice then succeed -> restarts automatically and exits 0
+cat > "$TMP/flaky.sh" <<'SH'
+#!/bin/sh
+echo x >> "$1"
+n=$(wc -l < "$1")
+[ "$n" -lt 3 ] && exit 1
+exit 0
+SH
+chmod +x "$TMP/flaky.sh"
+INFYNITAE_SUPERVISE_DELAY=0 INFYNITAE_SUPERVISE_MAX_DELAY=0 "$SUP" "$TMP/flaky.sh" "$TMP/flaky.count"
+n=$(wc -l < "$TMP/flaky.count")
+if [ "$n" -eq 3 ]; then
+    ok "restarts helper after non-zero crashes until clean exit"
+else
+    bad "crash restart" "expected 3 runs, got $n"
+fi
+
+# 4. Crash loop hits max crashes and gives up with exit 1 + helpers.log entry
+cat > "$TMP/always-crash.sh" <<'SH'
+#!/bin/sh
+echo x >> "$1"
+exit 42
+SH
+chmod +x "$TMP/always-crash.sh"
+rc=0
+INFYNITAE_SUPERVISE_DELAY=0 INFYNITAE_SUPERVISE_MAX_DELAY=0 INFYNITAE_SUPERVISE_MAX_CRASHES=4 \
+    "$SUP" "$TMP/always-crash.sh" "$TMP/crash.count" || rc=$?
+n=$(wc -l < "$TMP/crash.count")
+if [ "$rc" -eq 1 ] && [ "$n" -eq 4 ] && grep -q "giving up" "$XDG_STATE_HOME/infynitae/helpers.log"; then
+    ok "crash loop stops after MAX_CRASHES (4) and logs giving up"
+else
+    bad "crash loop cap" "rc=$rc runs=$n"
+fi
+
+# 5. Child killed by SIGTERM (143) is treated as intentional stop (no restart)
+cat > "$TMP/wait-term.sh" <<'SH'
+#!/bin/sh
+echo $$ > "$1"
+echo x >> "$2"
+sleep 30
+SH
+chmod +x "$TMP/wait-term.sh"
+INFYNITAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/wait-term.sh" "$TMP/child.pid" "$TMP/term.count" &
+sup_pid=$!
+for _ in $(seq 40); do [ -s "$TMP/child.pid" ] && break; sleep 0.05; done
+child_pid=$(cat "$TMP/child.pid")
+kill -TERM "$child_pid"
+wait "$sup_pid"
+n=$(wc -l < "$TMP/term.count")
+if [ "$n" -eq 1 ]; then
+    ok "child stopped by SIGTERM (infynitae-reload) does not restart"
+else
+    bad "SIGTERM child" "expected 1 run, got $n"
+fi
+
+# 6. Supervisor receiving SIGTERM forwards it to child and exits 0
+rm -f "$TMP/child2.pid" "$TMP/term2.count"
+INFYNITAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/wait-term.sh" "$TMP/child2.pid" "$TMP/term2.count" &
+sup_pid=$!
+for _ in $(seq 40); do [ -s "$TMP/child2.pid" ] && break; sleep 0.05; done
+child_pid=$(cat "$TMP/child2.pid")
+kill -TERM "$sup_pid"
+wait "$sup_pid"
+sleep 0.1
+if ! kill -0 "$child_pid" 2>/dev/null; then
+    ok "supervisor SIGTERM forwards TERM to child and exits cleanly"
+else
+    kill -KILL "$child_pid" 2>/dev/null || true
+    bad "supervisor SIGTERM" "child still running"
+fi
+
+# 7. Disappearing Wayland socket stops supervision instead of respawning
+python3 - "$XDG_RUNTIME_DIR/wayland-test" <<'PY' &
+import os, socket, sys, time
+p = sys.argv[1]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(p)
+s.listen(1)
+time.sleep(0.3)
+s.close()
+os.unlink(p)
+PY
+sock_pid=$!
+for _ in $(seq 40); do [ -S "$XDG_RUNTIME_DIR/wayland-test" ] && break; sleep 0.02; done
+cat > "$TMP/die-after-sock.sh" <<'SH'
+#!/bin/sh
+echo x >> "$1"
+sleep 0.45
+exit 1
+SH
+chmod +x "$TMP/die-after-sock.sh"
+WAYLAND_DISPLAY=wayland-test INFYNITAE_SUPERVISE_DELAY=0 \
+    "$SUP" "$TMP/die-after-sock.sh" "$TMP/sock.count"
+wait "$sock_pid" || true
+n=$(wc -l < "$TMP/sock.count")
+if [ "$n" -eq 1 ]; then
+    ok "exits cleanly without restarting when Wayland socket disappears"
+else
+    bad "wayland socket gone" "expected 1 run, got $n"
+fi
+
+exit $fail

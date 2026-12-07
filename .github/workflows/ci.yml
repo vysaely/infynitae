@@ -128,6 +128,7 @@ jobs:
       - run: sh tools/test-vm-matrix
       - run: sh tools/test-env
       - run: sh tools/test-session
+      - run: sh tools/test-supervise
       - run: sh tools/test-install-lib
       - run: sh tools/test-checkout
       - run: sh tools/test-log-caps
