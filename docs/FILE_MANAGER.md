@@ -144,7 +144,7 @@ file (KeePassXC's AppImage does on its first start). The file stays where it is.
 | `.exe` | name from its version info, icon from its resources (else the file name and a generic icon); runs with `infynitae-windows-run` in a C: drive of its own | `infynitae-windows-run`, `umu-run`, `bwrap` |
 | `.msi` | the installer runs; the shortcuts it makes are the apps | as `.exe` |
 | `.lnk` inside such a C: drive | runs in that drive | as `.exe` |
-| `.apk` | installed with `infynitae-android-run`; Waydroid makes the launcher entry | `infynitae-android-run`, `waydroid` |
+| `.apk` | installed with `infynitae-android-run`; Waydroid makes the launcher entry; Remove uninstalls it and fails when Android still lists the app | `infynitae-android-run`, `waydroid` |
 | `.flatpak`, `.flatpakref` | installed for the user; Flatpak makes the launcher entry | `flatpak` |
 | program or script with the exec bit | runs as it is (a script in a terminal) | always |
 
