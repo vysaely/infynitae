@@ -6,9 +6,17 @@ mod added;
 #[path = "../../winapp/src/desktop.rs"]
 mod desktop;
 mod draw;
+// winapp's reader of the shortcuts an installer made, for their icons; Files needs only
+// read_shortcut of it
+#[path = "../../winapp/src/entries.rs"]
+#[allow(dead_code)]
+mod entries;
 mod fs_list;
 #[path = "../../winapp/src/icon.rs"]
 mod icon;
+#[path = "../../winapp/src/lnk.rs"]
+#[allow(dead_code)]
+mod lnk;
 mod look;
 mod manager;
 mod mime;

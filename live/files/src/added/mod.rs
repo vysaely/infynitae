@@ -404,18 +404,47 @@ fn flatpak_apps(flatpak: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn windows_shortcut_files(env: &Env, prefix: &str) -> Vec<PathBuf> {
+/// The files in `dir` infynitae-windows-run named for `prefix`'s shortcuts: their entries in
+/// the applications folder, the icons Files saved for them in its own.
+fn windows_shortcut_files(dir: &Path, prefix: &str, ext: &str) -> Vec<PathBuf> {
     let start = format!("infynitae-windows-{prefix}_");
-    let Ok(rd) = fs::read_dir(env.windows_shortcuts()) else {
+    let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
     };
     rd.filter_map(Result::ok)
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            n.starts_with(&start) && n.ends_with(".desktop")
+            n.starts_with(&start) && n.ends_with(ext)
         })
         .map(|e| e.path())
         .collect()
+}
+
+/// Gives a shortcut's entry from infynitae-windows-run the icon of its program, read as winapp
+/// reads it. The entry's Exec ends with the shortcut's path; a shortcut that does not start a
+/// program in the drive (7-Zip's help file) or whose program has no icon keeps the entry as it is.
+fn add_shortcut_icon(env: &Env, prefix: &str, entry: &Path) -> Result<(), String> {
+    let text =
+        fs::read_to_string(entry).map_err(|e| format!("Cannot read {}: {e}", entry.display()))?;
+    let Some(lnk) = field(&text, "Exec")
+        .and_then(|e| e.strip_suffix('"'))
+        .and_then(|e| e.rsplit_once('"'))
+        .map(|(_, path)| Path::new(path))
+    else {
+        return Ok(());
+    };
+    let Ok(shortcut) = crate::entries::read_shortcut(lnk, &env.windows_prefixes().join(prefix))
+    else {
+        return Ok(());
+    };
+    let Some(png) = fs::read(&shortcut.icon_from)
+        .ok()
+        .and_then(|bytes| crate::icon::png_from(&bytes, shortcut.icon_index))
+    else {
+        return Ok(());
+    };
+    let icon = save_icon(env, entry, &png, "png")?;
+    write(entry, &format!("{text}Icon={icon}\n"))
 }
 
 /// What adding did: a sentence for the status line and where the file is now.
@@ -513,11 +542,15 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
                 &["--prefix".as_ref(), prefix.as_ref(), file.as_os_str()],
                 &work,
             )?;
-            if windows_shortcut_files(env, &prefix).is_empty() {
+            let shortcuts = windows_shortcut_files(&env.windows_shortcuts(), &prefix, ".desktop");
+            if shortcuts.is_empty() {
                 return Err(format!(
                     "{} finished without putting a program in the apps",
                     name_of(&file)
                 ));
+            }
+            for shortcut in &shortcuts {
+                add_shortcut_icon(env, &prefix, shortcut)?;
             }
             l.icon = None;
             l.extra.push((PREFIX_KEY, prefix));
@@ -737,8 +770,10 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
     // only an installer's shortcuts: a portable program's own drive may be shared with others
     if kind_of(file) == Some(Kind::Msi) {
         if let Some(prefix) = field(&text, PREFIX_KEY).and_then(id) {
-            for shortcut in windows_shortcut_files(env, &prefix) {
-                delete(&shortcut)?;
+            let entries = windows_shortcut_files(&env.windows_shortcuts(), &prefix, ".desktop");
+            let icons = windows_shortcut_files(&env.icons(), &prefix, ".png");
+            for path in entries.iter().chain(&icons) {
+                delete(path)?;
             }
         }
     }
