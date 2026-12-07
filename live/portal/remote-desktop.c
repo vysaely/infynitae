@@ -169,6 +169,8 @@ typedef struct {
 } Output;
 
 static struct wl_display *wl;
+static struct wl_registry *wl_reg;
+static guint wl_source;
 static struct wl_seat *seat;
 static struct wl_keyboard *seat_keyboard;
 static struct zwlr_virtual_pointer_manager_v1 *vp_manager;
@@ -341,30 +343,42 @@ static const struct wl_registry_listener registry_listener = {
     registry_global, registry_global_remove,
 };
 
+static void wl_teardown(void);
+
 static gboolean wl_readable(gint fd, GIOCondition cond, gpointer data) {
-    if (!wl || wl_display_dispatch(wl) < 0) {
-        g_printerr("[infynitae-portal] remote desktop: the compositor went away\n");
+    (void)fd;
+    (void)data;
+    if (!wl || (cond & (G_IO_HUP | G_IO_ERR)) || wl_display_dispatch(wl) < 0) {
+        g_printerr("[infynitae-portal] remote desktop: the compositor went away; will reconnect on next session\n");
+        wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
+        wl_teardown();
         return G_SOURCE_REMOVE;
     }
     return G_SOURCE_CONTINUE;
 }
 
-/* The compositor, connected once: everything the virtual devices need, or FALSE. */
+/* The compositor, connected on demand (and reconnected after a compositor restart):
+ * everything the virtual devices need, or FALSE. */
 static gboolean wl_ready(void) {
+    if (wl && (wl_display_get_error(wl) != 0 || wl_display_roundtrip(wl) < 0))
+        wl_teardown();
     if (wl)
         return vp_manager && vk_manager && seat && keymap_text;
-    learn_wayland_display();
-    wl = wl_display_connect(NULL);
+    wl = portal_wl_connect();
     if (!wl) {
         g_printerr("[infynitae-portal] remote desktop: no Wayland display\n");
         return FALSE;
     }
     xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    struct wl_registry *registry = wl_display_get_registry(wl);
-    wl_registry_add_listener(registry, &registry_listener, NULL);
-    wl_display_roundtrip(wl); /* the globals */
-    wl_display_roundtrip(wl); /* the outputs' places, the keymap */
-    g_unix_fd_add(wl_display_get_fd(wl), G_IO_IN, wl_readable, NULL);
+    wl_reg = wl_display_get_registry(wl);
+    wl_registry_add_listener(wl_reg, &registry_listener, NULL);
+    if (wl_display_roundtrip(wl) < 0 || wl_display_roundtrip(wl) < 0) {
+        g_printerr("[infynitae-portal] remote desktop: compositor disconnected during setup\n");
+        wl_teardown();
+        return FALSE;
+    }
+    wl_source = g_unix_fd_add(wl_display_get_fd(wl), G_IO_IN | G_IO_HUP | G_IO_ERR,
+                              wl_readable, NULL);
     if (!vp_manager || !vk_manager || !seat || !keymap_text)
         g_printerr("[infynitae-portal] remote desktop: the compositor lacks virtual input\n");
     return vp_manager && vk_manager && seat && keymap_text;
@@ -505,6 +519,66 @@ static void session_end(Session *s, gboolean emit_closed) {
     g_free(s->handle);
     g_free(s->app_id);
     g_free(s);
+}
+
+static void wl_teardown(void) {
+    if (wl_source) {
+        g_source_remove(wl_source);
+        wl_source = 0;
+    }
+    /* End active sessions while their virtual devices can still be destroyed before disconnect. */
+    while (rd_sessions)
+        session_end(rd_sessions->data, TRUE);
+    for (GList *l = outputs; l; l = l->next) {
+        Output *o = l->data;
+        if (o->xdg)
+            zxdg_output_v1_destroy(o->xdg);
+        if (o->output)
+            wl_output_destroy(o->output);
+        g_free(o->connector);
+        g_free(o);
+    }
+    g_list_free(outputs);
+    outputs = NULL;
+    if (seat_keyboard) {
+        wl_keyboard_destroy(seat_keyboard);
+        seat_keyboard = NULL;
+    }
+    if (seat) {
+        wl_seat_destroy(seat);
+        seat = NULL;
+    }
+    if (vp_manager) {
+        zwlr_virtual_pointer_manager_v1_destroy(vp_manager);
+        vp_manager = NULL;
+    }
+    if (vk_manager) {
+        zwp_virtual_keyboard_manager_v1_destroy(vk_manager);
+        vk_manager = NULL;
+    }
+    if (xdg_output_manager) {
+        zxdg_output_manager_v1_destroy(xdg_output_manager);
+        xdg_output_manager = NULL;
+    }
+    if (wl_reg) {
+        wl_registry_destroy(wl_reg);
+        wl_reg = NULL;
+    }
+    g_clear_pointer(&keymap_text, g_free);
+    keymap_size = 0;
+    if (xkb_keymap) {
+        xkb_keymap_unref(xkb_keymap);
+        xkb_keymap = NULL;
+    }
+    if (xkb_ctx) {
+        xkb_context_unref(xkb_ctx);
+        xkb_ctx = NULL;
+    }
+    memset(&seat_mods, 0, sizeof(seat_mods));
+    if (wl) {
+        wl_display_disconnect(wl);
+        wl = NULL;
+    }
 }
 
 static void method_call(GDBusConnection *c, const gchar *sender, const gchar *path,

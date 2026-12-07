@@ -9,6 +9,7 @@
 #define CURSOR_EMBEDDED 2
 
 typedef struct Cast Cast;
+struct wl_display;
 
 /* `streams` is the a(ua{sv}) a Start answers with, or NULL: nothing was picked or it failed */
 typedef void (*CastStarted)(GVariant *streams, gpointer data);
@@ -17,6 +18,10 @@ typedef void (*CastEnded)(gpointer data);
 
 /* Discovers WAYLAND_DISPLAY from systemd's user manager when started before import-environment. */
 void learn_wayland_display(void);
+/* Refreshes WAYLAND_DISPLAY from systemd's user manager (e.g. after a compositor restart). */
+void refresh_wayland_display(void);
+/* Connects to the compositor, refreshing WAYLAND_DISPLAY from systemd if the first attempt fails. */
+struct wl_display *portal_wl_connect(void);
 /* A cast, or NULL when the compositor offers no capture or PipeWire is not there. */
 Cast *cast_new(void);
 /* The sources an app asked for (SelectSources' options: types, cursor_mode, multiple). */

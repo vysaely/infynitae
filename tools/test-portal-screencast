@@ -47,6 +47,9 @@ static int sessions_destroyed = 0;
 static int pw_streams_created = 0;
 static int pw_streams_destroyed = 0;
 static int roundtrip_calls = 0;
+static int wl_disconnect_calls = 0;
+static int wl_connect_calls = 0;
+static int wl_reconnect_populate = 0;
 
 typedef struct {
     struct pw_stream *stream;
@@ -96,9 +99,50 @@ int __wrap_wl_display_flush(struct wl_display *d) {
     return 0;
 }
 
+void __wrap_wl_proxy_destroy(struct wl_proxy *p) {
+    (void)p;
+}
+
+int __wrap_wl_display_get_error(struct wl_display *d) {
+    (void)d;
+    return 0;
+}
+
+int __wrap_wl_display_dispatch(struct wl_display *d) {
+    (void)d;
+    return -1;
+}
+
+void __wrap_wl_display_disconnect(struct wl_display *d) {
+    (void)d;
+    wl_disconnect_calls++;
+}
+
+int __wrap_wl_display_get_fd(struct wl_display *d) {
+    (void)d;
+    return -1;
+}
+
+struct wl_display *__wrap_wl_display_connect(const char *name) {
+    (void)name;
+    wl_connect_calls++;
+    return (struct wl_display *)(uintptr_t)(0x3000 + wl_connect_calls);
+}
+
 int __wrap_wl_display_roundtrip(struct wl_display *d) {
     (void)d;
     roundtrip_calls++;
+    if (wl_reconnect_populate && !copy_manager) {
+        shm = (struct wl_shm *)(uintptr_t)0x3100;
+        copy_manager = (struct ext_image_copy_capture_manager_v1 *)(uintptr_t)0x3101;
+        screen_sources = (struct ext_output_image_capture_source_manager_v1 *)(uintptr_t)0x3102;
+        Screen *s = g_new0(Screen, 1);
+        s->name = 99;
+        s->output = (struct wl_output *)(uintptr_t)0x3200;
+        s->connector = g_strdup("DP-2");
+        s->x = 0; s->y = 0; s->w = 2560; s->h = 1440;
+        screens = g_list_append(screens, s);
+    }
     return 0;
 }
 
@@ -563,6 +607,56 @@ int main(int argc, char **argv) {
         clear_fake_windows();
     }
 
+    /* 3e. Compositor disconnect tears down stale Wayland state and ends active cast; next share reconnects. */
+    {
+        reset_wire_counts();
+        wl_disconnect_calls = 0;
+        wl_connect_calls = 0;
+        wl_reconnect_populate = 0;
+        pw_ctx = (struct pw_context *)(uintptr_t)0x8001;
+        pw_core = (struct pw_core *)(uintptr_t)0x8002;
+        Cast *active = make_cast();
+        casts = g_list_append(casts, active);
+        CastObs obs = { 0 };
+        active->ended = obs_ended;
+        active->data = &obs;
+        cast_apply_choices(active, "Monitor: DP-1\n");
+        gboolean keep = wl_readable(0, G_IO_HUP, NULL);
+        check_ok("screencast wl_readable(HUP) tears down stale compositor state and ends active cast",
+                 !keep && wl == NULL && screens == NULL && copy_manager == NULL &&
+                 screen_sources == NULL && shm == NULL && wl_disconnect_calls == 1 &&
+                 obs.ended_calls == 1 && active->streams->len == 0);
+        cast_free(active);
+
+        /* New compositor comes up with Monitor: DP-2; chooser echoes stdin so we verify it was offered. */
+        char *offered_file = g_build_filename(home_dir, "offered.txt", NULL);
+        char *echo_chooser = g_strdup_printf("#!/bin/sh\ncat > '%s'\ncat '%s'\n", offered_file, offered_file);
+        g_file_set_contents(chooser_path, echo_chooser, -1, NULL);
+        chmod(chooser_path, 0755);
+        g_free(echo_chooser);
+
+        wl_reconnect_populate = 1;
+        Cast *c2 = cast_new();
+        check_ok("cast_new reconnects to new compositor after disconnect",
+                 c2 != NULL && wl != NULL && wl_connect_calls == 1 && screens != NULL);
+        if (c2) {
+            CastObs obs2 = { 0 };
+            cast_start(c2, obs_started, obs_ended, &obs2);
+            pump_until(choose_done, c2, 2000);
+            char *offered = NULL;
+            g_file_get_contents(offered_file, &offered, NULL, NULL);
+            check_ok("reconnected cast_start offers new compositor screens (Monitor: DP-2)",
+                     offered != NULL && strstr(offered, "Monitor: DP-2") != NULL &&
+                     c2->streams->len == 1);
+            g_free(offered);
+            cast_free(c2);
+        }
+        g_free(offered_file);
+        wl_teardown();
+        pw_ctx = NULL;
+        pw_core = NULL;
+    }
+
     clear_fake_screens();
     g_free(home_dir);
     g_free(cfg_dir);
@@ -582,8 +676,10 @@ if gcc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$P" $(pkg-config --cfl
         "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
         "$P/ext-image-capture-source-v1-protocol.c" \
         "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
-        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version \
+        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version -Wl,--wrap=wl_proxy_destroy \
         -Wl,--wrap=wl_proxy_add_listener -Wl,--wrap=wl_display_flush -Wl,--wrap=wl_display_roundtrip \
+        -Wl,--wrap=wl_display_get_error -Wl,--wrap=wl_display_dispatch -Wl,--wrap=wl_display_disconnect \
+        -Wl,--wrap=wl_display_get_fd -Wl,--wrap=wl_display_connect \
         -Wl,--wrap=pw_stream_new -Wl,--wrap=pw_stream_add_listener -Wl,--wrap=pw_stream_connect \
         -Wl,--wrap=pw_stream_destroy -Wl,--wrap=pw_stream_get_node_id \
         $(pkg-config --libs $MODS); then
