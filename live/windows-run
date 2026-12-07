@@ -157,10 +157,16 @@ sandbox_args() {
 # Desktop entries for the shortcuts in PREFIX's Start menu and desktop folders, replacing the
 # ones written for NAME before. A shortcut's name and path come from inside the sandbox, so one
 # with a character that would end a quoted Exec argument or start a field code is left out.
+# The icon Files gave an entry when it added the installer stays: this script cannot read one
+# out of a program.
 write_shortcuts() {
-    local apps="$HOME/.local/share/applications" self dirs=() u f label sum
+    local apps="$HOME/.local/share/applications" self dirs=() u f label sum entry
+    local -A icon=()
     self=$(realpath -e "$0")
     mkdir -p "$apps"
+    for f in "$apps/infynitae-windows-${NAME}_"*.desktop; do
+        [ -f "$f" ] && icon[$f]=$(sed -n 's/^Icon=//p' "$f")
+    done
     rm -f "$apps/infynitae-windows-${NAME}_"*.desktop
     dirs+=("$PREFIX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs")
     for u in "$PREFIX/drive_c/users/"*; do
@@ -173,8 +179,10 @@ write_shortcuts() {
         label="${f##*/}"
         label="${label%.[lL][nN][kK]}"
         sum=$(printf '%s' "$f" | cksum | cut -d' ' -f1)
+        entry="$apps/infynitae-windows-${NAME}_$sum.desktop"
         printf '[Desktop Entry]\nType=Application\nName=%s\nComment=Windows program, in a sandbox\nExec="%s" --prefix %s "%s"\nX-Infynitae-Prefix=%s\n' \
-            "$label" "$self" "$NAME" "$f" "$NAME" > "$apps/infynitae-windows-${NAME}_$sum.desktop"
+            "$label" "$self" "$NAME" "$f" "$NAME" > "$entry"
+        if [ -n "${icon[$entry]:-}" ]; then printf 'Icon=%s\n' "${icon[$entry]}" >> "$entry"; fi
     done < <(find "${dirs[@]}" -type f -iname '*.lnk' -print0 2>/dev/null)
 }
 
