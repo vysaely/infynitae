@@ -2,7 +2,8 @@
 # tools/test-android-run: what live/android-run asks Waydroid to do, with a stand-in `waydroid`,
 # `infynitae-sandbox-socket` and `notify-send` that write down their calls (Waydroid itself is
 # never run): the messages when Waydroid is missing or not set up, the session started through
-# the sandbox socket, window mode turned on once, and the newly installed app opened.
+# the sandbox socket, window mode turned on once, Android's boot waited for, and the newly
+# installed app opened.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,11 +28,18 @@ s="$STATE"
 echo "waydroid $*" >> "$s/calls"
 case "$1 ${2:-}" in
     "status ") if [ -f "$s/running" ]; then printf 'Session:\tRUNNING\n'; else printf 'Session:\tSTOPPED\n'; fi ;;
-    "session start") echo "$WAYLAND_DISPLAY" > "$s/display"; : > "$s/running" ;;
-    "session stop") rm -f "$s/running" ;;
-    "prop get") cat "$s/prop" 2>/dev/null ;;
-    "prop set") echo "$4" > "$s/prop" ;;
-    "app list") while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n' "$p" "$p"; done < "$s/packages" ;;
+    "session start") echo "$WAYLAND_DISPLAY" > "$s/display"; : > "$s/running"; echo 2 > "$s/booting" ;;
+    "session stop") rm -f "$s/running" "$s/booting" "$s/prop.sys.boot_completed" ;;
+    "prop get")
+        # Android finishes booting a moment after the session runs: here, at the second question
+        if [ "$3" = sys.boot_completed ] && [ -f "$s/booting" ]; then
+            n=$(($(cat "$s/booting") - 1))
+            if [ "$n" -eq 0 ]; then rm "$s/booting"; echo 1 > "$s/prop.sys.boot_completed"; else echo "$n" > "$s/booting"; fi
+        fi
+        cat "$s/prop.$3" 2>/dev/null ;;
+    "prop set") echo "$4" > "$s/prop.$3" ;;
+    # while Android boots, the user's apps are not listed yet
+    "app list") [ -f "$s/booting" ] || while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n' "$p" "$p"; done < "$s/packages" ;;
     "app install") cat "$s/installs" >> "$s/packages"; sort -u -o "$s/packages" "$s/packages" ;;
 esac
 EOF
@@ -83,7 +91,7 @@ check "the session starts through the sandbox socket, app id infynitae.android" 
     "$(grep -c "^sandbox-socket $XDG_RUNTIME_DIR/infynitae-android/wayland\.[0-9]* infynitae.android waydroid$" "$STATE/calls")" 2
 check "the session's Wayland display is that socket" \
     "$(dirname "$(cat "$STATE/display")")" "$XDG_RUNTIME_DIR/infynitae-android"
-check "window mode on" "$(cat "$STATE/prop")" true
+check "window mode on" "$(cat "$STATE/prop.persist.waydroid.multi_windows")" true
 check "the session restarts once for window mode" "$(grep -c '^waydroid session stop$' "$STATE/calls")" 1
 check "the file is installed" "$(grep -c "^waydroid app install $APK$" "$STATE/calls")" 1
 check "the new app opens, not the old one" "$(sed -n 's/^waydroid app launch //p' "$STATE/calls")" org.example.notes
@@ -92,7 +100,8 @@ check "first app: no note" "$(cat "$STATE/notes" 2>/dev/null)" ""
 # --record: the new package's name for the caller
 reset
 : > "$STATE/running"
-echo true > "$STATE/prop"
+echo 1 > "$STATE/prop.sys.boot_completed"
+echo true > "$STATE/prop.persist.waydroid.multi_windows"
 echo org.example.notes > "$STATE/installs"
 status=0; run --record "$TMP/record" "$APK" || status=$?
 check "record: succeeds" "$status" 0
@@ -101,7 +110,8 @@ check "record: names the new package" "$(cat "$TMP/record")" org.example.notes
 # running, window mode on: an app installed before (Waydroid shows no new package)
 reset
 : > "$STATE/running"
-echo true > "$STATE/prop"
+echo 1 > "$STATE/prop.sys.boot_completed"
+echo true > "$STATE/prop.persist.waydroid.multi_windows"
 echo org.example.notes > "$STATE/packages"
 echo org.example.notes > "$STATE/installs"
 status=0; run "$APK" || status=$?

@@ -43,6 +43,18 @@ start_session() {
     fail "The Android session did not start in 60 seconds" "See: waydroid log"
 }
 
+# The session runs some seconds before Android has booted, and until then `waydroid app list`
+# shows only the apps that start before the user's storage is unlocked (1 of 12 in a test VM,
+# 8 seconds after the session ran), so a new package could not be told from the rest.
+wait_for_boot() {
+    local end=$((SECONDS + 120))
+    while [ "$SECONDS" -lt "$end" ]; do
+        [ "$(waydroid prop get sys.boot_completed 2>/dev/null)" = 1 ] && return 0
+        sleep 1
+    done
+    fail "Android did not finish starting in 120 seconds" "See: waydroid log"
+}
+
 main() {
     local record="" file before after new
     if [ "${1:-}" = --record ] && [ $# -eq 3 ]; then
@@ -69,6 +81,7 @@ main() {
         start_session
     fi
 
+    wait_for_boot
     before=$(packages)
     waydroid app install "$file" || fail "Waydroid could not install" "${file##*/}"
     after=$(packages)
