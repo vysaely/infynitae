@@ -255,6 +255,44 @@ fn remove_takes_the_entries_the_program_wrote_for_itself() {
 }
 
 #[test]
+fn remove_takes_the_icon_the_program_wrote_unless_another_entry_names_it() {
+    // KeePassXC's AppImage also writes icons/hicolor/256x256/apps/keepassxc.png
+    let s = Sandbox::new("appimage-own-icon");
+    let file = sample_appimage(&s, "Box.AppImage");
+    add(&s.env, &file, false).unwrap();
+    let apps = s.env.applications();
+    let hicolor = s.env.data_home.join("icons/hicolor");
+    let own = [
+        hicolor.join("256x256/apps/box.png"),
+        hicolor.join("scalable/apps/box.svg"),
+    ];
+    let shared = hicolor.join("256x256/apps/shared.png");
+    let other = hicolor.join("256x256/apps/other.png");
+    for icon in own.iter().chain([&shared, &other]) {
+        fs::create_dir_all(icon.parent().unwrap()).unwrap();
+        fs::write(icon, "icon").unwrap();
+    }
+    for (name, icon) in [
+        ("org.box.desktop", "box"),
+        ("org.box.tool.desktop", "shared"),
+    ] {
+        let text = format!("[Desktop Entry]\nIcon={icon}\nExec={} %f\n", file.display());
+        fs::write(apps.join(name), text).unwrap();
+    }
+    fs::write(
+        apps.join("other.desktop"),
+        "[Desktop Entry]\nIcon=shared\nExec=other\n",
+    )
+    .unwrap();
+    remove(&s.env, &file).unwrap();
+    for icon in &own {
+        assert!(!icon.exists(), "{} is left", icon.display());
+    }
+    assert!(shared.exists(), "an icon another entry names is gone");
+    assert!(other.exists(), "an icon no removed entry names is gone");
+}
+
+#[test]
 fn appimage_can_move_to_applications_and_never_over_another_file() {
     let s = Sandbox::new("appimage-move");
     let file = s.appimage("Tool.AppImage", &[], &[]);

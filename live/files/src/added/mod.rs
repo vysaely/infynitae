@@ -649,6 +649,51 @@ fn entries_running(env: &Env, file: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The icons in the user's own theme folder that only `entries` name: a program that writes its
+/// entry writes its icon there too (KeePassXC: icons/hicolor/256x256/apps/keepassxc.png).
+fn icons_only_of(env: &Env, entries: &[PathBuf]) -> Vec<PathBuf> {
+    let icon = |p: &Path| {
+        fs::read_to_string(p)
+            .ok()
+            .and_then(|text| field(&text, "Icon").map(str::to_owned))
+    };
+    let names: Vec<String> = entries
+        .iter()
+        .filter_map(|p| icon(p))
+        .filter(|name| !name.is_empty() && !name.contains('/'))
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let Ok(sizes) = fs::read_dir(env.data_home.join("icons/hicolor")) else {
+        return Vec::new();
+    };
+    let others: Vec<String> = fs::read_dir(env.applications())
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "desktop") && !entries.contains(p))
+        .filter_map(|p| icon(&p))
+        .collect();
+    let folders: Vec<PathBuf> = sizes
+        .filter_map(Result::ok)
+        .map(|e| e.path().join("apps"))
+        .collect();
+    let mut icons = Vec::new();
+    for name in names.iter().filter(|name| !others.contains(name)) {
+        for folder in &folders {
+            for ext in ["png", "svg", "xpm"] {
+                let path = folder.join(format!("{name}.{ext}"));
+                if path.exists() {
+                    icons.push(path);
+                }
+            }
+        }
+    }
+    icons
+}
+
 /// Undoes `add`: the entry and its icon, and what an installer put in for it or the program
 /// wrote for itself. The file stays.
 pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
@@ -684,8 +729,9 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
             }
         }
     }
-    for own in entries_running(env, file) {
-        delete(&own)?;
+    let own = entries_running(env, file);
+    for path in icons_only_of(env, &own).iter().chain(&own) {
+        delete(path)?;
     }
     delete_record(env, &entry)?;
     Ok(Done {
