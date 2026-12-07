@@ -17,13 +17,18 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 mod drawing;
-mod edit;
 mod keys;
 mod pointer;
 mod touch;
 
 pub use drawing::draw_card;
-use drawing::{missing_height, missing_layout, union_rect, wrapped_text_height};
+use drawing::{missing_height, missing_layout, wrapped_text_height};
+
+const HALF_MIN_PANEL: f64 = 340.0;
+
+pub(super) fn inside(r: Rect, x: f64, y: f64) -> bool {
+    x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
+}
 
 /// Identifies an output surface inside `Shell` without exposing Wayland handles.
 pub type OutputId = u64;
@@ -476,15 +481,9 @@ pub struct Shell {
     pub last_tick: Option<Instant>,
     pub last_screen: (f64, f64),
     pub now: chrono::NaiveDateTime,
-    pub edit: crate::edit::EditState,
     /// the panel ShowCards put in the open one's place (a tray app's menu and card), removed when
     /// it closes
     pub transient: Option<usize>,
-    /// a right click on a free spot: small menu with "Edit panel" at that point (a right click
-    /// alone opened edit mode too easily)
-    pub edit_menu: Option<(f64, f64)>,
-    /// the keyboard chose the edit menu's item (an arrow or its letter): it is lit
-    pub edit_menu_keyboard: bool,
     /// the compositor's window menu (`xdg_toplevel.show_window_menu` or `BIND_WINDOW_MENU`)
     pub window_menu: Option<WindowMenu>,
     /// the keyboard shortcut help overlay (`Super+/` or `Super+F1`)
@@ -496,7 +495,6 @@ pub struct Shell {
     pub apps_mtime: Vec<Option<std::time::SystemTime>>,
     pub panel_scroll: f64,
     pub live: bool,
-    pub save_paths: Option<(std::path::PathBuf, std::path::PathBuf)>,
     pub fetch_needed: bool,
 }
 
@@ -547,8 +545,6 @@ impl Shell {
             app_dirs: Vec::new(),
             apps_mtime: Vec::new(),
             transient: None,
-            edit_menu: None,
-            edit_menu_keyboard: false,
             keyboard_held: false,
             window_menu: None,
             shortcuts: Default::default(),
@@ -581,16 +577,10 @@ impl Shell {
             last_tick: None,
             last_screen: (1920.0, 1080.0),
             now: chrono::Local::now().naive_local(),
-            edit: Default::default(),
             panel_scroll: 0.0,
             live: false,
-            save_paths: None,
             fetch_needed: false,
         }
-    }
-
-    pub fn editing(&self) -> bool {
-        self.edit.active
     }
 
     /// Reads the recent apps from `path` and writes each start to it from now on.
@@ -627,7 +617,6 @@ impl Shell {
             windows: &self.windows,
             notes: &self.notes,
             list_above,
-            editing: self.editing(),
             room: f64::INFINITY,
         }
     }
@@ -641,8 +630,7 @@ impl Shell {
         .min((w - 2.0 * MARGIN).max(0.0))
     }
 
-    /// A card's whole height (its box: header, body, padding) at `width`; 0 when it hides, or a
-    /// placeholder's height while editing.
+    /// A card's whole height (its box: header, body, padding) at `width`; 0 when it hides.
     fn card_h(&self, pc: &Placed, width: f64, list_above: bool, room: f64) -> f64 {
         let cx = Cx {
             room,
@@ -650,7 +638,6 @@ impl Shell {
         };
         let head = if pc.card.header(&cx) { HEAD_H } else { 0.0 };
         match pc.card.status(&cx) {
-            Status::Hidden if cx.editing => crate::edit::PLACEHOLDER_H,
             Status::Hidden => 0.0,
             Status::Ready => {
                 PAD_TOP + head + pc.card.height(&cx, width - 2.0 * (PAD_X - 8.0)) + PAD_BOTTOM
@@ -686,7 +673,7 @@ impl Shell {
     ) -> (Vec<f64>, Rect, Vec<(usize, Rect)>, f64) {
         let mut rooms = vec![f64::INFINITY; ps.cards.len()];
         let (pbox, local_rects, content_h) = self.layout_panel_with(ps, w, h, &rooms);
-        if self.editing() || !ps.cards.iter().any(|pc| pc.card.flexible()) {
+        if !ps.cards.iter().any(|pc| pc.card.flexible()) {
             return (rooms, pbox, local_rects, content_h);
         }
         let mut over = content_h - pbox.3;
@@ -723,7 +710,7 @@ impl Shell {
     }
 
     fn panel_rooms(&self, ps: &PanelState, w: f64, h: f64) -> Vec<f64> {
-        if self.editing() || !ps.cards.iter().any(|pc| pc.card.flexible()) {
+        if !ps.cards.iter().any(|pc| pc.card.flexible()) {
             return vec![f64::INFINITY; ps.cards.len()];
         }
         self.layout_panel_with_rooms(ps, w, h).0
@@ -747,7 +734,6 @@ impl Shell {
         h: f64,
         rooms: &[f64],
     ) -> (Rect, Vec<(usize, Rect)>, f64) {
-        let editing = self.editing();
         let pw = Self::panel_width(ps, w);
         let above = ps.panel.side == Side::Bottom;
         let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
@@ -755,7 +741,7 @@ impl Shell {
         while i < ps.cards.len() {
             let a = &ps.cards[i];
             let next = ps.cards.get(i + 1);
-            if pw >= crate::edit::HALF_MIN_PANEL
+            if pw >= HALF_MIN_PANEL
                 && a.word.half
                 && a.kind.half
                 && next.is_some_and(|b| b.word.half && b.kind.half)
@@ -772,29 +758,22 @@ impl Shell {
             }
         }
         rows.retain(|r| r.iter().any(|(_, ch)| *ch > 0.0));
-        let strip = if editing { crate::edit::STRIP_H } else { 0.0 };
         let heights: Vec<f64> = rows
             .iter()
             .map(|r| r.iter().map(|(_, ch)| *ch).fold(0.0, f64::max))
             .collect();
         let content_h = if rows.is_empty() {
-            if editing {
-                64.0
-            } else {
-                0.0
-            }
+            0.0
         } else {
-            strip
-                + heights.iter().sum::<f64>()
-                + (GAP + strip) * rows.len().saturating_sub(1) as f64
+            heights.iter().sum::<f64>() + GAP * rows.len().saturating_sub(1) as f64
         };
         // Taller than the screen: one column that scrolls (owner, 2026-11-22: "expected it to scroll
-        // down for other widgets and not them being on the side"); editing the same.
+        // down for other widgets and not them being on the side").
         let avail = (h - 2.0 * MARGIN).max(0.0);
         // Scrolling, the panel runs from the screen's top to its bottom and the cards pass under
         // both edges; the margin stays before the first card and after the last (owner,
         // 2026-11-23: "should be at the edge of the screen not a lil higher").
-        let edge_to_edge = !editing && content_h > avail;
+        let edge_to_edge = content_h > avail;
         let (lead, content_h, avail) = if edge_to_edge {
             (MARGIN, content_h + 2.0 * MARGIN, h)
         } else {
@@ -824,7 +803,7 @@ impl Shell {
             Side::Right => (w - tw - MARGIN, along),
         };
         let mut out = Vec::new();
-        let mut y = lead + strip;
+        let mut y = lead;
         for (row, rh) in rows.iter().zip(&heights) {
             if row.len() == 2 {
                 let half = (pw - GAP) / 2.0;
@@ -833,7 +812,7 @@ impl Shell {
             } else {
                 out.push((row[0].0, (0.0, y, pw, row[0].1)));
             }
-            y += rh + GAP + strip;
+            y += rh + GAP;
         }
         ((ox, oy, tw, ph), out, content_h)
     }
@@ -848,38 +827,6 @@ impl Shell {
             .map(|(ci, r)| (ci, (pbox.0 + r.0, pbox.1 + r.1 - scroll, r.2, r.3)))
             .collect();
         (pbox, out)
-    }
-
-    pub fn edit_cards(&self, idx: usize) -> Vec<CardRef> {
-        let Some(ps) = self.panels.get(idx) else {
-            return Vec::new();
-        };
-        crate::panel::cards(&ps.panel)
-            .into_iter()
-            .map(|mut c| {
-                c.place = None;
-                c
-            })
-            .collect()
-    }
-
-    pub fn edit_rects(&self, idx: usize, w: f64, h: f64) -> (Rect, Rect) {
-        let (pbox, _, _) = self.layout_local(idx, w, h);
-        let bar = crate::edit::bar_rect((pbox.0, pbox.1), pbox.2, pbox.3, (w, h));
-        let cards = self.edit_cards(idx);
-        let entries = crate::edit::add_entries(&cards, &self.apps);
-        let ch = crate::edit::add_content_height(&entries, self.edit.expanded_add.as_deref());
-        let add = crate::edit::add_rect((pbox.0, pbox.1), pbox.2, (w, h), ch, bar);
-        (bar, add)
-    }
-
-    fn refresh_edit_rects(&mut self, w: f64, h: f64) {
-        self.last_screen = (w, h);
-        if let Some(idx) = self.open.filter(|_| self.editing()) {
-            let (bar, add) = self.edit_rects(idx, w, h);
-            self.edit.bar_rect = bar;
-            self.edit.add_rect = add;
-        }
     }
 
     /// The 2 px strip at the screen's edge where pointing opens a hover panel.
@@ -904,48 +851,59 @@ impl Shell {
         }
     }
 
-    fn apply_panel_state(&mut self, idx: usize, cards: Vec<CardRef>, width: i32, hover: bool) {
-        let old_cards = std::mem::take(&mut self.panels[idx].cards);
-        let favorites = self.cfg.favorites.clone();
-        let apps = &self.apps;
-        {
+    /// Removes a card (e.g. a missing/uninstalled app card) from panel `idx` and persists the
+    /// updated panel line when running live.
+    fn remove_placed_card(&mut self, idx: usize, ci: usize) -> bool {
+        let Some(ps) = self.panels.get(idx) else {
+            return false;
+        };
+        let mut cards = crate::panel::cards(&ps.panel);
+        if ci >= cards.len() {
+            return false;
+        }
+        let before_line = crate::panel::line(&ps.panel);
+        cards.remove(ci);
+        let panel_name = ps.panel.name.clone();
+        let panel_clone = {
             let p = &mut self.panels[idx].panel;
-            p.width = width;
-            p.hover = hover;
             p.placed = false;
             p.height = 0;
             p.items.clear();
             p.words = cards.iter().map(CardRef::word).collect();
+            p.clone()
+        };
+        let new_line = crate::panel::line(&panel_clone);
+        if let Some(cp) = self.cfg.panels.iter_mut().find(|x| x.name == panel_name) {
+            *cp = panel_clone;
         }
-        let mut pool: Vec<Option<Placed>> = old_cards.into_iter().map(Some).collect();
-        let desired = crate::panel::cards_with(&self.panels[idx].panel, &favorites);
-        let mut next_cards = Vec::with_capacity(desired.len());
-        let mut added_fresh = false;
-        for mut w in desired {
-            w.place = None;
-            if let Some(slot) = pool.iter_mut().find(|slot| {
-                slot.as_ref().is_some_and(|pc| {
-                    pc.word.owner == w.owner
-                        && pc.word.kind == w.kind
-                        && pc.word.argument == w.argument
-                })
-            }) {
-                let mut pc = slot.take().unwrap();
-                pc.size = w
-                    .size
-                    .filter(|s| pc.kind.sizes.contains(s))
-                    .unwrap_or(pc.kind.default);
-                pc.word = w;
-                next_cards.push(pc);
-            } else {
-                next_cards.push(place_one(w, apps));
-                added_fresh = true;
-            }
+        self.selected = None;
+        self.hovered.clear();
+        self.pressed = None;
+        self.touch = None;
+        self.rebuild_panels(self.cfg.clone(), None);
+        self.open = self.panels.iter().position(|p| p.panel.name == panel_name);
+        if self.live {
+            let key = format!(
+                "PANEL_{}",
+                panel_name
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        '_'
+                    })
+                    .collect::<String>()
+            );
+            let cmd = infynitae_settings::config::change_command(
+                &key,
+                Some(&before_line),
+                &new_line,
+                infynitae_settings::After::Save,
+            );
+            self.actions
+                .push((Action::RunBackground(cmd), panel_name, "settings", &[]));
         }
-        self.panels[idx].cards = next_cards;
-        if added_fresh {
-            self.fetch_needed = true;
-        }
+        true
     }
 
     /// Opens the window menu for `menu.element` at `menu.at`, closing any open panel.
@@ -973,8 +931,7 @@ impl Shell {
     }
 
     /// The config file changed (a Settings card, `settings.sh set`, the owner's editor): read it
-    /// again and rebuild the panels, the open one staying open. Never while a panel is edited
-    /// (Done saves that one). True when it reloaded.
+    /// again and rebuild the panels, the open one staying open. True when it reloaded.
     pub fn reload_if_changed(&mut self) -> bool {
         let Some(path) = crate::config::config_path() else {
             return false;
@@ -983,9 +940,6 @@ impl Shell {
     }
 
     pub fn reload_if_changed_at(&mut self, path: &std::path::Path) -> bool {
-        if self.edit.active {
-            return false;
-        }
         let mtime = file_mtime(path);
         if mtime == self.config_mtime {
             return false;
@@ -1031,7 +985,7 @@ impl Shell {
     /// Replaces `self.apps` and rebuilds panels when the app list changed, keeping any open
     /// non-transient panel open. Returns true when panels were rebuilt.
     pub fn apply_apps(&mut self, apps: Vec<App>) -> bool {
-        if apps == self.apps || self.edit.active || self.transient.is_some() {
+        if apps == self.apps || self.transient.is_some() {
             return false;
         }
         let open_name = self
@@ -1047,7 +1001,7 @@ impl Shell {
     /// Stats `self.app_dirs` and reloads `self.apps` synchronously when any folder's modification
     /// time changed. Used outside the Wayland loop (`!self.live`).
     pub fn refresh_apps_if_changed(&mut self) -> bool {
-        if self.edit.active || self.app_dirs.is_empty() {
+        if self.app_dirs.is_empty() {
             return false;
         }
         let mtimes = crate::app::dir_mtimes(&self.app_dirs);
@@ -1088,6 +1042,7 @@ impl Shell {
             .or_else(|| self.pointers.is_empty().then_some(self.pointer).flatten())
     }
 
+    #[cfg(test)]
     fn active_output_or_last(&self) -> OutputId {
         self.open_output
             .or(self.last_output)
@@ -1131,9 +1086,6 @@ impl Shell {
         }
         self.window_menu = None;
         let _ = self.shortcuts.close();
-        if self.editing() {
-            self.cancel_edit();
-        }
         let resume_alpha = self
             .closing
             .take()
@@ -1236,9 +1188,6 @@ impl Shell {
     }
 
     pub fn close_at(&mut self, now: Instant) -> bool {
-        if self.editing() {
-            self.cancel_edit();
-        }
         let open = self.open.take();
         let output = self.open_output.take();
         let was = open.is_some();
@@ -1253,7 +1202,6 @@ impl Shell {
         }
         let had_wm = self.window_menu.take().is_some();
         let had_shortcuts = self.shortcuts.close();
-        self.edit_menu = None;
         self.query.clear();
         self.selected = None;
         self.keyboard = false;
@@ -1397,7 +1345,6 @@ impl Shell {
 
     /// Hands `ev` to card `ci` of panel `idx`; its actions are queued with what to fetch after.
     fn card_event(&mut self, idx: usize, ci: usize, ev: &Event) -> bool {
-        let editing = self.editing();
         let above = self.panels[idx].panel.side == Side::Bottom;
         let room = if self.panels[idx].cards[ci].card.flexible() {
             let (w, h) = self
@@ -1434,7 +1381,6 @@ impl Shell {
                 windows: &self.windows,
                 notes: &self.notes,
                 list_above: above,
-                editing,
                 room,
             };
             pc.card.event(ev, &cx, &mut out)
@@ -1443,12 +1389,10 @@ impl Shell {
         let card = format!("{}/{}", pc.word.owner, pc.word.kind);
         let mut requery = None;
         let mut show = None;
-        let mut reopen = None;
         let mut remove = false;
         for a in out {
             match a {
                 Action::ShowCards(w) => show = Some(w),
-                Action::OpenPanel(name, q) => reopen = Some((name, q)),
                 Action::ClosePanel => {
                     self.close();
                     return true;
@@ -1463,16 +1407,6 @@ impl Shell {
         }
         if let Some(w) = show {
             self.show_cards(idx, w);
-            return true;
-        }
-        if let Some((name, q)) = reopen {
-            let output = self.open_output;
-            self.close();
-            if let Some(i) = self.panels.iter().position(|p| p.panel.name == name) {
-                self.open_panel_on(output, i, false, Instant::now());
-                self.query = q;
-                self.send_text(i);
-            }
             return true;
         }
         if let Some(q) = requery {
@@ -1560,8 +1494,7 @@ impl Shell {
     }
 
     /// What is drawn on a `w x h` screen: the question's card while it asks, the window menu,
-    /// the shortcut help overlay, else the open panel's box (plus the edit bar and Add list while
-    /// editing), or a closing panel's box.
+    /// the shortcut help overlay, else the open panel's box, or a closing panel's box.
     pub fn shown_box(&self, w: f64, h: f64) -> Option<Rect> {
         if self.ask.ask.on {
             return Some(self.ask.ask.geometry(w, h));
@@ -1578,16 +1511,7 @@ impl Shell {
             ));
         }
         if let Some(idx) = self.open {
-            let pbox = self.layout_local(idx, w, h).0;
-            if !self.editing() {
-                return Some(pbox);
-            }
-            let (bar, add) = self.edit_rects(idx, w, h);
-            let mut out = union_rect(pbox, bar);
-            if self.edit.adding {
-                out = union_rect(out, add);
-            }
-            return Some(out);
+            return Some(self.layout_local(idx, w, h).0);
         }
         let c = self.closing.as_ref()?;
         let ps = c.transient.as_ref().or_else(|| self.panels.get(c.idx))?;
@@ -1663,9 +1587,6 @@ impl Shell {
                 running |= pc.card.tick(dt);
             }
         }
-        let out = self.active_output_or_last();
-        let (w, h) = self.screen_for(out);
-        running |= self.drag_autoscroll(out, w, h, dt);
         if !running {
             self.last_tick = None;
         }
@@ -1750,27 +1671,7 @@ impl Shell {
     }
 
     pub fn wants_frame(&self) -> bool {
-        if self.opened_at.is_some() || self.closing.is_some() {
-            return true;
-        }
-        let Some(idx) = self.open else {
-            return false;
-        };
-        if self.editing() && self.edit.drag.is_some_and(|d| d.moved) {
-            let out = self.active_output_or_last();
-            if let Some((x, y)) = self.pointer_for(out) {
-                let (w, h) = self.screen_for(out);
-                let (pbox, _, content_h) = self.layout_local(idx, w, h);
-                if content_h > pbox.3
-                    && x >= pbox.0
-                    && x <= pbox.0 + pbox.2
-                    && (y < pbox.1 + 36.0 || y > pbox.1 + pbox.3 - 36.0)
-                {
-                    return true;
-                }
-            }
-        }
-        false
+        self.opened_at.is_some() || self.closing.is_some()
     }
 }
 
@@ -1966,7 +1867,6 @@ mod tests {
                 .map(|c| format!("{}/{}", c.word.owner, c.word.kind))
                 .collect();
             assert_eq!(words, want, "{choice}");
-            assert!(!sh.enter_edit(1920.0, 1080.0), "not editable");
             sh.close();
             assert_eq!(sh.panels.len(), n);
             assert_eq!(sh.transient, None);
@@ -2286,23 +2186,6 @@ mod tests {
             .map(|s| s.parse().unwrap())
             .collect();
         (nums[0] + nums[2] / 2.0, nums[1] + nums[3] / 2.0)
-    }
-
-    pub(super) fn box_rect(dump: &str, prefix: &str) -> Rect {
-        let line = dump
-            .lines()
-            .find(|l| l.starts_with(prefix))
-            .unwrap_or_else(|| panic!("missing box line starting with {prefix:?} in:\n{dump}"));
-        let nums: Vec<f64> = line
-            .split_whitespace()
-            .rev()
-            .take(4)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .map(|s| s.parse().unwrap())
-            .collect();
-        (nums[0], nums[1], nums[2], nums[3])
     }
 
     #[test]

@@ -445,7 +445,6 @@ mod tests {
             windows: &[],
             notes: &[],
             list_above: false,
-            editing: false,
             room: f64::INFINITY,
         }
     }

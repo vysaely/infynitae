@@ -275,87 +275,6 @@ impl Shell {
         let Some(idx) = self.open else {
             return false;
         };
-        if self.editing() {
-            return match k {
-                Key::Escape => {
-                    if self.edit.adding {
-                        self.edit.adding = false;
-                        self.edit.expanded_add = None;
-                        self.edit.add_scroll = 0.0;
-                        true
-                    } else {
-                        self.finish_edit()
-                    }
-                }
-                Key::PageUp | Key::PageDown | Key::Home | Key::End => {
-                    let out = self.active_output_or_last();
-                    let (w, h) = self.open_screen();
-                    let (pbox, _, content_h) = self.layout_local(idx, w, h);
-                    let max = (content_h - pbox.3).max(0.0);
-                    let next = match k {
-                        Key::Home => 0.0,
-                        Key::End => max,
-                        Key::PageUp => {
-                            let page = (pbox.3 - crate::ui::ROW_H).max(crate::ui::ROW_H);
-                            (self.panel_scroll - page).clamp(0.0, max)
-                        }
-                        _ => {
-                            let page = (pbox.3 - crate::ui::ROW_H).max(crate::ui::ROW_H);
-                            (self.panel_scroll + page).clamp(0.0, max)
-                        }
-                    };
-                    if (next - self.panel_scroll).abs() > 0.01 {
-                        self.panel_scroll = next;
-                        self.update_edit_hover_on(out, w, h);
-                        true
-                    } else {
-                        false
-                    }
-                }
-                Key::Super(c) => {
-                    let c = c.to_ascii_lowercase();
-                    let out = self.open_output;
-                    self.finish_edit();
-                    if self
-                        .open
-                        .is_some_and(|i| self.panels[i].panel.key == Some(c))
-                    {
-                        self.close()
-                    } else if let Some(other) =
-                        self.panels.iter().position(|p| p.panel.key == Some(c))
-                    {
-                        self.open_panel_on(out, other, false, Instant::now())
-                    } else {
-                        true
-                    }
-                }
-                _ => false,
-            };
-        }
-        if self.edit_menu.is_some() {
-            // the menu takes the keyboard while it is open: its one item is chosen with an arrow
-            // or its letter, Enter edits, Escape takes the menu away
-            return match k {
-                Key::Escape => {
-                    self.edit_menu = None;
-                    true
-                }
-                Key::Enter => {
-                    self.edit_menu = None;
-                    let (w, h) = self.open_screen();
-                    self.enter_edit(w, h)
-                }
-                Key::Up | Key::Down | Key::Tab | Key::BackTab | Key::Home | Key::End => {
-                    self.edit_menu_keyboard = true;
-                    true
-                }
-                Key::Char(c) if c.eq_ignore_ascii_case(&'e') => {
-                    self.edit_menu_keyboard = true;
-                    true
-                }
-                _ => false,
-            };
-        }
         match k {
             Key::Escape => {
                 if self.query.is_empty() {
@@ -668,7 +587,7 @@ mod tests {
         // and multiple tall cards that overflow a 400 px high screen.
         let mut sh = Shell::new(
             Config::from_text(
-                "PANEL_CONTROL=\"SUPER+A top right 380 notifications/list app1/app@half app2/app@half settings/power settings/session windows/list\"\n",
+                "PANEL_CONTROL=\"SUPER+A top right 380 notifications/list calendar/clock@half calendar/month@half settings/power settings/session windows/list\"\n",
             ),
             apps,
         );

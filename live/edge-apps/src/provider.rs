@@ -6,11 +6,11 @@ use crate::card::{Card, Source};
 
 /// How a provider says which apps are its own.
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 pub enum Claim {
     /// the desktop entry id, exactly
     Id(&'static str),
     /// ids that start with this (Telegram's entry id carries a hash after its name)
-    #[cfg_attr(not(feature = "chat"), allow(dead_code))]
     IdPrefix(&'static str),
     /// every one of these is in the entry's Categories
     Categories(&'static [&'static str]),
@@ -18,6 +18,7 @@ pub enum Claim {
 
 /// Whether the provider itself is offered in "Add a card", beside the apps it claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Listed {
     /// Infynitae's own part with no desktop entry: Settings, Sound, Calendar
     Always,
@@ -59,7 +60,8 @@ pub struct CardKind {
     pub id: &'static str,
     /// the header, and the name in "Add a card"
     pub title: &'static str,
-    /// one line for "Add a card": what it shows and does
+    /// one line describing what the card shows and does
+    #[allow(dead_code)]
     pub about: &'static str,
     /// smallest first, at least one
     pub sizes: &'static [Size],
@@ -76,6 +78,7 @@ pub trait Provider: Sync {
     /// Its name where it is listed without an app: "Settings", "System monitor".
     fn name(&self) -> &'static str;
     fn claims(&self) -> &'static [Claim];
+    #[allow(dead_code)]
     fn listed(&self) -> Listed;
     fn cards(&self) -> &'static [CardKind];
     /// A new card of `kind`; None for a kind or an argument it does not know.
@@ -94,20 +97,16 @@ pub fn providers() -> &'static [&'static dyn Provider] {
         &crate::cards::settings::Settings,
         &crate::cards::sound::Sound,
         &crate::cards::calendar::Calendar,
-        &crate::cards::monitor::Monitor,
         #[cfg(feature = "music")]
         &crate::cards::music::Music,
         #[cfg(feature = "games")]
         &crate::cards::steam::Steam,
         #[cfg(feature = "chat")]
         &crate::cards::chat::Chat,
-        &crate::cards::files::Files,
         &crate::cards::notifications::Notifications,
         &crate::cards::windows::Windows,
         &crate::cards::clipboard::Clipboard,
         &crate::cards::apps::Apps,
-        // last: it claims every app no one above claimed (an empty category list matches any)
-        &crate::cards::simple::Simple,
     ]
 }
 

@@ -6,9 +6,6 @@ pub mod calendar;
 #[cfg(feature = "chat")]
 pub mod chat;
 pub mod clipboard;
-pub mod files;
-pub mod health;
-pub mod monitor;
 #[cfg(feature = "music")]
 pub mod music;
 pub mod notifications;
@@ -16,7 +13,6 @@ pub mod quick;
 pub mod search;
 pub mod session;
 pub mod settings;
-pub mod simple;
 pub mod sound;
 #[cfg(feature = "games")]
 pub mod steam;

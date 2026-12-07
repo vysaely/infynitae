@@ -541,7 +541,7 @@ impl ResultsCard {
                     if list.is_empty()
                         || (list.len() <= 8
                             && !list.iter().any(|&ai| {
-                                crate::cards::simple::app_matches_window_id(&cx.apps[ai], &w.app_id)
+                                crate::app::app_matches_window_id(&cx.apps[ai], &w.app_id)
                             }))
                     {
                         impossible = true;

@@ -73,14 +73,13 @@ impl Shell {
                 w,
                 h,
                 &self.panels[idx],
-                idx,
                 self.panel_scroll,
                 true,
             ));
         }
         if let Some(c) = &self.closing {
             let ps = c.transient.as_ref().or_else(|| self.panels.get(c.idx))?;
-            return Some(self.draw_panel(output, cr, w, h, ps, c.idx, c.scroll, false));
+            return Some(self.draw_panel(output, cr, w, h, ps, c.scroll, false));
         }
         None
     }
@@ -93,12 +92,10 @@ impl Shell {
         w: f64,
         h: f64,
         ps: &PanelState,
-        idx: usize,
         scroll_pos: f64,
         interactive: bool,
     ) -> Rect {
         let pointer = self.pointer_for(output);
-        let editing = interactive && self.editing();
         let (rooms, pbox, local_rects, content_h) = self.layout_panel_with_rooms(ps, w, h);
         let max_scroll = (content_h - pbox.3).max(0.0);
         let scroll = scroll_pos.clamp(0.0, max_scroll);
@@ -132,63 +129,14 @@ impl Shell {
                     ..self.cx(pc.size, pc.app_id.as_deref(), above)
                 };
                 let status = pc.card.status(&cx);
-                let sel = if !interactive || editing {
+                let sel = if !interactive {
                     None
                 } else {
                     self.selected
                         .filter(|(c, _)| self.keyboard && c == ci)
                         .map(|(_, h)| h)
                 };
-                let mut hits = Hits::new(
-                    if !interactive || editing {
-                        None
-                    } else {
-                        pointer
-                    },
-                    sel,
-                );
-                if editing && status == Status::Hidden {
-                    let dash = [4.0, 3.0];
-                    draw::round_rect(
-                        cr,
-                        r.0 + 0.5,
-                        r.1 + 0.5,
-                        r.2 - 1.0,
-                        r.3 - 1.0,
-                        th.corners.min(7.0),
-                    );
-                    draw::set(cr, th.muted.alpha(0.35));
-                    cr.set_line_width(1.0);
-                    cr.set_dash(&dash, 0.0);
-                    let _ = cr.stroke();
-                    cr.set_dash(&[], 0.0);
-                    let title = pc
-                        .card
-                        .title(&cx)
-                        .unwrap_or_else(|| pc.kind.title.to_string());
-                    let name = Text {
-                        size: 13.0,
-                        bold: true,
-                        color: th.text.alpha(0.75),
-                        text: &title,
-                    };
-                    let (nw, _) = draw::measure(cr, &name);
-                    draw::text(cr, r.0 + PAD_X, r.1 + (r.3.min(52.0) - 15.0) / 2.0, &name);
-                    draw::text_max(
-                        cr,
-                        r.0 + PAD_X + nw + 10.0,
-                        r.1 + (r.3.min(52.0) - 13.0) / 2.0 + 1.0,
-                        (r.2 - 2.0 * PAD_X - nw - 10.0).max(10.0),
-                        &Text {
-                            size: 12.0,
-                            bold: false,
-                            color: th.muted,
-                            text: "nothing to show now",
-                        },
-                    );
-                    frame.push((*ci, *r, hits));
-                    continue;
-                }
+                let mut hits = Hits::new(if !interactive { None } else { pointer }, sel);
                 draw_card(cr, th, pc, &cx, status, *r, &mut hits);
                 self.drawn_private
                     .borrow_mut()
@@ -210,32 +158,7 @@ impl Shell {
             }
             cr.restore().ok();
         }
-        if editing {
-            let cards = self.edit_cards(idx);
-            let (bar, add) = self.edit_rects(idx, w, h);
-            let mut overlay_state = self.edit.clone();
-            overlay_state.bar_rect = bar;
-            overlay_state.add_rect = add;
-            let overlay_cx = self.cx(Size::M, None, above);
-            crate::edit::draw_overlay(
-                cr,
-                &overlay_cx,
-                &ps.panel,
-                &cards,
-                &local_rects,
-                (pbox.0, pbox.1),
-                (pbox.2, pbox.3),
-                scroll,
-                pointer,
-                &overlay_state,
-            );
-        }
         if interactive {
-            if let Some(r) = self.edit_menu_rect(w, h) {
-                let cx = self.cx(Size::M, None, above);
-                let mut hits = Hits::new(pointer, self.edit_menu_keyboard.then_some(0));
-                crate::menu::draw(cr, &cx, &mut hits, r, &[("Edit panel", false)]);
-            }
             self.frames.borrow_mut().insert(
                 output,
                 OutputFrame {
@@ -375,14 +298,6 @@ pub(super) fn missing_height(card_width: f64, why: &str) -> f64 {
     wrapped_text_height(card_width - 2.0 * PAD_X, why)
 }
 
-pub(super) fn union_rect(a: Rect, b: Rect) -> Rect {
-    let x0 = a.0.min(b.0);
-    let y0 = a.1.min(b.1);
-    let x1 = (a.0 + a.2).max(b.0 + b.2);
-    let y1 = (a.1 + a.3).max(b.1 + b.3);
-    (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,40 +310,9 @@ mod tests {
         let long_name = "Very Long Application Name Forty Charact";
         assert_eq!(long_name.chars().count(), 40);
 
-        let apps = vec![
-            App {
-                id: "longapp".into(),
-                name: long_name.into(),
-                exec: "true".into(),
-                ..Default::default()
-            },
-            App {
-                id: "secondapp".into(),
-                name: "Second".into(),
-                exec: "true".into(),
-                ..Default::default()
-            },
-        ];
-        let mut sh = Shell::new(
-            Config::from_text(
-                "PANEL_CONTROL=\"SUPER+A top right 380 longapp/app@half secondapp/app@half\"\n",
-            ),
-            apps,
-        );
-        let idx = sh
-            .panels
-            .iter()
-            .position(|p| p.panel.name == "control")
-            .unwrap();
-        assert!(sh.open_panel(idx, false, Instant::now()));
-        sh.open_ms = f64::INFINITY;
-
-        let (_, rects) = sh.layout(idx, 1280.0, 800.0);
-        assert_eq!(rects.len(), 2);
-        let r0 = rects[0].1;
-        assert!((r0.2 - half_w).abs() < 0.01);
-
-        let mut surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 800).unwrap();
+        let th = Theme::from_config(&Config::from_text(""));
+        let r0 = (40.0, 20.0, half_w, 100.0);
+        let mut surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 200).unwrap();
         {
             let cr = cairo::Context::new(&surf).unwrap();
             draw::grey_text_edges(&cr);
@@ -437,7 +321,7 @@ mod tests {
                 &Text {
                     size: 12.0,
                     bold: false,
-                    color: sh.theme.muted,
+                    color: th.muted,
                     text: long_name,
                 },
             )
@@ -448,7 +332,7 @@ mod tests {
                 title_w >= head_w * 0.5,
                 "title width {title_w} must be at least half of header {head_w}"
             );
-            sh.draw(&cr, 1280.0, 800.0);
+            draw_header(&cr, &th, r0, "Card", long_name);
         }
         surf.flush();
         // Verify no header text spills left of the card's left edge.
@@ -482,29 +366,6 @@ mod tests {
             !l.is_ellipsized(),
             "longest Missing string should fit in 2 lines without ellipsis at half width"
         );
-
-        // Verify via Shell layout + draw with monitor/memory in Missing state at half width.
-        let mut sh = shell("SUPER+A top right 380 monitor/memory@half calendar/clock@half");
-        let idx = sh
-            .panels
-            .iter()
-            .position(|p| p.panel.name == "control")
-            .unwrap();
-        // Send empty MemoryData so monitor/memory enters Status::Missing(longest).
-        sh.apply(
-            "monitor",
-            "memory",
-            &crate::cards::monitor::MemoryData::default() as &dyn std::any::Any,
-        );
-        assert!(sh.open_panel(idx, false, Instant::now()));
-        sh.open_ms = f64::INFINITY;
-        let (_, rects) = sh.layout(idx, 1280.0, 800.0);
-        assert_eq!(
-            rects[0].1 .3,
-            PAD_TOP + HEAD_H + mh + PAD_BOTTOM,
-            "card height grows to fit wrapped Missing sentence"
-        );
-        sh.draw(&cr, 1280.0, 800.0);
     }
 
     #[test]

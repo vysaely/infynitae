@@ -541,7 +541,6 @@ mod tests {
             windows: &[],
             notes: &[],
             list_above: false,
-            editing: false,
             room: f64::INFINITY,
         }
     }
@@ -591,7 +590,7 @@ mod tests {
             provider::owner_of(&flatpak_steam).map(|p| p.id()),
             Some("steam")
         );
-        assert_eq!(provider::owner_of(&game_shortcut).unwrap().id(), "simple");
+        assert!(provider::owner_of(&game_shortcut).is_none());
         assert_eq!(Steam.listed(), Listed::Never);
         assert!(Steam.card("games", None).is_some());
         assert!(Steam.card("games", Some("arg")).is_none());

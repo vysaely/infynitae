@@ -809,10 +809,7 @@ impl App {
                     });
                 }
                 // the shell takes these before they get here
-                Action::SetQuery(_)
-                | Action::ShowCards(_)
-                | Action::RemoveCard
-                | Action::OpenPanel(..) => {}
+                Action::SetQuery(_) | Action::ShowCards(_) | Action::RemoveCard => {}
             }
         }
         if notes_changed {
@@ -1121,7 +1118,7 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
                 }
                 channel::Event::Msg(Fetched::Data(prov, key, data)) => (prov, key, data),
                 channel::Event::Msg(Fetched::Apps(apps, mtimes)) => {
-                    let deferred = app.shell.edit.active || app.shell.transient.is_some();
+                    let deferred = app.shell.transient.is_some();
                     app.app_refresh.mark_done(mtimes, !deferred);
                     if !deferred && app.shell.apply_apps(apps) {
                         app.sync_all();
@@ -1354,12 +1351,12 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
 
 /// What of the screen takes the pointer while panel `idx` is open. Opened by hover: the panel
 /// and the way to it, so leaving closes it. Opened by its key: the panel alone, so the desktop
-/// around it keeps working (owner, 2026-11-22). Editing or a menu of the edge open: the whole
-/// screen, so a click outside reaches the edge.
+/// around it keeps working (owner, 2026-11-22). A menu of the edge open: the whole screen, so a
+/// click outside reaches the edge.
 fn open_input_rect(shell: &Shell, idx: usize, w: f64, h: f64) -> (f64, f64, f64, f64) {
     if shell.opened_by_hover {
         shell.hover_box(idx, w, h)
-    } else if shell.editing() || shell.edit_menu.is_some() || shell.window_menu.is_some() {
+    } else if shell.window_menu.is_some() {
         (0.0, 0.0, w, h)
     } else {
         shell.layout(idx, w, h).0
@@ -1369,7 +1366,7 @@ fn open_input_rect(shell: &Shell, idx: usize, w: f64, h: f64) -> (f64, f64, f64,
 fn keyboard_interactivity(shell: &Shell) -> KeyboardInteractivity {
     if !shell.active() {
         KeyboardInteractivity::None
-    } else if shell.ask.ask.on || shell.shortcuts.open || shell.editing() {
+    } else if shell.ask.ask.on || shell.shortcuts.open {
         KeyboardInteractivity::Exclusive
     } else if shell.opened_by_hover || shell.keyboard_held {
         // on demand: a click on the panel gives it the keyboard, a click on a window gives it

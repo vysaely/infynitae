@@ -3,9 +3,9 @@
 //! `"config"` source, filters both via `Event::Text`, and emits `Action::Focus`,
 //! `Action::CloseWindow`, `Action::Run` (for places), and `Action::ClosePanel`.
 
+use crate::app::app_matches_window_id;
 use crate::app::App;
 use crate::card::{Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status, Window};
-use crate::cards::simple::app_matches_window_id;
 use crate::draw::{self, Text};
 use crate::provider::{CardKind, Claim, Listed, Provider, Size};
 use crate::ui;
@@ -412,7 +412,7 @@ impl Card for WindowsCard {
                     let icon = cx
                         .apps
                         .iter()
-                        .find(|a| crate::cards::simple::app_matches_window_id(a, &win.app_id))
+                        .find(|a| crate::app::app_matches_window_id(a, &win.app_id))
                         .map_or(win.app_id.as_str(), |a| a.icon.as_str());
                     crate::icons::draw_app_icon(cr, cx, icon, tile_label, ix, iy, ICON_SZ);
 
@@ -603,11 +603,9 @@ mod tests {
         assert!(p.card("other", None).is_none());
 
         let all = providers();
-        let win_pos = all.iter().position(|x| x.id() == "windows").unwrap();
-        let simple_pos = all.iter().position(|x| x.id() == "simple").unwrap();
         assert!(
-            win_pos < simple_pos,
-            "windows must be registered before simple fallback"
+            all.iter().any(|x| x.id() == "windows"),
+            "windows must be registered"
         );
     }
 

@@ -161,6 +161,46 @@ pub fn dirs() -> Vec<PathBuf> {
     d
 }
 
+/// Checks whether a window's `app_id` matches `app` (by desktop id, `StartupWMClass`, name, or `Exec` binary).
+pub fn app_matches_window_id(app: &App, window_app_id: &str) -> bool {
+    let w_stem = window_app_id
+        .trim()
+        .strip_suffix(".desktop")
+        .unwrap_or(window_app_id.trim());
+    if w_stem.is_empty() {
+        return false;
+    }
+    let w_last = w_stem.rsplit('.').next().unwrap_or(w_stem);
+    let matches_token = |cand: &str| {
+        let stem = cand.strip_suffix(".desktop").unwrap_or(cand);
+        let last = stem.rsplit('.').next().unwrap_or(stem);
+        (!stem.is_empty() && w_stem.eq_ignore_ascii_case(stem))
+            || (!last.is_empty() && !w_last.is_empty() && w_last.eq_ignore_ascii_case(last))
+    };
+
+    if matches_token(&app.id) {
+        return true;
+    }
+    if app.wm_class.as_deref().is_some_and(matches_token) {
+        return true;
+    }
+    if !app.name.is_empty()
+        && (w_stem.eq_ignore_ascii_case(&app.name) || w_last.eq_ignore_ascii_case(&app.name))
+    {
+        return true;
+    }
+    let cmd_bin = app
+        .exec
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    !cmd_bin.is_empty()
+        && (w_stem.eq_ignore_ascii_case(cmd_bin) || w_last.eq_ignore_ascii_case(cmd_bin))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

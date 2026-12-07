@@ -52,14 +52,11 @@ pub fn place(cfg: &Config, apps: &[App]) -> Widgets {
 }
 
 impl Shell {
-    /// A widget's view of the edge: never edited, its lists open in place, its body's room the
+    /// A widget's view of the edge: its lists open in place, its body's room the
     /// box it was given.
     fn widget_cx(&self, w: &Widget) -> Cx<'_> {
         let pc = &w.placed;
-        let cx = Cx {
-            editing: false,
-            ..self.cx(pc.size, pc.app_id.as_deref(), false)
-        };
+        let cx = self.cx(pc.size, pc.app_id.as_deref(), false);
         let head = if pc.card.header(&cx) { HEAD_H } else { 0.0 };
         Cx {
             room: (w.rect.3 - PAD_TOP - head - PAD_BOTTOM).max(0.0),
@@ -237,7 +234,6 @@ impl Shell {
                 windows: &self.windows,
                 notes: &self.notes,
                 list_above: false,
-                editing: false,
                 room,
             };
             w.placed.card.event(ev, &cx, &mut out)
@@ -290,8 +286,8 @@ mod tests {
         assert_eq!(s.widgets.list[0].placed.word.kind, "clock");
         // the clock card reads the time: no source, but the minute wakes it
         assert!(s.widget_sources().is_empty() && s.widgets_want_clock());
-        let s = shell("WIDGETS=\"memory@0,0,380x120\"\n");
-        assert_eq!(s.widget_sources(), vec![("monitor", "memory")]);
+        let s = shell("WIDGETS=\"windows/list@0,0,380x120\"\n");
+        assert_eq!(s.widget_sources(), vec![("windows", "config")]);
     }
 
     #[test]

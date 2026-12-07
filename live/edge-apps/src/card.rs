@@ -63,6 +63,7 @@ pub struct Cx<'a> {
     /// the size this card is placed in
     pub size: Size,
     /// the app the card is tied to; None for a provider's own card
+    #[allow(dead_code)]
     pub app: Option<&'a App>,
     pub apps: &'a [App],
     /// the apps started lately, for the order of search results
@@ -71,7 +72,6 @@ pub struct Cx<'a> {
     pub notes: &'a [Note],
     /// the panel is at the bottom edge: lists open over their row
     pub list_above: bool,
-    pub editing: bool,
     /// the body height this card may take: infinite unless its panel would be taller than the
     /// screen, then a flexible card (`Card::flexible`) gets less and shows fewer items
     pub room: f64,
@@ -82,7 +82,7 @@ pub enum Status {
     Ready,
     /// no data yet: the core draws the header and "Loading"
     Loading,
-    /// nothing to show now: no card at all (a placeholder with the title while editing)
+    /// nothing to show now: no card at all
     Hidden,
     /// it cannot work, said in one sentence; the core draws the header and this line
     Missing(String),
@@ -274,11 +274,6 @@ impl Hits {
         self.texts.push((Some(id), text.into()));
     }
 
-    /// Records unclickable status text in `INFYNITAE_EDGE_BOXES`.
-    pub fn note(&mut self, text: impl Into<String>) {
-        self.texts.push((None, text.into()));
-    }
-
     /// Registers a clickable rectangle under the card's own `id`. True when the pointer is over it:
     /// draw its light. A hit added later lies on top and takes the click (a More button added after
     /// its row: both are lit, the button over the row).
@@ -450,9 +445,6 @@ pub enum Action {
     /// files by name with plocate, the search before cancelled ("": only cancel); the answer comes
     /// to the card's "located" source key (`crate::locate`)
     Locate(String),
-    /// the panel named so opens in this one's place with this query typed (a settings row found by
-    /// the launcher's search)
-    OpenPanel(String, String),
 }
 
 /// The fixture's values (`INFYNITAE_EDGE_RENDER_DATA`: `key=value` lines, `\n` and `\t` escaped),

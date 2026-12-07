@@ -109,37 +109,6 @@ impl Shell {
         self.last_screen = (w, h);
         // the pointer moved: the keyboard's selection hides (the light follows the pointer)
         let hid = std::mem::take(&mut self.keyboard);
-        if self.editing() {
-            self.pointers.insert(output, (x, y));
-            self.pointer = Some((x, y));
-            if let Some(mut d) = self.edit.drag {
-                if !d.moved && (y - d.start_y).abs() >= 6.0 {
-                    d.moved = true;
-                    self.edit.hover_card = None;
-                }
-                self.edit.drag = Some(d);
-                if d.moved {
-                    let (pbox, local_rects, content_h) = self.layout_local(idx, w, h);
-                    let scroll = self.panel_scroll.clamp(0.0, (content_h - pbox.3).max(0.0));
-                    let cards = self.edit_cards(idx);
-                    self.edit.drop_at = crate::edit::drop_index(
-                        &local_rects,
-                        cards.len(),
-                        d.card,
-                        x - pbox.0,
-                        y - pbox.1 + scroll,
-                    );
-                    return true;
-                }
-                return false;
-            }
-            let prev = self.edit.hover_card;
-            self.update_edit_hover_on(output, w, h);
-            let (bar, add) = self.edit_rects(idx, w, h);
-            let over_bar = crate::edit::inside(bar, x, y)
-                || (self.edit.adding && crate::edit::inside(add, x, y));
-            return self.edit.hover_card != prev || over_bar || hid;
-        }
         if self.opened_by_hover {
             let b = self.hover_box(idx, w, h);
             if x < b.0 || x > b.0 + b.2 || y < b.1 || y > b.1 + b.3 {
@@ -189,9 +158,6 @@ impl Shell {
             return false;
         }
         self.pointer = None;
-        if self.editing() {
-            return self.edit.hover_card.take().is_some();
-        }
         let lit = self.hovered.remove(&output).is_some();
         if self.opened_by_hover && self.open.is_some() {
             self.hover_close.get_or_insert(now);
@@ -202,7 +168,7 @@ impl Shell {
 
     /// Advances hover dwell / close grace timers; returns true if a panel opened or closed.
     pub fn hover_tick(&mut self, now: Instant) -> bool {
-        if self.ask.ask.on || self.editing() {
+        if self.ask.ask.on {
             self.hover_open = None;
             self.hover_close = None;
             return false;
@@ -228,7 +194,7 @@ impl Shell {
     }
 
     pub fn hover_timeout(&self, now: Instant) -> Option<std::time::Duration> {
-        if self.ask.ask.on || self.editing() {
+        if self.ask.ask.on {
             return None;
         }
         if self.open.is_none() {
@@ -246,8 +212,7 @@ impl Shell {
         }
     }
 
-    /// A button went down: on a hit, the card's Press; an unused right click starts editing; outside
-    /// an open panel, it closes.
+    /// A button went down: on a hit, the card's Press; outside an open panel, it closes.
     #[cfg(test)]
     pub fn click(&mut self, w: f64, h: f64, x: f64, y: f64, button: Button) -> bool {
         self.click_on(screen_key(w, h), w, h, x, y, button)
@@ -336,34 +301,18 @@ impl Shell {
         let Some(idx) = self.open else {
             return false;
         };
-        if self.edit_menu.is_some() {
-            let item = self.edit_menu_rect(w, h);
-            self.edit_menu = None;
-            if button == Button::Left
-                && item.is_some_and(|r| x >= r.0 && x <= r.0 + r.2 && y >= r.1 && y <= r.1 + r.3)
-            {
-                return self.enter_edit_on(output, w, h);
-            }
-            return true;
-        }
-        if self.editing() {
-            return self.edit_press(output, idx, (w, h), (x, y), button);
-        }
         let ((ox, oy, pw, ph), _) = self.layout(idx, w, h);
         if x < ox || x > ox + pw || y < oy || y > oy + ph {
             return self.close();
         }
         self.hover_close = None;
         let Some((ci, hit)) = self.hit_at_on(output, (x, y)) else {
-            if button == Button::Right {
-                return self.offer_edit(idx, x, y);
-            }
             return false;
         };
         if button == Button::Left {
             self.pressed = Some((output, ci, hit));
         }
-        let used = self.card_event(
+        self.card_event(
             idx,
             ci,
             &Event::Press {
@@ -371,11 +320,7 @@ impl Shell {
                 button,
                 at: (x, y),
             },
-        );
-        if !used && button == Button::Right && self.open == Some(idx) {
-            return self.offer_edit(idx, x, y);
-        }
-        used
+        )
     }
 
     #[cfg(test)]
@@ -404,25 +349,6 @@ impl Shell {
         let Some(idx) = self.open else {
             return false;
         };
-        if self.editing() {
-            let Some(d) = self.edit.drag.take() else {
-                return false;
-            };
-            let at = self.edit.drop_at.take();
-            if d.moved {
-                let changed = if let Some(to) = at {
-                    self.edit_change(idx, |c, _, _, _| crate::edit::move_card(c, d.card, to))
-                } else {
-                    false
-                };
-                if !changed {
-                    let (w, h) = self.screen_for(output);
-                    self.update_edit_hover_on(output, w, h);
-                }
-                return true;
-            }
-            return false;
-        }
         let Some((po, ci, hit)) = self.pressed else {
             return false;
         };
@@ -435,46 +361,15 @@ impl Shell {
 
     pub(super) fn scroll_panel(
         &mut self,
-        output: OutputId,
+        _output: OutputId,
         idx: usize,
         screen: (f64, f64),
         at: (f64, f64),
         step: f64,
     ) -> bool {
         let ((w, h), (x, y)) = (screen, at);
-        if self.editing() {
-            let (pbox, _, content_h) = self.layout_local(idx, w, h);
-            let (bar, add) = self.edit_rects(idx, w, h);
-            if self.edit.adding && crate::edit::inside(add, x, y) {
-                let cards = self.edit_cards(idx);
-                let entries = crate::edit::add_entries(&cards, &self.apps);
-                let total_h =
-                    crate::edit::add_content_height(&entries, self.edit.expanded_add.as_deref());
-                let view_h = crate::edit::add_viewport(add).3;
-                let max = (total_h - view_h).max(0.0);
-                let next = (self.edit.add_scroll + step).clamp(0.0, max);
-                if (next - self.edit.add_scroll).abs() > 0.01 {
-                    self.edit.add_scroll = next;
-                    return true;
-                }
-                return false;
-            }
-            if crate::edit::inside(bar, x, y) {
-                return false;
-            }
-            if crate::edit::inside(pbox, x, y) {
-                let max = (content_h - pbox.3).max(0.0);
-                let next = (self.panel_scroll + step).clamp(0.0, max);
-                if (next - self.panel_scroll).abs() > 0.01 {
-                    self.panel_scroll = next;
-                    self.update_edit_hover_on(output, w, h);
-                    return true;
-                }
-            }
-            return false;
-        }
         let (pbox, _, content_h) = self.layout_local(idx, w, h);
-        if crate::edit::inside(pbox, x, y) {
+        if inside(pbox, x, y) {
             let max = (content_h - pbox.3).max(0.0);
             let next = (self.panel_scroll + step).clamp(0.0, max);
             if (next - self.panel_scroll).abs() > 0.01 {
@@ -537,15 +432,13 @@ impl Shell {
         let Some(idx) = self.open else {
             return false;
         };
-        if !self.editing() {
-            if let Some(ci) = self.card_at_on(output, at) {
-                let hit = self
-                    .hit_at_on(output, at)
-                    .filter(|(c, _)| *c == ci)
-                    .map(|(_, h)| h);
-                if self.card_event(idx, ci, &Event::Scroll { hit, dy, notches }) {
-                    return true;
-                }
+        if let Some(ci) = self.card_at_on(output, at) {
+            let hit = self
+                .hit_at_on(output, at)
+                .filter(|(c, _)| *c == ci)
+                .map(|(_, h)| h);
+            if self.card_event(idx, ci, &Event::Scroll { hit, dy, notches }) {
+                return true;
             }
         }
         self.scroll_panel(output, idx, screen, at, dy)
@@ -569,49 +462,6 @@ impl Shell {
             .or(self.last_output)
             .unwrap_or_else(|| screen_key(w, h));
         self.scroll_notches_on(out, w, h, x, y, notches)
-    }
-
-    pub(super) fn drag_autoscroll(&mut self, output: OutputId, w: f64, h: f64, dt_ms: f64) -> bool {
-        let Some(idx) = self.open else {
-            return false;
-        };
-        if !self.editing() || !self.edit.drag.is_some_and(|d| d.moved) {
-            return false;
-        }
-        let Some((x, y)) = self.pointer_for(output) else {
-            return false;
-        };
-        let (pbox, local_rects, content_h) = self.layout_local(idx, w, h);
-        let max_scroll = (content_h - pbox.3).max(0.0);
-        if max_scroll <= 0.0 || x < pbox.0 || x > pbox.0 + pbox.2 {
-            return false;
-        }
-        let edge = 36.0;
-        let speed = if y < pbox.1 + edge {
-            -((1.0 - ((y - pbox.1).max(0.0) / edge)) * 420.0)
-        } else if y > pbox.1 + pbox.3 - edge {
-            (1.0 - ((pbox.1 + pbox.3 - y).max(0.0) / edge)) * 420.0
-        } else {
-            0.0
-        };
-        if speed == 0.0 {
-            return false;
-        }
-        let next = (self.panel_scroll + speed * (dt_ms / 1000.0)).clamp(0.0, max_scroll);
-        if (next - self.panel_scroll).abs() < 0.01 {
-            return false;
-        }
-        self.panel_scroll = next;
-        let drag_idx = self.edit.drag.unwrap().card;
-        let cards = self.edit_cards(idx);
-        self.edit.drop_at = crate::edit::drop_index(
-            &local_rects,
-            cards.len(),
-            drag_idx,
-            x - pbox.0,
-            y - pbox.1 + next,
-        );
-        true
     }
 }
 
