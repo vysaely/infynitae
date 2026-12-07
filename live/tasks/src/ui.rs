@@ -11,7 +11,7 @@ use crate::look::{Look, Rgba};
 use crate::procs::{Details, Proc};
 use crate::screens::Field;
 use crate::settings::{self as edits, Edit};
-use crate::state::{Act, Answer, Column, Hit, Line, Row, State, TABS};
+use crate::state::{lower, Act, Answer, Column, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
 use infynitae_settings::config::is_on;
@@ -748,6 +748,9 @@ fn process_details(
         ("User", d.user.clone().unwrap_or_else(|| pr.uid.to_string())),
         ("State", state_words(pr.state).to_string()),
     ];
+    if let Some(s) = facts.started {
+        pairs.push(("Started", s.to_string()));
+    }
     if let Some(n) = d.threads {
         pairs.push(("Threads", n.to_string()));
     }
@@ -765,6 +768,9 @@ fn process_details(
         pairs.push(("Mapped files", bytes(files)));
         pairs.push(("Shared memory", bytes(shared)));
     }
+    if let Some(swap) = d.swap {
+        pairs.push(("Swap", bytes(swap)));
+    }
     if facts.system.now.gpu.is_some() {
         let mut gpu = percent(pr.gpu);
         if let Some(v) = pr.vram.filter(|v| *v > 0) {
@@ -779,11 +785,12 @@ fn process_details(
         pairs.push(("Disk read", bytes(read)));
         pairs.push(("Disk written", bytes(written)));
     }
+    if let Some((files, sockets)) = d.files {
+        pairs.push(("Open files", files.to_string()));
+        // network and local (unix) sockets alike: /proc/<pid>/fd does not tell them apart
+        pairs.push(("Sockets", sockets.to_string()));
+    }
     let long: Vec<(&str, &str)> = [
-        (
-            "Command line",
-            Some(d.command.as_str()).filter(|c| !c.is_empty()),
-        ),
         ("Program", d.exe.as_deref()),
         ("Folder", d.cwd.as_deref()),
         ("Unit", d.unit.as_deref()),
@@ -810,14 +817,52 @@ fn process_details(
         }
         cy += 19.0;
     }
+    if let Some(n) = d.nice.filter(|&n| lower(n).is_some()) {
+        if cy + 34.0 > bottom {
+            return;
+        }
+        cy += 8.0;
+        p.button(
+            ix,
+            cy,
+            Side::Left,
+            quiet("Lower priority", look.muted),
+            Hit::Lower(n),
+        );
+        cy += 26.0;
+    }
     for (k, v) in long {
         if cy + 38.0 > bottom {
             return;
         }
+        let link = k == "Unit";
+        let color = if link { look.accent_text } else { look.text };
         p.text(ix, cy, iw, SIZE_SMALL, look.muted, k);
-        p.text(ix, cy + 17.0, iw, SIZE_SMALL, look.text, v);
+        p.text(ix, cy + 17.0, iw, SIZE_SMALL, color, v);
+        if link {
+            p.hits.add(ix, cy + 15.0, iw, 19.0, Hit::Unit);
+        }
         cy += 40.0;
     }
+    // last, so the whole line can wrap into the room left
+    if d.command.is_empty() || cy + 38.0 > bottom {
+        return;
+    }
+    p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Command line");
+    p.button(
+        right,
+        cy,
+        Side::Right,
+        quiet("Copy", look.muted),
+        Hit::CopyCommand,
+    );
+    draw::text_wrapped_clipped(
+        p.cr,
+        (ix, cy + 24.0, iw, bottom - cy - 24.0),
+        SIZE_SMALL,
+        look.text,
+        &d.command,
+    );
 }
 
 struct Stat {
@@ -2146,7 +2191,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_process_shows_its_details_and_its_parent_opens_on_click() {
+    fn a_chosen_process_shows_its_details_and_its_links_land_where_drawn() {
         let (mut state, procs) = sample();
         let firefox = state
             .rows
@@ -2189,6 +2234,8 @@ mod tests {
             threads: Some(31),
             nice: Some(0),
             memory: Some((200 << 20, 10 << 20, 2 << 20)),
+            swap: Some(0),
+            files: Some((12, 3)),
             command: "/usr/lib/firefox/firefox -contentproc".to_string(),
             exe: Some("/usr/lib/firefox/firefox".to_string()),
             cwd: Some("/home/vy".to_string()),
@@ -2196,6 +2243,11 @@ mod tests {
             flatpak: None,
         };
         let hits = draw(&state, Some(&details));
+        // the window acts on these: it holds the details they name
+        for hit in [Hit::Unit, Hit::CopyCommand, Hit::Lower(0)] {
+            let (x, y) = hits.center_of(hit).unwrap();
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
         let (x, y) = hits.center_of(Hit::Parent).unwrap();
         state.click(hits.at(x, y).unwrap(), &procs);
         assert_eq!(state.chosen, Some((20, 20)));

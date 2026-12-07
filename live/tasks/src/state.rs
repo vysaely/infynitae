@@ -78,6 +78,8 @@ pub enum Effect {
     /// the signal, the app's name, and each process as (pid, start)
     Signal(Signal, String, Vec<(u32, u64)>),
     OpenFolder(u32),
+    /// give the process (pid, start) this nice value
+    Lower(u32, u64, i32),
     /// read the list of the tab just opened
     Load(Page),
     /// read the config, for a Settings page or the search
@@ -121,6 +123,12 @@ pub enum Hit {
     ConfirmKill,
     /// the chosen process's parent
     Parent,
+    /// the chosen process's unit, on the Services page: the window knows its name
+    Unit,
+    /// the chosen process's command line, to the clipboard: the window knows it
+    CopyCommand,
+    /// lower the chosen process's priority from this nice value
+    Lower(i32),
     Cancel,
     Toggle(usize),
     Service(usize, Verb),
@@ -214,6 +222,8 @@ pub struct State {
     pub about: Option<About>,
     /// the Display page's screens, read each time it opens
     pub screens: Option<Vec<Screen>>,
+    /// the unit the Services page scrolls to once its list is read
+    pub wanted_unit: Option<String>,
 }
 
 fn by(column: Column, a: &Group, b: &Group) -> Ordering {
@@ -230,6 +240,16 @@ fn by(column: Column, a: &Group, b: &Group) -> Ordering {
             _ => b.mem.cmp(&a.mem),
         }
     })
+}
+
+/// The next lower priority from `nice`: normal, below normal (10), lowest (19). Raising it back
+/// needs root, which this window does not ask for.
+pub fn lower(nice: i32) -> Option<i32> {
+    match nice {
+        n if n < 10 => Some(10),
+        n if n < 19 => Some(19),
+        _ => None,
+    }
 }
 
 impl State {
@@ -264,6 +284,7 @@ impl State {
             conflict: None,
             about: None,
             screens: None,
+            wanted_unit: None,
         }
     }
 
@@ -376,6 +397,32 @@ impl State {
         self.open = Some(g.key.clone());
         self.chosen = Some((procs[at].pid, procs[at].start));
         self.arrange();
+    }
+
+    /// Opens the Services page at `unit`: at once on the list read before, and again on the new
+    /// read the page asks for, which may have it in another place.
+    pub fn open_unit(&mut self, unit: String) -> Vec<Effect> {
+        let fx = self.open_page(Page::Services);
+        self.wanted_unit = Some(unit);
+        self.scroll_to_unit();
+        fx
+    }
+
+    /// A new read of the services; a unit asked for is shown once, so later reads leave the
+    /// list where the person scrolled it.
+    pub fn set_services(&mut self, services: Vec<Service>) {
+        self.services = Some(services);
+        self.scroll_to_unit();
+        self.wanted_unit = None;
+    }
+
+    fn scroll_to_unit(&mut self) {
+        let (Some(unit), Some(list)) = (&self.wanted_unit, &self.services) else {
+            return;
+        };
+        if let Some(at) = list.iter().position(|s| &s.unit == unit) {
+            self.scroll = at;
+        }
     }
 
     /// Opens a page from the sidebar, a key or `--page`: the search, if any, is put away.
@@ -840,6 +887,12 @@ impl State {
                 self.choose_parent(procs);
                 None
             }
+            Hit::Lower(nice) => self
+                .chosen
+                .zip(lower(nice))
+                .map(|((pid, start), to)| Effect::Lower(pid, start, to)),
+            // the window takes these to `open_unit` and the clipboard
+            Hit::Unit | Hit::CopyCommand => None,
             Hit::Run(act) => Some(Effect::Run(act)),
             Hit::Screen(i, field, c) => self.screen_change(i, field, c),
             Hit::OpenFolder => self
@@ -1372,5 +1425,49 @@ pub mod tests {
         let names = vec!["Firefox".to_string(), "kitty".to_string()];
         s.set_groups(group(&procs, &names, 1000), &procs);
         assert_eq!(s.chosen, None);
+    }
+    #[test]
+    fn lower_priority_asks_for_the_next_step_down() {
+        let (mut s, procs) = sample();
+        let firefox = row_of(&s, "Firefox");
+        s.click(Hit::Row(firefox), &procs);
+        s.click(Hit::Row(firefox), &procs);
+        s.click(Hit::Row(firefox + 2), &procs);
+        assert_eq!(
+            s.click(Hit::Lower(0), &procs),
+            vec![Effect::Lower(21, 21, 10)]
+        );
+        assert_eq!(
+            s.click(Hit::Lower(10), &procs),
+            vec![Effect::Lower(21, 21, 19)]
+        );
+        assert_eq!(s.click(Hit::Lower(19), &procs), vec![]);
+    }
+
+    fn service(unit: &str) -> Service {
+        Service {
+            unit: unit.into(),
+            name: unit.into(),
+            system: false,
+            active: "active".into(),
+            sub: "running".into(),
+            cgroup: None,
+        }
+    }
+
+    #[test]
+    fn a_unit_link_shows_its_service_once_the_list_is_read() {
+        let (mut s, _) = sample();
+        assert_eq!(
+            s.open_unit("b.service".into()),
+            vec![Effect::Load(Page::Services)]
+        );
+        s.set_services(vec![service("a.service"), service("b.service")]);
+        assert_eq!(s.tab, Page::Services);
+        assert_eq!(s.scroll, 1);
+        // a later read leaves the list where the person scrolled it
+        s.scroll = 0;
+        s.set_services(vec![service("a.service"), service("b.service")]);
+        assert_eq!(s.scroll, 0);
     }
 }

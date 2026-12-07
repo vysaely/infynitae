@@ -599,6 +599,10 @@ pub struct Details {
     /// -20 runs first, 19 last
     pub nice: Option<i32>,
     pub memory: Option<Memory>,
+    /// bytes moved out to swap
+    pub swap: Option<u64>,
+    /// its open files, and how many of them are network or local sockets
+    pub files: Option<(u32, u32)>,
     /// the arguments joined by spaces; empty for a kernel thread
     pub command: String,
     pub exe: Option<String>,
@@ -609,8 +613,18 @@ pub struct Details {
     pub flatpak: Option<String>,
 }
 
-/// `(threads, uid, (RssAnon, RssFile, RssShmem) in bytes)` from `/proc/<pid>/status`.
-pub fn parse_status(text: &str) -> (Option<u32>, Option<u32>, Option<Memory>) {
+/// What `/proc/<pid>/status` says of a process.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Status {
+    pub threads: Option<u32>,
+    pub uid: Option<u32>,
+    /// RssAnon, RssFile, RssShmem in bytes
+    pub memory: Option<Memory>,
+    /// VmSwap in bytes
+    pub swap: Option<u64>,
+}
+
+pub fn parse_status(text: &str) -> Status {
     let field = |name: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
@@ -621,9 +635,29 @@ pub fn parse_status(text: &str) -> (Option<u32>, Option<u32>, Option<Memory>) {
         (Some(a), Some(f), Some(s)) => Some((a, f, s)),
         _ => None,
     };
-    let threads = field("Threads").and_then(|v| u32::try_from(v).ok());
-    let uid = field("Uid").and_then(|v| u32::try_from(v).ok());
-    (threads, uid, memory)
+    Status {
+        threads: field("Threads").and_then(|v| u32::try_from(v).ok()),
+        uid: field("Uid").and_then(|v| u32::try_from(v).ok()),
+        memory,
+        swap: kib("VmSwap"),
+    }
+}
+
+/// How many files a process has open under its `fd` folder, and how many of them are sockets;
+/// None when the folder is closed to us (another user's process).
+pub fn count_files(fd_dir: &Path) -> Option<(u32, u32)> {
+    let dir = std::fs::read_dir(fd_dir).ok()?;
+    let (mut files, mut sockets) = (0, 0);
+    for entry in dir.flatten() {
+        files += 1;
+        // the link of a socket reads "socket:[<inode>]"
+        if std::fs::read_link(entry.path())
+            .is_ok_and(|l| l.as_os_str().as_encoded_bytes().starts_with(b"socket:"))
+        {
+            sockets += 1;
+        }
+    }
+    Some((files, sockets))
 }
 
 /// The nice value, field 19 of `/proc/<pid>/stat`.
@@ -674,7 +708,7 @@ pub fn read_details(proc_dir: &Path, pid: u32, start: u64, passwd: &str) -> Opti
             .ok()
             .map(|p| p.to_string_lossy().into_owned())
     };
-    let (threads, uid, memory) = parse_status(&read("status").unwrap_or_default());
+    let status = parse_status(&read("status").unwrap_or_default());
     let (unit, flatpak) = parse_cgroup(&read("cgroup").unwrap_or_default());
     let command = std::fs::read(dir.join("cmdline"))
         .map(|b| {
@@ -688,10 +722,12 @@ pub fn read_details(proc_dir: &Path, pid: u32, start: u64, passwd: &str) -> Opti
     Some(Details {
         pid,
         start,
-        user: uid.and_then(|u| user_name(passwd, u)),
-        threads,
+        user: status.uid.and_then(|u| user_name(passwd, u)),
+        threads: status.threads,
         nice: parse_nice(&stat),
-        memory,
+        memory: status.memory,
+        swap: status.swap,
+        files: count_files(&dir.join("fd")),
         command,
         exe: link("exe"),
         cwd: link("cwd"),
@@ -812,7 +848,7 @@ amd-requested-vram:\t10414000 KiB
         fs::write(
             pid.join("status"),
             "Name:\tfirefox\nUid:\t1000\t1000\t1000\t1000\nRssAnon:\t  204800 kB\n\
-             RssFile:\t   10240 kB\nRssShmem:\t    2048 kB\nThreads:\t31\n",
+             RssFile:\t   10240 kB\nRssShmem:\t    2048 kB\nVmSwap:\t    4096 kB\nThreads:\t31\n",
         )
         .unwrap();
         fs::write(pid.join("cmdline"), b"/app/firefox\0--new-window\0\0").unwrap();
@@ -823,6 +859,15 @@ amd-requested-vram:\t10414000 KiB
         )
         .unwrap();
         std::os::unix::fs::symlink("/app/lib/firefox/firefox", pid.join("exe")).unwrap();
+        let fd = pid.join("fd");
+        fs::create_dir(&fd).unwrap();
+        for (n, to) in [
+            ("0", "/dev/null"),
+            ("3", "socket:[81234]"),
+            ("4", "socket:[81235]"),
+        ] {
+            std::os::unix::fs::symlink(to, fd.join(n)).unwrap();
+        }
         proc_dir
     }
 
@@ -835,6 +880,7 @@ amd-requested-vram:\t10414000 KiB
         assert_eq!(d.threads, Some(31));
         assert_eq!(d.nice, Some(5));
         assert_eq!(d.memory, Some((200 << 20, 10 << 20, 2 << 20)));
+        assert_eq!(d.swap, Some(4 << 20));
         assert_eq!(d.command, "/app/firefox --new-window");
         assert_eq!(d.exe.as_deref(), Some("/app/lib/firefox/firefox"));
         // no cwd link in the fixture: as for another user's process, it is not shown
@@ -844,6 +890,20 @@ amd-requested-vram:\t10414000 KiB
             Some("app-flatpak-org.mozilla.firefox-1234.scope")
         );
         assert_eq!(d.flatpak.as_deref(), Some("org.mozilla.firefox"));
+        let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn open_files_count_the_sockets_among_them() {
+        let proc_dir = one_process("files");
+        assert_eq!(count_files(&proc_dir.join("4242/fd")), Some((3, 2)));
+        let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_closed_fd_folder_gives_no_file_count() {
+        let proc_dir = one_process("no-fd");
+        assert_eq!(count_files(&proc_dir.join("4242/no-such-folder")), None);
         let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
     }
 

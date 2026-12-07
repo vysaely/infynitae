@@ -236,21 +236,26 @@ impl Readers {
                     .ok()
             }));
         }
-        self.started = state
-            .selected_group()
-            .and_then(|g| g.procs.first())
-            .and_then(|&i| self.procs.procs.get(i))
-            .and_then(|p| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()?;
-                actions::started_words(
-                    self.boot?,
-                    p.start,
-                    self.machine.clk_tck,
-                    now.as_secs() as i64,
-                )
-            });
+        // the chosen process's start, else the selected app's first process's
+        let start = match state.chosen {
+            Some((_, start)) => Some(start),
+            None => state
+                .selected_group()
+                .and_then(|g| g.procs.first())
+                .and_then(|&i| self.procs.procs.get(i))
+                .map(|p| p.start),
+        };
+        self.started = start.and_then(|start| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            actions::started_words(
+                self.boot?,
+                start,
+                self.machine.clk_tck,
+                now.as_secs() as i64,
+            )
+        });
         // the chosen process's own files, read only while it is chosen and its page shows
         self.details = match state.chosen {
             Some((pid, start)) if state.tab == Page::Processes => {
@@ -603,7 +608,7 @@ impl App {
                 failed
             }
             Loaded::Services(Ok(v), failed) => {
-                self.state.services = Some(v);
+                self.state.set_services(v);
                 failed
             }
             Loaded::History(Ok(h)) => {
@@ -660,6 +665,9 @@ impl App {
             let failed = match e {
                 Effect::Signal(sig, name, pids) => {
                     actions::send(Path::new("/proc"), sig, &name, &pids)
+                }
+                Effect::Lower(pid, start, nice) => {
+                    actions::lower_priority(Path::new("/proc"), pid, start, nice).err()
                 }
                 Effect::OpenFolder(pid) => actions::program_folder(Path::new("/proc"), pid)
                     .and_then(|dir| actions::open_folder(&dir))
@@ -798,6 +806,21 @@ impl App {
         };
         let fx = match hit {
             Hit::Slide(key) => self.state.slide(key, self.hits.along(pos.0, pos.1)),
+            Hit::Unit => match self.readers.details.as_ref().and_then(|d| d.unit.clone()) {
+                Some(unit) => self.state.open_unit(unit),
+                None => Vec::new(),
+            },
+            Hit::CopyCommand => {
+                if let Some(Err(e)) = self
+                    .readers
+                    .details
+                    .as_ref()
+                    .map(|d| actions::copy(&d.command))
+                {
+                    self.state.message = Some(e);
+                }
+                Vec::new()
+            }
             _ => self.state.click(hit, &self.readers.procs.procs),
         };
         self.changed(fx);
