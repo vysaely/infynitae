@@ -58,6 +58,8 @@ typedef struct {
 } Window;
 
 static struct wl_display *wl;
+static struct wl_registry *wl_reg;
+static guint wl_source;
 static struct wl_shm *shm;
 static struct zwp_linux_dmabuf_v1 *linux_dmabuf;
 static struct zxdg_output_manager_v1 *xdg_outputs;
@@ -67,6 +69,7 @@ static struct ext_foreign_toplevel_image_capture_source_manager_v1 *window_sourc
 static struct ext_foreign_toplevel_list_v1 *toplevels;
 static GList *screens; /* Screen* */
 static GList *windows; /* Window* */
+static GList *casts;   /* Cast* */
 
 static void xdg_position(void *data, struct zxdg_output_v1 *x, int32_t px, int32_t py) {
     ((Screen *)data)->x = px;
@@ -166,9 +169,15 @@ static void registry_global_remove(void *data, struct wl_registry *r, uint32_t n
 }
 static const struct wl_registry_listener registry_listener = { registry_global, registry_global_remove };
 
+static void wl_teardown(void);
+
 static gboolean wl_readable(gint fd, GIOCondition cond, gpointer data) {
-    if (wl_display_dispatch(wl) < 0) {
-        g_printerr("[infynitae-portal] screen sharing: the compositor went away\n");
+    (void)fd;
+    (void)data;
+    if (!wl || (cond & (G_IO_HUP | G_IO_ERR)) || wl_display_dispatch(wl) < 0) {
+        g_printerr("[infynitae-portal] screen sharing: the compositor went away; will reconnect on next share\n");
+        wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
+        wl_teardown();
         return G_SOURCE_REMOVE;
     }
     return G_SOURCE_CONTINUE;
@@ -213,9 +222,11 @@ static gboolean gbm_for(dev_t dev) {
 /* The compositor's display when this portal was started before it (the session starts the portal
  * early, for shortcuts and settings): the name the session put in the user manager's environment
  * (systemctl --user import-environment WAYLAND_DISPLAY). */
-void learn_wayland_display(void) {
-    const char *wd = g_getenv("WAYLAND_DISPLAY");
-    if (wd && *wd) return;
+static void load_wayland_display(gboolean force) {
+    if (!force) {
+        const char *wd = g_getenv("WAYLAND_DISPLAY");
+        if (wd && *wd) return;
+    }
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (!bus) return;
     GVariant *reply = g_dbus_connection_call_sync(
@@ -242,20 +253,44 @@ void learn_wayland_display(void) {
     g_variant_unref(reply);
 }
 
-/* Connected once, at the first share: FALSE when something a share needs is missing. */
+void learn_wayland_display(void) {
+    load_wayland_display(FALSE);
+}
+
+void refresh_wayland_display(void) {
+    load_wayland_display(TRUE);
+}
+
+struct wl_display *portal_wl_connect(void) {
+    learn_wayland_display();
+    struct wl_display *d = wl_display_connect(NULL);
+    if (!d) {
+        /* After a compositor restart, WAYLAND_DISPLAY may have changed (e.g. wayland-1 -> wayland-2). */
+        refresh_wayland_display();
+        d = wl_display_connect(NULL);
+    }
+    return d;
+}
+
+/* Connected on demand (and reconnected after a compositor restart): FALSE when something needed is missing. */
 static gboolean ready(void) {
+    if (wl && wl_display_get_error(wl) != 0)
+        wl_teardown();
     if (!wl) {
-        learn_wayland_display();
-        wl = wl_display_connect(NULL);
+        wl = portal_wl_connect();
         if (!wl) {
             g_printerr("[infynitae-portal] screen sharing: no Wayland display\n");
             return FALSE;
         }
-        struct wl_registry *registry = wl_display_get_registry(wl);
-        wl_registry_add_listener(registry, &registry_listener, NULL);
-        wl_display_roundtrip(wl); /* the globals */
-        wl_display_roundtrip(wl); /* the screens' names and places, the windows */
-        g_unix_fd_add(wl_display_get_fd(wl), G_IO_IN, wl_readable, NULL);
+        wl_reg = wl_display_get_registry(wl);
+        wl_registry_add_listener(wl_reg, &registry_listener, NULL);
+        if (wl_display_roundtrip(wl) < 0 || wl_display_roundtrip(wl) < 0) {
+            g_printerr("[infynitae-portal] screen sharing: compositor disconnected during setup\n");
+            wl_teardown();
+            return FALSE;
+        }
+        wl_source = g_unix_fd_add(wl_display_get_fd(wl), G_IO_IN | G_IO_HUP | G_IO_ERR,
+                                  wl_readable, NULL);
     }
     if (!copy_manager || !screen_sources || !shm) {
         g_printerr("[infynitae-portal] screen sharing: the compositor does not let this portal "
@@ -677,6 +712,7 @@ Cast *cast_new(void) {
     c->types = CAST_MONITOR;
     c->cursor = CURSOR_HIDDEN;
     c->streams = g_ptr_array_new();
+    casts = g_list_append(casts, c);
     return c;
 }
 
@@ -904,10 +940,17 @@ static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
 
 void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
     cast_cancel(c);
+    if (!wl || wl_display_roundtrip(wl) < 0) {
+        wl_teardown();
+        if (!ready() || wl_display_roundtrip(wl) < 0) {
+            g_printerr("[infynitae-portal] screen sharing: cannot reach compositor\n");
+            started(NULL, data);
+            return;
+        }
+    }
     c->started = started;
     c->ended = ended;
     c->data = data;
-    wl_display_roundtrip(wl); /* the screens and windows as they are now */
     GString *lines = g_string_new(NULL);
     if (c->types & CAST_MONITOR)
         for (GList *l = screens; l; l = l->next)
@@ -969,7 +1012,89 @@ void cast_cancel(Cast *c) {
 }
 
 void cast_free(Cast *c) {
+    casts = g_list_remove(casts, c);
     cast_cancel(c);
     g_ptr_array_unref(c->streams);
     g_free(c);
+}
+
+static void wl_teardown(void) {
+    if (wl_source) {
+        g_source_remove(wl_source);
+        wl_source = 0;
+    }
+    /* Cancel active/pending casts while Wayland proxies can still be freed before disconnect. */
+    GList *snapshot = g_list_copy(casts);
+    for (GList *l = snapshot; l; l = l->next) {
+        Cast *c = l->data;
+        if (!g_list_find(casts, c))
+            continue;
+        CastStarted started = c->started;
+        CastEnded ended = c->ended;
+        gpointer data = c->data;
+        gboolean had_streams = c->streams->len > 0;
+        cast_cancel(c);
+        if (started)
+            started(NULL, data);
+        else if (had_streams && ended)
+            ended(data);
+    }
+    g_list_free(snapshot);
+    for (GList *l = screens; l; l = l->next) {
+        Screen *s = l->data;
+        if (s->xdg)
+            zxdg_output_v1_destroy(s->xdg);
+        if (s->output)
+            wl_output_destroy(s->output);
+        g_free(s->connector);
+        g_free(s);
+    }
+    g_list_free(screens);
+    screens = NULL;
+    for (GList *l = windows; l; l = l->next) {
+        Window *w = l->data;
+        if (w->handle)
+            ext_foreign_toplevel_handle_v1_destroy(w->handle);
+        g_free(w->title);
+        g_free(w->app_id);
+        g_free(w);
+    }
+    g_list_free(windows);
+    windows = NULL;
+    if (toplevels) {
+        ext_foreign_toplevel_list_v1_destroy(toplevels);
+        toplevels = NULL;
+    }
+    if (window_sources) {
+        ext_foreign_toplevel_image_capture_source_manager_v1_destroy(window_sources);
+        window_sources = NULL;
+    }
+    if (screen_sources) {
+        ext_output_image_capture_source_manager_v1_destroy(screen_sources);
+        screen_sources = NULL;
+    }
+    if (copy_manager) {
+        ext_image_copy_capture_manager_v1_destroy(copy_manager);
+        copy_manager = NULL;
+    }
+    if (xdg_outputs) {
+        zxdg_output_manager_v1_destroy(xdg_outputs);
+        xdg_outputs = NULL;
+    }
+    if (linux_dmabuf) {
+        zwp_linux_dmabuf_v1_destroy(linux_dmabuf);
+        linux_dmabuf = NULL;
+    }
+    if (shm) {
+        wl_shm_destroy(shm);
+        shm = NULL;
+    }
+    if (wl_reg) {
+        wl_registry_destroy(wl_reg);
+        wl_reg = NULL;
+    }
+    if (wl) {
+        wl_display_disconnect(wl);
+        wl = NULL;
+    }
 }

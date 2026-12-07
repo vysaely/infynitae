@@ -61,14 +61,66 @@ static int destroyed_ptr_count = 0;
 static void *abs_ptr[8];
 static uint32_t abs_x[8], abs_y[8], abs_w[8], abs_h[8];
 static int abs_count = 0;
+static int wl_disconnect_calls = 0;
+static int wl_connect_calls = 0;
+static int wl_reconnect_populate = 0;
 
 uint32_t __wrap_wl_proxy_get_version(struct wl_proxy *p) {
     (void)p;
     return 2;
 }
 
+int __wrap_wl_proxy_add_listener(struct wl_proxy *p, void (**impl)(void), void *data) {
+    (void)p; (void)impl; (void)data;
+    return 0;
+}
+
 int __wrap_wl_display_flush(struct wl_display *d) {
     (void)d;
+    return 0;
+}
+
+void __wrap_wl_proxy_destroy(struct wl_proxy *p) {
+    (void)p;
+}
+
+int __wrap_wl_display_get_error(struct wl_display *d) {
+    (void)d;
+    return 0;
+}
+
+int __wrap_wl_display_dispatch(struct wl_display *d) {
+    (void)d;
+    return -1;
+}
+
+void __wrap_wl_display_disconnect(struct wl_display *d) {
+    (void)d;
+    wl_disconnect_calls++;
+}
+
+int __wrap_wl_display_get_fd(struct wl_display *d) {
+    (void)d;
+    return -1;
+}
+
+struct wl_display *__wrap_wl_display_connect(const char *name) {
+    (void)name;
+    wl_connect_calls++;
+    return (struct wl_display *)(uintptr_t)(0x100 + wl_connect_calls);
+}
+
+int __wrap_wl_display_roundtrip(struct wl_display *d) {
+    (void)d;
+    if (wl_reconnect_populate) {
+        vp_manager = (struct zwlr_virtual_pointer_manager_v1 *)(uintptr_t)0x22;
+        vk_manager = (struct zwp_virtual_keyboard_manager_v1 *)(uintptr_t)0x33;
+        seat = (struct wl_seat *)(uintptr_t)0x44;
+        if (!keymap_text) {
+            keymap_text = g_strdup("xkb");
+            keymap_size = 3;
+        }
+    }
     return 0;
 }
 
@@ -325,7 +377,36 @@ int main(void) {
     g_free(out_c.connector);
     g_free(out_d.connector);
     g_list_free(outputs);
-    g_free(keymap_text);
+    outputs = NULL;
+
+    /* Compositor disconnect tears down stale Wayland state and next wl_ready() reconnects. */
+    wl_disconnect_calls = 0;
+    wl_connect_calls = 0;
+    wl_reconnect_populate = 0;
+    wl = (struct wl_display *)(uintptr_t)0x1;
+    vp_manager = (struct zwlr_virtual_pointer_manager_v1 *)(uintptr_t)0x2;
+    vk_manager = (struct zwp_virtual_keyboard_manager_v1 *)(uintptr_t)0x3;
+    seat = (struct wl_seat *)(uintptr_t)0x4;
+    if (!keymap_text)
+        keymap_text = g_strdup("xkb");
+    gboolean keep = wl_readable(0, G_IO_HUP, NULL);
+    if (!keep && wl == NULL && vp_manager == NULL && vk_manager == NULL &&
+        seat == NULL && keymap_text == NULL && wl_disconnect_calls == 1)
+        printf("ok   remote-desktop wl_readable(HUP) tears down stale compositor connection\n");
+    else {
+        printf("FAIL remote-desktop wl_readable(HUP) teardown (keep=%d wl=%p disc=%d)\n",
+               keep, (void *)wl, wl_disconnect_calls);
+        rc = 1;
+    }
+
+    wl_reconnect_populate = 1;
+    if (wl_ready() && wl != NULL && wl_connect_calls == 1 && vp_manager && vk_manager && seat && keymap_text)
+        printf("ok   remote-desktop wl_ready() reconnects cleanly after compositor restart\n");
+    else {
+        printf("FAIL remote-desktop wl_ready() reconnect (wl=%p conn=%d)\n", (void *)wl, wl_connect_calls);
+        rc = 1;
+    }
+    wl_teardown();
     return rc;
 }
 EOF
@@ -337,7 +418,11 @@ if gcc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$P" $(pkg-config --cfl
         "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
         "$P/ext-image-capture-source-v1-protocol.c" \
         "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
-        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version -Wl,--wrap=wl_display_flush \
+        -Wl,--wrap=wl_proxy_marshal_flags -Wl,--wrap=wl_proxy_get_version -Wl,--wrap=wl_proxy_add_listener \
+        -Wl,--wrap=wl_proxy_destroy \
+        -Wl,--wrap=wl_display_flush -Wl,--wrap=wl_display_get_error -Wl,--wrap=wl_display_dispatch \
+        -Wl,--wrap=wl_display_disconnect -Wl,--wrap=wl_display_get_fd -Wl,--wrap=wl_display_connect \
+        -Wl,--wrap=wl_display_roundtrip \
         $(pkg-config --libs $MODS); then
     if ! "$TMP/unit_streams"; then
         fail=1
