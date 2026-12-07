@@ -10,7 +10,7 @@ use crate::manager::ops::{ConflictChoice, JobKind, PropertiesInfo};
 use crate::manager::search::SearchScope;
 use crate::manager::state::{
     ActiveJobState, ContextMenuAction, ContextMenuState, InlineBar, ManagerFocus,
-    ManagerPlaceTarget, ManagerState, PaneId, PaneLocation, PaneState,
+    ManagerPlaceTarget, ManagerState, PaneId, PaneLocation, PaneState, ViewMode,
 };
 use crate::ui::{
     draw_button, draw_icon_button, draw_place_heading, draw_place_row_bg, draw_preview_content,
@@ -54,6 +54,7 @@ pub enum ManagerHit {
     SearchInput,
     SearchClear,
     SearchScopeToggle,
+    ToggleViewMode,
     ToggleSplit,
     TogglePreview,
     ToggleHidden,
@@ -94,10 +95,49 @@ pub struct ManagerLayoutHits {
     pub left_list_rect: Option<Rect>,
     pub left_max_scroll: f64,
     pub left_row_h: f64,
+    pub left_grid_cols: usize,
     pub right_list_rect: Option<Rect>,
     pub right_max_scroll: f64,
     pub right_row_h: f64,
+    pub right_grid_cols: usize,
+    pub missing_thumbs: Vec<(PathBuf, i64)>,
     pub text_boxes: Vec<(ManagerFocus, Rect, f64, bool)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridMetrics {
+    pub cols: usize,
+    pub tile_w: f64,
+    pub tile_h: f64,
+    pub gap: f64,
+    pub pad: f64,
+}
+
+pub fn compute_grid_metrics(area_w: f64) -> GridMetrics {
+    let pad = 10.0;
+    let gap = 8.0;
+    let min_tile_w = 112.0;
+    let tile_h = 124.0;
+    let usable = (area_w - pad * 2.0).max(min_tile_w);
+    let cols = (((usable + gap) / (min_tile_w + gap)).floor() as usize).max(1);
+    let tile_w = ((usable - gap * (cols.saturating_sub(1)) as f64) / cols as f64)
+        .floor()
+        .max(80.0);
+    GridMetrics {
+        cols,
+        tile_w,
+        tile_h,
+        gap,
+        pad,
+    }
+}
+
+pub fn grid_tile_rect(list_r: Rect, m: &GridMetrics, idx: usize, scroll: f64) -> Rect {
+    let col = idx % m.cols;
+    let row = idx / m.cols;
+    let x = list_r.x + m.pad + col as f64 * (m.tile_w + m.gap);
+    let y = list_r.y + m.pad + row as f64 * (m.tile_h + m.gap) - scroll;
+    Rect::new(x, y, m.tile_w, m.tile_h)
 }
 
 impl ManagerLayoutHits {
@@ -372,11 +412,17 @@ fn draw_toolbar(
     }
     x += 6.0;
 
-    // Right-side tools: Split View, Preview, Hidden, New folder
-    let tools_w = 4.0 * 30.0;
+    // Right-side tools: Grid/List View, Split View, Preview, Hidden, New folder
+    let tools_w = 5.0 * 30.0;
     let tools_x = w - 12.0 - tools_w + 2.0;
     let in_dir = matches!(active_pane.location, PaneLocation::Dir(_));
     let tool_items = [
+        (
+            Icon::GridView,
+            true,
+            active_pane.view_mode == ViewMode::Grid,
+            ManagerHit::ToggleViewMode,
+        ),
         (
             Icon::SplitView,
             true,
@@ -879,9 +925,14 @@ fn draw_places(
         draw_place_heading(cr, look, r.x + pad + 8.0, y, "Drives");
         y += 22.0;
         for (di, drive) in state.places.drives.iter().enumerate() {
-            let row_h = if drive.total_bytes > 0 { 40.0 } else { 30.0 };
+            let row_h = if drive.mounted && drive.total_bytes > 0 {
+                40.0
+            } else {
+                30.0
+            };
             let row_r = Rect::new(r.x + pad, y, item_w, row_h);
-            let active = active_pane.location == PaneLocation::Dir(drive.mount_point.clone());
+            let active = drive.mounted
+                && active_pane.location == PaneLocation::Dir(drive.mount_point.clone());
             let kbd = state.focus == ManagerFocus::Places && state.place_cursor == item_idx;
             let hov =
                 hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && r.contains(px, py));
@@ -900,8 +951,14 @@ fn draw_places(
                 if active { look.accent_text } else { look.muted },
             );
 
-            let free = drive.free_short();
-            let free_w = if !free.is_empty() {
+            let right_label = if drive.mounted {
+                drive.free_short()
+            } else if drive.total_bytes > 0 {
+                format_size(drive.total_bytes)
+            } else {
+                "Unmounted".to_string()
+            };
+            let free_w = if !right_label.is_empty() {
                 draw::text_right(
                     cr,
                     row_r.x + row_r.w - 8.0,
@@ -910,13 +967,20 @@ fn draw_places(
                         size: SIZE_NOTE,
                         bold: false,
                         color: look.muted,
-                        text: &free,
+                        text: &right_label,
                     },
                 ) + 6.0
             } else {
                 0.0
             };
 
+            let name_color = if active {
+                look.accent_text
+            } else if drive.mounted {
+                look.text
+            } else {
+                look.muted
+            };
             draw::text_max(
                 cr,
                 row_r.x + 30.0,
@@ -925,12 +989,12 @@ fn draw_places(
                 &Text {
                     size: SIZE_BODY,
                     bold: active,
-                    color: if active { look.accent_text } else { look.text },
+                    color: name_color,
                     text: &drive.name,
                 },
             );
 
-            if drive.total_bytes > 0 {
+            if drive.mounted && drive.total_bytes > 0 {
                 let used = drive.used_fraction();
                 let bar_col = if used >= DRIVE_ALERT_THRESHOLD {
                     look.alert
@@ -1594,105 +1658,112 @@ fn draw_pane(
         draw::hline(cr, r.x, y - 1.0, r.w, look.alert);
     }
 
-    // Column headers
+    // Column headers (List view only)
+    let is_grid = pane.view_mode == ViewMode::Grid;
     let show_mod = r.w >= 340.0;
     let size_w = 72.0;
     let mod_w = if show_mod { 112.0 } else { 0.0 };
-    let head_r = Rect::new(r.x, y, r.w, COL_HEAD_H);
     let name_w = (r.w - 28.0 - size_w - mod_w - if show_mod { 16.0 } else { 8.0 }).max(70.0);
     let col_name_x = r.x + 14.0;
     let col_mod_x = col_name_x + name_w + 8.0;
     let col_size_right = r.x + r.w - 14.0;
 
-    let sort_arrow = |col: SortColumn| -> &'static str {
-        if pane.sort_col != col {
-            ""
-        } else if pane.sort_order == SortOrder::Asc {
-            " ↑"
-        } else {
-            " ↓"
-        }
-    };
-
-    let name_hdr = format!("Name{}", sort_arrow(SortColumn::Name));
-    draw::text(
-        cr,
-        col_name_x,
-        head_r.y + 7.0,
-        &Text {
-            size: SIZE_NOTE,
-            bold: false,
-            color: if pane.sort_col == SortColumn::Name {
-                look.accent_text
+    if !is_grid {
+        let head_r = Rect::new(r.x, y, r.w, COL_HEAD_H);
+        let sort_arrow = |col: SortColumn| -> &'static str {
+            if pane.sort_col != col {
+                ""
+            } else if pane.sort_order == SortOrder::Asc {
+                " ↑"
             } else {
-                look.muted
-            },
-            text: &name_hdr,
-        },
-    );
-    hits.push(
-        Rect::new(col_name_x, head_r.y, name_w, COL_HEAD_H),
-        ManagerHit::SortCol(pane_id, SortColumn::Name),
-        CursorKind::Pointer,
-    );
+                " ↓"
+            }
+        };
 
-    if show_mod {
-        let mod_hdr = format!("Modified{}", sort_arrow(SortColumn::Modified));
+        let name_hdr = format!("Name{}", sort_arrow(SortColumn::Name));
         draw::text(
             cr,
-            col_mod_x,
+            col_name_x,
             head_r.y + 7.0,
             &Text {
                 size: SIZE_NOTE,
                 bold: false,
-                color: if pane.sort_col == SortColumn::Modified {
+                color: if pane.sort_col == SortColumn::Name {
                     look.accent_text
                 } else {
                     look.muted
                 },
-                text: &mod_hdr,
+                text: &name_hdr,
             },
         );
         hits.push(
-            Rect::new(col_mod_x, head_r.y, mod_w, COL_HEAD_H),
-            ManagerHit::SortCol(pane_id, SortColumn::Modified),
+            Rect::new(col_name_x, head_r.y, name_w, COL_HEAD_H),
+            ManagerHit::SortCol(pane_id, SortColumn::Name),
             CursorKind::Pointer,
         );
+
+        if show_mod {
+            let mod_hdr = format!("Modified{}", sort_arrow(SortColumn::Modified));
+            draw::text(
+                cr,
+                col_mod_x,
+                head_r.y + 7.0,
+                &Text {
+                    size: SIZE_NOTE,
+                    bold: false,
+                    color: if pane.sort_col == SortColumn::Modified {
+                        look.accent_text
+                    } else {
+                        look.muted
+                    },
+                    text: &mod_hdr,
+                },
+            );
+            hits.push(
+                Rect::new(col_mod_x, head_r.y, mod_w, COL_HEAD_H),
+                ManagerHit::SortCol(pane_id, SortColumn::Modified),
+                CursorKind::Pointer,
+            );
+        }
+
+        let size_hdr = format!("Size{}", sort_arrow(SortColumn::Size));
+        draw::text_right(
+            cr,
+            col_size_right,
+            head_r.y + 7.0,
+            &Text {
+                size: SIZE_NOTE,
+                bold: false,
+                color: if pane.sort_col == SortColumn::Size {
+                    look.accent_text
+                } else {
+                    look.muted
+                },
+                text: &size_hdr,
+            },
+        );
+        hits.push(
+            Rect::new(col_size_right - size_w, head_r.y, size_w, COL_HEAD_H),
+            ManagerHit::SortCol(pane_id, SortColumn::Size),
+            CursorKind::Pointer,
+        );
+
+        y += COL_HEAD_H;
+        draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
     }
 
-    let size_hdr = format!("Size{}", sort_arrow(SortColumn::Size));
-    draw::text_right(
-        cr,
-        col_size_right,
-        head_r.y + 7.0,
-        &Text {
-            size: SIZE_NOTE,
-            bold: false,
-            color: if pane.sort_col == SortColumn::Size {
-                look.accent_text
-            } else {
-                look.muted
-            },
-            text: &size_hdr,
-        },
-    );
-    hits.push(
-        Rect::new(col_size_right - size_w, head_r.y, size_w, COL_HEAD_H),
-        ManagerHit::SortCol(pane_id, SortColumn::Size),
-        CursorKind::Pointer,
-    );
-
-    y += COL_HEAD_H;
-    draw::hline(cr, r.x, y - 1.0, r.w, look.edge);
-
-    // Scrollable file list
+    // Scrollable file list / grid
     let list_r = Rect::new(r.x, y, r.w, (r.y + r.h - y).max(20.0));
     let global_active = pane.is_global_search_active();
-    let row_h = if pane.in_recent() || pane.in_trash() || global_active {
+    let grid_metrics = compute_grid_metrics(list_r.w);
+    let row_h = if is_grid {
+        grid_metrics.tile_h + grid_metrics.gap
+    } else if pane.in_recent() || pane.in_trash() || global_active {
         SUBTITLE_ROW_H
     } else {
         ROW_H
     };
+    let grid_cols = if is_grid { grid_metrics.cols } else { 1 };
     hits.push(
         list_r,
         ManagerHit::PaneBackground(pane_id),
@@ -1747,6 +1818,147 @@ fn draw_pane(
                     color: look.muted,
                     text: msg,
                 },
+            );
+        }
+    } else if is_grid {
+        let m = &grid_metrics;
+        let total_rows = pane.visible.len().div_ceil(m.cols);
+        let total_h = m.pad * 2.0
+            + total_rows as f64 * m.tile_h
+            + total_rows.saturating_sub(1) as f64 * m.gap;
+        max_scroll = (total_h - list_r.h).max(0.0);
+
+        let stride_y = m.tile_h + m.gap;
+        let first_row = ((pane.list_scroll - m.pad).max(0.0) / stride_y).floor() as usize;
+        let vis_rows = (list_r.h / stride_y).ceil() as usize + 2;
+        let end_row = (first_row + vis_rows).min(total_rows);
+        let first_idx = first_row * m.cols;
+        let end_idx = (end_row * m.cols).min(pane.visible.len());
+
+        for vi in first_idx..end_idx {
+            let Some(entry) = pane.visible_entry(vi) else {
+                continue;
+            };
+            let tile_r = grid_tile_rect(list_r, m, vi, pane.list_scroll);
+            let is_sel = pane.selected.contains(&vi);
+            let is_cur =
+                is_active_pane && pane.cursor == Some(vi) && state.focus == ManagerFocus::FileList;
+            let hov = hover_pos
+                .is_some_and(|(px, py)| tile_r.contains(px, py) && list_r.contains(px, py));
+            let dimmed = state.is_cut_path(&entry.path);
+            let row_alpha = if dimmed { 0.48 } else { 1.0 };
+
+            if is_sel {
+                draw::fill_round_rect(
+                    cr,
+                    tile_r.x,
+                    tile_r.y,
+                    tile_r.w,
+                    tile_r.h,
+                    look.small_radius,
+                    look.chosen_fill(),
+                );
+            } else if hov {
+                draw::fill_round_rect(
+                    cr,
+                    tile_r.x,
+                    tile_r.y,
+                    tile_r.w,
+                    tile_r.h,
+                    look.small_radius,
+                    look.hover_fill(),
+                );
+            }
+            if is_cur {
+                draw::stroke_round_rect(
+                    cr,
+                    tile_r.x,
+                    tile_r.y,
+                    tile_r.w,
+                    tile_r.h,
+                    look.small_radius,
+                    look.accent,
+                );
+            }
+
+            let thumb_box_w = (tile_r.w - 16.0).max(32.0);
+            let thumb_box_h = 76.0;
+            let thumb_box_x = tile_r.x + 8.0;
+            let thumb_box_y = tile_r.y + 8.0;
+
+            let mut drew_thumb = false;
+            if !entry.is_dir {
+                let mime = state.mime_db.guess_mime(&entry.display_name);
+                if state.mime_db.is_previewable_image(&mime) {
+                    let mtime = entry.modified_secs.unwrap_or(0);
+                    match state.thumbs.peek(&entry.path, mtime) {
+                        Some(Some(thumb)) if thumb.width > 0 && thumb.height > 0 => {
+                            let stride = (thumb.width as i32) * 4;
+                            if let Ok(surf) = cairo::ImageSurface::create_for_data(
+                                thumb.bgra.clone(),
+                                cairo::Format::ARgb32,
+                                thumb.width as i32,
+                                thumb.height as i32,
+                                stride,
+                            ) {
+                                let scale = (thumb_box_w / thumb.width as f64)
+                                    .min(thumb_box_h / thumb.height as f64)
+                                    .min(1.0);
+                                let dw = thumb.width as f64 * scale;
+                                let dh = thumb.height as f64 * scale;
+                                let ix = thumb_box_x + (thumb_box_w - dw) * 0.5;
+                                let iy = thumb_box_y + (thumb_box_h - dh) * 0.5;
+                                let _ = cr.save();
+                                draw::round_rect(cr, ix, iy, dw, dh, look.small_radius.min(4.0));
+                                cr.clip();
+                                cr.translate(ix, iy);
+                                cr.scale(scale, scale);
+                                let _ = cr.set_source_surface(&surf, 0.0, 0.0);
+                                let _ = cr.paint_with_alpha(row_alpha);
+                                let _ = cr.restore();
+                                drew_thumb = true;
+                            }
+                        }
+                        None => {
+                            hits.missing_thumbs.push((entry.path.clone(), mtime));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            if !drew_thumb {
+                let ic = entry_icon(entry, &state.mime_db);
+                let ic_col = (if is_sel { look.accent_text } else { look.muted })
+                    .alpha(look.text.3 * row_alpha);
+                let _ = cr.save();
+                let cx = thumb_box_x + thumb_box_w * 0.5;
+                let cy = thumb_box_y + thumb_box_h * 0.5;
+                cr.translate(cx - 16.0, cy - 16.0);
+                cr.scale(2.0, 2.0);
+                draw::icon(cr, ic, 0.0, 0.0, ic_col);
+                let _ = cr.restore();
+            }
+
+            let name_col =
+                (if is_sel { look.accent_text } else { look.text }).alpha(look.text.3 * row_alpha);
+            draw::text_max(
+                cr,
+                tile_r.x + 8.0,
+                tile_r.y + 92.0,
+                (tile_r.w - 16.0).max(20.0),
+                &Text {
+                    size: SIZE_SMALL,
+                    bold: is_sel,
+                    color: name_col,
+                    text: &entry.display_name,
+                },
+            );
+
+            hits.push(
+                tile_r,
+                ManagerHit::FileRow(pane_id, vi),
+                CursorKind::Pointer,
             );
         }
     } else {
@@ -1898,11 +2110,13 @@ fn draw_pane(
             hits.left_list_rect = Some(list_r);
             hits.left_max_scroll = max_scroll;
             hits.left_row_h = row_h;
+            hits.left_grid_cols = grid_cols;
         }
         PaneId::Right => {
             hits.right_list_rect = Some(list_r);
             hits.right_max_scroll = max_scroll;
             hits.right_row_h = row_h;
+            hits.right_grid_cols = grid_cols;
         }
     }
 }
@@ -2471,6 +2685,88 @@ mod tests {
             .targets
             .iter()
             .any(|t| t.action == ManagerHit::PropertiesClose));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn grid_view_layout_hit_testing_and_missing_thumb_requests() {
+        let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "infynitae-files-gridui-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let data_home = root.join("data");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&data_home).unwrap();
+
+        fs::write(home.join("a-doc.txt"), b"hello").unwrap();
+        let img = image::RgbaImage::from_fn(20, 20, |_, _| image::Rgba([20, 80, 160, 255]));
+        img.save(home.join("b-photo.png")).unwrap();
+        fs::create_dir_all(home.join("c-folder")).unwrap();
+
+        let (mut state, _) = ManagerState::new(
+            home.clone(),
+            Places::default(),
+            Arc::new(MimeDb::default()),
+            Some(home.clone()),
+            Vec::new(),
+            Some(data_home),
+        );
+        let entries = crate::fs_list::list_directory_sync(&home, &state.mime_db);
+        let _ = state.apply_dir_loaded(0, PaneId::Left, home.clone(), entries);
+        let _ = state.set_view_mode(ViewMode::Grid);
+
+        let surf = cairo::ImageSurface::create(
+            cairo::Format::ARgb32,
+            DEFAULT_MGR_W as i32,
+            DEFAULT_MGR_H as i32,
+        )
+        .unwrap();
+        let cr = cairo::Context::new(&surf).unwrap();
+        let hits = render(
+            &cr,
+            &Look::default(),
+            &state,
+            DEFAULT_MGR_W as f64,
+            DEFAULT_MGR_H as f64,
+            None,
+        );
+
+        assert!(hits
+            .targets
+            .iter()
+            .any(|t| t.action == ManagerHit::ToggleViewMode));
+        assert!(hits.left_grid_cols >= 3);
+        // Column headers are hidden in Grid view.
+        assert!(!hits
+            .targets
+            .iter()
+            .any(|t| matches!(t.action, ManagerHit::SortCol(_, _))));
+
+        // Hit-testing tile 0 and tile 1 lands on FileRow(Left, 0) and FileRow(Left, 1).
+        let list_r = hits.left_list_rect.expect("grid list rect");
+        let m = compute_grid_metrics(list_r.w);
+        assert_eq!(m.cols, hits.left_grid_cols);
+        let r0 = grid_tile_rect(list_r, &m, 0, 0.0);
+        let r1 = grid_tile_rect(list_r, &m, 1, 0.0);
+        assert!(r1.x > r0.x);
+        assert_eq!(
+            hits.hit_test(r0.x + r0.w * 0.5, r0.y + r0.h * 0.5)
+                .map(|h| h.action.clone()),
+            Some(ManagerHit::FileRow(PaneId::Left, 0))
+        );
+        assert_eq!(
+            hits.hit_test(r1.x + r1.w * 0.5, r1.y + r1.h * 0.5)
+                .map(|h| h.action.clone()),
+            Some(ManagerHit::FileRow(PaneId::Left, 1))
+        );
+
+        // Uncached image entry is queued in missing_thumbs.
+        assert_eq!(hits.missing_thumbs.len(), 1);
+        assert!(hits.missing_thumbs[0].0.ends_with("b-photo.png"));
 
         let _ = fs::remove_dir_all(&root);
     }

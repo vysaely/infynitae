@@ -29,19 +29,24 @@ from the accent colour to the alert colour at 90% full or higher.
   `Alt+1`–`9` jump to tab, middle-click folder or Place to open in a new tab).
 - **Toolbar:** Back, Forward, Up, clickable breadcrumbs (`Ctrl+L` to type a
   path with `Tab` completion), folder filter (`Ctrl+F`) with an **All** global
-  `plocate` search toggle, Split view (`F3` or `Ctrl+\`), Preview pane
-  (`Alt+P`), hidden files (`Ctrl+H`), and New folder (`Ctrl+Shift+N`).
+  `plocate` search toggle, Grid/List view (`Ctrl+1` / `Ctrl+2`), Split view
+  (`F3` or `Ctrl+\`), Preview pane (`Alt+P`), hidden files (`Ctrl+H`), and New
+  folder (`Ctrl+Shift+N`).
 - **Left column (Places):** Recent (`~/.local/share/recently-used.xbel`), Home
   and XDG folders plus writable GTK bookmarks (`~/.config/gtk-3.0/bookmarks`),
   **Trash**, and **Drives** (Roman-numeral mounts from `/etc/fstab` and
-  `/proc/self/mountinfo`, plus `/mnt/*` and `/run/media/*`, refreshed live via
-  `poll(POLLPRI)`).
+  `/proc/self/mountinfo`, `/mnt/*` and `/run/media/*`, refreshed live via
+  `poll(POLLPRI)`, plus unmounted partitions from `lsblk` that mount on click
+  via `udisksctl`).
 - **Main file area & Split view:** Folders first, natural number sort
-  (`track 2.flac` before `track 10.flac`), sortable Name / Modified / Size
-  columns, live non-recursive `inotify` refresh for open directories. Pressing
-  `F3` or `Ctrl+\` opens a side-by-side second pane with its own folder,
-  history, selection, filter, and sort order; `Tab` switches active panes and
-  the active pane's path bar shows the accent border.
+  (`track 2.flac` before `track 10.flac`), List view with sortable Name /
+  Modified / Size columns or Grid view with Freedesktop Thumbnail Spec 0.8.0
+  thumbnails (`~/.cache/thumbnails/normal/<md5>.png`, 128×128 max, mode `0600`
+  atomic write, bounded 128-entry RAM LRU), and live non-recursive `inotify`
+  refresh for open directories. Pressing `F3` or `Ctrl+\` opens a side-by-side
+  second pane with its own folder, history, selection, filter, view mode, and
+  sort order; `Tab` switches active panes and the active pane's path bar shows
+  the accent border.
 - **Right column (Preview):** Reuses the picker's asynchronous preview pane
   (images, 16 KiB capped text snippets, folder counts, and multi-select totals).
 
@@ -176,10 +181,21 @@ out until the file is back at its path.
 - **Live mount watcher and drive actions (`live/files/src/manager/drives.rs`):**
   Watches `/proc/self/mountinfo` with `poll(POLLPRI)` on a sleeping thread (no
   busy-polling) so plugging or ejecting drives updates Places automatically.
-  Right-clicking a drive in Places offers **Open**, **Open in new tab**,
-  **Eject** / **Unmount** (`infynitae-automount eject`, falling back to
-  `udisksctl` or `umount`), and **Format** (`infynitae-format-drive` for
-  removable drives).
+  Unmounted partitions from `lsblk` (excluding swap, LUKS, LVM, and small
+  non-removable EFI partitions) appear in Places; clicking one mounts it via
+  `udisksctl mount -b <device> --no-user-interaction` on a background thread
+  and opens the mounted path. Right-clicking a mounted drive in Places offers
+  **Open**, **Open in new tab**, **Eject** / **Unmount**
+  (`infynitae-automount eject`, falling back to `udisksctl` or `umount`), and
+  **Format** (`infynitae-format-drive` for removable drives).
+- **Grid view and Freedesktop Thumbnail Cache (`live/files/src/thumbs.rs`):**
+  Per-pane `List` (`Ctrl+1`) and `Grid` (`Ctrl+2`) modes with a toolbar toggle,
+  auto-sized columns, arrow-key navigation, and background thumbnail decoding
+  (PNG, JPEG, WebP, GIF) backed by `~/.cache/thumbnails/normal/<md5>.png`
+  (RFC 1321 MD5 URI keys, mode `0600` atomic write) and a 128-entry RAM LRU.
+- **Launcher entry (`live/applications/infynitae-files.desktop`):** Installed
+  into `~/.local/share/applications/` by `live/install-lib.sh` when
+  `infynitae-files` is built.
 - **Global `plocate` search (`live/files/src/manager/search.rs`):** Toggling
   **All** in the search bar runs bounded NUL-delimited `plocate` queries (capped
   at 200 matches), kills in-flight search processes on newer keystrokes, shows
@@ -207,6 +223,7 @@ out until the file is back at its path.
 | `Alt+Enter` | Open Properties card |
 | `Ctrl+L` / `Ctrl+F` | Edit path bar (`Tab` completes) / filter current folder |
 | `Ctrl+H` / `Alt+P` | Toggle hidden files / toggle preview pane |
+| `Ctrl+1` / `Ctrl+2` | Switch active pane to List / Grid view |
 | `Alt+Left` / `Alt+Right` / `Alt+Up` / `Backspace` | Back / forward / parent folder |
 | `F5` or `Ctrl+R` | Refresh active tab |
 | `Shift+F10` or `Menu` | Open context menu |
@@ -224,6 +241,7 @@ live/files/src/
   text_input.rs        Single-line editor + Tab path completion
   places.rs            Home, XDG dirs, GTK bookmarks read/write, drive place types
   recent.rs            recently-used.xbel read and atomic write
+  thumbs.rs            Freedesktop Thumbnail Spec 0.8.0 disk cache, inline MD5, RAM LRU, worker
   mime.rs              shared-mime-info loader and plain type labels
   fs_list.rs           Async directory worker, .hidden, natural sort
   preview.rs           Async bounded image/text/folder preview worker
@@ -245,26 +263,17 @@ live/files/src/
 
 ---
 
-## Not yet built (deferred to Stage 2c)
+## Not yet built
 
-The items below are part of the full design and are intentionally left for
-Stage 2c so PCManFM-Qt and other workers' files remain untouched:
+The items below remain outside this stage:
 
 - **Wayland drag and drop (`manager/dnd.rs`):** `wl_data_device` outgoing drag
   source, drag icon surface, incoming drop target, and 700 ms hover spring-load.
-- **Grid view and Freedesktop Thumbnail Spec 0.8.0 (`thumbs.rs`):**
-  `~/.cache/thumbnails/` disk cache, MD5 URI keys, bounded RAM LRU, and Grid
-  tile layout.
-- **Mounting unmounted drives via UDisks2:** listing and mounting unmounted
-  block devices from UDisks2 in Places (currently mounted `/mnt/*`,
-  `/run/media/*`, and fstab drives are detected live and can be unmounted,
-  ejected, or formatted).
 - **Disk-queue scheduler and interactive FAT32/exFAT rename prompts:**
   per-physical-disk queueing for > 64 MiB transfers and interactive inline
   rename prompts on FAT32/exFAT collisions (pre-flight rejection with a
   sanitised name suggestion is built).
-- **Desktop integration switchover:** `live/applications/infynitae-files.desktop`,
-  `Settings -> Apps -> Files` updating `inode/directory`, `org.freedesktop.FileManager1`
-  D-Bus activation, and VM tests (`tools/vm-edge/pfilemanager.py`).
-  PCManFM-Qt remains the default `FILE_MANAGER` until Stage 2c and VM checks
-  are complete.
+- **Desktop integration switchover:** `Settings -> Apps -> Files` updating
+  `inode/directory`, `org.freedesktop.FileManager1` D-Bus activation, and VM
+  tests (`tools/vm-edge/pfilemanager.py`). PCManFM-Qt remains the default
+  `FILE_MANAGER` until those checks are complete.

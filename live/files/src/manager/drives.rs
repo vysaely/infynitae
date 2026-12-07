@@ -7,7 +7,7 @@ use crate::places::{
     read_disk_by_label_from, roman_to_number, statvfs_sizes, unescape_octal, DrivePlace,
     ParsedMount,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs;
 use std::io;
@@ -41,10 +41,36 @@ pub struct EjectPlan {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriveEntry {
+    pub name: String,
+    pub mount_point: PathBuf,
+    pub device: Option<String>,
+    pub removable: bool,
+    pub mounted: bool,
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+}
+
+impl DriveEntry {
+    pub fn into_drive_place(self) -> DrivePlace {
+        DrivePlace {
+            name: self.name,
+            mount_point: self.mount_point,
+            device: self.device.unwrap_or_default(),
+            removable: self.removable,
+            mounted: self.mounted,
+            total_bytes: self.total_bytes,
+            available_bytes: self.available_bytes,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DriveActionResult {
     pub message: String,
     pub is_error: bool,
     pub reload_places: bool,
+    pub navigate_to: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,11 +329,178 @@ pub fn load_drives_from_paths(
             mount_point: PathBuf::from(p.mount_point),
             device: p.device,
             removable: p.removable,
+            mounted: true,
             total_bytes,
             available_bytes,
         });
     }
     drives
+}
+
+const ONE_GIB: u64 = 1024 * 1024 * 1024;
+
+fn json_bool(val: Option<&serde_json::Value>) -> bool {
+    match val {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0) != 0,
+        Some(serde_json::Value::String(s)) => {
+            matches!(s.trim(), "1" | "true" | "TRUE" | "yes")
+        }
+        _ => false,
+    }
+}
+
+fn json_u64(val: Option<&serde_json::Value>) -> u64 {
+    match val {
+        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<u64>().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn collect_lsblk_unmounted(
+    nodes: &[serde_json::Value],
+    mounted_devices: &HashSet<String>,
+    out: &mut Vec<DriveEntry>,
+) {
+    for node in nodes {
+        let Some(obj) = node.as_object() else {
+            continue;
+        };
+        let children = obj
+            .get("children")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if !children.is_empty() {
+            collect_lsblk_unmounted(children, mounted_devices, out);
+        }
+
+        let dev_type = obj
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let is_candidate_type = dev_type == "part" || (dev_type == "disk" && children.is_empty());
+        if !is_candidate_type {
+            continue;
+        }
+
+        let mountpoint = obj
+            .get("mountpoint")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if !mountpoint.is_empty() {
+            continue;
+        }
+
+        let fstype = obj
+            .get("fstype")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if fstype.is_empty()
+            || matches!(
+                fstype,
+                "swap" | "crypto_LUKS" | "LVM2_member" | "linux_raid_member" | "BitLocker"
+            )
+        {
+            continue;
+        }
+
+        let size = json_u64(obj.get("size"));
+        let removable = json_bool(obj.get("rm"));
+        if fstype == "vfat" && size < ONE_GIB && !removable {
+            continue;
+        }
+
+        let raw_name = obj
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let dev_path = obj
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| (!raw_name.is_empty()).then(|| format!("/dev/{raw_name}")));
+        let Some(dev_path) = dev_path else {
+            continue;
+        };
+        if mounted_devices.contains(&dev_path) {
+            continue;
+        }
+
+        let label = obj
+            .get("label")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let name = label
+            .or_else(|| (!raw_name.is_empty()).then_some(raw_name))
+            .unwrap_or(dev_path.as_str())
+            .to_string();
+
+        out.push(DriveEntry {
+            name,
+            mount_point: PathBuf::new(),
+            device: Some(dev_path),
+            removable,
+            mounted: false,
+            total_bytes: size,
+            available_bytes: 0,
+        });
+    }
+}
+
+/// Parses `lsblk -J -b -o NAME,PATH,LABEL,FSTYPE,SIZE,RM,MOUNTPOINT,TYPE` output and returns
+/// unmounted partitions that can be mounted by the user.
+pub fn parse_lsblk_unmounted_json(
+    json: &str,
+    mounted_devices: &HashSet<String>,
+) -> Vec<DriveEntry> {
+    if json.trim().is_empty() {
+        return Vec::new();
+    }
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let Some(devices) = root
+        .get("blockdevices")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    collect_lsblk_unmounted(devices, mounted_devices, &mut out);
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Discovers unmounted block devices by running `lsblk -J -b -o ...`.
+/// Returns an empty list gracefully if `lsblk` is absent or exits with an error.
+pub fn discover_unmounted_drives(mounted_devices: &HashSet<String>) -> Vec<DriveEntry> {
+    let Ok(out) = Command::new("lsblk")
+        .args([
+            "-J",
+            "-b",
+            "-o",
+            "NAME,PATH,LABEL,FSTYPE,SIZE,RM,MOUNTPOINT,TYPE",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_lsblk_unmounted_json(&text, mounted_devices)
 }
 
 pub fn load_system_drives() -> Vec<DrivePlace> {
@@ -316,13 +509,31 @@ pub fn load_system_drives() -> Vec<DrivePlace> {
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("LOGNAME").ok().filter(|s| !s.is_empty()))
         .unwrap_or_default();
-    load_drives_from_paths(
+    let mut drives = load_drives_from_paths(
         Path::new("/"),
         Path::new("/proc/self/mountinfo"),
         Path::new("/etc/fstab"),
         Path::new("/dev/disk/by-label"),
         &user,
-    )
+    );
+
+    let mut mounted_devices: HashSet<String> = drives
+        .iter()
+        .filter(|d| !d.device.is_empty())
+        .map(|d| d.device.clone())
+        .collect();
+    if let Ok(mountinfo) = fs::read_to_string("/proc/self/mountinfo") {
+        for m in parse_mountinfo(&mountinfo) {
+            if m.device.starts_with("/dev/") {
+                mounted_devices.insert(m.device);
+            }
+        }
+    }
+
+    for entry in discover_unmounted_drives(&mounted_devices) {
+        drives.push(entry.into_drive_place());
+    }
+    drives
 }
 
 /* ---- Drive eject / unmount & format command planning ---- */
@@ -417,6 +628,7 @@ pub fn spawn_eject_drive(
             ),
             is_error: true,
             reload_places: false,
+            navigate_to: None,
         });
         return;
     };
@@ -445,6 +657,7 @@ pub fn spawn_eject_drive(
                         message: format!("Cannot unmount {}: {detail}", drive.name),
                         is_error: true,
                         reload_places: true,
+                        navigate_to: None,
                     });
                     return;
                 }
@@ -456,6 +669,7 @@ pub fn spawn_eject_drive(
                         message: format!("Cannot run {}: {e}", step.program.display()),
                         is_error: true,
                         reload_places: false,
+                        navigate_to: None,
                     });
                     return;
                 }
@@ -470,7 +684,106 @@ pub fn spawn_eject_drive(
             message: format!("{verb} {}", drive.name),
             is_error: false,
             reload_places: true,
+            navigate_to: None,
         });
+    });
+}
+
+/// Resolves `udisksctl mount -b <device> --no-user-interaction` for an unmounted drive.
+pub fn resolve_mount_cmd(drive: &DrivePlace, search_dirs: &[PathBuf]) -> Option<LaunchCmd> {
+    if drive.device.is_empty() || !drive.device.starts_with("/dev/") {
+        return None;
+    }
+    let udisksctl = find_executable("udisksctl", search_dirs)?;
+    Some(LaunchCmd {
+        program: udisksctl,
+        args: vec![
+            "mount".to_string(),
+            "-b".to_string(),
+            drive.device.clone(),
+            "--no-user-interaction".to_string(),
+        ],
+    })
+}
+
+/// Parses `udisksctl mount` stdout (e.g. `Mounted /dev/sdb1 at /run/media/alice/USB.`) into the
+/// mounted directory path.
+pub fn parse_udisksctl_mount_output(stdout: &str) -> Option<PathBuf> {
+    let line = stdout.lines().find(|l| !l.trim().is_empty())?.trim();
+    let idx = line.rfind(" at ")?;
+    let raw_path = line[idx + 4..].trim();
+    let cleaned = raw_path.strip_suffix('.').unwrap_or(raw_path).trim();
+    if cleaned.starts_with('/') {
+        Some(PathBuf::from(cleaned))
+    } else {
+        None
+    }
+}
+
+/// Mounts an unmounted drive via `udisksctl mount -b <device> --no-user-interaction` on a
+/// background thread, reporting the newly mounted path via `notify`.
+pub fn spawn_mount_drive(
+    drive: DrivePlace,
+    notify: impl FnOnce(DriveActionResult) + Send + 'static,
+) {
+    let dirs = system_search_dirs();
+    let Some(cmd) = resolve_mount_cmd(&drive, &dirs) else {
+        notify(DriveActionResult {
+            message: format!("Cannot mount {}: udisksctl is not installed", drive.name),
+            is_error: true,
+            reload_places: false,
+            navigate_to: None,
+        });
+        return;
+    };
+
+    thread::spawn(move || {
+        let out = Command::new(&cmd.program)
+            .args(&cmd.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                let stdout = String::from_utf8_lossy(&o.stdout);
+                let mount_path = parse_udisksctl_mount_output(&stdout).or_else(|| {
+                    let text = fs::read_to_string("/proc/self/mountinfo").ok()?;
+                    parse_mountinfo(&text)
+                        .into_iter()
+                        .find(|m| m.device == drive.device)
+                        .map(|m| PathBuf::from(m.mount_point))
+                });
+                notify(DriveActionResult {
+                    message: format!("Mounted {}", drive.name),
+                    is_error: false,
+                    reload_places: true,
+                    navigate_to: mount_path,
+                });
+            }
+            Ok(o) => {
+                let err_text = String::from_utf8_lossy(&o.stderr);
+                let detail = err_text
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .map(str::trim)
+                    .unwrap_or("mount failed");
+                notify(DriveActionResult {
+                    message: format!("Cannot mount {}: {detail}", drive.name),
+                    is_error: true,
+                    reload_places: false,
+                    navigate_to: None,
+                });
+            }
+            Err(e) => {
+                notify(DriveActionResult {
+                    message: format!("Cannot run {}: {e}", cmd.program.display()),
+                    is_error: true,
+                    reload_places: false,
+                    navigate_to: None,
+                });
+            }
+        }
     });
 }
 
@@ -739,6 +1052,7 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
             mount_point: PathBuf::from("/run/media/alice/USB Stick"),
             device: "/dev/sdb1".into(),
             removable: true,
+            mounted: true,
             total_bytes: 1000,
             available_bytes: 500,
         };
@@ -747,6 +1061,7 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
             mount_point: PathBuf::from("/"),
             device: "/dev/nvme0n1p1".into(),
             removable: false,
+            mounted: true,
             total_bytes: 1000,
             available_bytes: 500,
         };
@@ -755,6 +1070,7 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
             mount_point: PathBuf::from("/mnt/II"),
             device: "/dev/sda1".into(),
             removable: false,
+            mounted: true,
             total_bytes: 1000,
             available_bytes: 500,
         };
@@ -827,5 +1143,166 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
         let watcher = MountWatcher::spawn(PathBuf::from("/proc/self/mountinfo"), || {})
             .expect("spawn mount watcher");
         drop(watcher);
+    }
+
+    #[test]
+    fn parses_lsblk_unmounted_json_filters_system_partitions() {
+        let json = r#"{
+            "blockdevices": [
+                {
+                    "name": "nvme0n1",
+                    "path": "/dev/nvme0n1",
+                    "label": null,
+                    "fstype": null,
+                    "size": 1000204886016,
+                    "rm": false,
+                    "mountpoint": null,
+                    "type": "disk",
+                    "children": [
+                        {
+                            "name": "nvme0n1p1",
+                            "path": "/dev/nvme0n1p1",
+                            "label": "EFI",
+                            "fstype": "vfat",
+                            "size": 536870912,
+                            "rm": false,
+                            "mountpoint": null,
+                            "type": "part"
+                        },
+                        {
+                            "name": "nvme0n1p2",
+                            "path": "/dev/nvme0n1p2",
+                            "label": "Root",
+                            "fstype": "btrfs",
+                            "size": 500000000000,
+                            "rm": false,
+                            "mountpoint": "/",
+                            "type": "part"
+                        },
+                        {
+                            "name": "nvme0n1p3",
+                            "path": "/dev/nvme0n1p3",
+                            "label": null,
+                            "fstype": "swap",
+                            "size": 17179869184,
+                            "rm": false,
+                            "mountpoint": null,
+                            "type": "part"
+                        },
+                        {
+                            "name": "nvme0n1p4",
+                            "path": "/dev/nvme0n1p4",
+                            "label": "Secret",
+                            "fstype": "crypto_LUKS",
+                            "size": 100000000000,
+                            "rm": false,
+                            "mountpoint": null,
+                            "type": "part"
+                        },
+                        {
+                            "name": "nvme0n1p5",
+                            "path": "/dev/nvme0n1p5",
+                            "label": "VG",
+                            "fstype": "LVM2_member",
+                            "size": 100000000000,
+                            "rm": false,
+                            "mountpoint": null,
+                            "type": "part"
+                        },
+                        {
+                            "name": "nvme0n1p6",
+                            "path": "/dev/nvme0n1p6",
+                            "label": "AlreadyMounted",
+                            "fstype": "ext4",
+                            "size": 100000000000,
+                            "rm": false,
+                            "mountpoint": null,
+                            "type": "part"
+                        }
+                    ]
+                },
+                {
+                    "name": "sdb",
+                    "path": "/dev/sdb",
+                    "label": null,
+                    "fstype": null,
+                    "size": 32000000000,
+                    "rm": true,
+                    "mountpoint": null,
+                    "type": "disk",
+                    "children": [
+                        {
+                            "name": "sdb1",
+                            "path": "/dev/sdb1",
+                            "label": "Photos USB",
+                            "fstype": "exfat",
+                            "size": 31999000000,
+                            "rm": true,
+                            "mountpoint": null,
+                            "type": "part"
+                        },
+                        {
+                            "name": "sdb2",
+                            "path": "/dev/sdb2",
+                            "label": null,
+                            "fstype": "vfat",
+                            "size": 268435456,
+                            "rm": true,
+                            "mountpoint": null,
+                            "type": "part"
+                        }
+                    ]
+                }
+            ]
+        }"#;
+
+        let mut mounted = HashSet::new();
+        mounted.insert("/dev/nvme0n1p6".to_string());
+
+        let found = parse_lsblk_unmounted_json(json, &mounted);
+        assert_eq!(found.len(), 2);
+
+        assert_eq!(found[0].name, "Photos USB");
+        assert_eq!(found[0].device.as_deref(), Some("/dev/sdb1"));
+        assert!(!found[0].mounted);
+        assert!(found[0].removable);
+        assert_eq!(found[0].total_bytes, 31_999_000_000);
+
+        // Small removable vfat USB partition is kept (only non-removable <1 GiB vfat EFI is skipped).
+        assert_eq!(found[1].name, "sdb2");
+        assert_eq!(found[1].device.as_deref(), Some("/dev/sdb2"));
+        assert!(!found[1].mounted);
+        assert!(found[1].removable);
+
+        // Empty or invalid JSON returns empty gracefully.
+        assert!(parse_lsblk_unmounted_json("", &mounted).is_empty());
+        assert!(parse_lsblk_unmounted_json("{bad json", &mounted).is_empty());
+    }
+
+    #[test]
+    fn resolves_mount_command_and_parses_udisksctl_output() {
+        let bins = TestFixture::new("mount-bins");
+        let udisks = bins.add_exec("udisksctl");
+        let unmounted = DrivePlace {
+            name: "Photos USB".into(),
+            mount_point: PathBuf::new(),
+            device: "/dev/sdb1".into(),
+            removable: true,
+            mounted: false,
+            total_bytes: 32_000_000_000,
+            available_bytes: 0,
+        };
+        let cmd = resolve_mount_cmd(&unmounted, std::slice::from_ref(&bins.0)).expect("mount cmd");
+        assert_eq!(cmd.program, udisks);
+        assert_eq!(
+            cmd.args,
+            vec!["mount", "-b", "/dev/sdb1", "--no-user-interaction"]
+        );
+
+        assert_eq!(
+            parse_udisksctl_mount_output("Mounted /dev/sdb1 at /run/media/alice/Photos USB.\n"),
+            Some(PathBuf::from("/run/media/alice/Photos USB"))
+        );
+        assert_eq!(parse_udisksctl_mount_output("unexpected output"), None);
     }
 }

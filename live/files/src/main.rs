@@ -25,6 +25,7 @@ mod portal;
 mod preview;
 mod recent;
 mod text_input;
+mod thumbs;
 mod ui;
 mod wayland;
 
