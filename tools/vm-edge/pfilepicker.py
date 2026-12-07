@@ -7,8 +7,7 @@ exec(open("/home/tester/vmlib.py").read())
 # (launch.sh exec, so env.sh's GTK_USE_PORTAL, GDK_DEBUG and Qt settings apply, not the script's);
 # verifies no GTK file dialog appears during normal use, and checks runtime fallback when the
 # picker fails.
-# Named pfilepicker.py (docs/FILE_PICKER.md section 9) so tools/vm-edge/ppicker.py (the accent
-# colour picker VM test) stays untouched.
+# Named pfilepicker.py (docs/FILE_PICKER.md section 9).
 BIN = "/home/tester/.local/bin"
 FILES_BIN = f"{BIN}/infynitae-files"
 RUN = "/run/user/1000"

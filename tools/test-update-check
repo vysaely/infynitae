@@ -87,7 +87,7 @@ esac
 EOF
 chmod +x "$BIN/checkupdates"
 
-# Mock xdg-terminal-exec matching UPDATE_COMMAND in settings_about.rs.
+# Mock xdg-terminal-exec matching UPDATE_COMMAND in live/tasks/src/about.rs.
 cat > "$HOME_DIR/.local/bin/xdg-terminal-exec" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$TERM_LOG"

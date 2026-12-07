@@ -1,7 +1,7 @@
 use crate::{After, Control, Setting};
 
 /// Global ("All screens") settings shared with `ConfigData` and `config/config`.
-// Pick choices are (value, word), as every settings table (settings_rows::Control::Pick):
+// Pick choices are (value, word), as every settings table (`Control::Pick`):
 // the settings search reads them so (docs/archive/AUDIT_CONFIG.md finding 4)
 pub const TABLE: &[Setting] = &[
     Setting {

@@ -5,9 +5,7 @@ const ON_OFF: Control = Control::Switch {
     off: "false",
 };
 
-/// Config-backed settings for `settings/recording`.
-/// The three folder-open buttons (`SCREENSHOT_DIR`, `CLIPS_DIR`, `RECORDINGS_DIR`) sit between
-/// `FREEZE_SCREENSHOT` and the `More` rows (`RECORD_CODEC`, `REPLAY_BACKEND`).
+/// The Recording page's rows.
 pub const TABLE: &[Setting] = &[
     Setting {
         key: "REPLAY_BUFFER_MINUTES",

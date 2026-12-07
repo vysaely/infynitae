@@ -222,12 +222,13 @@ These pass the test suite but have not run on a real screen or device yet:
   (`zwlr_virtual_pointer_v1`). Tested end to end on a private bus against a headless compositor,
   not yet with a real app.
 - **System window** (2026-12-07, branch `claude/inf-system-window`): `infynitae-tasks` (Super+Shift+Escape)
-  has the Tasks pages and 10 Settings pages (Display, Appearance, Windows, Keyboard and mouse,
-  Default apps, Games, Recording, Lock and sleep, Privacy, Advanced) built from the shared tables in
-  `live/settings`, and one search in the sidebar over settings, pages and running apps.
-  `infynitae-tasks --page <id>` opens a page, or hands it to the open window. The edge Settings
-  cards are still there: Shortcuts, About and updates and the per-monitor display rows have no
-  page yet. Tested by the crate tests of `live/tasks` and `live/settings`; not tried on a screen.
+  has the Tasks pages and 12 Settings pages (Display, Appearance, Windows, Keyboard and mouse,
+  Shortcuts, Default apps, Games, Recording, Lock and sleep, Privacy, Advanced, About and updates)
+  built from the shared tables in `live/settings`, and one search in the sidebar over settings,
+  pages and running apps. `infynitae-tasks --page <id>` opens a page, or hands it to the open
+  window; Super+I opens Display. The edge `settings/*` cards and the Settings panel are removed;
+  the edge's links open the System window at the page. Tested by the crate tests of `live/tasks`,
+  `live/settings` and `live/edge-apps`; not tried on a screen.
 - **Screen sharing and app screenshots without xdg-desktop-portal-wlr** (2026-11-28):
   `infynitae-portal` streams a screen or a window to PipeWire itself (GPU buffers when the app
   takes them) and takes an app's screenshot with `infynitae-shot`; wlr is no longer started.

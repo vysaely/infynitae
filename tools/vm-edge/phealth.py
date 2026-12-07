@@ -1,12 +1,11 @@
 import json, os, sys, time
 exec(open("/home/tester/vmlib.py").read())
-# VM verification for infynitae-health (docs/HEALTH.md), the monitor/health edge card, and the
-# Health row in settings/about.
+# VM verification for infynitae-health (docs/HEALTH.md) and the monitor/health edge card.
 BIN = "/home/tester/.local/bin"
 EDGE = f"{BIN}/infynitae-edge-apps"
 HEALTH = f"{BIN}/infynitae-health"
 P = f"^{BIN}/infynitae-edge"
-START = "SUPER+A top right 440 monitor/health:l settings/about"
+START = "SUPER+A top right 440 monitor/health:l"
 
 
 def apps_edge():
@@ -80,7 +79,7 @@ if jsonl_files:
     sample_ok = json.loads(last_line).get("schema_version") == 1
 check("infynitae-health sample writes a valid JSONL history line", sample_ok, str(jsonl_files))
 
-# 2. Edge UI: monitor/health card and settings/about Health row
+# 2. Edge UI: monitor/health card
 sh(f"sed -i '/^PANEL_CONTROL=/d' {CFG}")
 open(CFG, "a").write(f'PANEL_CONTROL="{START}"\n')
 apps_edge()
@@ -96,26 +95,6 @@ check(
     "monitor/health renders Recent log section",
     any("Recent log" in n for n in notes),
     str(notes[:12]),
-)
-check(
-    "settings/about shows the Health row",
-    ("settings/about", 11) in hits,
-    str(sorted(h for (c, h) in hits if c == "settings/about")),
-)
-
-# Click the Health row in settings/about and verify it expands in place.
-about_before = cards.get("settings/about", [0, 0, 0, 0])[3]
-health_hit = hits.get(("settings/about", 11))
-if health_hit:
-    click_at(*mid(health_hit))
-    wait(1.0)
-shot("health-2-about-open")
-cards_after, _, _ = read_boxes()
-about_after = cards_after.get("settings/about", [0, 0, 0, 0])[3]
-check(
-    "clicking Health in settings/about expands it in place",
-    about_after > about_before + 30,
-    f"height {about_before} -> {about_after}",
 )
 check("the edge is still running", sh(f"pgrep -f '^{EDGE}$' | head -1") != "")
 

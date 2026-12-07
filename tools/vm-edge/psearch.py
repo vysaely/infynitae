@@ -13,7 +13,6 @@ EDGE = f"{BIN}/infynitae-edge-apps"
 LOCATE_TAG = f"psearch-loc-{os.getpid()}"
 LOCATE_FILE = f"/home/tester/{LOCATE_TAG}.txt"
 NO_PLOCATE_BIN = "/tmp/psearch-no-plocate"
-NO_PLOCATE_MSG = "Searching files by name needs plocate, which is not installed"
 
 
 def parse_boxes():
@@ -176,7 +175,7 @@ try:
     close_panel()
     clear_windows()
 
-    # 3. Settings row search: "night light" shows row and Enter opens Settings at Night light warmth.
+    # 3. Settings row search: "night light" shows the row and Enter starts the System window on Display.
     opened = open_panel("apps")
     text("night light")
     seen_set = until(
@@ -188,19 +187,13 @@ try:
     res_labels = [(hid, txt) for k, hid, txt in d["labels"] if k == "apps/results"]
     app_stolen = any(k == "apps/list" for k, _, _ in d["labels"])
     chord("enter")
-    in_settings = until(
-        lambda: (parse_boxes().get("panel") or ("",))[0] == "settings"
-        and parse_boxes().get("query") == "Night light warmth"
-        and find_label(parse_boxes(), "settings/all", "Night light warmth", exact=True) is not None,
-        8,
-        0.2,
-    )
-    sd = parse_boxes()
+    in_system = until(lambda: sh("pgrep -af 'infynitae-tasks --page display' | head -1") != "", 8, 0.2)
     check(
-        "settings row search for 'night light' opens Settings at Night light warmth",
-        opened and seen_set and not app_stolen and in_settings,
-        f"seen={seen_set} stolen={app_stolen} res={res_labels} panel={sd.get('panel')} query={sd.get('query')!r} labels={sd['labels'][:5]}",
+        "settings row search for 'night light' opens the System window on Display",
+        opened and seen_set and not app_stolen and in_system,
+        f"seen={seen_set} stolen={app_stolen} res={res_labels} system={in_system}",
     )
+    sh("pkill -f 'infynitae-tasks --page display'; true")
     close_panel()
 
     # 4. Clipboard search: query shows copied entry and Enter restores it to the clipboard.
@@ -264,7 +257,7 @@ try:
     close_panel()
     clear_windows()
 
-    # 6. plocate absent: no files row in launcher search, and Settings > Apps notes plocate is missing.
+    # 6. plocate absent: no files row in launcher search.
     build_no_plocate_path(NO_PLOCATE_BIN)
     has_no_plocate = sh(f"PATH={NO_PLOCATE_BIN} command -v plocate >/dev/null && echo yes || echo no", 5).strip() == "no"
     start_edge(path_spec=NO_PLOCATE_BIN)
@@ -282,27 +275,6 @@ try:
     )
     close_panel()
 
-    opened_set = open_panel("settings")
-    saw_apps_group = until(
-        lambda: find_label(parse_boxes(), "settings/all", "Apps", exact=True) is not None,
-        6,
-        0.2,
-    )
-    apps_hit = find_label(parse_boxes(), "settings/all", "Apps", exact=True)
-    if apps_hit:
-        click_at(*mid(apps_hit[2]))
-    saw_note = until(
-        lambda: ("settings/all", NO_PLOCATE_MSG) in parse_boxes()["notes"],
-        6,
-        0.2,
-    )
-    nd = parse_boxes()
-    check(
-        "without plocate, Settings > Apps notes plocate is missing",
-        has_no_plocate and opened_set and saw_apps_group and saw_note,
-        f"opened={opened_set} group={saw_apps_group} notes={nd['notes']}",
-    )
-    close_panel()
 finally:
     sh(f"rm -f {LOCATE_FILE}; true")
     shutil.rmtree(NO_PLOCATE_BIN, ignore_errors=True)
