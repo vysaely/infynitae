@@ -720,6 +720,19 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
             ],
             &work,
         )?;
+        // flatpak's uninstall takes the runtimes only once they are end-of-life: Extreme Tux
+        // Racer left 1.6 GB of freedesktop 25.08. A runtime pinned with `flatpak pin` stays.
+        run(
+            &flatpak,
+            &[
+                "uninstall".as_ref(),
+                "--user".as_ref(),
+                "--unused".as_ref(),
+                "--assumeyes".as_ref(),
+                "--noninteractive".as_ref(),
+            ],
+            &work,
+        )?;
     }
     // only an installer's shortcuts: a portable program's own drive may be shared with others
     if kind_of(file) == Some(Kind::Msi) {
