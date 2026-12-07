@@ -227,7 +227,11 @@ These pass the test suite but have not run on a real screen or device yet:
   built from the shared tables in `live/settings`, and one search in the sidebar over settings,
   pages and running apps. `infynitae-tasks --page <id>` opens a page, or hands it to the open
   window; Super+I opens Display. The edge `settings/*` cards and the Settings panel are removed;
-  the edge's links open the System window at the page. Tested by the crate tests of `live/tasks`,
+  the edge's links open the System window at the page. On Processes, a chosen process shows its
+  start, swap, open files and sockets; it can be given a lower priority (nice 10, then 19; raising
+  is not offered), its command line copied, and its unit opened on Services. "Details" in the
+  Processes header swaps the apps for a table of every process with sortable, chosen columns
+  (off by default). Tested by the crate tests of `live/tasks`,
   `live/settings` and `live/edge-apps`; not tried on a screen.
 - **Screen sharing and app screenshots without xdg-desktop-portal-wlr** (2026-11-28):
   `infynitae-portal` streams a screen or a window to PipeWire itself (GPU buffers when the app
