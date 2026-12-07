@@ -11,6 +11,7 @@ use crate::instance::{self, APP_ID};
 use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
 use crate::procs::{read_details, Details, Machine, ProcReader};
+use crate::screens::{self, Screen};
 use crate::settings;
 use crate::state::{Act, Effect, Hit, Press, State};
 use crate::system::{space, Lines, SystemReader};
@@ -80,6 +81,8 @@ enum Loaded {
     Captured(Result<Option<String>, String>),
     /// the About page's facts, after what ran before them failed, if it did
     About(Result<About, String>, Option<String>),
+    /// the Display page's screens, after the change before them failed, if it did
+    Screens(Result<Vec<Screen>, String>, Option<String>),
 }
 
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
@@ -96,6 +99,7 @@ fn load(
             Page::Services => Loaded::Services(lists::read_services(), failed),
             Page::History => Loaded::History(history::read()),
             Page::About => Loaded::About(read_about(), failed),
+            Page::Display => Loaded::Screens(screens::read(), failed),
             _ => Loaded::Startup(lists::read_startup(), failed),
         };
         // the window closed while this ran: nobody is left to tell
@@ -127,7 +131,10 @@ fn read_config(state: &mut State, procs: &[crate::procs::Proc]) -> Result<(), St
         .collect();
     let text = std::fs::read_to_string(&defaults)
         .map_err(|e| format!("Could not read {}: {e}", defaults.display()))?;
-    let file_keys = file_entries(&text, |k| !shown.iter().any(|r| r.key == k));
+    // the Display page shows OUTPUT_SCALE with each screen
+    let file_keys = file_entries(&text, |k| {
+        k != screens::SCALE_KEY && !shown.iter().any(|r| r.key == k)
+    });
     state.set_config(cfg, shown, file_keys, procs);
     Ok(())
 }
@@ -617,6 +624,19 @@ impl App {
                 }
                 Err(e) => Some(failed.unwrap_or(e)),
             },
+            // a change writes the config: read again with the screens
+            Loaded::Screens(read, failed) => match read {
+                Ok(list) => {
+                    self.state.screens = Some(list);
+                    read_config(&mut self.state, &self.readers.procs.procs)
+                        .err()
+                        .or(failed)
+                }
+                Err(e) => {
+                    self.state.screens = Some(Vec::new());
+                    Some(failed.unwrap_or(e))
+                }
+            },
             // the file is read again: what was shown at once is now what it holds
             Loaded::Changed(failed) => read_config(&mut self.state, &self.readers.procs.procs)
                 .err()
@@ -684,6 +704,12 @@ impl App {
                     let tx = self.loads.clone();
                     std::thread::spawn(move || {
                         let _ = tx.send(Loaded::Captured(actions::capture_chord()));
+                    });
+                    None
+                }
+                Effect::Screen(line, key) => {
+                    load(&self.loads, Page::Display, move || {
+                        actions::run_waiting(&line, &format!("Could not change {key}"))
                     });
                     None
                 }

@@ -9,6 +9,7 @@ use crate::history::{self, History, Use};
 use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
 use crate::procs::{Details, Proc};
+use crate::screens::Field;
 use crate::settings::{self as edits, Edit};
 use crate::state::{Act, Answer, Column, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
@@ -1400,6 +1401,57 @@ fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top:
     y + 8.0
 }
 
+/// Each screen's name and what it shows, then a line per field with its choices in a row,
+/// wrapped where the card ends; the choice in effect in the accent colour.
+fn screens_block(p: &mut Paint, state: &State, x: f64, w: f64, top: f64) -> f64 {
+    let look = p.look;
+    let (tx, vx, right) = (x + INSET_X, x + INSET_X + 140.0, x + w - INSET_X);
+    let (Some(screens), Some(cfg)) = (&state.screens, &state.config) else {
+        p.text(tx, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        return top + LINE_H;
+    };
+    let mut y = top;
+    for (i, s) in screens.iter().enumerate() {
+        let used = p.text(tx, y + 7.0, w, SIZE_BODY, look.text, &s.title());
+        p.text(
+            tx + used + 16.0,
+            y + 7.0,
+            right - tx - used - 16.0,
+            SIZE_BODY,
+            look.muted,
+            &s.model,
+        );
+        y += LINE_H;
+        for field in Field::ALL {
+            let Some(choices) = s.choices(field, cfg, screens.len() == 1) else {
+                continue;
+            };
+            p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, field.name());
+            let mut bx = vx;
+            for (c, (_, word)) in choices.words.iter().enumerate() {
+                let t = Text {
+                    size: SIZE_BODY,
+                    bold: false,
+                    color: look.text,
+                    text: word,
+                };
+                if bx > vx && bx + draw::measure(p.cr, &t).0 > right {
+                    (bx, y) = (vx, y + LINE_H);
+                }
+                let word = if choices.on == Some(c) {
+                    strong(word, look.accent_text)
+                } else {
+                    quiet(word, look.text)
+                };
+                bx += p.button(bx, y + 7.0, Side::Left, word, Hit::Screen(i, field, c)) + 24.0;
+            }
+            y += LINE_H;
+        }
+        y += 8.0;
+    }
+    y
+}
+
 /// The open Settings page: its rows under their headings, each with its control at the right.
 fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
     let look = p.look;
@@ -1407,10 +1459,10 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
     p.card(x, y, w, h);
     p.title(x, y, w, state.tab.title(), "");
     let top = y + 50.0;
-    let top = if state.tab == Page::About {
-        about_facts(p, state, facts, x, w, top)
-    } else {
-        top
+    let top = match state.tab {
+        Page::About => about_facts(p, state, facts, x, w, top),
+        Page::Display => screens_block(p, state, x, w, top),
+        _ => top,
     };
     let bottom = y + h - 8.0;
     p.hits.page = ((bottom - top) / SETTING_H).floor().max(1.0) as usize;
@@ -1982,6 +2034,37 @@ mod tests {
                 assert_eq!(hits.at(x, y), Some(hit));
             }
         }
+    }
+
+    #[test]
+    fn display_draws_each_screens_choices_where_their_clicks_land() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::Display);
+        let snapshot = r#"{"outputs":[{"name":"DP-1","mode":[2560,1440],"refresh_mhz":144000},
+            {"name":"DP-2","mode":[1920,1080],"refresh_mhz":60000}]}"#;
+        let wlr = r#"[{"name":"DP-1","modes":[{"width":2560,"height":1440,"refresh":144.0},
+            {"width":2560,"height":1440,"refresh":60.0},{"width":1920,"height":1080,"refresh":60.0}]}]"#;
+        state.screens = crate::screens::parse(snapshot, wlr);
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        // DP-1 has wlr-randr's lists; DP-2 only its scale
+        let drawn = [
+            Hit::Screen(0, Field::Resolution, 1),
+            Hit::Screen(0, Field::Rate, 1),
+            Hit::Screen(0, Field::Scale, 3),
+            Hit::Screen(0, Field::Turned, 3),
+            Hit::Screen(1, Field::Scale, 2),
+        ];
+        for hit in drawn {
+            let (x, y) = hits
+                .center_of(hit)
+                .unwrap_or_else(|| panic!("no {hit:?} drawn"));
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
+        assert_eq!(hits.center_of(Hit::Screen(1, Field::Resolution, 0)), None);
     }
 
     #[test]

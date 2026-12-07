@@ -6,6 +6,7 @@ use crate::apps::{Group, Key, Kind};
 use crate::history::History;
 use crate::lists::{Service, Startup, Verb};
 use crate::procs::Proc;
+use crate::screens::{Field, Screen};
 use crate::settings::{self, Change};
 use crate::system::Series;
 use infynitae_settings::config::{ConfigData, FileEntry};
@@ -93,6 +94,8 @@ pub enum Effect {
     Service(usize, Verb),
     Log(usize),
     Run(Act),
+    /// a screen's change as a shell line, and the config key it writes
+    Screen(String, String),
 }
 
 /// The About page's buttons.
@@ -137,6 +140,8 @@ pub enum Hit {
     /// give the shortcut in [`State::conflict`] its keys, and the other one this one's
     Swap,
     Run(Act),
+    /// an index into [`State::screens`], the field, and an index into its choices
+    Screen(usize, Field, usize),
 }
 
 /// Keys just taken for a shortcut that another shortcut uses.
@@ -207,6 +212,8 @@ pub struct State {
     pub conflict: Option<Conflict>,
     /// the About page's facts, read each time it opens
     pub about: Option<About>,
+    /// the Display page's screens, read each time it opens
+    pub screens: Option<Vec<Screen>>,
 }
 
 fn by(column: Column, a: &Group, b: &Group) -> Ordering {
@@ -256,6 +263,7 @@ impl State {
             capturing: None,
             conflict: None,
             about: None,
+            screens: None,
         }
     }
 
@@ -382,6 +390,17 @@ impl State {
         self.found_at = 0;
     }
 
+    /// The command for a screen's new choice; none for the choice already in effect.
+    fn screen_change(&self, i: usize, field: Field, c: usize) -> Option<Effect> {
+        let (screens, cfg) = (self.screens.as_ref()?, self.config.as_ref()?);
+        let s = screens.get(i)?;
+        let choices = s.choices(field, cfg, screens.len() == 1)?;
+        let (value, _) = choices.words.get(c).filter(|_| choices.on != Some(c))?;
+        let old = cfg.now.get(&choices.key).map(String::as_str);
+        let line = s.command(field, &choices.key, old, value);
+        Some(Effect::Screen(line, choices.key))
+    }
+
     fn open_tab(&mut self, tab: Page) -> Vec<Effect> {
         if tab == self.tab {
             return Vec::new();
@@ -395,8 +414,10 @@ impl State {
         match tab {
             Page::Startup | Page::Services | Page::History => vec![Effect::Load(tab)],
             Page::Processes | Page::Performance => Vec::new(),
-            Page::About if self.config.is_none() => vec![Effect::Load(tab), Effect::ReadConfig],
-            Page::About => vec![Effect::Load(tab)],
+            Page::About | Page::Display if self.config.is_none() => {
+                vec![Effect::Load(tab), Effect::ReadConfig]
+            }
+            Page::About | Page::Display => vec![Effect::Load(tab)],
             _ if self.config.is_none() => vec![Effect::ReadConfig],
             _ => Vec::new(),
         }
@@ -820,6 +841,7 @@ impl State {
                 None
             }
             Hit::Run(act) => Some(Effect::Run(act)),
+            Hit::Screen(i, field, c) => self.screen_change(i, field, c),
             Hit::OpenFolder => self
                 .selected_group()
                 .and_then(|g| g.procs.first())
@@ -1255,6 +1277,34 @@ pub mod tests {
             s.click(Hit::Run(Act::Undo), &procs),
             [Effect::Run(Act::Undo)]
         );
+    }
+
+    #[test]
+    fn display_reads_its_screens_and_a_new_choice_changes_the_screen() {
+        let (mut s, procs) = with_config();
+        assert_eq!(
+            s.click(Hit::Tab(Page::Display), &procs),
+            [Effect::Load(Page::Display)]
+        );
+        let snapshot =
+            r#"{"outputs":[{"name":"HDMI-A-1","mode":[1920,1080],"refresh_mhz":60000}]}"#;
+        let wlr = r#"[{"name":"HDMI-A-1","modes":[{"width":1920,"height":1080,"refresh":60.0},
+            {"width":1280,"height":720,"refresh":60.0}]}]"#;
+        s.screens = crate::screens::parse(snapshot, wlr);
+        // the resolution in effect is no change
+        assert_eq!(s.click(Hit::Screen(0, Field::Resolution, 0), &procs), []);
+        match &s.click(Hit::Screen(0, Field::Resolution, 1), &procs)[..] {
+            [Effect::Screen(line, key)] => {
+                assert_eq!(key, "OUTPUT_HDMI_A_1_MODE");
+                assert!(line.contains("--mode '1280x720'"), "{line}");
+            }
+            other => panic!("{other:?}"),
+        }
+        // one screen: its scale is OUTPUT_SCALE
+        match &s.click(Hit::Screen(0, Field::Scale, 3), &procs)[..] {
+            [Effect::Screen(_, key)] => assert_eq!(key, "OUTPUT_SCALE"),
+            other => panic!("{other:?}"),
+        }
     }
 
     fn row_of(s: &State, name: &str) -> usize {
