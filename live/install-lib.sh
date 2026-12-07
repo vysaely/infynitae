@@ -207,7 +207,6 @@ wanted_pkgs() {
     want_bluetooth && missing_pkgs bluez bluez-utils
     want_power_profiles && missing_pkgs power-profiles-daemon
     if want_foreign_apps; then
-        # Arch's flatpak package brings the Flathub remote (/usr/share/flatpak/remotes.d)
         missing_pkgs bubblewrap waydroid flatpak
         if grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null; then
             missing_pkgs umu-launcher
@@ -857,9 +856,15 @@ foreign_other_defaults() {
 # opens a type now is written in mimeapps.list as its default first: GLib would otherwise pick
 # the handler in the user's own folder over it, a change nobody chose. GLib ignores an entry whose
 # program is not on PATH, and the install runs before ~/.local/bin is on it.
+# Files installs Flatpak files for the user, and Flatpak finds their runtimes only in the user's
+# own remotes: Arch's Flathub file (/usr/share/flatpak/remotes.d) is added to the system's.
 install_foreign_apps() {
     local src="$1" apps="$HOME/.local/share/applications" others f id t cur
     local PATH="$HOME/.local/bin:$PATH"
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+            || warn "Could not add Flathub: Flatpak files will not find their runtimes (flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo adds it)"
+    fi
     if ! command -v gio >/dev/null 2>&1; then
         warn "gio is missing (glib2): .exe and .apk files are not linked to Windows and Android programs"
         return 0

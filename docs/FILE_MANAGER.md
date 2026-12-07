@@ -145,7 +145,7 @@ file (KeePassXC's AppImage does on its first start). The file stays where it is.
 | `.msi` | the installer runs; the shortcuts it makes are the apps | as `.exe` |
 | `.lnk` inside such a C: drive | runs in that drive | as `.exe` |
 | `.apk` | installed with `infynitae-android-run`; Waydroid makes the launcher entry; Remove uninstalls it and fails when Android still lists the app | `infynitae-android-run`, `waydroid` |
-| `.flatpak`, `.flatpakref` | installed for the user; Flatpak makes the launcher entry | `flatpak` |
+| `.flatpak`, `.flatpakref` | installed for the user, runtimes from the user's Flathub remote (the installer adds it); Flatpak makes the launcher entry; Remove uninstalls it, its settings in `~/.var/app` stay | `flatpak` |
 | program or script with the exec bit | runs as it is (a script in a terminal) | always |
 
 A program started from a `.exe` or `.msi` sees only the file, so a portable

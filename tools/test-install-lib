@@ -258,6 +258,8 @@ foreign() {
         printf '#!/bin/sh\n' > "$home/$p"
         chmod +x "$home/$p"
     done
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$home/flatpak.calls" > "$home/bin/flatpak"
+    chmod +x "$home/bin/flatpak"
     printf '[Desktop Entry]\nType=Application\nName=Other launcher\nExec=other %%f\nMimeType=application/x-ms-dos-executable;application/x-msdownload;\n' \
         > "$home/sys/applications/other-launcher.desktop"
     printf '[Desktop Entry]\nType=Application\nName=Archives\nExec=archives %%f\nMimeType=application/vnd.android.package-archive;\n' \
@@ -290,6 +292,8 @@ if command -v gio >/dev/null 2>&1; then
         "infynitae-android-run.desktop infynitae-windows-run.desktop "
     check "asked, yes: the handlers open every type" "$(foreign take true)" \
         "infynitae-windows-run.desktop infynitae-windows-run.desktop infynitae-windows-run.desktop infynitae-windows-run.desktop infynitae-android-run.desktop "
+    check "Flathub is added for the user, where Files installs Flatpak files" "$(cat "$TMP/foreign-keep/flatpak.calls")" \
+        "remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
 else
     echo "FAIL gio (glib2) is needed for the file handler checks"
     fail=1
