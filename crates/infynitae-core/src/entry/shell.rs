@@ -213,7 +213,7 @@ impl Core {
                     }
                     out.extend(self.visibility_pass());
                 } else if self.fullscreen_of(id).is_some() {
-                    out.extend(self.leave_fullscreen(id, None));
+                    out.extend(self.leave_fullscreen(id, None, None));
                 }
             }
             ShellCommand::KeepOnTop { element, on } => {

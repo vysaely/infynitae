@@ -619,29 +619,12 @@ impl Core {
                 x: hit.origin.x * crate::geom::Q16_ONE + hit.local.x,
                 y: hit.origin.y * crate::geom::Q16_ONE + hit.local.y,
             };
-            // out of fullscreen: the same relative point of the window, at its size before
-            // fullscreen (half the screen when unknown), stays under the pointer
+            // out of fullscreen: stay at its current full-screen size right where it sits on
+            // screen instead of shrinking back to the pre-fullscreen windowed size
             let (anchor, size) = if self.fullscreen_of(element).is_some() {
-                let rel = |q: i64, a: i64, w: i32| {
-                    let local = q as f64 / crate::geom::Q16_ONE as f64 - a as f64;
-                    (local / f64::from(w.max(1))).clamp(0.0, 1.0)
-                };
-                let (rx, ry) = (
-                    rel(press.x, anchor.x, size.w),
-                    rel(press.y, anchor.y, size.h),
-                );
-                let windowed = self.fullscreen_of(element).and_then(|f| f.saved).unwrap_or(
-                    crate::geom::LocalSize {
-                        w: size.w / 2,
-                        h: size.h / 2,
-                    },
-                );
-                let at = crate::geom::CanvasPoint {
-                    x: (press.x / crate::geom::Q16_ONE) - (rx * f64::from(windowed.w)) as i64,
-                    y: (press.y / crate::geom::Q16_ONE) - (ry * f64::from(windowed.h)) as i64,
-                };
-                out.extend(self.leave_fullscreen(element, Some(at)));
-                (at, windowed)
+                let at = hit.origin;
+                out.extend(self.leave_fullscreen(element, Some(at), Some(size)));
+                (at, size)
             } else {
                 (anchor, size)
             };

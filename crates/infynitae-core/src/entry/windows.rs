@@ -441,16 +441,22 @@ impl Core {
         }
     }
 
-    /// `id` leaves fullscreen: back to its size before it (when known), at its position before
-    /// it, or at `anchor` (a Super+drag out of fullscreen).
+    /// `id` leaves fullscreen: back to its size before it (when known), or keeping `keep_size`
+    /// (a Super+drag out of fullscreen), at its position before it or at `anchor`.
     pub(super) fn leave_fullscreen(
         &mut self,
         id: crate::stage::ElementId,
         anchor: Option<crate::geom::CanvasPoint>,
+        keep_size: Option<crate::geom::LocalSize>,
     ) -> Vec<Effect> {
         let mut fx = Vec::new();
         if !self.left_fullscreen.contains(&id) {
             self.left_fullscreen.push(id);
+        }
+        if let Some(size) = keep_size
+            && let Some(f) = self.fullscreen.iter_mut().find(|f| f.element == id)
+        {
+            f.saved = Some(size);
         }
         let request = crate::protocol::ToplevelRequest::UnsetFullscreen;
         if let Ok((_, t_fx)) = self.toplevel_request(id, request) {
@@ -479,7 +485,7 @@ impl Core {
         };
         let was_fullscreen = self.fullscreen_of(id).is_some();
         if was_fullscreen {
-            return self.leave_fullscreen(id, None);
+            return self.leave_fullscreen(id, None, None);
         }
         self.left_fullscreen.retain(|e| *e != id); // the user asks for it again
         let mut fx = Vec::new();
@@ -1495,6 +1501,44 @@ mod tests {
         button(&mut c, &mut i, false);
         let e = c.stage().anchor(ws[0]).unwrap();
         assert_eq!((e.x - x0, e.y - y0), (30, 10));
+    }
+
+    /// Super+Left drag on a true-fullscreen window exits fullscreen at its full-screen size
+    /// instead of shrinking back to the pre-fullscreen windowed size.
+    #[test]
+    fn super_drag_out_of_fullscreen_keeps_fullscreen_size() {
+        use crate::input::bindings::{BTN_LEFT, Modifiers};
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, ws) = fullscreen_rig(&mut c, &mut i, &mut t);
+        let fs_size = c.stage().tree(ws[0]).unwrap().geometry.size;
+        let (w, h) = c.output(a).unwrap().logical_extent();
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (w / 2.0, h / 2.0),
+        };
+        let logo = Modifiers {
+            logo: true,
+            ..Default::default()
+        };
+        let fx = c
+            .physical_input_vec(
+                &mut i,
+                crate::PhysicalEvent::PointerButton {
+                    button: BTN_LEFT,
+                    pressed: true,
+                    modifiers: logo,
+                    time_us: 1000,
+                },
+            )
+            .unwrap();
+        assert_eq!(c.presentation(a), None);
+        assert!(
+            fx.contains(&Effect::ToplevelConfigureSize {
+                element: ws[0],
+                size: fs_size,
+            }),
+            "expected configure to keep full-screen size {fs_size:?}, got {fx:?}"
+        );
     }
 
     /// Maximize pushes the neighbours aside; restoring puts back those nobody moved since.

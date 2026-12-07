@@ -45,7 +45,7 @@ next window switch.
 
 | Input | What |
 | :--- | :--- |
-| Super+left drag / Super+Shift+left drag | Move the window / its cluster; out of fullscreen at the window's size before it. It may be dropped over other windows: nothing is pushed or kept apart (left as it is for the owner to decide). |
+| Super+left drag / Super+Shift+left drag | Move the window / its cluster; dragging a fullscreen window takes it out of fullscreen at its current full-screen size. It may be dropped over other windows: nothing is pushed or kept apart (left as it is for the owner to decide). |
 | Super+right drag | Resize from the nearest corner; no other window moves, it may cover them (owner, 2026-11-06). |
 | Touch: three fingers | Move or resize the window under them (see the touch design notes). |
 | Super+Tab | As Alt+Tab on Windows, with the canvas as the preview (2026-11-28). A tap: the window used before (one asking for attention first). Super held: each Tab focuses the next window in the order of use, raises it and, with `FOCUS_CYCLE_NAVIGATE`, centres the camera on the pointer's screen on it as Super+Space does; Super+Shift+Tab steps back, both wrap round. Letting Super go keeps the chosen window and puts it first in the order of use, the others keeping theirs; until then the order does not change. Escape goes back to the window and camera of before the first Tab. Minimized windows come last and come back only when Super is let go; Steam notification windows are left out. A fullscreen window keeps its fullscreen state and steps aside. No thumbnails or overlay. |
