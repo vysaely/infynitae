@@ -1,6 +1,8 @@
 #!/bin/sh
 # Sourced by the session scripts instead of ~/.config/infynitae/config itself: loads the user's
 # settings, then fixes the ones that are also environment variables other programs read.
+# Rule for writers: values written into ~/.config/infynitae/config must be single-quoted shell
+# literals, never interpolated raw.
 
 # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
 INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :

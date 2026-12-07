@@ -60,14 +60,14 @@ pub(crate) fn reaped_at(pid: u32) -> Option<Instant> {
 /// Prefer [`spawn_owned`]: registering after `spawn` leaves a window in which a child that exits
 /// at once can be reaped by a reaper on another thread.
 pub fn register_spawned(pid: u32) {
-    OWNED.lock().unwrap().insert(pid as i32);
+    crate::lock_unpoisoned(&OWNED).insert(pid as i32);
 }
 
 /// Spawns `command` and registers the child as owned atomically with respect to
 /// [`reap_adopted`] (both hold the registry lock), so the orphan reaper never takes the exit
 /// status of a child its owner will wait for.
 pub fn spawn_owned(command: &mut std::process::Command) -> std::io::Result<Child> {
-    let mut owned = OWNED.lock().unwrap();
+    let mut owned = crate::lock_unpoisoned(&OWNED);
     let child = command.spawn()?;
     owned.insert(child.id() as i32);
     Ok(child)
@@ -75,7 +75,7 @@ pub fn spawn_owned(command: &mut std::process::Command) -> std::io::Result<Child
 
 /// Its owner reaped it.
 pub fn forget_spawned(pid: u32) {
-    OWNED.lock().unwrap().remove(&(pid as i32));
+    crate::lock_unpoisoned(&OWNED).remove(&(pid as i32));
 }
 
 /// Makes this process the reaper of its orphaned descendants.
@@ -130,7 +130,7 @@ fn members(roots: &[i32]) -> Vec<Member> {
     // is then entirely before this scan (its child registered) or after it (its child not yet
     // listed); copying the registry first would let a child spawned in between pass as an
     // adopted orphan.
-    let owned = OWNED.lock().unwrap();
+    let owned = crate::lock_unpoisoned(&OWNED);
     let mut out = Vec::new();
     let mut parents = Vec::new();
     for pid in children_of(me) {
@@ -171,7 +171,7 @@ fn members(roots: &[i32]) -> Vec<Member> {
 pub fn reap_adopted() -> usize {
     let me = getpid().as_raw_nonzero().get();
     // held for the whole scan: a `spawn_owned` in progress completes its registration first
-    let owned = OWNED.lock().unwrap();
+    let owned = crate::lock_unpoisoned(&OWNED);
     let mut reaped = 0;
     for pid in children_of(me) {
         if owned.contains(&pid) || !stat_of(pid).is_some_and(|(s, _)| s == 'Z') {
@@ -186,7 +186,7 @@ pub fn reap_adopted() -> usize {
         {
             reaped += 1;
             let now = Instant::now();
-            let mut log = REAPED.lock().unwrap();
+            let mut log = crate::lock_unpoisoned(&REAPED);
             log.retain(|(_, t)| now.duration_since(*t) < REAPED_KEPT);
             log.push((pid, now));
         }

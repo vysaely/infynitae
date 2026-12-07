@@ -646,7 +646,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigurationData> for WaylandState {
         data_init: &mut DataInit<'_, Self>,
     ) {
         use zwlr_output_configuration_v1::{Error, Request};
-        let mut inner = data.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoisoned(&data.inner);
         let configure = |inner: &mut ConfigurationInner, output: OutputId| -> bool {
             if inner.used {
                 resource.post_error(Error::AlreadyUsed, "configuration already used");
@@ -752,7 +752,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigurationHeadData> for WaylandS
         let Some(cdata) = config.data::<ConfigurationData>() else {
             return;
         };
-        let mut inner = cdata.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoisoned(&cdata.inner);
         let Some(output) = data.output else {
             return;
         };

@@ -137,7 +137,7 @@ impl WaylandState {
         let Some(handler) = self.gamma.handler.clone() else {
             return;
         };
-        let mut h = handler.lock().unwrap();
+        let mut h = crate::lock_unpoisoned(&handler);
         if !self.night_light {
             h.reset_gamma(id);
             return;
@@ -154,7 +154,7 @@ impl WaylandState {
     pub(crate) fn note_keyboard_layout(&mut self) {
         let kb = self.keyboard_handle();
         let (index, full, count) = kb.with_xkb_state(self, |ctx| {
-            let xkb = ctx.xkb().lock().unwrap();
+            let xkb = crate::lock_unpoisoned(ctx.xkb());
             let active = xkb.active_layout();
             let Layout(i) = active;
             (

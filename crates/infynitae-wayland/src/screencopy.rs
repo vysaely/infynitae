@@ -22,6 +22,9 @@ use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 
 use crate::WaylandState;
 
+/// Cap on capture requests parked on an unchanged screen so a buggy client cannot leak unboundedly.
+pub const MAX_WAITING_FRAMES: usize = 64;
+
 /// Who a capture is for, across its frames: an ext-image-copy session, or a wlr-screencopy
 /// client capturing one output (and region) with damage.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -195,14 +198,22 @@ impl ScreencopyState {
 
     /// Captures that found the screen unchanged: they wait for its next redraw
     /// ([`wake_waiting`](Self::wake_waiting)), which does not come by itself.
+    /// Excess frames beyond [`MAX_WAITING_FRAMES`] are failed immediately.
     pub fn defer(&self, frames: Vec<PendingFrame>) {
-        self.waiting.lock().unwrap().extend(frames);
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
+        for frame in frames {
+            if waiting.len() < MAX_WAITING_FRAMES {
+                waiting.push(frame);
+            } else {
+                frame.fail_stopped();
+            }
+        }
     }
 
     /// The screen `output_id` redraws: its waiting captures look again.
     pub fn wake_waiting(&self, output_id: OutputId) {
-        let mut waiting = self.waiting.lock().unwrap();
-        let mut pending = self.pending.lock().unwrap();
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
+        let mut pending = crate::lock_unpoisoned(&self.pending);
         let mut i = 0;
         while i < waiting.len() {
             if waiting[i].output_id == output_id {
@@ -215,13 +226,13 @@ impl ScreencopyState {
 
     /// Forgets a destroyed frame, served or waiting.
     pub fn forget(&self, id: &ObjectId) {
-        self.pending.lock().unwrap().retain(|p| p.id() != *id);
-        self.waiting.lock().unwrap().retain(|p| p.id() != *id);
+        crate::lock_unpoisoned(&self.pending).retain(|p| p.id() != *id);
+        crate::lock_unpoisoned(&self.waiting).retain(|p| p.id() != *id);
     }
 
     /// Takes all pending requests for a specific output to fulfill during rendering.
     pub fn take_pending(&self, output_id: OutputId) -> Vec<PendingFrame> {
-        let mut list = self.pending.lock().unwrap();
+        let mut list = crate::lock_unpoisoned(&self.pending);
         let mut taken = Vec::new();
         let mut i = 0;
         while i < list.len() {
@@ -237,7 +248,7 @@ impl ScreencopyState {
     /// Fails and removes all pending capture requests for a specific output when it disappears.
     pub fn fail_pending_output(&self, output_id: OutputId) {
         self.wake_waiting(output_id);
-        let mut list = self.pending.lock().unwrap();
+        let mut list = crate::lock_unpoisoned(&self.pending);
         let mut i = 0;
         while i < list.len() {
             if list[i].output_id == output_id {
@@ -251,9 +262,7 @@ impl ScreencopyState {
 
     /// Whether any capture requests are waiting for `output_id`.
     pub fn has_pending(&self, output_id: OutputId) -> bool {
-        self.pending
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.pending)
             .iter()
             .any(|p| p.output_id == output_id)
     }
@@ -486,7 +495,7 @@ fn queue_copy(
         format!("screen {} (wlr-screencopy)", s.output_name(output_id))
     });
     let consumer = with_damage.then(|| Consumer::Client(client.id(), output_id, data.region));
-    state.screencopy.pending.lock().unwrap().push(PendingFrame {
+    crate::lock_unpoisoned(&state.screencopy.pending).push(PendingFrame {
         frame: CaptureFrame::Wlr(frame.clone()),
         output_id,
         buffer,

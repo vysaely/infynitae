@@ -92,29 +92,47 @@ fn main() -> ExitCode {
     code
 }
 
+const CRASH_LOG_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Writes a crash entry to `<crash_dir>/crash.log` with 0600 permissions, rotating to
+/// `crash.log.old` when the log reaches [`CRASH_LOG_MAX_BYTES`].
+fn write_crash_log(crash_dir: &std::path::Path, entry: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let _ = std::fs::create_dir_all(crash_dir);
+    let crash_file = crash_dir.join("crash.log");
+    if let Ok(meta) = std::fs::metadata(&crash_file)
+        && meta.len() >= CRASH_LOG_MAX_BYTES
+    {
+        let _ = std::fs::rename(&crash_file, crash_dir.join("crash.log.old"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&crash_file)
+    {
+        let _ = std::fs::set_permissions(&crash_file, std::fs::Permissions::from_mode(0o600));
+        let _ = f.write_all(entry.as_bytes());
+    }
+}
+
 fn run() -> ExitCode {
     // Install panic hook to capture crash backtrace into ~/.local/state/infynitae/crash.log
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let home = std::env::var("HOME").unwrap_or_default();
-        let crash_dir = format!("{home}/.local/state/infynitae");
-        let _ = std::fs::create_dir_all(&crash_dir);
-        let crash_file = format!("{crash_dir}/crash.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&crash_file)
-        {
-            use std::io::Write;
-            let timestamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let _ = writeln!(f, "=== Infynitae Crash at Unix Timestamp {timestamp} ===");
-            let _ = writeln!(f, "{info}");
-            let _ = writeln!(f, "Backtrace:\n{:?}", std::backtrace::Backtrace::capture());
-            let _ = writeln!(f, "====================================================\n");
-        }
+        let crash_dir = std::path::PathBuf::from(format!("{home}/.local/state/infynitae"));
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let entry = format!(
+            "=== Infynitae Crash at Unix Timestamp {timestamp} ===\n{info}\nBacktrace:\n{:?}\n====================================================\n\n",
+            std::backtrace::Backtrace::capture()
+        );
+        write_crash_log(&crash_dir, &entry);
         default_hook(info);
     }));
 
@@ -766,5 +784,36 @@ mod tests {
         assert_eq!(parse_focus_follows_mouse("click"), (false, false));
         assert_eq!(parse_focus_follows_mouse("off"), (false, false));
         assert_eq!(parse_focus_follows_mouse("NO"), (false, false));
+    }
+
+    #[test]
+    fn write_crash_log_sets_0600_and_rotates() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("infynitae-crash-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Pre-existing 0644 file gets tightened to 0600 on write.
+        let path = dir.join("crash.log");
+        std::fs::write(&path, "old\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        write_crash_log(&dir, "entry-1\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Exceeding CRASH_LOG_MAX_BYTES rotates crash.log -> crash.log.old on the next write.
+        let big = vec![b'x'; CRASH_LOG_MAX_BYTES as usize];
+        std::fs::write(&path, &big).unwrap();
+        write_crash_log(&dir, "after-rotate\n");
+        assert!(dir.join("crash.log.old").exists());
+        let new_body = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(new_body, "after-rotate\n");
+        let mode2 = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode2, 0o600);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

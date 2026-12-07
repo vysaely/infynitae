@@ -128,7 +128,7 @@ pub(super) fn serve_captures(
     let mut serve = Vec::new();
     let mut waiting = Vec::new();
     {
-        let mut damage = state.screencopy.damage.lock().unwrap();
+        let mut damage = infynitae_wayland::lock_unpoisoned(&state.screencopy.damage);
         for mut req in pending {
             if let Some(consumer) = req.consumer.clone() {
                 let draw_transform = convert::output_transform(req.transform);

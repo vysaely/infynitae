@@ -1580,7 +1580,9 @@ impl WaylandState {
                 if let Some((surface, origin)) = self.focus(target)
                     && self.client_has_tablet_seat(&surface)
                 {
-                    let t = target.expect("focus comes from target");
+                    let Some(t) = target else {
+                        return Vec::new();
+                    };
                     let layer_offset = self.core.is_layer_surface(t.surface).then(|| {
                         let q = infynitae_core::geom::Q16_ONE as f64;
                         (p.0 - location.x as f64 / q, p.1 - location.y as f64 / q)

@@ -81,7 +81,7 @@ fn apply_scaling_filter<K>(
     if !next.is_fsr() {
         zoom_cache.clear_fsr();
     }
-    *screencopy_damage.lock().unwrap() = Default::default();
+    *infynitae_wayland::lock_unpoisoned(screencopy_damage) = Default::default();
     true
 }
 

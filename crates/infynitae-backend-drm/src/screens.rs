@@ -343,7 +343,7 @@ pub(super) fn rescan_screens(data: &mut LoopData) {
         if data.touch_slots.iter().any(|(_, _, o)| *o == id) {
             data.touch_slots.clear();
         }
-        data.gamma_screens.lock().unwrap().remove(&id);
+        infynitae_wayland::lock_unpoisoned(&data.gamma_screens).remove(&id);
         match data
             .state
             .core_mut()
@@ -630,7 +630,7 @@ pub(super) fn connect_screen(
                     b[i] = val;
                 }
             }
-            gamma_screens.lock().unwrap().insert(
+            infynitae_wayland::lock_unpoisoned(gamma_screens).insert(
                 id,
                 DrmScreenGamma {
                     crtc,
