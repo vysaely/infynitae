@@ -77,6 +77,11 @@ pub fn collect_log(env: &SysEnv, since_unix: i64) -> LogReport {
         events.extend(parse_install_log(&raw, since_unix, now));
     }
 
+    // 6b. Infynitae screen-sharing portal log (0 screens offered = stale compositor connection)
+    if let Ok(raw) = read_file_tail(&env.state_dir.join("screenshare.log"), LOG_TAIL_BYTES) {
+        events.extend(parse_screenshare_log(&raw, since_unix, now));
+    }
+
     // 7. Health sample history disk-guard/btrfs transitions
     let samples = history::read_samples_since(&env.health_dir(), since_unix, now);
     events.extend(extract_health_disk_warnings(&samples, since_unix, now));
@@ -625,6 +630,38 @@ pub fn parse_sleep_lock_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<L
                 "info",
                 "sleep-lock",
                 capitalize_first(msg),
+            ));
+        }
+    }
+    out
+}
+
+/// Flags screen-sharing attempts where the portal offered 0 screens (e.g. lost compositor connection).
+pub fn parse_screenshare_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<LogEvent> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.len() < 20 {
+            continue;
+        }
+        let Some((ts_part, msg)) = split_leading_timestamp(line) else {
+            continue;
+        };
+        let Some(ts) = parse_timestamp_to_unix(ts_part) else {
+            continue;
+        };
+        if ts < since_unix {
+            continue;
+        }
+        if msg.contains("offered: 0 screen(s)") {
+            out.push(make_event(
+                ts,
+                now_unix,
+                "portal",
+                "watch",
+                "screenshare",
+                "Screen sharing offered 0 screens (portal could not see the compositor)"
+                    .to_string(),
             ));
         }
     }
