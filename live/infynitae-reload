@@ -108,7 +108,49 @@ pids_of() {
 }
 
 # Stop every running copy of helper $1, then wait up to 2 s for it to go.
+# Stop any infynitae-supervise watching helper $1 (matched by supervised command basename)
+# so stop_helper does not race with automatic crash recovery.
+stop_supervisors_for() {
+    want=$1
+    spids=""
+    for d in /proc/[0-9]*; do
+        [ -O "$d" ] || continue
+        [ "${d#/proc/}" = "$$" ] && continue
+        set -f
+        set -- $( { tr '\0' ' ' < "$d/cmdline"; } 2>/dev/null)
+        set +f
+        [ $# -ge 2 ] || continue
+        prog=${1##*/}
+        case "$prog" in
+            sh|bash|dash)
+                [ $# -ge 3 ] || continue
+                prog=${2##*/}
+                target=${3##*/}
+                ;;
+            *)
+                target=${2##*/}
+                ;;
+        esac
+        if [ "$prog" = "infynitae-supervise" ] && [ "$target" = "$want" ]; then
+            spids="$spids ${d#/proc/}"
+        fi
+    done
+    [ -n "$spids" ] && kill -TERM $spids 2>/dev/null || true
+}
+
+spawn_supervised() {
+    sup=$(first "$LIVE/infynitae-supervise" "$BIN_DIR/infynitae-supervise") || sup=""
+    if [ -n "$sup" ]; then
+        spawn "$sup" "$@"
+    else
+        spawn "$@"
+    fi
+}
+
 stop_helper() {
+    if [ "$1" != "infynitae-supervise" ]; then
+        stop_supervisors_for "$1"
+    fi
     pids=$(pids_of "$1") || return 0
     kill -TERM $pids 2>/dev/null || true
     i=0
@@ -246,7 +288,7 @@ reload_polkit() {
             ;;
         auto|"")
             if [ -n "$p" ]; then
-                spawn "$p"
+                spawn_supervised "$p"
                 echo "polkit: restarted"
             fi
             ;;
@@ -267,7 +309,7 @@ reload_edge() {
     # its name before 2026-10-31, still running from before an update
     stop_helper infynitae-island
     if infy_on "${ENABLE_EDGE:-true}" && [ -n "$p" ]; then
-        spawn "$p"
+        spawn_supervised "$p"
         echo "edge: restarted"
     else
         echo "edge: stopped (ENABLE_EDGE is off)"
@@ -319,7 +361,7 @@ reload_bus_watch() {
         set --
         [ -n "$a" ] && set -- --udisks "$a"
         [ -n "$s" ] && set -- "$@" --sleep "$s"
-        spawn "$w" "$@"
+        spawn_supervised "$w" "$@"
     elif [ -z "$w" ]; then
         [ -n "$a" ] && spawn "$a"
         [ -n "$s" ] && spawn "$s"
