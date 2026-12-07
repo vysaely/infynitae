@@ -889,7 +889,7 @@ check "the menu: the ticked extras, with the recorder for the replay" "$(PATH="$
     . "'"$REPO_DIR"'/live/install-lib.sh"; . "'"$REPO_DIR"'/live/install-menu.sh"
     install_menu >/dev/null 2>&1; echo "$WITH / $REPLAY_BUFFER / $FOREIGN_APPS"')" "music recorder / true / false"
 check "the menu: the extras unticked" \
-    "$(grep -o 'recorder Screen recording (ffmpeg) OFF\|music Music card on the edge OFF\|foreign-apps Windows and Android programs, in a sandbox OFF' "$TMP/menu-checklist" | wc -l)" "3"
+    "$(grep -o 'recorder Screen recording (ffmpeg) OFF\|music Music card on the edge OFF\|foreign-apps Windows, Android and Flatpak apps, in a sandbox OFF' "$TMP/menu-checklist" | wc -l)" "3"
 # build-helpers.sh builds the parts of the chosen extras only, and every part without the
 # argument (CI); stand-in compilers log what they were asked to build and build nothing
 bh_bin="$TMP/bh-bin"

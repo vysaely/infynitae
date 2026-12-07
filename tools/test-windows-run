@@ -135,8 +135,9 @@ chmod +x "$stubs/infynitae-sandbox-socket" "$stubs/notify-send"
 setup() { # VERSION: the version file the stub Proton writes, or none
     (
         export PATH="$stubs:$PATH" PREFIX="$WINDOWS_PREFIXES/setup-$1" STUB_VERSION="$1"
-        (make_prefix app engine) 2>/dev/null
-        echo "$? $(cat "$PREFIX/version" 2>/dev/null || echo removed)"
+        rc=0
+        (make_prefix app engine) 2>/dev/null || rc=$?
+        echo "$rc $(cat "$PREFIX/version" 2>/dev/null || echo removed)"
     )
 }
 check "a drive Proton made counts, though umu-run fails" "$(setup 11.0-100)" "0 11.0-100"
@@ -260,7 +261,7 @@ apps="$HOME/.local/share/applications"
 check "one entry per real shortcut, the unsafe names and the link left out" \
     "$(grep -h '^Name=' "$apps"/infynitae-windows-"${NAME}"_*.desktop | sort | tr '\n' ' ')" "Name=Tool Name=Tool Desktop "
 check "the old entries of this prefix are gone, another prefix's stay" \
-    "$(ls "$apps" | grep -c stale; cat "$apps/infynitae-windows-${NAME}-2_1.desktop")" "0
+    "$({ ls "$apps" | grep -c stale || true; }; cat "$apps/infynitae-windows-${NAME}-2_1.desktop")" "0
 other"
 self=$(realpath -e "$0")
 check "an entry starts the shortcut through windows-run with its prefix" \
