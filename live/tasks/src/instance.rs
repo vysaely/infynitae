@@ -168,8 +168,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("infynitae/tasks-page.sock");
         assert!(!send_page(&path, Page::Windows));
-        // a window that ended left its socket file behind
-        drop(listen(&path).unwrap());
+        // a window that ended left its socket file behind. A datagram socket stands in for it: a
+        // closed listener's copy can live on for a moment in a child another test is starting
+        // (between its fork and exec), and a connect to it would then succeed
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        drop(std::os::unix::net::UnixDatagram::bind(&path).unwrap());
         assert!(path.exists());
         let listener = listen(&path).unwrap();
         assert_eq!(
