@@ -22,6 +22,7 @@ check() {
 
 # a fake home with things the program must not see, and the file it is opened with
 export HOME="$TMP/home"
+export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_RUNTIME_DIR="$TMP/run"
 mkdir -p "$HOME/.ssh" "$HOME/Downloads" "$HOME/Documents" "$XDG_RUNTIME_DIR"
 echo private-key > "$HOME/.ssh/id_ed25519"
