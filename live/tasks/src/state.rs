@@ -61,6 +61,8 @@ pub enum Row {
     Head(Kind),
     /// an index into [`State::groups`]
     Group(usize),
+    /// a process of the open group: an index into the processes
+    Proc(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,8 @@ pub enum Hit {
     End,
     Kill,
     ConfirmKill,
+    /// the chosen process's parent
+    Parent,
     Cancel,
     Toggle(usize),
     Service(usize, Verb),
@@ -139,6 +143,10 @@ pub struct State {
     /// the result Enter opens
     pub found_at: usize,
     pub selected: Option<Key>,
+    /// the app whose processes are listed under it
+    pub open: Option<Key>,
+    /// the process (pid, start) whose details the right card shows
+    pub chosen: Option<(u32, u64)>,
     /// the first row shown of the tab's list
     pub scroll: usize,
     /// the app a Kill is waiting to be confirmed for
@@ -193,6 +201,8 @@ impl State {
             found: Vec::new(),
             found_at: 0,
             selected: None,
+            open: None,
+            chosen: None,
             scroll: 0,
             confirm: None,
             message: None,
@@ -223,6 +233,9 @@ impl State {
             self.lines.retain(|k, _| live.contains(k));
         }
         self.groups = groups;
+        if !procs.iter().any(|p| Some((p.pid, p.start)) == self.chosen) {
+            self.chosen = None;
+        }
         self.arrange();
         if !self.search.is_empty() {
             self.find(procs);
@@ -241,12 +254,18 @@ impl State {
             }
             found.sort_by(|&a, &b| by(self.sort, &self.groups[a], &self.groups[b]));
             self.rows.push(Row::Head(kind));
-            self.rows.extend(found.into_iter().map(Row::Group));
+            for i in found {
+                self.rows.push(Row::Group(i));
+                if self.open.as_ref() == Some(&self.groups[i].key) {
+                    self.rows
+                        .extend(self.groups[i].procs.iter().map(|&p| Row::Proc(p)));
+                }
+            }
         }
         if self.selected_row().is_none() {
             self.selected = self.rows.iter().find_map(|r| match r {
                 Row::Group(i) => Some(self.groups[*i].key.clone()),
-                Row::Head(_) => None,
+                Row::Head(_) | Row::Proc(_) => None,
             });
         }
     }
@@ -289,6 +308,30 @@ impl State {
             .selected_group()
             .filter(|g| Self::may_end(g))
             .map(|g| g.key.clone());
+    }
+
+    /// Lists the app's processes under it, or puts them away.
+    fn open_or_close(&mut self, key: Key) {
+        self.open = (self.open.as_ref() != Some(&key)).then_some(key);
+        self.chosen = None;
+        self.arrange();
+    }
+
+    /// Chooses the chosen process's parent, opening the app it belongs to.
+    fn choose_parent(&mut self, procs: &[Proc]) {
+        let Some(child) = procs.iter().find(|p| Some((p.pid, p.start)) == self.chosen) else {
+            return;
+        };
+        let Some(at) = procs.iter().position(|p| p.pid == child.ppid) else {
+            return;
+        };
+        let Some(g) = self.groups.iter().find(|g| g.procs.contains(&at)) else {
+            return;
+        };
+        self.selected = Some(g.key.clone());
+        self.open = Some(g.key.clone());
+        self.chosen = Some((procs[at].pid, procs[at].start));
+        self.arrange();
     }
 
     /// Opens a page from the sidebar, a key or `--page`: the search, if any, is put away.
@@ -544,6 +587,7 @@ impl State {
         if let Row::Group(i) = self.rows[row] {
             self.selected = Some(self.groups[i].key.clone());
         }
+        self.chosen = None;
         self.confirm = None;
         // the selected row stays in sight, with its heading when it is the first of its list
         let top = row - usize::from(row > 0 && matches!(self.rows[row - 1], Row::Head(_)));
@@ -609,6 +653,11 @@ impl State {
                 self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
             }
             Press::Enter if searching => return self.open_answer(self.found_at),
+            Press::Enter if processes => {
+                if let Some(key) = self.selected.clone() {
+                    self.open_or_close(key);
+                }
+            }
             Press::Escape if self.open_pick.is_some() => self.open_pick = None,
             Press::Up => self.move_selection(-1, page),
             Press::Down => self.move_selection(1, page),
@@ -652,9 +701,27 @@ impl State {
                 None
             }
             Hit::Row(r) => {
-                if let Some(Row::Group(i)) = self.rows.get(r) {
-                    self.selected = Some(self.groups[*i].key.clone());
+                match self.rows.get(r) {
+                    Some(&Row::Group(i)) => {
+                        let key = self.groups[i].key.clone();
+                        if self.selected.as_ref() == Some(&key) {
+                            self.open_or_close(key);
+                        } else {
+                            self.selected = Some(key);
+                            self.chosen = None;
+                        }
+                    }
+                    Some(&Row::Proc(i)) => {
+                        // the row lies under the open app, which the selection may have left
+                        self.selected = self.open.clone();
+                        self.chosen = procs.get(i).map(|p| (p.pid, p.start));
+                    }
+                    Some(Row::Head(_)) | None => {}
                 }
+                None
+            }
+            Hit::Parent => {
+                self.choose_parent(procs);
                 None
             }
             Hit::OpenFolder => self
@@ -745,6 +812,7 @@ pub mod tests {
                 Row::Head(Kind::App) => "[apps]",
                 Row::Head(Kind::Background) => "[background]",
                 Row::Group(i) => &s.groups[*i].name,
+                Row::Proc(_) => "[process]",
             })
             .collect()
     }
@@ -1022,5 +1090,72 @@ pub mod tests {
             [Effect::Load(Page::History)]
         );
         assert!(s.click(Hit::Tab(Page::Performance), &procs).is_empty());
+    }
+
+    fn row_of(s: &State, name: &str) -> usize {
+        s.rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if &*s.groups[*i].name == name))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_second_click_on_an_app_lists_its_processes_and_one_of_them_is_chosen() {
+        let (mut s, procs) = sample();
+        let firefox = row_of(&s, "Firefox");
+        s.click(Hit::Row(firefox), &procs);
+        assert!(!names(&s).contains(&"[process]"));
+        s.click(Hit::Row(firefox), &procs);
+        assert_eq!(
+            names(&s)[firefox..firefox + 3],
+            ["Firefox", "[process]", "[process]"]
+        );
+        assert_eq!(s.rows[firefox + 2], Row::Proc(2));
+        s.click(Hit::Row(firefox + 2), &procs);
+        assert_eq!(s.chosen, Some((21, 21)));
+        assert_eq!(s.selected_group().unwrap().name.as_ref(), "Firefox");
+        s.click(Hit::Row(firefox), &procs);
+        assert!(!names(&s).contains(&"[process]"));
+        assert_eq!(s.chosen, None);
+    }
+
+    #[test]
+    fn enter_lists_the_selected_app_processes() {
+        let (mut s, procs) = sample();
+        let kitty = s.selected_row().unwrap();
+        s.press(Press::Enter, 10, &procs);
+        assert_eq!(s.rows[kitty + 1], Row::Proc(3));
+        s.press(Press::Enter, 10, &procs);
+        assert!(!names(&s).contains(&"[process]"));
+    }
+
+    #[test]
+    fn the_parent_click_chooses_the_parent_in_its_own_app() {
+        let (mut s, procs) = sample();
+        let firefox = row_of(&s, "Firefox");
+        s.click(Hit::Row(firefox), &procs);
+        s.click(Hit::Row(firefox), &procs);
+        s.click(Hit::Row(firefox + 2), &procs);
+        s.click(Hit::Parent, &procs);
+        assert_eq!(s.chosen, Some((20, 20)));
+        // firefox's parent is the compositor, a background group
+        s.click(Hit::Parent, &procs);
+        assert_eq!(s.chosen, Some((10, 10)));
+        assert_eq!(s.selected_group().unwrap().name.as_ref(), "infynitae");
+        let at = row_of(&s, "infynitae");
+        assert_eq!(s.rows[at + 1], Row::Proc(0));
+    }
+
+    #[test]
+    fn a_chosen_process_that_ended_is_let_go() {
+        let (mut s, mut procs) = sample();
+        let firefox = row_of(&s, "Firefox");
+        s.click(Hit::Row(firefox), &procs);
+        s.click(Hit::Row(firefox), &procs);
+        s.click(Hit::Row(firefox + 2), &procs);
+        procs.remove(2);
+        let names = vec!["Firefox".to_string(), "kitty".to_string()];
+        s.set_groups(group(&procs, &names, 1000), &procs);
+        assert_eq!(s.chosen, None);
     }
 }

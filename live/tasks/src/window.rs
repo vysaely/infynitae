@@ -9,7 +9,7 @@ use crate::history::{self, History};
 use crate::instance::{self, APP_ID};
 use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
-use crate::procs::{Machine, ProcReader};
+use crate::procs::{read_details, Details, Machine, ProcReader};
 use crate::settings;
 use crate::state::{Effect, Hit, Press, State};
 use crate::system::{space, Lines, SystemReader};
@@ -145,6 +145,7 @@ struct Readers {
     spaces: Vec<Option<(u64, u64)>>,
     service_mem: Vec<Option<u64>>,
     started: Option<String>,
+    details: Option<Details>,
     last: Option<Instant>,
 }
 
@@ -171,6 +172,7 @@ impl Readers {
             spaces: Vec::new(),
             service_mem: Vec::new(),
             started: None,
+            details: None,
             last: None,
         }
     }
@@ -231,6 +233,15 @@ impl Readers {
                     now.as_secs() as i64,
                 )
             });
+        // the chosen process's own files, read only while it is chosen and its page shows
+        self.details = match state.chosen {
+            Some((pid, start)) if state.tab == Page::Processes => {
+                // without it the user shows as its number
+                let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                read_details(Path::new("/proc"), pid, start, &passwd)
+            }
+            _ => None,
+        };
     }
 
     fn facts(&self) -> Facts<'_> {
@@ -241,6 +252,7 @@ impl Readers {
             spaces: &self.spaces,
             service_mem: &self.service_mem,
             started: self.started.as_deref(),
+            details: self.details.as_ref(),
         }
     }
 }

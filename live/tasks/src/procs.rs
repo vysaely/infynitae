@@ -585,6 +585,121 @@ fn list_drm_fds(fd_dir: &Path, out: &mut Vec<u32>) {
     }
 }
 
+/// Resident memory of its own, of files it maps, and shared, in bytes.
+pub type Memory = (u64, u64, u64);
+
+/// What the details panel shows of the chosen process, read from its own files only while it is
+/// chosen. A file the system closes to us (another user's `exe`, `cwd`) gives None.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Details {
+    pub pid: u32,
+    pub start: u64,
+    pub user: Option<String>,
+    pub threads: Option<u32>,
+    /// -20 runs first, 19 last
+    pub nice: Option<i32>,
+    pub memory: Option<Memory>,
+    /// the arguments joined by spaces; empty for a kernel thread
+    pub command: String,
+    pub exe: Option<String>,
+    pub cwd: Option<String>,
+    /// the cgroup it runs in, as systemd names it (`app-firefox@….service`, `session-2.scope`)
+    pub unit: Option<String>,
+    /// the Flatpak app id, when it runs in one
+    pub flatpak: Option<String>,
+}
+
+/// `(threads, uid, (RssAnon, RssFile, RssShmem) in bytes)` from `/proc/<pid>/status`.
+pub fn parse_status(text: &str) -> (Option<u32>, Option<u32>, Option<Memory>) {
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+            .and_then(|v| v.split_ascii_whitespace().next()?.parse::<u64>().ok())
+    };
+    let kib = |name| field(name).map(|v| v * 1024);
+    let memory = match (kib("RssAnon"), kib("RssFile"), kib("RssShmem")) {
+        (Some(a), Some(f), Some(s)) => Some((a, f, s)),
+        _ => None,
+    };
+    let threads = field("Threads").and_then(|v| u32::try_from(v).ok());
+    let uid = field("Uid").and_then(|v| u32::try_from(v).ok());
+    (threads, uid, memory)
+}
+
+/// The nice value, field 19 of `/proc/<pid>/stat`.
+pub fn parse_nice(stat: &str) -> Option<i32> {
+    let close = stat.rfind(')')?;
+    // field 3 is the first after the name
+    stat.get(close + 1..)?
+        .split_ascii_whitespace()
+        .nth(19 - 3)?
+        .parse()
+        .ok()
+}
+
+/// The unit and the Flatpak app id from `/proc/<pid>/cgroup` (the cgroup v2 line `0::/…`).
+pub fn parse_cgroup(text: &str) -> (Option<String>, Option<String>) {
+    let Some(path) = text.lines().find_map(|l| l.strip_prefix("0::")) else {
+        return (None, None);
+    };
+    let unit = path.rsplit('/').next().filter(|u| !u.is_empty());
+    // flatpak run names its scope app-flatpak-<app id>-<number>.scope
+    let flatpak = unit
+        .and_then(|u| u.strip_prefix("app-flatpak-")?.strip_suffix(".scope"))
+        .and_then(|u| u.rsplit_once('-'))
+        .map(|(id, _)| id.to_string());
+    (unit.map(str::to_string), flatpak)
+}
+
+/// The name of `uid` in a passwd file's text.
+pub fn user_name(passwd: &str, uid: u32) -> Option<String> {
+    passwd.lines().find_map(|l| {
+        let mut f = l.split(':');
+        let name = f.next()?;
+        (f.nth(1)?.parse() == Ok(uid)).then(|| name.to_string())
+    })
+}
+
+/// The details of process `pid` under a `/proc` folder; None when it ended, or when its pid now
+/// belongs to a later process than the one that started at `start`.
+pub fn read_details(proc_dir: &Path, pid: u32, start: u64, passwd: &str) -> Option<Details> {
+    let dir = proc_dir.join(pid.to_string());
+    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    if parse_pid_stat(&stat)?.start != start {
+        return None;
+    }
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+    let link = |f: &str| {
+        std::fs::read_link(dir.join(f))
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    };
+    let (threads, uid, memory) = parse_status(&read("status").unwrap_or_default());
+    let (unit, flatpak) = parse_cgroup(&read("cgroup").unwrap_or_default());
+    let command = std::fs::read(dir.join("cmdline"))
+        .map(|b| {
+            b.split(|&c| c == 0)
+                .filter(|a| !a.is_empty())
+                .map(String::from_utf8_lossy)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    Some(Details {
+        pid,
+        start,
+        user: uid.and_then(|u| user_name(passwd, u)),
+        threads,
+        nice: parse_nice(&stat),
+        memory,
+        command,
+        exe: link("exe"),
+        cwd: link("cwd"),
+        unit,
+        flatpak,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,5 +796,69 @@ amd-requested-vram:\t10414000 KiB
         let p = &r.read(1.0, &crate::apps::Desktop::default(), &[])[0];
         assert_eq!(p.gpu, None);
         let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
+    }
+
+    /// A `/proc` with one process at nice 5 running in a Flatpak scope.
+    fn one_process(name: &str) -> PathBuf {
+        let proc_dir = temp_dir(name).join("proc");
+        let pid = proc_dir.join("4242");
+        fs::create_dir_all(&pid).unwrap();
+        fs::write(
+            pid.join("stat"),
+            "4242 (firefox) S 4200 4242 4242 0 -1 4194304 534004 921 18458 4 133367 93193 0 0 \
+             25 5 31 0 1897820 97031114752 1361309 18446744073709551615\n",
+        )
+        .unwrap();
+        fs::write(
+            pid.join("status"),
+            "Name:\tfirefox\nUid:\t1000\t1000\t1000\t1000\nRssAnon:\t  204800 kB\n\
+             RssFile:\t   10240 kB\nRssShmem:\t    2048 kB\nThreads:\t31\n",
+        )
+        .unwrap();
+        fs::write(pid.join("cmdline"), b"/app/firefox\0--new-window\0\0").unwrap();
+        fs::write(
+            pid.join("cgroup"),
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/\
+             app-flatpak-org.mozilla.firefox-1234.scope\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("/app/lib/firefox/firefox", pid.join("exe")).unwrap();
+        proc_dir
+    }
+
+    #[test]
+    fn the_chosen_process_details_come_from_its_own_files() {
+        let proc_dir = one_process("details");
+        let passwd = "root:x:0:0::/root:/bin/sh\nvy:x:1000:1000::/home/vy:/bin/sh\n";
+        let d = read_details(&proc_dir, 4242, 1897820, passwd).unwrap();
+        assert_eq!(d.user.as_deref(), Some("vy"));
+        assert_eq!(d.threads, Some(31));
+        assert_eq!(d.nice, Some(5));
+        assert_eq!(d.memory, Some((200 << 20, 10 << 20, 2 << 20)));
+        assert_eq!(d.command, "/app/firefox --new-window");
+        assert_eq!(d.exe.as_deref(), Some("/app/lib/firefox/firefox"));
+        // no cwd link in the fixture: as for another user's process, it is not shown
+        assert_eq!(d.cwd, None);
+        assert_eq!(
+            d.unit.as_deref(),
+            Some("app-flatpak-org.mozilla.firefox-1234.scope")
+        );
+        assert_eq!(d.flatpak.as_deref(), Some("org.mozilla.firefox"));
+        let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_pid_taken_by_a_later_process_gives_no_details() {
+        let proc_dir = one_process("reused");
+        assert_eq!(read_details(&proc_dir, 4242, 1, ""), None);
+        assert_eq!(read_details(&proc_dir, 4243, 1897820, ""), None);
+        let _ = fs::remove_dir_all(proc_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_service_cgroup_names_its_unit_and_no_flatpak() {
+        let (unit, flatpak) = parse_cgroup("0::/system.slice/sshd.service\n");
+        assert_eq!(unit.as_deref(), Some("sshd.service"));
+        assert_eq!(flatpak, None);
     }
 }

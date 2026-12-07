@@ -7,7 +7,7 @@ use crate::draw::{self, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
 use crate::history::{self, History, Use};
 use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
-use crate::procs::Proc;
+use crate::procs::{Details, Proc};
 use crate::settings::{self as edits, Edit};
 use crate::state::{Answer, Column, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
@@ -50,6 +50,8 @@ pub struct Facts<'a> {
     pub service_mem: &'a [Option<u64>],
     /// when the selected app started, in words
     pub started: Option<&'a str>,
+    /// the chosen process's details
+    pub details: Option<&'a Details>,
 }
 
 #[derive(Default)]
@@ -487,6 +489,30 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
                 continue;
             }
             Row::Group(i) => *i,
+            Row::Proc(i) => {
+                let pr = &facts.procs[*i];
+                let on = state.chosen == Some((pr.pid, pr.start));
+                // set in under its app
+                let (bx, bw) = (x + 28.0, w - 36.0);
+                row_light(p, bx, ry, bw, ROW_H - 2.0, on);
+                p.hits.add(bx, ry, bw, ROW_H, Hit::Row(r));
+                let px = name_x + 20.0;
+                let name_w = cpu_x - px - gap;
+                let color = if on { look.accent_text } else { look.text };
+                p.text(px, ry + 4.0, name_w, SIZE_BODY, color, &pr.name);
+                let pid = format!("PID {}", pr.pid);
+                p.text(px, ry + 22.0, name_w, SIZE_NOTE, look.muted, &pid);
+                p.text(cpu_x, ry + 12.0, cw, SIZE_BODY, look.text, &percent(pr.cpu));
+                p.text(mem_x, ry + 12.0, cw, SIZE_BODY, look.text, &bytes(pr.mem));
+                if has_gpu {
+                    let (s, c) = match pr.gpu.filter(|v| *v >= 0.5) {
+                        Some(v) => (format!("{v:.0}%"), look.text),
+                        None => ("—".to_string(), look.muted),
+                    };
+                    p.text(gpu_x, ry + 12.0, gpu_w, SIZE_BODY, c, &s);
+                }
+                continue;
+            }
         };
         let g = &state.groups[i];
         let on = state.selected.as_ref() == Some(&g.key);
@@ -597,52 +623,61 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
         &g.name,
         if stopped { "Stopped" } else { "Running" },
     );
-    let mut cy = y + 54.0;
-    p.text(ix, cy, iw, SIZE_SMALL, look.muted, "CPU, last minute");
-    p.right(right, cy, SIZE_SMALL, look.muted, &percent(g.cpu));
-    if let Some(line) = state.lines.get(&g.key) {
-        // scaled to the app's own busiest second, 10% at least so idle noise stays low
-        p.chart(ix, cy + 20.0, iw, 56.0, line, line.max().max(10.0));
-    }
-    cy += 90.0;
-    let mut rows: Vec<(&str, String)> = vec![("Memory", bytes(g.mem))];
-    if facts.system.now.gpu.is_some() {
-        let mut gpu = percent(g.gpu);
-        if let Some(v) = g.vram.filter(|v| *v > 0) {
-            gpu = format!("{gpu}, {}", bytes(v));
-        }
-        rows.push(("GPU", gpu));
-    }
-    if let Some(d) = g.disk {
-        rows.push(("Disk", format!("{}/s", bytes(d))));
-    }
-    if let Some(s) = facts.started {
-        rows.push(("Started", s.to_string()));
-    }
-    for (k, v) in rows {
-        p.text(ix, cy, iw, SIZE_BODY, look.muted, k);
-        p.right(right, cy, SIZE_BODY, look.text, &v);
-        cy += 24.0;
-    }
-    cy += 10.0;
-    p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Processes");
-    cy += 22.0;
     let bottom = y + h - 70.0;
-    let kids = children(g, facts.procs);
-    let fit = ((bottom - cy) / 19.0).floor().max(0.0) as usize;
-    let shown = if kids.len() > fit {
-        fit.saturating_sub(1)
+    let chosen = facts
+        .details
+        .filter(|d| state.chosen == Some((d.pid, d.start)));
+    let child = chosen.and_then(|d| facts.procs.iter().find(|pr| pr.pid == d.pid));
+    if let (Some(d), Some(pr)) = (chosen, child) {
+        process_details(p, facts, pr, d, (ix, y + 54.0, iw), bottom);
     } else {
-        kids.len()
-    };
-    for (name, mem) in kids.iter().take(shown) {
-        p.text(ix, cy, iw - 70.0, SIZE_SMALL, look.text, name);
-        p.right(right, cy, SIZE_SMALL, look.muted, &bytes(*mem));
-        cy += 19.0;
-    }
-    if shown < kids.len() && fit > 0 {
-        let more = format!("{} more", kids.len() - shown);
-        p.text(ix, cy, iw, SIZE_SMALL, look.muted, &more);
+        let mut cy = y + 54.0;
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, "CPU, last minute");
+        p.right(right, cy, SIZE_SMALL, look.muted, &percent(g.cpu));
+        if let Some(line) = state.lines.get(&g.key) {
+            // scaled to the app's own busiest second, 10% at least so idle noise stays low
+            p.chart(ix, cy + 20.0, iw, 56.0, line, line.max().max(10.0));
+        }
+        cy += 90.0;
+        let mut rows: Vec<(&str, String)> = vec![("Memory", bytes(g.mem))];
+        if facts.system.now.gpu.is_some() {
+            let mut gpu = percent(g.gpu);
+            if let Some(v) = g.vram.filter(|v| *v > 0) {
+                gpu = format!("{gpu}, {}", bytes(v));
+            }
+            rows.push(("GPU", gpu));
+        }
+        if let Some(d) = g.disk {
+            rows.push(("Disk", format!("{}/s", bytes(d))));
+        }
+        if let Some(s) = facts.started {
+            rows.push(("Started", s.to_string()));
+        }
+        for (k, v) in rows {
+            p.text(ix, cy, iw, SIZE_BODY, look.muted, k);
+            p.right(right, cy, SIZE_BODY, look.text, &v);
+            cy += 24.0;
+        }
+        cy += 10.0;
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Processes");
+        p.right(right, cy, SIZE_SMALL, look.muted, "Enter lists them");
+        cy += 22.0;
+        let kids = children(g, facts.procs);
+        let fit = ((bottom - cy) / 19.0).floor().max(0.0) as usize;
+        let shown = if kids.len() > fit {
+            fit.saturating_sub(1)
+        } else {
+            kids.len()
+        };
+        for (name, mem) in kids.iter().take(shown) {
+            p.text(ix, cy, iw - 70.0, SIZE_SMALL, look.text, name);
+            p.right(right, cy, SIZE_SMALL, look.muted, &bytes(*mem));
+            cy += 19.0;
+        }
+        if shown < kids.len() && fit > 0 {
+            let more = format!("{} more", kids.len() - shown);
+            p.text(ix, cy, iw, SIZE_SMALL, look.muted, &more);
+        }
     }
 
     let by = y + h - 56.0;
@@ -673,6 +708,113 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
         "Belongs to the system or another user"
     };
     p.text(ix, by + 28.0, iw, SIZE_NOTE, look.muted, note);
+}
+
+/// A process state letter of `/proc/<pid>/stat` in words.
+fn state_words(state: char) -> &'static str {
+    match state {
+        'R' => "Running",
+        'S' => "Sleeping",
+        'D' => "Waiting for the disk",
+        'T' | 't' => "Stopped",
+        'Z' => "Ended, not yet collected",
+        'I' => "Idle",
+        _ => "Other",
+    }
+}
+
+/// The chosen process's lines in the right card, from `top` down to `bottom`: a line that does
+/// not fit is left out.
+fn process_details(
+    p: &mut Paint,
+    facts: &Facts,
+    pr: &Proc,
+    d: &Details,
+    (ix, top, iw): (f64, f64, f64),
+    bottom: f64,
+) {
+    let look = p.look;
+    let right = ix + iw;
+    let parent = facts.procs.iter().find(|q| q.pid == pr.ppid);
+    let mut pairs: Vec<(&str, String)> = vec![
+        ("PID", pr.pid.to_string()),
+        (
+            "Parent",
+            parent.map_or(pr.ppid.to_string(), |q| format!("{} ({})", q.name, q.pid)),
+        ),
+        ("User", d.user.clone().unwrap_or_else(|| pr.uid.to_string())),
+        ("State", state_words(pr.state).to_string()),
+    ];
+    if let Some(n) = d.threads {
+        pairs.push(("Threads", n.to_string()));
+    }
+    if let Some(n) = d.nice {
+        let words = match n {
+            0 => "Normal".to_string(),
+            n if n > 0 => format!("Lower ({n})"),
+            n => format!("Higher ({n})"),
+        };
+        pairs.push(("Priority", words));
+    }
+    pairs.push(("CPU", percent(pr.cpu)));
+    if let Some((own, files, shared)) = d.memory {
+        pairs.push(("Own memory", bytes(own)));
+        pairs.push(("Mapped files", bytes(files)));
+        pairs.push(("Shared memory", bytes(shared)));
+    }
+    if facts.system.now.gpu.is_some() {
+        let mut gpu = percent(pr.gpu);
+        if let Some(v) = pr.vram.filter(|v| *v > 0) {
+            gpu = format!("{gpu}, {}", bytes(v));
+        }
+        pairs.push(("GPU", gpu));
+    }
+    if let Some(rate) = pr.disk {
+        pairs.push(("Disk", format!("{}/s", bytes(rate))));
+    }
+    if let Some((read, written)) = pr.io {
+        pairs.push(("Disk read", bytes(read)));
+        pairs.push(("Disk written", bytes(written)));
+    }
+    let long: Vec<(&str, &str)> = [
+        (
+            "Command line",
+            Some(d.command.as_str()).filter(|c| !c.is_empty()),
+        ),
+        ("Program", d.exe.as_deref()),
+        ("Folder", d.cwd.as_deref()),
+        ("Unit", d.unit.as_deref()),
+        ("Flatpak", d.flatpak.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k, v?)))
+    .collect();
+
+    let mut cy = top;
+    let title = format!("Process {}", pr.name);
+    p.text(ix, cy, iw, SIZE_SMALL, look.muted, &title);
+    cy += 22.0;
+    for (k, v) in pairs {
+        if cy + 19.0 > bottom {
+            return;
+        }
+        let link = k == "Parent" && parent.is_some();
+        let color = if link { look.accent_text } else { look.text };
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, k);
+        p.right(right, cy, SIZE_SMALL, color, &v);
+        if link {
+            p.hits.add(ix, cy - 2.0, iw, 19.0, Hit::Parent);
+        }
+        cy += 19.0;
+    }
+    for (k, v) in long {
+        if cy + 38.0 > bottom {
+            return;
+        }
+        p.text(ix, cy, iw, SIZE_SMALL, look.muted, k);
+        p.text(ix, cy + 17.0, iw, SIZE_SMALL, look.text, v);
+        cy += 40.0;
+    }
 }
 
 struct Stat {
@@ -1506,6 +1648,7 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            details: None,
         };
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
         let cr = Context::new(&surface).unwrap();
@@ -1559,6 +1702,7 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            details: None,
         };
         state.tab = Page::History;
         state.history = Some(History {
@@ -1608,6 +1752,7 @@ mod tests {
                 spaces: &[],
                 service_mem,
                 started: None,
+                details: None,
             };
             read_view(state, &facts, 0)
         };
@@ -1678,6 +1823,7 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            details: None,
         })
     }
 
@@ -1761,5 +1907,61 @@ mod tests {
         assert_eq!(hit, Hit::Found(0));
         state.click(hit, &procs);
         assert_eq!(state.tab, Page::Appearance);
+    }
+
+    #[test]
+    fn a_chosen_process_shows_its_details_and_its_parent_opens_on_click() {
+        let (mut state, procs) = sample();
+        let firefox = state
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if &*state.groups[*i].name == "Firefox"))
+            .unwrap();
+        state.click(Hit::Row(firefox), &procs);
+        state.click(Hit::Row(firefox), &procs);
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        let draw = |state: &State, details: Option<&Details>| {
+            let system = SystemReader::new(
+                "/nonexistent".into(),
+                std::path::Path::new("/nonexistent"),
+                "",
+                std::path::Path::new("/nonexistent"),
+            );
+            let facts = Facts {
+                procs: &procs,
+                system: &system,
+                lines: &Lines::default(),
+                spaces: &[],
+                service_mem: &[],
+                started: None,
+                details,
+            };
+            render(&cr, &Look::default(), state, &facts, 1280.0, 820.0, None)
+        };
+        // the process row lands where it is drawn
+        let hits = draw(&state, None);
+        let (x, y) = hits.center_of(Hit::Row(firefox + 2)).unwrap();
+        state.click(hits.at(x, y).unwrap(), &procs);
+        assert_eq!(state.chosen, Some((21, 21)));
+        assert!(draw(&state, None).center_of(Hit::Parent).is_none());
+
+        let details = Details {
+            pid: 21,
+            start: 21,
+            user: Some("vy".to_string()),
+            threads: Some(31),
+            nice: Some(0),
+            memory: Some((200 << 20, 10 << 20, 2 << 20)),
+            command: "/usr/lib/firefox/firefox -contentproc".to_string(),
+            exe: Some("/usr/lib/firefox/firefox".to_string()),
+            cwd: Some("/home/vy".to_string()),
+            unit: Some("app-firefox@1.service".to_string()),
+            flatpak: None,
+        };
+        let hits = draw(&state, Some(&details));
+        let (x, y) = hits.center_of(Hit::Parent).unwrap();
+        state.click(hits.at(x, y).unwrap(), &procs);
+        assert_eq!(state.chosen, Some((20, 20)));
     }
 }
