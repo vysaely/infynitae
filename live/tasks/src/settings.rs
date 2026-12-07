@@ -2,14 +2,14 @@
 //! value each shows, and the value a click or a typed answer writes.
 
 use infynitae_settings::config::{is_on, ConfigData};
-use infynitae_settings::pages::{self, Kind, Page, Row};
+use infynitae_settings::pages::{self, keys, Kind, Page, Row};
 use infynitae_settings::{After, Control, HideRule, LookControl};
 use std::path::Path;
 
 /// A change to write: the key, its line before (none: the default applied), the new value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
-    pub key: &'static str,
+    pub key: String,
     pub old: Option<String>,
     pub new: String,
     pub after: After,
@@ -34,6 +34,8 @@ pub enum Edit {
     },
     /// typed in place: text, a colour, a font or theme name, a picture's path, a command
     Text,
+    /// a shortcut, taken from the next keys pressed: the chords bound when the key is unset
+    Chord(&'static [&'static str]),
 }
 
 pub fn edit(r: &Row) -> Edit {
@@ -45,6 +47,7 @@ pub fn edit(r: &Row) -> Edit {
         Kind::Set(Control::Slide { min, max, step, .. })
         | Kind::Look(LookControl::Slide { min, max, step, .. }) => Edit::Slide { min, max, step },
         Kind::Look(LookControl::Step { min, max }) => Edit::Step { min, max },
+        Kind::Set(Control::Chord(defaults)) => Edit::Chord(defaults),
         Kind::Set(Control::Text)
         | Kind::Look(LookControl::Accent | LookControl::Found { .. } | LookControl::Wallpapers)
         | Kind::App(_) => Edit::Text,
@@ -135,6 +138,11 @@ pub fn shown_value(r: &Row, cfg: &ConfigData) -> String {
             Err(_) => v.to_string(),
         },
         Edit::Step { .. } | Edit::Text => v.to_string(),
+        Edit::Chord(defaults) => keys::chords_of(&cfg.now, r.key, defaults)
+            .iter()
+            .map(|c| keys::chord_words(c))
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 
@@ -151,7 +159,7 @@ pub fn slide_part(r: &Row, cfg: &ConfigData) -> f64 {
 
 fn change(r: &Row, cfg: &ConfigData, new: String) -> Option<Change> {
     (new != cfg.value(r.key)).then(|| Change {
-        key: r.key,
+        key: r.key.to_string(),
         old: cfg.now.get(r.key).cloned(),
         new,
         after: r.after,
@@ -196,6 +204,11 @@ pub fn stepped(r: &Row, cfg: &ConfigData, by: i64) -> Option<Change> {
     };
     let now = cfg.value(r.key).parse::<i64>().unwrap_or(min);
     change(r, cfg, (now + by).clamp(min, max).to_string())
+}
+
+/// A shortcut given the keys just pressed, in place of the ones it had.
+pub fn chorded(r: &Row, cfg: &ConfigData, chord: &str) -> Option<Change> {
+    change(r, cfg, chord.to_string())
 }
 
 /// A typed answer.
@@ -293,6 +306,7 @@ mod tests {
             Edit::Slide { .. } => slid(r, cfg, 0.0).or_else(|| slid(r, cfg, 1.0)),
             Edit::Step { .. } => stepped(r, cfg, -1).or_else(|| stepped(r, cfg, 1)),
             Edit::Text => typed(r, cfg, "#203040"),
+            Edit::Chord(_) => chorded(r, cfg, "SUPER+F12"),
         };
         c.unwrap_or_else(|| panic!("{}: no change from {:?}", r.key, cfg.value(r.key)))
     }
@@ -344,7 +358,7 @@ mod tests {
             let c = a_change(&r, &cfg);
             let out = std::process::Command::new("sh")
                 .arg("-c")
-                .arg(change_command(c.key, c.old.as_deref(), &c.new, c.after))
+                .arg(change_command(&c.key, c.old.as_deref(), &c.new, c.after))
                 .env_clear()
                 .env("HOME", &home)
                 .env("INFYNITAE_DIR", &checkout)
@@ -357,11 +371,11 @@ mod tests {
                 After::Reload(part) => format!("{part}\n"),
                 _ => String::new(),
             };
-            if !out.status.success() || written.get(c.key) != Some(&c.new) || reloads != asked {
+            if !out.status.success() || written.get(&c.key) != Some(&c.new) || reloads != asked {
                 failed.push(format!(
                     "{}: wrote {:?} (wanted {:?}), reloads {reloads:?} (wanted {asked:?}), {}",
                     c.key,
-                    written.get(c.key),
+                    written.get(&c.key),
                     c.new,
                     String::from_utf8_lossy(&out.stderr).trim()
                 ));

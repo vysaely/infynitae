@@ -75,6 +75,8 @@ enum Loaded {
     History(Result<History, String>),
     /// a Settings change ran: what failed, if it did
     Changed(Option<String>),
+    /// the keys pressed for a shortcut; none when the capture was cancelled
+    Captured(Result<Option<String>, String>),
 }
 
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
@@ -600,6 +602,11 @@ impl App {
             Loaded::Changed(failed) => read_config(&mut self.state, &self.readers.procs.procs)
                 .err()
                 .or(failed),
+            Loaded::Captured(got) => {
+                let fx = self.state.captured(got);
+                self.apply(fx);
+                None
+            }
         };
         if failed.is_some() {
             self.state.message = failed;
@@ -641,13 +648,22 @@ impl App {
                     None
                 }
                 Effect::ReadConfig => read_config(&mut self.state, &self.readers.procs.procs).err(),
-                Effect::Change(c) => {
-                    let line = change_command(c.key, c.old.as_deref(), &c.new, c.after);
+                Effect::Change(changes) => {
                     let tx = self.loads.clone();
                     std::thread::spawn(move || {
-                        let failed = actions::change_setting(c.key, &line).err();
+                        let failed = changes.iter().find_map(|c| {
+                            let line = change_command(&c.key, c.old.as_deref(), &c.new, c.after);
+                            actions::change_setting(&c.key, &line).err()
+                        });
                         // the window closed while this ran: nobody is left to tell
                         let _ = tx.send(Loaded::Changed(failed));
+                    });
+                    None
+                }
+                Effect::Capture => {
+                    let tx = self.loads.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Loaded::Captured(actions::capture_chord()));
                     });
                     None
                 }

@@ -423,7 +423,7 @@ impl Card for TableCard {
                     ui::slider(cr, cx, hits, id + 1, sr, part);
                     slides.insert(i, sr);
                 }
-                Control::Text => {
+                Control::Text | Control::Chord(_) => {
                     let v = self.value(i);
                     ui::row(
                         cr,

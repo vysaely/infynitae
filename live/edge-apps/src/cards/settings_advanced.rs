@@ -49,7 +49,7 @@ mod tests {
                     let n: f64 = v.parse().unwrap();
                     assert!((min..=max).contains(&n), "{} = {v}", s.key);
                 }
-                Control::Text => {}
+                Control::Text | Control::Chord(_) => {}
             }
             let block: Vec<&str> = section
                 .lines()

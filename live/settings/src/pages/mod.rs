@@ -7,6 +7,7 @@ pub mod apps;
 pub mod display;
 pub mod games;
 pub mod input;
+pub mod keys;
 pub mod lock;
 pub mod look;
 pub mod privacy;
@@ -25,6 +26,7 @@ pub enum Page {
     Appearance,
     Windows,
     Input,
+    Shortcuts,
     Apps,
     Games,
     Recording,
@@ -34,7 +36,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::Processes,
         Page::Performance,
         Page::Startup,
@@ -44,6 +46,7 @@ impl Page {
         Page::Appearance,
         Page::Windows,
         Page::Input,
+        Page::Shortcuts,
         Page::Apps,
         Page::Games,
         Page::Recording,
@@ -64,6 +67,7 @@ impl Page {
             Page::Appearance => "appearance",
             Page::Windows => "windows",
             Page::Input => "input",
+            Page::Shortcuts => "keys",
             Page::Apps => "defaults",
             Page::Games => "games",
             Page::Recording => "recording",
@@ -88,6 +92,7 @@ impl Page {
             Page::Appearance => "Appearance",
             Page::Windows => "Windows",
             Page::Input => "Keyboard and mouse",
+            Page::Shortcuts => "Shortcuts",
             Page::Apps => "Default apps",
             Page::Games => "Games",
             Page::Recording => "Recording",
@@ -227,7 +232,13 @@ pub fn rows() -> impl Iterator<Item = Row> {
         .into_iter()
         .flat_map(|(h, t)| t.iter().map(move |r| look(h, r)));
     let apps = apps::FOUND.iter().map(app);
-    let mut all: Vec<Row> = sets.chain(looks).chain(apps).collect();
+    let shortcuts = keys::TABLES.into_iter().flat_map(|(h, t)| {
+        t.iter().map(move |s| Row {
+            heading: h,
+            ..set(Page::Shortcuts, s)
+        })
+    });
+    let mut all: Vec<Row> = sets.chain(looks).chain(apps).chain(shortcuts).collect();
     all.sort_by_key(|r| Page::ALL.iter().position(|p| *p == r.page));
     all.into_iter()
 }

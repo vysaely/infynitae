@@ -22,6 +22,8 @@ pub enum Control {
     },
     /// a line of text, asked with the edge's own question
     Text,
+    /// a keyboard shortcut, taken from the next keys pressed: the chords bound when it is unset
+    Chord(&'static [&'static str]),
 }
 
 /// What a change needs after `settings.sh set` (the key's tag in config/config).

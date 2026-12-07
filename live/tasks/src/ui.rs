@@ -12,7 +12,7 @@ use crate::settings::{self as edits, Edit};
 use crate::state::{Answer, Column, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
-use infynitae_settings::pages::{self, Page};
+use infynitae_settings::pages::{self, keys, Page};
 use infynitae_settings::search::Group as Heading;
 use infynitae_settings::After;
 
@@ -1301,17 +1301,24 @@ fn value_box(p: &Paint, right: f64, y: f64, word: &str, color: Rgba) {
     draw::text_max(p.cr, bx + 10.0, by + 5.0, w - 20.0, &t);
 }
 
-/// What a Settings row says under its name: that a change waits for a restart or a login, or
-/// the table's words.
-fn row_note(state: &State, r: &pages::Row) -> &'static str {
+/// What a Settings row says under its name: which shortcut has the keys just pressed, that a
+/// change waits for a restart or a login, or the table's words.
+fn row_note(state: &State, r: &pages::Row) -> String {
+    if let Some(c) = state.conflict.as_ref().filter(|c| c.key == r.key) {
+        return format!(
+            "{} is used by {}",
+            keys::chord_words(&c.chord),
+            c.other.name
+        );
+    }
     if state.waiting.contains(&r.key) {
         match r.after {
-            After::Login => return "At the next login",
-            After::Restart => return "At the next start",
+            After::Login => return "At the next login".into(),
+            After::Restart => return "At the next start".into(),
             _ => {}
         }
     }
-    r.says
+    r.says.into()
 }
 
 /// The open Settings page: its rows under their headings, each with its control at the right.
@@ -1374,7 +1381,7 @@ fn settings_page(p: &mut Paint, state: &State, x: f64, w: f64, h: f64) {
                     ly,
                     name_w,
                     r.name,
-                    row_note(state, r),
+                    &row_note(state, r),
                     look.text,
                 );
                 let row = (lx, ly, lw, SETTING_H);
@@ -1418,6 +1425,42 @@ fn settings_page(p: &mut Paint, state: &State, x: f64, w: f64, h: f64) {
                             quiet("−", look.text),
                             Hit::Step(r.key, -1),
                         );
+                    }
+                    Edit::Chord(_) if state.conflict.as_ref().is_some_and(|c| c.key == r.key) => {
+                        let swap = strong("Swap", look.accent_text);
+                        let bx = right - p.button(right, ly + 12.0, Side::Right, swap, Hit::Swap);
+                        let cancel = quiet("Cancel", look.muted);
+                        p.button(bx - 20.0, ly + 12.0, Side::Right, cancel, Hit::Cancel);
+                    }
+                    Edit::Chord(_) if state.capturing == Some(r.key) => {
+                        let (bw, by) = (260.0, ly + (SETTING_H - 26.0) / 2.0);
+                        let bx = right - bw;
+                        draw::stroke_round_rect(
+                            p.cr,
+                            bx,
+                            by,
+                            bw,
+                            26.0,
+                            look.small_radius,
+                            look.accent,
+                        );
+                        p.text(
+                            bx + 10.0,
+                            by + 5.0,
+                            bw - 20.0,
+                            SIZE_SMALL,
+                            look.muted,
+                            "Press the new keys",
+                        );
+                    }
+                    Edit::Chord(_) => {
+                        let (word, color) = if value.is_empty() {
+                            ("Not set", look.muted)
+                        } else {
+                            (value.as_str(), look.accent_text)
+                        };
+                        value_box(p, right, ly, word, color);
+                        p.hits.add(row.0, row.1, row.2, row.3, Hit::Capture(r.key));
                     }
                     Edit::Text => match &state.typing {
                         Some((key, text)) if *key == r.key => {
@@ -1847,6 +1890,7 @@ mod tests {
                     Edit::Slide { .. } => Hit::Slide(r.key),
                     Edit::Step { .. } => Hit::Step(r.key, 1),
                     Edit::Text => Hit::Type(r.key),
+                    Edit::Chord(_) => Hit::Capture(r.key),
                 };
                 let (x, y) = hits
                     .center_of(hit)

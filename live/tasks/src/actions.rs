@@ -99,6 +99,27 @@ pub fn change_setting(key: &str, line: &str) -> Result<(), String> {
     }
 }
 
+/// The next keys pressed, as the compositor reads them without acting on them (`infynitae msg
+/// capture-chord`, which gives up after 10 seconds): call it off the window's thread. None when
+/// the capture was cancelled.
+pub fn capture_chord() -> Result<Option<String>, String> {
+    let out = Command::new("infynitae")
+        .args(["msg", "capture-chord"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not ask the compositor for the keys: {e}"))?;
+    if out.status.success() {
+        return Ok(Some(
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ));
+    }
+    match String::from_utf8_lossy(&out.stderr).trim() {
+        "cancelled" => Ok(None),
+        "timeout" => Err("No keys were pressed within 10 seconds".into()),
+        e => Err(format!("Could not take the keys: {e}")),
+    }
+}
+
 /// Opens `dir` in the file manager the desktop uses for folders.
 pub fn open_folder(dir: &Path) -> Result<(), String> {
     let mut c = Command::new("xdg-open");

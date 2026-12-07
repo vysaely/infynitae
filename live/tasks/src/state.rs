@@ -8,7 +8,7 @@ use crate::procs::Proc;
 use crate::settings::{self, Change};
 use crate::system::Series;
 use infynitae_settings::config::{ConfigData, FileEntry};
-use infynitae_settings::pages::{self, Page};
+use infynitae_settings::pages::{self, keys, Page};
 use infynitae_settings::search::{self, Doc, Found, Group as Heading, Static};
 use infynitae_settings::After;
 use std::cmp::Ordering;
@@ -80,7 +80,10 @@ pub enum Effect {
     Load(Page),
     /// read the config, for a Settings page or the search
     ReadConfig,
-    Change(Change),
+    /// written one after the other: a swap frees the keys before it takes them
+    Change(Vec<Change>),
+    /// wait for the next keys pressed, for the shortcut being changed
+    Capture,
     /// open the config file at this key's line
     OpenFile(String),
     /// an index into the startup list: turn it the other way
@@ -117,6 +120,18 @@ pub enum Hit {
     Slide(&'static str),
     Step(&'static str, i64),
     Type(&'static str),
+    /// a shortcut's keys: take the next ones pressed
+    Capture(&'static str),
+    /// give the shortcut in [`State::conflict`] its keys, and the other one this one's
+    Swap,
+}
+
+/// Keys just taken for a shortcut that another shortcut uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    pub key: &'static str,
+    pub chord: String,
+    pub other: keys::KeyRow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +189,9 @@ pub struct State {
     pub open_pick: Option<&'static str>,
     /// rows changed here that take effect at the next start or login
     pub waiting: Vec<&'static str>,
+    /// the shortcut waiting for the next keys pressed
+    pub capturing: Option<&'static str>,
+    pub conflict: Option<Conflict>,
 }
 
 fn by(column: Column, a: &Group, b: &Group) -> Ordering {
@@ -220,6 +238,8 @@ impl State {
             typing: None,
             open_pick: None,
             waiting: Vec::new(),
+            capturing: None,
+            conflict: None,
         }
     }
 
@@ -552,7 +572,62 @@ impl State {
         if matches!(change.after, After::Restart | After::Login) && !self.waiting.contains(&r.key) {
             self.waiting.push(r.key);
         }
-        Some(Effect::Change(change))
+        Some(Effect::Change(vec![change]))
+    }
+
+    /// The keys pressed for the shortcut waiting for them: written when no other shortcut uses
+    /// them, else offered as a swap. `None` when the capture was cancelled.
+    pub fn captured(&mut self, got: Result<Option<String>, String>) -> Vec<Effect> {
+        let Some(key) = self.capturing.take() else {
+            return Vec::new();
+        };
+        let chord = match got {
+            Ok(Some(c)) => keys::normalize_chord(&c),
+            Ok(None) => return Vec::new(),
+            Err(e) => {
+                self.message = Some(e);
+                return Vec::new();
+            }
+        };
+        let Some(config) = &self.config else {
+            return Vec::new();
+        };
+        let other = keys::shortcut_rows(&config.now)
+            .into_iter()
+            .find(|o| o.key != key && o.chords.contains(&chord));
+        if let Some(other) = other {
+            self.conflict = Some(Conflict { key, chord, other });
+            return Vec::new();
+        }
+        self.write(key, |r, c| settings::chorded(r, c, &chord))
+            .into_iter()
+            .collect()
+    }
+
+    /// The conflict's keys taken, and the other shortcut given this one's first keys.
+    fn swap(&mut self, c: Conflict) -> Option<Effect> {
+        let config = self.config.as_mut()?;
+        let mine = keys::shortcut_rows(&config.now)
+            .into_iter()
+            .find(|r| r.key == c.key)?;
+        let freed = Change {
+            key: c.other.key.clone(),
+            old: config.now.get(&c.other.key).cloned(),
+            new: keys::swap_target_value(
+                &c.other,
+                &c.chord,
+                mine.chords.first().map_or("", String::as_str),
+            ),
+            after: After::Save,
+        };
+        config.now.insert(freed.key.clone(), freed.new.clone());
+        let mut changes = vec![freed];
+        if let Some(Effect::Change(taken)) =
+            self.write(c.key, |r, cfg| settings::chorded(r, cfg, &c.chord))
+        {
+            changes.extend(taken);
+        }
+        Some(Effect::Change(changes))
     }
 
     /// A click on a slider, `part` of the way along it.
@@ -659,6 +734,7 @@ impl State {
                 }
             }
             Press::Escape if self.open_pick.is_some() => self.open_pick = None,
+            Press::Escape if self.conflict.is_some() => self.conflict = None,
             Press::Up => self.move_selection(-1, page),
             Press::Down => self.move_selection(1, page),
             Press::PageUp => self.move_selection(-(page as isize), page),
@@ -689,6 +765,7 @@ impl State {
     pub fn click(&mut self, hit: Hit, procs: &[Proc]) -> Vec<Effect> {
         self.message = None;
         let confirm = self.confirm.take();
+        let conflict = self.conflict.take();
         if !matches!(hit, Hit::Type(_)) {
             self.typing = None;
         }
@@ -759,6 +836,11 @@ impl State {
                 self.typing = now.map(|v| (key, v));
                 None
             }
+            Hit::Capture(key) => {
+                self.capturing = Some(key);
+                Some(Effect::Capture)
+            }
+            Hit::Swap => conflict.and_then(|c| self.swap(c)),
         };
         effect.into_iter().collect()
     }
@@ -970,6 +1052,49 @@ pub mod tests {
         assert_eq!(rows, pages::rows_of(Page::Appearance).count());
     }
 
+    fn changes(fx: &[Effect]) -> Vec<Change> {
+        match fx {
+            [Effect::Change(c)] => c.clone(),
+            _ => panic!("{fx:?}"),
+        }
+    }
+
+    #[test]
+    fn keys_no_other_shortcut_uses_are_written() {
+        let (mut s, procs) = with_config();
+        s.click(Hit::Tab(Page::Shortcuts), &procs);
+        let fx = s.click(Hit::Capture("BIND_TERMINAL"), &procs);
+        assert!(matches!(&fx[..], [Effect::Capture]));
+        let fx = s.captured(Ok(Some("super+f12".into())));
+        let [c] = &changes(&fx)[..] else {
+            panic!("{fx:?}");
+        };
+        assert_eq!(
+            (c.key.as_str(), c.new.as_str()),
+            ("BIND_TERMINAL", "SUPER+F12")
+        );
+        assert_eq!(s.capturing, None);
+    }
+
+    #[test]
+    fn keys_another_shortcut_uses_are_swapped_only_when_asked() {
+        let (mut s, procs) = with_config();
+        s.click(Hit::Capture("BIND_TERMINAL"), &procs);
+        assert!(s.captured(Ok(Some("SUPER+SHIFT+L".into()))).is_empty());
+        assert_eq!(s.conflict.as_ref().unwrap().other.key, "BIND_LOCK");
+        let fx = s.click(Hit::Swap, &procs);
+        let written: Vec<(String, String)> =
+            changes(&fx).into_iter().map(|c| (c.key, c.new)).collect();
+        assert_eq!(
+            written,
+            [
+                ("BIND_LOCK".to_string(), "SUPER+Q".to_string()),
+                ("BIND_TERMINAL".to_string(), "SUPER+SHIFT+L".to_string())
+            ]
+        );
+        assert_eq!(s.conflict, None);
+    }
+
     #[test]
     fn a_switch_writes_the_other_value_and_shows_it_at_once() {
         let (mut s, procs) = with_config();
@@ -980,7 +1105,7 @@ pub mod tests {
             .value("FOCUS_CYCLE_NAVIGATE")
             .to_string();
         let fx = s.click(Hit::Switch("FOCUS_CYCLE_NAVIGATE"), &procs);
-        let [Effect::Change(c)] = &fx[..] else {
+        let [c] = &changes(&fx)[..] else {
             panic!("{fx:?}");
         };
         assert_eq!(c.key, "FOCUS_CYCLE_NAVIGATE");
@@ -1011,7 +1136,7 @@ pub mod tests {
             .position(|(v, _)| *v != s.config.as_ref().unwrap().value(row.key))
             .unwrap();
         let fx = s.click(Hit::Choice("FOCUS_FOLLOWS_MOUSE", other), &procs);
-        assert!(matches!(&fx[..], [Effect::Change(c)] if c.new == row.choices()[other].0));
+        assert!(matches!(&changes(&fx)[..], [c] if c.new == row.choices()[other].0));
         assert_eq!(s.open_pick, None);
     }
 
@@ -1025,7 +1150,7 @@ pub mod tests {
         assert!(s.search.is_empty());
         let fx = s.press(Press::Enter, 10, &procs);
         assert!(
-            matches!(&fx[..], [Effect::Change(c)] if c.key == "XKB_DEFAULT_LAYOUT" && c.new == "us,de")
+            matches!(&changes(&fx)[..], [c] if c.key == "XKB_DEFAULT_LAYOUT" && c.new == "us,de")
         );
         assert_eq!(s.typing, None);
     }
