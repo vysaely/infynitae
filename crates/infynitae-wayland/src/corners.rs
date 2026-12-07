@@ -1,7 +1,6 @@
 //! Rounded window corners (`WINDOW_CORNERS`, logical px; 0 square): the compositor rounds every
 //! window it draws on the desktop with the same soft corner, whatever toolkit drew the window,
-//! and its border follows the curve. Desktop-sized on purpose (owner 2026-11-12: "the desktop
-//! aesthetic, not just copy the phones"): a small radius and a gentle squircle, no blur.
+//! and its border follows the curve. Desktop-sized on purpose (small radius, soft curve, no blur).
 //!
 //! Square where rounding would leave a gap: a window that fills the screen (fullscreen or
 //! fitted) is not rounded at all, and any corner that touches the screen's edge stays square

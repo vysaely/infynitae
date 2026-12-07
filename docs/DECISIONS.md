@@ -34,7 +34,7 @@ these by date, e.g. "(owner, 2026-10-24)".
   config every update). A new setting is added at the end of the config at its default, a
   renamed one keeps your value, and the defaults are in config.template; no setting changes
   meaning under you.
-- **Ready out of the box, every piece your choice.** A fresh install is a whole desktop; each
+- **Ready by default, every piece your choice.** A fresh install is a whole desktop; each
   app is a setting, each key can be rebound, the optional helpers are switches, and the
   configuration is one commented file. No settings daemons.
 
@@ -144,7 +144,7 @@ these by date, e.g. "(owner, 2026-10-24)".
 
 ## Screen and session
 
-- **Everyday basics work out of the box, each one a switch** (2026-10-25): a notification daemon
+- **Everyday basics work by default, each one a switch** (2026-10-25): a notification daemon
   (`NOTIFICATIONS`, mako when written; the edge by default since 2026-11-13), a keyring (gnome-keyring, started by D-Bus on first use),
   automount (`AUTOMOUNT`, infynitae-automount on udisks2; udiskie before 2026-10-31), the user folders, Noto fonts with emoji, and the control menu
   (`CONTROL_MENU`, Super+A) whose parts appear only when their tool is installed. NetworkManager is

@@ -812,7 +812,7 @@ static const struct wl_touch_listener touch_listener = {
     .cancel = touch_cancel,
 };
 
-/* A rectangle rounded by the small corner (square at 0), at most a pill, as the current path. */
+/* A rectangle rounded by the small corner (square at 0), at most half-height, as the current path. */
 static void scene_rect(cairo_t *cr, const LockApp *app, double x, double y, double w, double h) {
     double r = app->small_corners;
     if (r <= 0) {
