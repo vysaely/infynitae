@@ -973,3 +973,17 @@ fn a_tiny_partition_is_never_a_warning() {
         crate::collect::evaluate_disk_space("/boot", 1024 * 1024 * 1024, 40 * 1024 * 1024);
     assert_eq!(state, State::Problem);
 }
+
+#[test]
+fn screenshare_log_flags_zero_screens_offered() {
+    let log = "\
+2026-12-06 19:00:00 offered: 2 screen(s), 1 window(s); picked: Monitor: DP-1
+2026-12-06 20:05:10 offered: 0 screen(s), 0 window(s); picked: nothing (cancelled)
+";
+    let events = crate::log::parse_screenshare_log(log, 0, 1_800_000_000);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "portal");
+    assert_eq!(events[0].severity, "watch");
+    assert_eq!(events[0].source, "screenshare");
+    assert!(events[0].summary.contains("0 screens"));
+}

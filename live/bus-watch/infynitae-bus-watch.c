@@ -80,9 +80,11 @@ static void take(void) {
         gint32 h;
         g_variant_get(r, "(h)", &h);
         // g_unix_fd_list_get gives a close-on-exec copy: the commands run below never hold it
-        inhibitor = g_unix_fd_list_get(fds, h, &err);
+        if (fds) {
+            inhibitor = g_unix_fd_list_get(fds, h, &err);
+            g_object_unref(fds);
+        }
         g_variant_unref(r);
-        g_object_unref(fds);
     }
     if (inhibitor < 0) {
         log_line(&sleep_feed, "no sleep inhibitor from logind: %s", err ? err->message : "no file descriptor");
