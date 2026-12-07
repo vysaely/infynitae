@@ -33,6 +33,7 @@ pub struct DrivePlace {
     pub mount_point: PathBuf,
     pub device: String,
     pub removable: bool,
+    pub mounted: bool,
     pub total_bytes: u64,
     pub available_bytes: u64,
 }
@@ -158,6 +159,7 @@ impl Places {
                 mount_point: PathBuf::from(p.mount_point),
                 device: p.device,
                 removable: p.removable,
+                mounted: true,
                 total_bytes,
                 available_bytes,
             });
