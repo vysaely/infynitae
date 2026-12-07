@@ -289,6 +289,7 @@ pub enum Icon {
     Check,
     Trash,
     SplitView,
+    GridView,
     Plus,
 }
 
@@ -467,6 +468,12 @@ pub fn icon(cr: &Context, ic: Icon, x: f64, y: f64, color: Rgba) {
             cr.move_to(ox + 8.0, oy + 3.0);
             cr.line_to(ox + 8.0, oy + 13.0);
             let _ = cr.stroke();
+        }
+        Icon::GridView => {
+            for &(dx, dy) in &[(2.5, 2.5), (9.0, 2.5), (2.5, 9.0), (9.0, 9.0)] {
+                round_rect(cr, ox + dx, oy + dy, 4.5, 4.5, 1.0);
+                let _ = cr.stroke();
+            }
         }
         Icon::Plus => {
             cr.move_to(ox + 8.0, oy + 3.5);

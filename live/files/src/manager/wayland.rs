@@ -7,7 +7,8 @@ use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
 use crate::manager::drives::{
-    load_system_drives, spawn_eject_drive, spawn_format_drive, DriveActionResult, MountWatcher,
+    load_system_drives, spawn_eject_drive, spawn_format_drive, spawn_mount_drive,
+    DriveActionResult, MountWatcher,
 };
 use crate::manager::ipc::{BindError, IpcServer};
 use crate::manager::launch::{
@@ -16,12 +17,15 @@ use crate::manager::launch::{
 };
 use crate::manager::ops::{spawn_job, JobControl, JobEvent};
 use crate::manager::search::{SearchLoaded, SearchWorker};
-use crate::manager::state::{ManagerEffect, ManagerFocus, ManagerKey, ManagerState, PaneId};
+use crate::manager::state::{
+    ManagerEffect, ManagerFocus, ManagerKey, ManagerState, PaneId, ViewMode,
+};
 use crate::manager::ui::{
     self, ManagerHit, ManagerLayoutHits, DEFAULT_MGR_H, DEFAULT_MGR_W, MIN_MGR_H, MIN_MGR_W,
 };
 use crate::portal::mode::KeyMods;
 use crate::preview::{PreviewLoaded, PreviewWorker};
+use crate::thumbs::{default_thumb_cache_dir, ThumbLoaded, ThumbWorker};
 use crate::ui::CursorKind;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
@@ -55,7 +59,7 @@ use smithay_client_toolkit::{
     delegate_pointer, delegate_registry, delegate_seat, delegate_shm, delegate_xdg_shell,
     delegate_xdg_window, registry_handlers,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -98,6 +102,7 @@ enum WorkerMsg {
         loaded: SearchLoaded,
     },
     Preview(PreviewLoaded),
+    Thumb(ThumbLoaded),
     Job(JobEvent),
     PasteText(String),
     PasteFiles(ClipboardMode, Vec<PathBuf>),
@@ -283,6 +288,8 @@ struct ManagerApp {
     right_search_gen: (usize, u64),
     preview_worker: PreviewWorker,
     preview_gen: u64,
+    thumb_worker: ThumbWorker,
+    thumb_in_flight: HashSet<(PathBuf, i64)>,
     active_job_ctrl: Option<JobControl>,
     worker_tx: Sender<WorkerMsg>,
     dir_watcher: Option<Arc<DirWatcher>>,
@@ -396,6 +403,11 @@ pub fn run_manager_window(
             });
         },
     );
+
+    let thumb_tx = worker_tx.clone();
+    let thumb_worker = ThumbWorker::spawn(default_thumb_cache_dir(), move |loaded| {
+        let _ = thumb_tx.send(WorkerMsg::Thumb(loaded));
+    });
 
     WaylandSource::new(conn.clone(), event_queue)
         .insert(loop_handle.clone())
@@ -526,6 +538,8 @@ pub fn run_manager_window(
         right_search_gen: (0, 0),
         preview_worker,
         preview_gen: 0,
+        thumb_worker,
+        thumb_in_flight: HashSet::new(),
         active_job_ctrl: None,
         worker_tx,
         dir_watcher,
@@ -592,6 +606,14 @@ impl ManagerApp {
                     self.dirty = true;
                 }
             }
+            WorkerMsg::Thumb(loaded) => {
+                self.thumb_in_flight
+                    .remove(&(loaded.path.clone(), loaded.modified_secs));
+                self.state
+                    .thumbs
+                    .insert(loaded.path, loaded.modified_secs, loaded.image);
+                self.dirty = true;
+            }
             WorkerMsg::Job(ev) => match ev {
                 JobEvent::Progress { id, progress } => {
                     self.state.apply_job_progress(id, progress);
@@ -631,12 +653,13 @@ impl ManagerApp {
             }
             WorkerMsg::DriveActionDone(res) => {
                 let reload = res.reload_places;
-                self.state.apply_drive_action_result(res);
                 if reload {
                     let drives = load_system_drives();
                     let fx = self.state.update_drives(drives);
                     self.apply_effects(fx);
                 }
+                let nav_fx = self.state.apply_drive_action_result(res);
+                self.apply_effects(nav_fx);
                 self.dirty = true;
             }
         }
@@ -771,6 +794,12 @@ impl ManagerApp {
                         self.dirty = true;
                     }
                 }
+                ManagerEffect::MountDrive(drive) => {
+                    let tx = self.worker_tx.clone();
+                    spawn_mount_drive(drive, move |res| {
+                        let _ = tx.send(WorkerMsg::DriveActionDone(res));
+                    });
+                }
                 ManagerEffect::EjectDrive(drive) => {
                     let tx = self.worker_tx.clone();
                     spawn_eject_drive(drive, move |res| {
@@ -807,6 +836,7 @@ impl ManagerApp {
                     self.left_search_worker.cancel();
                     self.right_search_worker.cancel();
                     self.preview_worker.cancel();
+                    self.thumb_worker.clear_pending();
                     self.state.should_quit = true;
                     return;
                 }
@@ -833,9 +863,16 @@ impl ManagerApp {
             return;
         };
         let rh = if row_h > 0.0 { row_h } else { 34.0 };
-        let top = 4.0 + cur as f64 * rh;
-        let bot = top + rh;
         let pane = self.state.active_pane_mut();
+        let (top, bot) = if pane.view_mode == ViewMode::Grid {
+            let cols = pane.grid_cols.max(1);
+            let row = cur / cols;
+            let top = 10.0 + row as f64 * rh;
+            (top, top + rh)
+        } else {
+            let top = 4.0 + cur as f64 * rh;
+            (top, top + rh)
+        };
         if top < pane.list_scroll {
             pane.list_scroll = top;
         } else if bot > pane.list_scroll + list_r.h {
@@ -1006,6 +1043,15 @@ impl ManagerApp {
             }
             hits
         };
+        self.state.current_tab_mut().left.grid_cols = hits.left_grid_cols.max(1);
+        if let Some(ref mut right) = self.state.current_tab_mut().right {
+            right.grid_cols = hits.right_grid_cols.max(1);
+        }
+        for (path, mtime) in &hits.missing_thumbs {
+            if self.thumb_in_flight.insert((path.clone(), *mtime)) {
+                self.thumb_worker.request(path.clone(), *mtime);
+            }
+        }
         self.hits = hits;
 
         let wl_surf = self.window.wl_surface();
@@ -1099,6 +1145,7 @@ impl ManagerApp {
             }
             ManagerHit::SearchClear => self.state.clear_search(),
             ManagerHit::SearchScopeToggle => self.state.toggle_search_scope(),
+            ManagerHit::ToggleViewMode => self.state.toggle_view_mode(),
             ManagerHit::ToggleSplit => self.state.toggle_split_view(),
             ManagerHit::TogglePreview => self.state.toggle_preview(),
             ManagerHit::ToggleHidden => self.state.toggle_hidden(),

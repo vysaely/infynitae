@@ -443,6 +443,7 @@ $(infynitae_binary_names)
 EOF
     fi
     install_tasks_entry "$src"
+    install_files_entry "$src"
 }
 
 # The task manager's entry, so the launcher lists it; none where its program was not built.
@@ -451,6 +452,14 @@ install_tasks_entry() {
     [ -x "$HOME/.local/bin/infynitae-tasks" ] || return 0
     mkdir -p "$apps"
     install -m 644 "$1/live/tasks/$id" "$apps/$id" || warn "Could not install $apps/$id"
+}
+
+# The file manager's entry, so the launcher lists it; none where its program was not built.
+install_files_entry() {
+    local apps="$HOME/.local/share/applications" id=infynitae-files.desktop
+    [ -x "$HOME/.local/bin/infynitae-files" ] || return 0
+    mkdir -p "$apps"
+    install -m 644 "$1/live/applications/$id" "$apps/$id" || warn "Could not install $apps/$id"
 }
 
 # The checkout at $1 is the one Infynitae runs from: the session scripts, the programs in
@@ -840,10 +849,10 @@ $t"
 default_app() {
     LC_ALL=C gio mime "$1" 2>/dev/null | sed -n 's/^Default application for .*: //p'
 }
-# "type<TAB>app" for each type of the handlers in $1/live/applications that another app opens now.
+# "type<TAB>app" for each type of the foreign-app handlers in $1/live/applications that another app opens now.
 foreign_other_defaults() {
     local f t cur
-    for f in "$1"/live/applications/*.desktop; do
+    for f in "$1"/live/applications/infynitae-*-run.desktop; do
         for t in $(sed -n 's/^MimeType=//p' "$f" | tr ';' ' '); do
             cur=$(default_app "$t")
             [ -n "$cur" ] && [ "$cur" != "${f##*/}" ] && printf '%s\t%s\n' "$t" "$cur"
@@ -871,7 +880,7 @@ install_foreign_apps() {
     fi
     others=$(foreign_other_defaults "$src")
     mkdir -p "$apps"
-    for f in "$src"/live/applications/*.desktop; do
+    for f in "$src"/live/applications/infynitae-*-run.desktop; do
         id="${f##*/}"
         install -m 644 "$f" "$apps/$id" || { warn "Could not install $apps/$id"; continue; }
         for t in $(sed -n 's/^MimeType=//p' "$f" | tr ';' ' '); do

@@ -8,7 +8,7 @@ use crate::added;
 use crate::fs_list::{
     entry_from_recent, format_size, shorten_home, sort_entries, FileEntry, SortColumn, SortOrder,
 };
-use crate::manager::drives::DriveActionResult;
+use crate::manager::drives::{load_system_drives, DriveActionResult};
 use crate::manager::ipc::IpcRequest;
 use crate::manager::launch::ClipboardMode;
 use crate::manager::ops::{
@@ -31,9 +31,17 @@ use crate::portal::mode::KeyMods;
 use crate::preview::PreviewContent;
 use crate::recent::{load_recent_files, record_recent_files, xbel_path, RecentItem};
 use crate::text_input::{complete_path, normalize_lexical, resolve_typed_path, TextInput};
+use crate::thumbs::ThumbCache;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewMode {
+    #[default]
+    List,
+    Grid,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaneLocation {
@@ -139,6 +147,7 @@ pub enum ContextMenuAction {
     OpenWith,
     OpenInNewTab,
     OpenPlace,
+    MountDrive,
     EjectDrive,
     FormatDrive,
     AddBookmark,
@@ -235,6 +244,7 @@ pub enum ManagerEffect {
         move_it: bool,
     },
     RemoveFromApps(PathBuf),
+    MountDrive(DrivePlace),
     EjectDrive(DrivePlace),
     FormatDrive(DrivePlace),
     UpdateTitle(String),
@@ -258,6 +268,8 @@ pub struct PaneState {
     pub sort_col: SortColumn,
     pub sort_order: SortOrder,
     pub show_hidden: bool,
+    pub view_mode: ViewMode,
+    pub grid_cols: usize,
     pub list_scroll: f64,
     pub path_editing: bool,
     pub path_input: TextInput,
@@ -288,6 +300,8 @@ impl PaneState {
             sort_col: SortColumn::Name,
             sort_order: SortOrder::Asc,
             show_hidden: false,
+            view_mode: ViewMode::List,
+            grid_cols: 1,
             list_scroll: 0.0,
             path_editing: false,
             path_input: TextInput::new(""),
@@ -387,7 +401,7 @@ impl PaneState {
             }
         }
         for d in &places.drives {
-            if d.mount_point != Path::new("/") {
+            if d.mounted && d.mount_point != Path::new("/") {
                 if self.current_dir == d.mount_point {
                     return vec![(d.name.clone(), d.mount_point.clone())];
                 }
@@ -607,6 +621,7 @@ pub struct ManagerState {
     pub focus: ManagerFocus,
     pub preview_open: bool,
     pub preview: PreviewContent,
+    pub thumbs: ThumbCache,
 
     pub clipboard: Option<FileClipboard>,
     pub undo: UndoStack,
@@ -625,7 +640,8 @@ impl ManagerState {
         select_path: Option<PathBuf>,
     ) -> (Self, Vec<ManagerEffect>) {
         let home = home_dir();
-        let places = Places::load_system();
+        let mut places = Places::load_system();
+        places.drives = load_system_drives();
         let mime_db = Arc::new(MimeDb::load_system());
         let recent = load_recent_files();
         let start = initial_dir
@@ -672,6 +688,7 @@ impl ManagerState {
             focus: ManagerFocus::FileList,
             preview_open: true,
             preview: PreviewContent::Empty,
+            thumbs: ThumbCache::default(),
             clipboard: None,
             undo: UndoStack::new(),
             inline_bar: None,
@@ -964,8 +981,17 @@ impl ManagerState {
                 }
             }
             ManagerPlaceTarget::Drive(i) => {
-                if let Some(d) = self.places.drives.get(i) {
-                    self.navigate_pane_to(tab_idx, pane_id, d.mount_point.clone())
+                if let Some(d) = self.places.drives.get(i).cloned() {
+                    if !d.mounted {
+                        self.notice = Some(StatusNotice {
+                            message: format!("Mounting {}...", d.name),
+                            can_undo: false,
+                            is_error: false,
+                        });
+                        vec![ManagerEffect::MountDrive(d)]
+                    } else {
+                        self.navigate_pane_to(tab_idx, pane_id, d.mount_point)
+                    }
                 } else {
                     Vec::new()
                 }
@@ -984,10 +1010,18 @@ impl ManagerState {
                 PaneLocation::Dir(f.path.clone())
             }
             ManagerPlaceTarget::Drive(i) => {
-                let Some(d) = self.places.drives.get(i) else {
+                let Some(d) = self.places.drives.get(i).cloned() else {
                     return Vec::new();
                 };
-                PaneLocation::Dir(d.mount_point.clone())
+                if !d.mounted {
+                    self.notice = Some(StatusNotice {
+                        message: format!("Mounting {}...", d.name),
+                        can_undo: false,
+                        is_error: false,
+                    });
+                    return vec![ManagerEffect::MountDrive(d)];
+                }
+                PaneLocation::Dir(d.mount_point)
             }
         };
         self.new_tab(Some(loc))
@@ -1704,6 +1738,23 @@ impl ManagerState {
         pane.show_hidden = !pane.show_hidden;
         pane.rebuild_visible();
         self.refresh_preview_effect()
+    }
+
+    pub fn set_view_mode(&mut self, mode: ViewMode) -> Vec<ManagerEffect> {
+        let pane = self.active_pane_mut();
+        if pane.view_mode != mode {
+            pane.view_mode = mode;
+            pane.list_scroll = 0.0;
+        }
+        Vec::new()
+    }
+
+    pub fn toggle_view_mode(&mut self) -> Vec<ManagerEffect> {
+        let next = match self.active_pane().view_mode {
+            ViewMode::List => ViewMode::Grid,
+            ViewMode::Grid => ViewMode::List,
+        };
+        self.set_view_mode(next)
     }
 
     pub fn toggle_preview(&mut self) -> Vec<ManagerEffect> {
@@ -2675,24 +2726,10 @@ impl ManagerState {
         match target {
             ManagerPlaceTarget::Drive(di) => {
                 if let Some(drive) = self.places.drives.get(di).cloned() {
-                    let is_root = drive.mount_point == Path::new("/");
-                    target_paths.push(drive.mount_point.clone());
-                    items.push(ContextMenuItem {
-                        label: "Open".to_string(),
-                        action: ContextMenuAction::OpenPlace,
-                        danger: false,
-                        enabled: true,
-                    });
-                    items.push(ContextMenuItem {
-                        label: "Open in new tab".to_string(),
-                        action: ContextMenuAction::OpenInNewTab,
-                        danger: false,
-                        enabled: true,
-                    });
-                    if !is_root {
+                    if !drive.mounted {
                         items.push(ContextMenuItem {
-                            label: if drive.removable { "Eject" } else { "Unmount" }.to_string(),
-                            action: ContextMenuAction::EjectDrive,
+                            label: "Mount".to_string(),
+                            action: ContextMenuAction::MountDrive,
                             danger: false,
                             enabled: true,
                         });
@@ -2703,6 +2740,38 @@ impl ManagerState {
                                 danger: true,
                                 enabled: true,
                             });
+                        }
+                    } else {
+                        let is_root = drive.mount_point == Path::new("/");
+                        target_paths.push(drive.mount_point.clone());
+                        items.push(ContextMenuItem {
+                            label: "Open".to_string(),
+                            action: ContextMenuAction::OpenPlace,
+                            danger: false,
+                            enabled: true,
+                        });
+                        items.push(ContextMenuItem {
+                            label: "Open in new tab".to_string(),
+                            action: ContextMenuAction::OpenInNewTab,
+                            danger: false,
+                            enabled: true,
+                        });
+                        if !is_root {
+                            items.push(ContextMenuItem {
+                                label: if drive.removable { "Eject" } else { "Unmount" }
+                                    .to_string(),
+                                action: ContextMenuAction::EjectDrive,
+                                danger: false,
+                                enabled: true,
+                            });
+                            if drive.removable {
+                                items.push(ContextMenuItem {
+                                    label: "Format".to_string(),
+                                    action: ContextMenuAction::FormatDrive,
+                                    danger: true,
+                                    enabled: true,
+                                });
+                            }
                         }
                     }
                     target_drive = Some(drive);
@@ -2764,12 +2833,19 @@ impl ManagerState {
             .places
             .drives
             .iter()
+            .filter(|d| d.mounted && !d.mount_point.as_os_str().is_empty())
             .map(|d| d.mount_point.clone())
             .collect();
         self.places.drives = drives;
         let removed: Vec<PathBuf> = old_mounts
             .into_iter()
-            .filter(|m| !self.places.drives.iter().any(|d| d.mount_point == *m))
+            .filter(|m| {
+                !self
+                    .places
+                    .drives
+                    .iter()
+                    .any(|d| d.mounted && d.mount_point == *m)
+            })
             .collect();
         if removed.is_empty() {
             return Vec::new();
@@ -2794,12 +2870,17 @@ impl ManagerState {
         fx
     }
 
-    pub fn apply_drive_action_result(&mut self, res: DriveActionResult) {
+    pub fn apply_drive_action_result(&mut self, res: DriveActionResult) -> Vec<ManagerEffect> {
         self.notice = Some(StatusNotice {
             message: res.message,
             can_undo: false,
             is_error: res.is_error,
         });
+        if let Some(path) = res.navigate_to {
+            self.navigate_to(path)
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn trigger_context_action(&mut self, action: ContextMenuAction) -> Vec<ManagerEffect> {
@@ -2851,6 +2932,18 @@ impl ManagerState {
             ContextMenuAction::OpenPlace => {
                 if let Some(path) = menu.and_then(|m| m.target_paths.into_iter().next()) {
                     self.navigate_to(path)
+                } else {
+                    Vec::new()
+                }
+            }
+            ContextMenuAction::MountDrive => {
+                if let Some(drive) = menu.and_then(|m| m.target_drive) {
+                    self.notice = Some(StatusNotice {
+                        message: format!("Mounting {}...", drive.name),
+                        can_undo: false,
+                        is_error: false,
+                    });
+                    vec![ManagerEffect::MountDrive(drive)]
                 } else {
                     Vec::new()
                 }
@@ -3115,6 +3208,12 @@ impl ManagerState {
                 ManagerKey::Char('h') | ManagerKey::Char('H') => {
                     return self.toggle_hidden();
                 }
+                ManagerKey::Char('1') => {
+                    return self.set_view_mode(ViewMode::List);
+                }
+                ManagerKey::Char('2') => {
+                    return self.set_view_mode(ViewMode::Grid);
+                }
                 ManagerKey::Char('n') | ManagerKey::Char('N') if mods.shift => {
                     self.start_new_folder();
                     return Vec::new();
@@ -3377,10 +3476,44 @@ impl ManagerState {
                 }
                 self.refresh_preview_effect()
             }
-            ManagerKey::Up => self.move_cursor(-1, mods.shift),
-            ManagerKey::Down => self.move_cursor(1, mods.shift),
-            ManagerKey::PageUp => self.move_cursor(-10, mods.shift),
-            ManagerKey::PageDown => self.move_cursor(10, mods.shift),
+            ManagerKey::Left if self.active_pane().view_mode == ViewMode::Grid => {
+                self.move_cursor(-1, mods.shift)
+            }
+            ManagerKey::Right if self.active_pane().view_mode == ViewMode::Grid => {
+                self.move_cursor(1, mods.shift)
+            }
+            ManagerKey::Up => {
+                let step = if self.active_pane().view_mode == ViewMode::Grid {
+                    self.active_pane().grid_cols.max(1) as isize
+                } else {
+                    1
+                };
+                self.move_cursor(-step, mods.shift)
+            }
+            ManagerKey::Down => {
+                let step = if self.active_pane().view_mode == ViewMode::Grid {
+                    self.active_pane().grid_cols.max(1) as isize
+                } else {
+                    1
+                };
+                self.move_cursor(step, mods.shift)
+            }
+            ManagerKey::PageUp => {
+                let step = if self.active_pane().view_mode == ViewMode::Grid {
+                    (self.active_pane().grid_cols.max(1) * 3) as isize
+                } else {
+                    10
+                };
+                self.move_cursor(-step, mods.shift)
+            }
+            ManagerKey::PageDown => {
+                let step = if self.active_pane().view_mode == ViewMode::Grid {
+                    (self.active_pane().grid_cols.max(1) * 3) as isize
+                } else {
+                    10
+                };
+                self.move_cursor(step, mods.shift)
+            }
             ManagerKey::Home => self.jump_cursor(0, mods.shift),
             ManagerKey::End => {
                 let last = self.active_pane().visible.len().saturating_sub(1);
@@ -4232,6 +4365,7 @@ mod tests {
             mount_point: PathBuf::from("/"),
             device: "/dev/nvme0n1p1".into(),
             removable: false,
+            mounted: true,
             total_bytes: 100,
             available_bytes: 50,
         };
@@ -4240,6 +4374,7 @@ mod tests {
             mount_point: usb_dir.clone(),
             device: "/dev/sdb1".into(),
             removable: true,
+            mounted: true,
             total_bytes: 100,
             available_bytes: 50,
         };
@@ -4389,5 +4524,104 @@ mod tests {
         let _ = st.trigger_context_action(ContextMenuAction::RemoveBookmark);
         assert!(!st.is_bookmarked(&projects));
         assert!(fs::read_to_string(&bm_file).unwrap().trim().is_empty());
+    }
+
+    #[test]
+    fn unmounted_drive_click_mounts_and_navigates_on_success() {
+        let env = TestEnv::new("unmounted-drive");
+        let mounted_target = env.root.join("run/media/alice/Photos");
+        fs::create_dir_all(&mounted_target).unwrap();
+        let mut st = env.make_state();
+
+        let unmounted = DrivePlace {
+            name: "Photos".into(),
+            mount_point: PathBuf::new(),
+            device: "/dev/sdc1".into(),
+            removable: true,
+            mounted: false,
+            total_bytes: 32_000_000_000,
+            available_bytes: 0,
+        };
+        let _ = st.update_drives(vec![unmounted]);
+
+        // Context menu for an unmounted removable drive offers Mount and Format.
+        st.open_place_context_menu(ManagerPlaceTarget::Drive(0), (40.0, 200.0));
+        let actions: Vec<ContextMenuAction> = st
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.action)
+            .collect();
+        assert_eq!(
+            actions,
+            vec![
+                ContextMenuAction::MountDrive,
+                ContextMenuAction::FormatDrive
+            ]
+        );
+
+        // Clicking the unmounted drive emits MountDrive instead of navigating to an empty path.
+        let fx = st.open_place(ManagerPlaceTarget::Drive(0));
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, ManagerEffect::MountDrive(d) if d.device == "/dev/sdc1")));
+
+        // Applying a successful mount result navigates the active pane to the new mount point.
+        let fx = st.apply_drive_action_result(DriveActionResult {
+            message: "Mounted Photos".into(),
+            is_error: false,
+            reload_places: true,
+            navigate_to: Some(mounted_target.clone()),
+        });
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.active_pane().current_dir, mounted_target);
+    }
+
+    #[test]
+    fn grid_view_shortcuts_and_arrow_navigation() {
+        let env = TestEnv::new("grid-nav");
+        let grid_dir = env.root.join("grid_items");
+        fs::create_dir_all(&grid_dir).unwrap();
+        for i in 0..7 {
+            fs::write(grid_dir.join(format!("item-{i}.txt")), b"x").unwrap();
+        }
+        let mut st = env.make_state();
+        let fx = st.navigate_to(grid_dir);
+        apply_loads_sync(&mut st, fx);
+        assert_eq!(st.active_pane().view_mode, ViewMode::List);
+        assert_eq!(st.active_pane().visible.len(), 7);
+
+        let ctrl = KeyMods {
+            ctrl: true,
+            ..Default::default()
+        };
+        let none = KeyMods::default();
+
+        // Ctrl+2 switches to Grid view; Ctrl+1 returns to List view.
+        let _ = st.handle_key(ManagerKey::Char('2'), ctrl);
+        assert_eq!(st.active_pane().view_mode, ViewMode::Grid);
+
+        // Simulate 3 columns in the pane layout.
+        st.active_pane_mut().grid_cols = 3;
+        st.active_pane_mut().cursor = Some(0);
+        st.active_pane_mut().selected.clear();
+        st.active_pane_mut().selected.insert(0);
+
+        let _ = st.handle_key(ManagerKey::Right, none);
+        assert_eq!(st.active_pane().cursor, Some(1));
+
+        let _ = st.handle_key(ManagerKey::Down, none);
+        assert_eq!(st.active_pane().cursor, Some(4));
+
+        let _ = st.handle_key(ManagerKey::Left, none);
+        assert_eq!(st.active_pane().cursor, Some(3));
+
+        let _ = st.handle_key(ManagerKey::Up, none);
+        assert_eq!(st.active_pane().cursor, Some(0));
+
+        let _ = st.handle_key(ManagerKey::Char('1'), ctrl);
+        assert_eq!(st.active_pane().view_mode, ViewMode::List);
     }
 }
