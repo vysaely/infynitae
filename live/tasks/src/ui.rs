@@ -8,10 +8,10 @@ use crate::draw::{self, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
 use crate::history::{self, History, Use};
 use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
-use crate::procs::{Details, Proc};
+use crate::procs::{user_name, Details, Proc};
 use crate::screens::Field;
 use crate::settings::{self as edits, Edit};
-use crate::state::{lower, Act, Answer, Column, Hit, Line, Row, State, TABS};
+use crate::state::{lower, Act, Answer, Column, Detail, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
 use infynitae_settings::config::is_on;
@@ -34,6 +34,8 @@ pub const ROW_H: f64 = 42.0;
 const BIG: f64 = 22.0;
 /// a sidebar entry, a choice under an open pick, a heading over Settings rows
 const LINE_H: f64 = 32.0;
+/// a row of the Details table
+const TABLE_ROW_H: f64 = 26.0;
 /// a Settings row and a search result (the edge's row height)
 const SETTING_H: f64 = 40.0;
 const SWITCH_W: f64 = 30.0;
@@ -55,6 +57,8 @@ pub struct Facts<'a> {
     pub started: Option<&'a str>,
     /// the chosen process's details
     pub details: Option<&'a Details>,
+    /// the passwd file's text, for the Details table's users; empty while the table is hidden
+    pub passwd: &'a str,
 }
 
 #[derive(Default)]
@@ -423,11 +427,23 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         look.text,
         "Processes",
     );
-    let sorted = match state.sort {
-        Column::Name => "sorted by name",
-        Column::Cpu => "sorted by CPU",
-        Column::Memory => "sorted by memory",
-        Column::Gpu => "sorted by GPU",
+    let sorted = if state.table_on {
+        let t = state.table_sort.title();
+        // "PID" and "CPU" stay as they are written
+        let t = if t.chars().all(|c| c.is_ascii_uppercase()) {
+            t.to_string()
+        } else {
+            t.to_lowercase()
+        };
+        format!("sorted by {t}")
+    } else {
+        match state.sort {
+            Column::Name => "sorted by name",
+            Column::Cpu => "sorted by CPU",
+            Column::Memory => "sorted by memory",
+            Column::Gpu => "sorted by GPU",
+        }
+        .to_string()
     };
     p.text(
         x + INSET_X + used + 12.0,
@@ -435,14 +451,42 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         160.0,
         SIZE_SMALL,
         look.muted,
-        sorted,
+        &sorted,
     );
+    let right = x + w - INSET_X;
+    let on = if state.table_on {
+        look.accent_text
+    } else {
+        look.muted
+    };
+    let used = p.button(
+        right,
+        y + INSET_Y + 2.0,
+        Side::Right,
+        quiet("Details", on),
+        Hit::Table,
+    );
+    if state.table_on {
+        let choosing = if state.choosing_columns {
+            look.accent_text
+        } else {
+            look.muted
+        };
+        p.button(
+            right - used - 24.0,
+            y + INSET_Y + 2.0,
+            Side::Right,
+            quiet("Columns", choosing),
+            Hit::Columns,
+        );
+        process_table(p, state, facts, x, w, h);
+        return;
+    }
 
     let has_gpu = facts.system.now.gpu.is_some();
     let narrow = w < 560.0;
     let (cw, gap) = if narrow { (84.0, 14.0) } else { (110.0, 20.0) };
     let gpu_w = if has_gpu { 60.0 } else { 0.0 };
-    let right = x + w - INSET_X;
     let gpu_x = right - gpu_w;
     let mem_x = gpu_x - if has_gpu { gap } else { 0.0 } - cw;
     let cpu_x = mem_x - gap - cw;
@@ -570,6 +614,108 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
                 None => ("—".to_string(), look.muted),
             };
             p.text(gpu_x, ry + 12.0, gpu_w, SIZE_BODY, c, &s);
+        }
+    }
+}
+
+fn detail_width(d: Detail) -> f64 {
+    match d {
+        Detail::Name => 0.0,
+        Detail::Pid | Detail::Parent | Detail::Cpu => 64.0,
+        Detail::Gpu => 56.0,
+        Detail::Memory => 84.0,
+        Detail::User | Detail::Vram => 96.0,
+        Detail::State => 120.0,
+    }
+}
+
+fn detail_value(d: Detail, pr: &Proc, passwd: &str) -> String {
+    match d {
+        Detail::Name => pr.name.to_string(),
+        Detail::Pid => pr.pid.to_string(),
+        Detail::Parent => pr.ppid.to_string(),
+        Detail::User => user_name(passwd, pr.uid).unwrap_or_else(|| pr.uid.to_string()),
+        Detail::State => state_words(pr.state).to_string(),
+        Detail::Cpu => percent(pr.cpu),
+        Detail::Memory => bytes(pr.mem),
+        Detail::Gpu => percent(pr.gpu),
+        Detail::Vram => pr.vram.map_or_else(|| "—".to_string(), bytes),
+    }
+}
+
+/// The Details table under the Processes title: every process on its own row, with the
+/// columns chosen, and the chooser's words above them while it is open.
+fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
+    let look = p.look;
+    let y = PAD;
+    let name_x = x + INSET_X;
+    let right = x + w - INSET_X;
+    let has_gpu = facts.system.now.gpu.is_some();
+    let offered = |d: &Detail| has_gpu || !matches!(d, Detail::Gpu | Detail::Vram);
+    let mut head_y = y + 54.0;
+    if state.choosing_columns {
+        let mut cx = name_x;
+        for d in Detail::CHOICES.into_iter().filter(offered) {
+            let color = if state.columns.contains(&d) {
+                look.accent_text
+            } else {
+                look.muted
+            };
+            cx += p.button(
+                cx,
+                head_y,
+                Side::Left,
+                quiet(d.title(), color),
+                Hit::Column(d),
+            ) + 18.0;
+        }
+        head_y += 34.0;
+    }
+    let shown: Vec<Detail> = state.columns.iter().copied().filter(offered).collect();
+    let gap = 14.0;
+    let mut cx = right - shown.iter().map(|&d| detail_width(d) + gap).sum::<f64>() + gap;
+    let mut columns = vec![(Detail::Name, name_x, (cx - gap - name_x).max(0.0))];
+    for &d in &shown {
+        columns.push((d, cx, detail_width(d)));
+        cx += detail_width(d) + gap;
+    }
+    for &(d, hx, hw) in &columns {
+        let color = if state.table_sort == d || p.hovered(hx, head_y - 4.0, hw, 22.0) {
+            look.text
+        } else {
+            look.muted
+        };
+        p.text(hx, head_y, hw, SIZE_SMALL, color, d.title());
+        p.hits.add(hx, head_y - 4.0, hw, 22.0, Hit::SortTable(d));
+    }
+    let top = head_y + 22.0;
+    p.hits.page = (((y + h - 8.0 - top) / TABLE_ROW_H).floor().max(1.0)) as usize;
+    if state.table.is_empty() {
+        let none = "No processes could be read";
+        p.text(name_x, top + 8.0, w, SIZE_BODY, look.muted, none);
+    }
+    for (n, (r, &i)) in state
+        .table
+        .iter()
+        .enumerate()
+        .skip(state.scroll)
+        .take(p.hits.page)
+        .enumerate()
+    {
+        let ry = top + n as f64 * TABLE_ROW_H;
+        let pr = &facts.procs[i];
+        let on = state.chosen == Some((pr.pid, pr.start));
+        let (bx, bw) = (x + 8.0, w - 16.0);
+        row_light(p, bx, ry, bw, TABLE_ROW_H - 2.0, on);
+        p.hits.add(bx, ry, bw, TABLE_ROW_H, Hit::TableRow(r));
+        for &(d, cx, cw) in &columns {
+            let color = if on && d == Detail::Name {
+                look.accent_text
+            } else {
+                look.text
+            };
+            let v = detail_value(d, pr, facts.passwd);
+            p.text(cx, ry + 4.0, cw, SIZE_SMALL, color, &v);
         }
     }
 }
@@ -1872,6 +2018,7 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            passwd: "",
             details: None,
         };
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
@@ -1926,6 +2073,7 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            passwd: "",
             details: None,
         };
         state.tab = Page::History;
@@ -1976,6 +2124,7 @@ mod tests {
                 spaces: &[],
                 service_mem,
                 started: None,
+                passwd: "",
                 details: None,
             };
             read_view(state, &facts, 0)
@@ -2047,6 +2196,7 @@ mod tests {
             spaces: &[],
             service_mem: &[],
             started: None,
+            passwd: "",
             details: None,
         })
     }
@@ -2216,6 +2366,7 @@ mod tests {
                 spaces: &[],
                 service_mem: &[],
                 started: None,
+                passwd: "",
                 details,
             };
             render(&cr, &Look::default(), state, &facts, 1280.0, 820.0, None)
@@ -2251,5 +2402,27 @@ mod tests {
         let (x, y) = hits.center_of(Hit::Parent).unwrap();
         state.click(hits.at(x, y).unwrap(), &procs);
         assert_eq!(state.chosen, Some((20, 20)));
+    }
+
+    #[test]
+    fn the_details_table_and_its_chooser_land_where_drawn() {
+        let (mut state, procs) = sample();
+        state.click(Hit::Table, &procs);
+        state.click(Hit::Columns, &procs);
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        assert!(hits.center_of(Hit::Row(1)).is_none());
+        for hit in [
+            Hit::Table,
+            Hit::Column(Detail::Parent),
+            Hit::SortTable(Detail::Memory),
+            Hit::TableRow(4),
+        ] {
+            let (x, y) = hits.center_of(hit).unwrap();
+            assert_eq!(hits.at(x, y), Some(hit));
+        }
     }
 }

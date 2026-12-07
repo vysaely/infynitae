@@ -58,6 +58,68 @@ pub enum Column {
     Gpu,
 }
 
+/// A column of the Details table, which lists every process on its own row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    Name,
+    Pid,
+    Parent,
+    User,
+    State,
+    Cpu,
+    Memory,
+    Gpu,
+    Vram,
+}
+
+impl Detail {
+    /// The columns the chooser offers, in the order they stand; the name is always shown.
+    pub const CHOICES: [Detail; 8] = [
+        Detail::Pid,
+        Detail::Parent,
+        Detail::User,
+        Detail::State,
+        Detail::Cpu,
+        Detail::Memory,
+        Detail::Gpu,
+        Detail::Vram,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Detail::Name => "Name",
+            Detail::Pid => "PID",
+            Detail::Parent => "Parent",
+            Detail::User => "User",
+            Detail::State => "State",
+            Detail::Cpu => "CPU",
+            Detail::Memory => "Memory",
+            Detail::Gpu => "GPU",
+            Detail::Vram => "Video memory",
+        }
+    }
+}
+
+/// Names and numbers from A up, amounts from the largest down; the same, by PID.
+fn by_detail(column: Detail, a: &Proc, b: &Proc) -> Ordering {
+    let most = |a: Option<f32>, b: Option<f32>| b.unwrap_or(-1.0).total_cmp(&a.unwrap_or(-1.0));
+    let order = match column {
+        Detail::Name => {
+            let lower = |s: &'_ str| s.chars().flat_map(char::to_lowercase).collect::<String>();
+            lower(&a.name).cmp(&lower(&b.name))
+        }
+        Detail::Pid => Ordering::Equal,
+        Detail::Parent => a.ppid.cmp(&b.ppid),
+        Detail::User => a.uid.cmp(&b.uid),
+        Detail::State => a.state.cmp(&b.state),
+        Detail::Cpu => most(a.cpu, b.cpu),
+        Detail::Memory => b.mem.cmp(&a.mem),
+        Detail::Gpu => most(a.gpu, b.gpu),
+        Detail::Vram => b.vram.cmp(&a.vram),
+    };
+    order.then(a.pid.cmp(&b.pid))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Head(Kind),
@@ -117,6 +179,15 @@ pub enum Hit {
     Sort(Column),
     /// an index into [`State::rows`]
     Row(usize),
+    /// the Processes page between its apps and the Details table
+    Table,
+    /// the Details table's column chooser, open or put away
+    Columns,
+    /// a column of the Details table, shown or hidden
+    Column(Detail),
+    SortTable(Detail),
+    /// an index into [`State::table`]
+    TableRow(usize),
     OpenFolder,
     End,
     Kill,
@@ -196,6 +267,14 @@ pub struct State {
     pub message: Option<String>,
     pub groups: Vec<Group>,
     pub rows: Vec<Row>,
+    /// the Details table in place of the apps: one row per process, off until asked for
+    pub table_on: bool,
+    /// its rows, as indices into the processes, sorted
+    pub table: Vec<usize>,
+    pub table_sort: Detail,
+    /// its columns after the name, in the order of [`Detail::CHOICES`]
+    pub columns: Vec<Detail>,
+    pub choosing_columns: bool,
     /// each group's CPU over the last minute
     pub lines: HashMap<Key, Series>,
     pub startup: Option<Startup>,
@@ -268,6 +347,11 @@ impl State {
             message: None,
             groups: Vec::new(),
             rows: Vec::new(),
+            table_on: false,
+            table: Vec::new(),
+            table_sort: Detail::Cpu,
+            columns: vec![Detail::Pid, Detail::User, Detail::Cpu, Detail::Memory],
+            choosing_columns: false,
             lines: HashMap::new(),
             startup: None,
             services: None,
@@ -302,6 +386,7 @@ impl State {
             self.chosen = None;
         }
         self.arrange();
+        self.sort_table(procs);
         if !self.search.is_empty() {
             self.find(procs);
         }
@@ -333,6 +418,18 @@ impl State {
                 Row::Head(_) | Row::Proc(_) => None,
             });
         }
+    }
+
+    /// The Details table's rows; kept empty while it is not shown.
+    fn sort_table(&mut self, procs: &[Proc]) {
+        self.table.clear();
+        if !self.table_on {
+            return;
+        }
+        self.table.extend(0..procs.len());
+        let column = self.table_sort;
+        self.table
+            .sort_by(|&a, &b| by_detail(column, &procs[a], &procs[b]));
     }
 
     pub fn group_of(&self, key: &Key) -> Option<&Group> {
@@ -387,9 +484,13 @@ impl State {
         let Some(child) = procs.iter().find(|p| Some((p.pid, p.start)) == self.chosen) else {
             return;
         };
-        let Some(at) = procs.iter().position(|p| p.pid == child.ppid) else {
-            return;
-        };
+        if let Some(at) = procs.iter().position(|p| p.pid == child.ppid) {
+            self.choose(at, procs);
+        }
+    }
+
+    /// Chooses the process at `at` in the processes, opening the app it belongs to.
+    fn choose(&mut self, at: usize, procs: &[Proc]) {
         let Some(g) = self.groups.iter().find(|g| g.procs.contains(&at)) else {
             return;
         };
@@ -475,6 +576,7 @@ impl State {
             return self.found.len();
         }
         match self.tab {
+            Page::Processes if self.table_on => self.table.len(),
             Page::Processes => self.rows.len(),
             Page::Performance => 0,
             Page::Startup => self.startup.as_ref().map_or(0, |s| s.items.len()),
@@ -729,9 +831,13 @@ impl State {
         self.scroll = self.scroll.saturating_add_signed(rows).min(max);
     }
 
-    fn move_selection(&mut self, by: isize, page: usize) {
+    fn move_selection(&mut self, by: isize, page: usize, procs: &[Proc]) {
         if self.tab != Page::Processes {
             self.scroll_by(by, page);
+            return;
+        }
+        if self.table_on {
+            self.move_in_table(by, page, procs);
             return;
         }
         let groups: Vec<usize> = (0..self.rows.len())
@@ -754,6 +860,23 @@ impl State {
         let top = row - usize::from(row > 0 && matches!(self.rows[row - 1], Row::Head(_)));
         if top < self.scroll {
             self.scroll = top;
+        } else if row >= self.scroll + page.max(1) {
+            self.scroll = row + 1 - page.max(1);
+        }
+    }
+
+    fn move_in_table(&mut self, by: isize, page: usize, procs: &[Proc]) {
+        if self.table.is_empty() {
+            return;
+        }
+        let row = self
+            .table
+            .iter()
+            .position(|&i| Some((procs[i].pid, procs[i].start)) == self.chosen)
+            .map_or(0, |r| r.saturating_add_signed(by).min(self.table.len() - 1));
+        self.choose(self.table[row], procs);
+        if row < self.scroll {
+            self.scroll = row;
         } else if row >= self.scroll + page.max(1) {
             self.scroll = row + 1 - page.max(1);
         }
@@ -821,10 +944,10 @@ impl State {
             }
             Press::Escape if self.open_pick.is_some() => self.open_pick = None,
             Press::Escape if self.conflict.is_some() => self.conflict = None,
-            Press::Up => self.move_selection(-1, page),
-            Press::Down => self.move_selection(1, page),
-            Press::PageUp => self.move_selection(-(page as isize), page),
-            Press::PageDown => self.move_selection(page as isize, page),
+            Press::Up => self.move_selection(-1, page, procs),
+            Press::Down => self.move_selection(1, page, procs),
+            Press::PageUp => self.move_selection(-(page as isize), page, procs),
+            Press::PageDown => self.move_selection(page as isize, page, procs),
             Press::Delete { shift: true } if processes => self.ask_kill(),
             Press::Delete { shift: false } if processes => {
                 return self
@@ -885,6 +1008,39 @@ impl State {
             }
             Hit::Parent => {
                 self.choose_parent(procs);
+                None
+            }
+            Hit::Table => {
+                self.table_on = !self.table_on;
+                self.choosing_columns = false;
+                self.scroll = 0;
+                self.sort_table(procs);
+                None
+            }
+            Hit::Columns => {
+                self.choosing_columns = !self.choosing_columns;
+                None
+            }
+            Hit::Column(d) => {
+                if self.columns.contains(&d) {
+                    self.columns.retain(|&c| c != d);
+                } else {
+                    self.columns.push(d);
+                    self.columns
+                        .sort_by_key(|c| Detail::CHOICES.iter().position(|x| x == c));
+                }
+                None
+            }
+            Hit::SortTable(d) => {
+                self.table_sort = d;
+                self.scroll = 0;
+                self.sort_table(procs);
+                None
+            }
+            Hit::TableRow(r) => {
+                if let Some(&at) = self.table.get(r) {
+                    self.choose(at, procs);
+                }
                 None
             }
             Hit::Lower(nice) => self
@@ -1469,5 +1625,60 @@ pub mod tests {
         s.scroll = 0;
         s.set_services(vec![service("a.service"), service("b.service")]);
         assert_eq!(s.scroll, 0);
+    }
+
+    fn table_pids(s: &State, procs: &[Proc]) -> Vec<u32> {
+        s.table.iter().map(|&i| procs[i].pid).collect()
+    }
+
+    #[test]
+    fn the_details_table_is_off_until_asked_for() {
+        let (s, procs) = sample();
+        assert!(!s.table_on);
+        assert!(table_pids(&s, &procs).is_empty());
+    }
+
+    #[test]
+    fn the_details_table_lists_every_process_by_cpu() {
+        let (mut s, procs) = sample();
+        s.click(Hit::Table, &procs);
+        assert_eq!(table_pids(&s, &procs), vec![30, 20, 21, 10, 40]);
+    }
+
+    #[test]
+    fn the_details_table_sorts_by_the_column_clicked() {
+        let (mut s, procs) = sample();
+        s.click(Hit::Table, &procs);
+        s.click(Hit::SortTable(Detail::Pid), &procs);
+        assert_eq!(table_pids(&s, &procs), vec![10, 20, 21, 30, 40]);
+    }
+
+    #[test]
+    fn a_table_row_chooses_its_process_in_its_app() {
+        let (mut s, procs) = sample();
+        s.click(Hit::Table, &procs);
+        s.click(Hit::TableRow(2), &procs);
+        assert_eq!(s.chosen, Some((21, 21)));
+        assert_eq!(s.selected_group().unwrap().name.as_ref(), "Firefox");
+    }
+
+    #[test]
+    fn down_in_the_table_chooses_the_next_process() {
+        let (mut s, procs) = sample();
+        s.click(Hit::Table, &procs);
+        s.click(Hit::TableRow(0), &procs);
+        s.press(Press::Down, 10, &procs);
+        assert_eq!(s.chosen, Some((20, 20)));
+    }
+
+    #[test]
+    fn the_column_chooser_keeps_the_columns_in_their_order() {
+        let (mut s, procs) = sample();
+        s.click(Hit::Column(Detail::User), &procs);
+        s.click(Hit::Column(Detail::Parent), &procs);
+        assert_eq!(
+            s.columns,
+            vec![Detail::Pid, Detail::Parent, Detail::Cpu, Detail::Memory]
+        );
     }
 }

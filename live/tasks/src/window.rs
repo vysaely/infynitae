@@ -164,6 +164,7 @@ struct Readers {
     service_mem: Vec<Option<u64>>,
     started: Option<String>,
     details: Option<Details>,
+    passwd: String,
     last: Option<Instant>,
 }
 
@@ -191,6 +192,7 @@ impl Readers {
             service_mem: Vec::new(),
             started: None,
             details: None,
+            passwd: String::new(),
             last: None,
         }
     }
@@ -256,12 +258,18 @@ impl Readers {
                 now.as_secs() as i64,
             )
         });
+        // users by name, while the Details table or a chosen process shows them; without the
+        // file a user shows as its number
+        self.passwd.clear();
+        if state.tab == Page::Processes && (state.table_on || state.chosen.is_some()) {
+            if let Ok(text) = std::fs::read_to_string("/etc/passwd") {
+                self.passwd = text;
+            }
+        }
         // the chosen process's own files, read only while it is chosen and its page shows
         self.details = match state.chosen {
             Some((pid, start)) if state.tab == Page::Processes => {
-                // without it the user shows as its number
-                let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-                read_details(Path::new("/proc"), pid, start, &passwd)
+                read_details(Path::new("/proc"), pid, start, &self.passwd)
             }
             _ => None,
         };
@@ -276,6 +284,7 @@ impl Readers {
             service_mem: &self.service_mem,
             started: self.started.as_deref(),
             details: self.details.as_ref(),
+            passwd: &self.passwd,
         }
     }
 }
