@@ -5,8 +5,8 @@ State (2026-11-28): panels, system cards, launcher and desktop search (`apps/res
 pins (`cards/clipboard.rs`), notification server and bottom-centre volume/brightness OSD
 (`infynitae-osd`, `notify.rs`, `posd.py`), shortcut help overlay (`Super+/` and `Super+F1`,
 `shortcuts.rs`, `pshortcuts.py`), ask prompt, panel editing and Add a card (`edit.rs`), app cards
-(calendar, monitor, music, Steam, chat, files, simple), Settings cards (`docs/EDGE_SETTINGS.md`,
-including `settings/keys` and `settings/advanced`), edge-anchored unfold animation
+(calendar, monitor, music, Steam, chat, files, simple), the network, bluetooth, power, quick and
+session cards (`docs/EDGE_SETTINGS.md`; the settings pages are in the System window), edge-anchored unfold animation
 (`shell/drawing.rs`, `ui.rs`, `notify.rs`), zero closed idle wakeups (`dbus.rs`,
 `tests/idle_wakeups.rs`), and released buffer pages on close (`madvise(MADV_REMOVE)` in
 `wayland/surfaces.rs`) are built in `live/edge-apps` with VM scripts in `tools/vm-edge/`. The
@@ -77,7 +77,7 @@ PANEL_CONTROL="SUPER+A top right hover calendar/clock sound/volume music/playing
 - `owner`: a provider id (`settings`, `music`) or a desktop entry id (`steam`, `org.qbittorrent.qBittorrent`).
   A provider id wins when both exist; the installed entry is then written with `.desktop` at its end.
 - `kind`: one of the provider's card kinds.
-- `=argument`: only where a kind needs one (`settings/quick` lists switches in order, `apps/search=settings` targets the Settings panel, `apps/favorites=...` lists pinned app ids).
+- `=argument`: only where a kind needs one (`settings/quick` lists switches in order, `apps/favorites=...` lists pinned app ids).
 - `:size`: `s`, `m` or `l`; left out: the kind's default. `@half`: half the panel's width, as now.
 
 Old words (no `/`) are still read and mapped. An old line is rewritten in the new form the first time the
@@ -141,7 +141,6 @@ live/edge-apps/src/
   notify.rs, notify_server.rs   org.freedesktop.Notifications server, top-right pop-ups and bottom-centre OSD
   tray_watcher.rs    org.kde.StatusNotifierWatcher server
   cards/settings.rs, cards/quick.rs, cards/session.rs   network, bluetooth, power, quick, session
-  cards/settings_*.rs   Settings cards (docs/EDGE_SETTINGS.md)
   cards/sound.rs  cards/calendar.rs  cards/notifications.rs  cards/apps.rs  cards/search.rs  cards/tray_menu.rs
   cards/windows.rs  cards/clipboard.rs  cards/monitor.rs  cards/music.rs  cards/steam.rs  cards/chat.rs  cards/files.rs  cards/simple.rs
 ```
@@ -530,14 +529,14 @@ each group by name. Picking one shows its kinds (`CardKind::title`, `about`) wit
 ### The launcher's other results (`apps/results`, `cards/search.rs`)
 
 Under the app list, while something is typed: open windows, settings rows (by the label in the
-Settings cards' tables; a pick opens the Settings panel searching that label), clipboard history,
+System window's tables, `live/settings`; a pick opens the System window on that row's page), clipboard history,
 the file names in `CLIPS_DIR` and `RECORDINGS_DIR`, `recently-used.xbel`, and files by name from
 plocate. Four rows a kind, under its heading. Enter with no app found opens the first.
 
 Its source (`search`) reads the clipboard, the two folders and the xbel once per opening, off the UI
 thread; a keystroke compares against that in memory. plocate (`-i -b -l 40`) runs on a thread of its
 own (`locate.rs`); the next keystroke or the panel closing kills it, and an answer for an older
-query is dropped. The edge never runs `updatedb`. Without plocate, Settings, Apps says so. Closed,
+query is dropped. The edge never runs `updatedb`. Without plocate, files by name are not found. Closed,
 the card holds nothing.
 
 ## 5. Surfaces, the animation clock, input, damage

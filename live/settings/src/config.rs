@@ -255,3 +255,18 @@ pub fn parse_user_lines(user_text: &str) -> HashMap<String, usize> {
     }
     map
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_on_takes_the_compositors_words() {
+        for w in ["1", "true", "TRUE", "yes", "Yes", "on", " ON "] {
+            assert!(is_on(w), "{w:?}");
+        }
+        for w in ["0", "false", "no", "off", "", "enabled", "2"] {
+            assert!(!is_on(w), "{w:?}");
+        }
+    }
+}

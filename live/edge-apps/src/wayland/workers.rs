@@ -776,9 +776,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_config_source_fetches_once_per_open_with_no_timer() {
+    fn config_source_fetches_once_per_open_with_no_timer() {
         let mut sched = FetchSchedule::default();
-        let ids = [("settings", "config")];
+        let ids = [("windows", "config")];
         let t0 = Instant::now();
         let make = |p, k| crate::provider::by_id(p).and_then(|prov| prov.source(k));
 

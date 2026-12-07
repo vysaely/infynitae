@@ -14,7 +14,6 @@ use std::any::Any;
 pub struct Settings;
 
 const KINDS: &[CardKind] = &[
-    crate::cards::settings_all::KIND,
     CardKind {
         id: "network",
         title: "Network",
@@ -44,20 +43,6 @@ const KINDS: &[CardKind] = &[
     },
     crate::cards::quick::KIND,
     crate::cards::session::KIND,
-    crate::cards::settings_display::KIND,
-    crate::cards::settings_apps::KIND,
-    crate::cards::settings_about::KIND,
-    crate::cards::settings_games::KIND,
-    crate::cards::settings_look::KIND_APPEARANCE,
-    crate::cards::settings_look::KIND_WALLPAPER,
-    crate::cards::settings_look::KIND_FONTS,
-    crate::cards::settings_input::KIND,
-    crate::cards::settings_recording::KIND,
-    crate::cards::settings_privacy::KIND,
-    crate::cards::settings_lock::KIND,
-    crate::cards::settings_windows::KIND,
-    crate::cards::settings_keys::KIND,
-    crate::cards::settings_advanced::KIND,
 ];
 
 impl Provider for Settings {
@@ -78,37 +63,8 @@ impl Provider for Settings {
     }
     fn card(&self, kind: &str, argument: Option<&str>) -> Option<Box<dyn Card>> {
         match kind {
-            "all" if argument.is_none() => {
-                Some(Box::new(crate::cards::settings_all::SettingsAllCard::new()))
-            }
             "quick" => Some(Box::new(crate::cards::quick::QuickCard::new(argument))),
             "session" if argument.is_none() => Some(Box::new(crate::cards::session::new())),
-            "display" => Some(Box::new(crate::cards::settings_display::DisplayCard::new())),
-            "about" if argument.is_none() => {
-                Some(Box::new(crate::cards::settings_about::AboutCard::default()))
-            }
-            "games" => Some(Box::new(crate::cards::settings_rows::TableCard::new(
-                crate::cards::settings_games::TABLE,
-            ))),
-            "appearance" => Some(Box::new(crate::cards::settings_look::LookCard::appearance())),
-            "wallpaper" => Some(Box::new(crate::cards::settings_look::LookCard::wallpaper())),
-            "fonts" => Some(Box::new(crate::cards::settings_look::LookCard::fonts())),
-            "input" if argument.is_none() => {
-                Some(Box::new(crate::cards::settings_input::InputCard::default()))
-            }
-            "recording" => Some(Box::new(
-                crate::cards::settings_recording::RecordingCard::new(),
-            )),
-            "privacy" => Some(Box::new(crate::cards::settings_privacy::PrivacyCard::new())),
-            "lock" => Some(Box::new(crate::cards::settings_lock::LockCard::default())),
-            "defaults" => Some(Box::new(crate::cards::settings_apps::DefaultsCard::new())),
-            "windows" => Some(Box::new(crate::cards::settings_rows::TableCard::new(
-                crate::cards::settings_windows::TABLE,
-            ))),
-            "keys" => Some(Box::new(crate::cards::settings_keys::KeysCard::new())),
-            "advanced" => Some(Box::new(crate::cards::settings_rows::TableCard::new(
-                crate::cards::settings_advanced::TABLE,
-            ))),
             "network" => Some(Box::new(NetworkCard::default())),
             "bluetooth" => Some(Box::new(BluetoothCard::default())),
             "power" => Some(Box::new(PowerCard::default())),
@@ -121,38 +77,15 @@ impl Provider for Settings {
             "bluetooth" => Some(Box::new(BluetoothSource)),
             "power" => Some(Box::new(PowerSource)),
             "quick" => Some(Box::new(crate::cards::quick::QuickSource)),
-            "config" => Some(Box::new(crate::cards::settings_rows::ConfigSource::system())),
-            "look" => Some(Box::new(crate::cards::settings_look::LookSource::system())),
-            "wallpapers" => Some(Box::new(
-                crate::cards::settings_look::WallpapersSource::system(),
-            )),
-            "face" => Some(Box::new(crate::cards::settings_look::FaceSource::system())),
-            "fonts" => Some(Box::new(crate::cards::settings_look::FontsSource::all())),
-            "fonts-mono" => Some(Box::new(crate::cards::settings_look::FontsSource::mono())),
-            "icons" => Some(Box::new(crate::cards::settings_look::IconsSource::system())),
-            "cursors" => Some(Box::new(
-                crate::cards::settings_look::CursorsSource::system(),
-            )),
-            "screens" => Some(Box::new(crate::cards::settings_display::ScreensSource)),
-            "touchpad" => Some(Box::new(
-                crate::cards::settings_input::TouchpadSource::system(),
-            )),
-            "recording" => Some(Box::new(
-                crate::cards::settings_recording::RecordingSource::system(),
-            )),
-            "shares" => Some(Box::new(
-                crate::cards::settings_privacy::SharesSource::system(),
-            )),
-            "battery_limit" => Some(Box::new(
-                crate::cards::settings_lock::BatteryLimitSource::system(),
-            )),
-            "pc" => Some(Box::new(crate::cards::settings_about::PcSource::system())),
-            "key_capture" => Some(Box::new(
-                crate::cards::settings_keys::KeyCaptureSource::new(),
-            )),
             _ => None,
         }
     }
+}
+
+/// The shell line that opens the System window (`live/tasks`, which holds the settings) on the
+/// page `id`; a running one comes to the front on it.
+pub fn open_system_page(id: &str) -> String {
+    format!("setsid -f ~/.local/bin/infynitae-tasks --page {id} >/dev/null 2>&1")
 }
 
 /// A source's output cut at its "---" lines (each command's part), however empty a part is.

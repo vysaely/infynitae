@@ -3,7 +3,7 @@
 //! name. Grouped by kind, a few rows each, only while something is typed.
 //!
 //! Each kind is searched on the keystroke from what is already in memory: the edge's window list,
-//! the settings cards' tables, and what `SearchSource` read once when the panel opened (the
+//! the System window's settings tables, and what `SearchSource` read once when the panel opened (the
 //! clipboard card's history, the names in CLIPS_DIR and RECORDINGS_DIR, recently-used.xbel). Files
 //! by name come from plocate on a thread of its own (`crate::locate`), killed by the next
 //! keystroke. When the panel closes the card drops all of it.
@@ -11,14 +11,13 @@
 use crate::app::App;
 use crate::card::{Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status, Window};
 use crate::cards::clipboard::CopyOwn;
-use crate::cards::{
-    apps, clipboard, settings_apps, settings_display, settings_games, settings_input,
-    settings_lock, settings_look, settings_privacy, settings_recording, settings_windows,
-};
+use crate::cards::{apps, clipboard};
 use crate::locate::Located;
 use crate::provider::{CardKind, Size};
 use crate::ui::{self, Row};
 use cairo::Context;
+use infynitae_settings::config::parse_config;
+use infynitae_settings::pages::{self, Page};
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -83,8 +82,8 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 enum Open {
     Window(u64),
-    /// the Settings panel searching this row's name
-    Setting(&'static str),
+    /// the System window on this page
+    Setting(Page),
     /// the command that copies it back (cliphist fallback)
     Copy(String),
     /// shell-socket request that copies it back via the compositor's clipboard
@@ -166,8 +165,8 @@ impl Source for SearchSource {
 impl SearchSource {
     fn read(&mut self) -> SearchData {
         let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
-        let user = crate::cards::settings_rows::parse_config(&read(&self.config));
-        let defaults = crate::cards::settings_rows::parse_config(&read(&self.defaults));
+        let user = parse_config(&read(&self.config));
+        let defaults = parse_config(&read(&self.defaults));
         let home = self.home.as_deref();
         let folder = |key: &str| {
             user.get(key)
@@ -320,61 +319,23 @@ fn parse_xbel(text: &str, home: Option<&Path>) -> Vec<Entry> {
         .collect()
 }
 
-/// Every settings row the Settings panel can show, with its card's title.
-fn settings_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let look = [
-        (
-            settings_look::TABLE_APPEARANCE,
-            settings_look::KIND_APPEARANCE.title,
-        ),
-        (
-            settings_look::TABLE_WALLPAPER,
-            settings_look::KIND_WALLPAPER.title,
-        ),
-        (settings_look::TABLE_FONTS, settings_look::KIND_FONTS.title),
-    ]
-    .into_iter()
-    .flat_map(|(t, title)| t.iter().map(move |r| (r.name, title)));
-    let tables = [
-        (settings_display::TABLE, settings_display::KIND.title),
-        (settings_input::TABLE, settings_input::KIND.title),
-        (settings_windows::TABLE, settings_windows::KIND.title),
-        (settings_apps::TABLE, settings_apps::KIND.title),
-        (settings_games::TABLE, settings_games::KIND.title),
-        (settings_lock::TABLE, settings_lock::KIND.title),
-        (settings_privacy::TABLE, settings_privacy::KIND.title),
-        (settings_recording::TABLE, settings_recording::KIND.title),
-    ]
-    .into_iter()
-    .flat_map(|(t, title)| t.iter().map(move |r| (r.name, title)));
-    let found = settings_apps::FOUND
-        .iter()
-        .map(|f| (f.name, settings_apps::KIND.title));
-    look.chain(tables).chain(found)
-}
-
 struct SettingRow {
     name: &'static str,
-    card: &'static str,
+    page: Page,
     lower: String,
 }
 
-/// Deduplicated settings rows with precomputed lowercase names, built once per process.
+/// The System window's settings rows with their lowercase names, built once per process.
 fn indexed_settings_rows() -> &'static [SettingRow] {
     static ROWS: OnceLock<Vec<SettingRow>> = OnceLock::new();
     ROWS.get_or_init(|| {
-        let mut out: Vec<SettingRow> = Vec::new();
-        for (name, card) in settings_rows() {
-            if out.iter().any(|r| r.name == name) {
-                continue;
-            }
-            out.push(SettingRow {
-                name,
-                card,
-                lower: name.to_lowercase(),
-            });
-        }
-        out
+        pages::rows()
+            .map(|r| SettingRow {
+                name: r.name,
+                page: r.page,
+                lower: r.name.to_lowercase(),
+            })
+            .collect()
     })
 }
 
@@ -628,8 +589,8 @@ impl ResultsCard {
             if all_in(&row.lower, terms) {
                 settings.push(Item {
                     name: row.name.to_string(),
-                    note: row.card.to_string(),
-                    open: Open::Setting(row.name),
+                    note: row.page.title().to_string(),
+                    open: Open::Setting(row.page),
                 });
                 if settings.len() == PER_KIND {
                     break;
@@ -664,8 +625,11 @@ impl ResultsCard {
     fn open(item: &Item, out: &mut Vec<Action>) {
         match &item.open {
             Open::Window(id) => out.push(Action::Focus(*id)),
-            Open::Setting(name) => {
-                out.push(Action::OpenPanel("settings".into(), (*name).to_string()))
+            Open::Setting(page) => {
+                out.push(Action::RunBackground(
+                    crate::cards::settings::open_system_page(page.id()),
+                ));
+                out.push(Action::ClosePanel);
             }
             Open::Copy(cmd) => {
                 out.push(Action::RunBackground(cmd.clone()));
@@ -923,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn a_settings_row_is_found_by_its_label_and_opens_the_settings_panel_searching_it() {
+    fn a_settings_row_is_found_by_its_label_and_opens_its_system_window_page() {
         let th = theme();
         let cx = test_cx(&th);
         let mut c = open_card(SearchData::default(), &cx);
@@ -935,26 +899,26 @@ mod tests {
                 vec!["Reopen apps", "Open a terminal when nothing was reopened"]
             )]
         );
-        assert_eq!(c.found[0].1[0].note, "Apps");
+        assert_eq!(c.found[0].1[0].note, "Default apps");
         assert_eq!(
             enter(&mut c, &cx),
-            [Action::OpenPanel("settings".into(), "Reopen apps".into())]
+            [
+                Action::RunBackground(
+                    "setsid -f ~/.local/bin/infynitae-tasks --page defaults >/dev/null 2>&1".into()
+                ),
+                Action::ClosePanel
+            ]
         );
-        // every table is in the index: one row of each card
-        for (q, card) in [
-            ("x11 apps", "Apps"),
-            ("terminal", "Apps"),
-            (settings_display::TABLE[0].name, "Display"),
-            (
-                settings_recording::TABLE[0].name,
-                "Screenshots and recording",
-            ),
-            (settings_look::TABLE_FONTS[0].name, "Fonts, icons, cursor"),
-        ] {
-            type_q(&mut c, q, &cx);
+        // every page's table is in the index: the first row of each
+        for page in Page::ALL {
+            let Some(row) = pages::rows_of(page).next() else {
+                continue;
+            };
+            type_q(&mut c, row.name, &cx);
             assert!(
-                c.found[0].1.iter().any(|i| i.note == card),
-                "{q}: {:?}",
+                c.found[0].1.iter().any(|i| i.note == page.title()),
+                "{}: {:?}",
+                row.name,
                 shown(&c)
             );
         }
@@ -1243,17 +1207,25 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_a_settings_row_opens_the_settings_panel_with_its_label_typed() {
+    fn enter_on_a_settings_row_closes_the_launcher_and_opens_the_system_window() {
         let mut sh = crate::shell::Shell::new(crate::config::Config::from_text(""), Vec::new());
-        let at = |sh: &crate::shell::Shell, name: &str| {
-            sh.panels.iter().position(|p| p.panel.name == name).unwrap()
-        };
-        let apps = at(&sh, "apps");
+        let apps = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "apps")
+            .unwrap();
         assert!(sh.open_panel(apps, false, Instant::now()));
         sh.type_text("x11 apps and");
+        sh.actions.clear();
         assert!(sh.key(crate::shell::Key::Enter));
-        assert_eq!(sh.open, Some(at(&sh, "settings")));
-        assert_eq!(sh.query, "X11 apps and games");
+        assert_eq!(sh.open, None);
+        let ran: Vec<&Action> = sh.actions.iter().map(|(a, _, _, _)| a).collect();
+        assert_eq!(
+            ran,
+            [&Action::RunBackground(
+                "setsid -f ~/.local/bin/infynitae-tasks --page defaults >/dev/null 2>&1".into()
+            )]
+        );
     }
 
     /// The budget: a keystroke's results in under 16 ms with 500 windows, 500 apps and 500 entries

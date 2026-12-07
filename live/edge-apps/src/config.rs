@@ -510,7 +510,7 @@ pub fn writable(value: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || " +:_@,.-".contains(c))
 }
 
-pub use infynitae_settings::config::{is_on, line_pair, value_text};
+pub use infynitae_settings::config::{line_pair, value_text};
 
 /// What the edge reads from the config.
 #[derive(Clone, Debug)]
@@ -735,14 +735,6 @@ impl Config {
             };
             c.panels[idx].apply(&value_text(&value));
         }
-        // Settings (docs/EDGE_SETTINGS.md section 5), after the owner's panels: what it holds
-        // without a PANEL_SETTINGS line (the compositor binds a panel's key from its line)
-        if !c.panels.iter().any(|p| p.name == "settings") && c.panels.len() < 12 {
-            let mut settings = Panel::new("settings", side, 0, Some('i'), false, &[]);
-            settings
-                .apply("SUPER+I top center 440 apps/search=settings settings/all settings/about");
-            c.panels.push(settings);
-        }
         c
     }
 }
@@ -924,16 +916,6 @@ mod tests {
     #[test]
     fn audit_config_edge_default_accent_is_7aa2f7() {
         assert_eq!(Config::from_text("").accent, [0x7a, 0xa2, 0xf7]);
-    }
-
-    #[test]
-    fn is_on_takes_the_compositors_words() {
-        for w in ["1", "true", "TRUE", "yes", "Yes", "on", " ON "] {
-            assert!(is_on(w), "{w:?}");
-        }
-        for w in ["0", "false", "no", "off", "", "enabled", "2"] {
-            assert!(!is_on(w), "{w:?}");
-        }
     }
 
     #[test]

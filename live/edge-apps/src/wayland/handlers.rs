@@ -1260,7 +1260,7 @@ mod tests {
 
     #[test]
     fn headless_two_outputs_touch_and_axis_route_to_open_output() {
-        use crate::cards::settings_rows::ConfigData;
+        use crate::cards::sound::{Brightness, VolumeData};
         let (mock, conn) = MockWayland::start(
             vec![
                 MockOutputSpec {
@@ -1280,7 +1280,7 @@ mod tests {
         );
         let mut sh = Shell::new(
             crate::config::Config::from_text(
-                "PANEL_CONTROL=\"SUPER+A top right 380 settings/power settings/input settings/session\"\n",
+                "PANEL_CONTROL=\"SUPER+A top right 380 settings/power sound/volume settings/session\"\n",
             ),
             Vec::new(),
         );
@@ -1290,11 +1290,21 @@ mod tests {
             &crate::cards::settings::parse_power("* balanced:\n  power-saver:\n  performance:\n")
                 as &dyn std::any::Any,
         );
-        let mut input_cfg = ConfigData::default();
-        input_cfg
-            .default
-            .insert("KEYBOARD_REPEAT_DELAY".into(), "400".into());
-        sh.apply("settings", "config", &input_cfg as &dyn std::any::Any);
+        sh.apply(
+            "sound",
+            "volume",
+            &VolumeData {
+                level: Some(20),
+                muted: false,
+                output: "Speakers".into(),
+                ..Default::default()
+            } as &dyn std::any::Any,
+        );
+        sh.apply(
+            "sound",
+            "brightness",
+            &Brightness(None) as &dyn std::any::Any,
+        );
 
         let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
         let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
@@ -1361,18 +1371,23 @@ mod tests {
                 .list
                 .iter()
                 .find(|(id, _)| hits[1].2.is_draggable(*id))
-                .expect("input slider draggable")
+                .expect("volume slider draggable")
                 .1
         };
+        // The volume slider sets the level while it moves; after a cancel nothing more is sent.
         let iy = slider_r.1 + slider_r.3 / 2.0;
         mock.send_touch_down(sid2, 2, slider_r.0 + slider_r.2 * 0.2, iy);
         mock.send_touch_motion(2, slider_r.0 + slider_r.2 * 0.8, iy);
+        eq.roundtrip(&mut app).unwrap();
+        app.shell.actions.clear();
+        app.ran.clear();
         mock.send_touch_cancel();
+        mock.send_touch_motion(2, slider_r.0 + slider_r.2 * 0.4, iy);
         eq.roundtrip(&mut app).unwrap();
         assert!(app.shell.actions.is_empty());
         assert!(
             app.ran.is_empty(),
-            "a cancelled drag commits nothing: {:?}",
+            "nothing is sent after a cancel: {:?}",
             app.ran
         );
     }

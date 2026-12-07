@@ -231,7 +231,7 @@ impl Shell {
                         .and_then(|o| self.hovered.get(&o))
                         .is_some_and(|&(c, h)| c == 0 && h == crate::shortcuts::HIT_CHANGE);
                     if selected_change || hovered_change {
-                        self.open_settings_keys(self.shortcuts.output)
+                        self.open_keys_page()
                     } else {
                         false
                     }
@@ -900,7 +900,7 @@ mod tests {
             ),
             apps,
         );
-        let mut win_cfg = crate::cards::settings_rows::ConfigData::default();
+        let mut win_cfg = infynitae_settings::config::ConfigData::default();
         win_cfg
             .now
             .insert("PLACE_DEV".into(), "10,20,1.0 Dev".into());
