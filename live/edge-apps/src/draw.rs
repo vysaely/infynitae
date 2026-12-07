@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 pub const PAD_X: f64 = 18.0;
 pub const PAD_Y: f64 = 16.0;
-pub const GAP: f64 = 12.0;
 const DEFAULT_FONT: &str = "sans-serif";
 pub const SIZE_NOTE: f64 = 11.0;
 pub const SIZE_SMALL: f64 = 12.0;
@@ -210,6 +209,7 @@ pub fn text_center(cr: &Context, cx: f64, y: f64, t: &Text) {
 }
 
 /// A thin bar (3 px): its track and the filled part, `part` 0..1.
+#[allow(dead_code)]
 pub fn bar(cr: &Context, th: &Theme, x: f64, y: f64, w: f64, part: f64, fill: Rgba) {
     round_rect(cr, x, y, w, 3.0, 1.5);
     set(cr, th.track);
@@ -219,22 +219,6 @@ pub fn bar(cr: &Context, th: &Theme, x: f64, y: f64, w: f64, part: f64, fill: Rg
         set(cr, fill);
         let _ = cr.fill();
     }
-}
-
-/// A module's title in 15 px semibold, at the top left of its content.
-pub fn title(cr: &Context, th: &Theme, x: f64, y: f64, s: &str) -> f64 {
-    text(
-        cr,
-        x,
-        y,
-        &Text {
-            size: SIZE_TITLE,
-            bold: true,
-            color: th.text,
-            text: s,
-        },
-    );
-    20.0
 }
 
 #[cfg(test)]

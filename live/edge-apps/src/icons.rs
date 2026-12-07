@@ -331,6 +331,7 @@ pub struct DecodedImage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
 struct ThumbKey {
     path: PathBuf,
     width: i32,
@@ -340,11 +341,13 @@ struct ThumbKey {
 
 /// Thread-safe thumbnail cache keyed by file path, metadata stamp, and target pixel size.
 #[derive(Default)]
+#[allow(dead_code)]
 pub struct ThumbCache {
     entries: Mutex<HashMap<ThumbKey, Option<Arc<DecodedImage>>>>,
     decodes: AtomicUsize,
 }
 
+#[allow(dead_code)]
 impl ThumbCache {
     pub fn get_or_decode_with<F>(
         &self,
@@ -398,6 +401,7 @@ impl ThumbCache {
     }
 }
 
+#[allow(dead_code)]
 fn file_stamp(path: &Path) -> Option<(u64, i64, u32)> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
@@ -927,15 +931,6 @@ impl IconCache {
     pub fn lookup_count(&self) -> usize {
         self.inner.lookups.load(Ordering::Relaxed)
     }
-
-    #[cfg(test)]
-    pub fn generation(&self) -> u64 {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .generation
-    }
 }
 
 static GLOBAL_ICON_CACHE: OnceLock<IconCache> = OnceLock::new();
@@ -956,6 +951,7 @@ pub fn set_display_scale(scale: f64) {
 }
 
 /// Active output scale for cover and thumbnail decoding (1.0 until set).
+#[allow(dead_code)]
 pub fn display_scale() -> f64 {
     let s = f64::from(f32::from_bits(DISPLAY_SCALE_BITS.load(Ordering::Relaxed)));
     if s.is_finite() && s > 0.0 {
@@ -966,6 +962,7 @@ pub fn display_scale() -> f64 {
 }
 
 /// Logical size converted to rounded device pixels at `scale` (at least 1).
+#[allow(dead_code)]
 pub fn scaled_px(logical: i32, scale: f64) -> i32 {
     let s = if scale.is_finite() && scale > 0.0 {
         scale
@@ -978,11 +975,6 @@ pub fn scaled_px(logical: i32, scale: f64) -> i32 {
 /// Clears the shared app-icon cache so theme, desktop-entry, or icon file changes are picked up.
 pub fn clear_icon_cache() {
     global_icon_cache().clear();
-}
-
-#[cfg(test)]
-pub fn global_icon_generation() -> u64 {
-    global_icon_cache().generation()
 }
 
 /// Registers a callback invoked on the worker thread whenever an icon finishes decoding.
@@ -1279,7 +1271,6 @@ mod tests {
             windows: &[],
             notes: &[],
             list_above: false,
-            editing: false,
             room: f64::INFINITY,
         };
 
@@ -1379,7 +1370,6 @@ mod tests {
             windows: &[],
             notes: &[],
             list_above: false,
-            editing: false,
             room: f64::INFINITY,
         };
 

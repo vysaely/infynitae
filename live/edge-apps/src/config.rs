@@ -470,36 +470,6 @@ fn parse_rect(s: &str) -> Option<(i32, i32, i32, i32)> {
     Some((x, y, w, h))
 }
 
-/// `text` (the config) with `key` set to `value`: its last `KEY=` line replaced (earlier
-/// duplicates dropped, the comment lines under the last kept), else the line added at the end.
-pub fn with_value(text: &str, key: &str, value: &str) -> String {
-    let line = format!("{key}=\"{value}\"");
-    let prefix = format!("{key}=");
-    let last = text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| l.trim_start().starts_with(&prefix))
-        .map(|(i, _)| i)
-        .last();
-    let mut out = String::with_capacity(text.len() + line.len() + 1);
-    for (i, l) in text.lines().enumerate() {
-        if last == Some(i) {
-            out.push_str(&line);
-            out.push('\n');
-        } else if l.trim_start().starts_with(&prefix) {
-            continue;
-        } else {
-            out.push_str(l);
-            out.push('\n');
-        }
-    }
-    if last.is_none() {
-        out.push_str(&line);
-        out.push('\n');
-    }
-    out
-}
-
 #[cfg(test)]
 /// A value the edge may write into the config: only what its settings use (module words,
 /// places, true/false, app ids). The config is read by the shell at the session's start: a
@@ -742,32 +712,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_value_is_set_in_place_and_comments_stay() {
-        let text = "A=\"1\"\n    # what A does\nPANELS_SNAP=\"true\"\n    # snap\n";
-        assert_eq!(
-            with_value(text, "PANELS_SNAP", "false"),
-            "A=\"1\"\n    # what A does\nPANELS_SNAP=\"false\"\n    # snap\n"
-        );
-        assert_eq!(
-            with_value("A=\"1\"", "WIDGETS", "clock@1,2,300x100"),
-            "A=\"1\"\nWIDGETS=\"clock@1,2,300x100\"\n"
-        );
+    fn writable_rejects_shell_metacharacters() {
         assert!(writable(
             "clock:big@60,60,380x150 org.gnome.Nautilus foot-1"
         ));
         for bad in ["a\"b", "$(x)", "`x`", "a;b", "a\nb", "a'b"] {
             assert!(!writable(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn duplicate_keys_keep_only_the_last_assignment() {
-        let text =
-            "PANELS_SNAP=\"true\"\nOTHER=\"1\"\n# keep me\nPANELS_SNAP=\"yes\"\n# under last\n";
-        assert_eq!(
-            with_value(text, "PANELS_SNAP", "false"),
-            "OTHER=\"1\"\n# keep me\nPANELS_SNAP=\"false\"\n# under last\n"
-        );
     }
 
     use super::*;

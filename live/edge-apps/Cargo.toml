@@ -11,10 +11,10 @@ description = "Infynitae's panels, every card from an app (docs/EDGE_APPS.md)"
 name = "infynitae-edge-apps"
 path = "src/main.rs"
 
-# The cards for extras (docs/DEFAULT_BUILD.md): the installer builds with only the chosen ones
-# (live/build-helpers.sh); a plain cargo build has them all.
+# Optional extra cards (docs/DEFAULT_BUILD.md): off by default so the edge stays lean;
+# enabled only when requested via --with-music / --with-games / --with-chat.
 [features]
-default = ["music", "games", "chat"]
+default = []
 music = []
 games = []
 chat = []
@@ -30,8 +30,6 @@ libc = "0.2"
 # already in the locked graph through zbus and glib; polls zbus's signal stream without futures-util
 futures-core = { version = "0.3", default-features = false }
 zbus = "6"
-# /proc and sysfs readers shared with the task manager (live/tasks)
-infynitae-sysread = { path = "../sysread" }
 # the settings' row tables shared with the System window (live/tasks)
 infynitae-settings = { path = "../settings" }
 

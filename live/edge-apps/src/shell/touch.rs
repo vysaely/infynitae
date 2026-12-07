@@ -28,10 +28,6 @@ impl Shell {
         if let Some((po, _, _)) = self.pressed {
             let _ = self.release_inner(po);
         }
-        if self.edit.drag.is_some() {
-            self.edit.drag = None;
-            self.edit.drop_at = None;
-        }
         if self.ask.ask.on {
             self.last_output = Some(output);
             self.last_screen = (w, h);
@@ -77,25 +73,23 @@ impl Shell {
         self.last_output = Some(output);
         self.last_screen = (w, h);
         let hid = std::mem::take(&mut self.keyboard);
-        if !self.editing() && self.edit_menu.is_none() {
-            let ((ox, oy, pw, ph), _) = self.layout(idx, w, h);
-            if x >= ox && x <= ox + pw && y >= oy && y <= oy + ph {
-                if let Some((ci, hit)) = self.hit_at_on(output, (x, y)) {
-                    if self.hit_is_draggable_on(output, ci, hit) {
-                        self.touch = Some(TouchState {
-                            id,
-                            output,
-                            w,
-                            h,
-                            start: (x, y),
-                            last: (x, y),
-                            mode: TouchMode::DragHit,
-                        });
-                        self.pointers.insert(output, (x, y));
-                        self.pointer = Some((x, y));
-                        let changed = self.click_inner(output, w, h, x, y, Button::Left);
-                        return changed || hid;
-                    }
+        let ((ox, oy, pw, ph), _) = self.layout(idx, w, h);
+        if x >= ox && x <= ox + pw && y >= oy && y <= oy + ph {
+            if let Some((ci, hit)) = self.hit_at_on(output, (x, y)) {
+                if self.hit_is_draggable_on(output, ci, hit) {
+                    self.touch = Some(TouchState {
+                        id,
+                        output,
+                        w,
+                        h,
+                        start: (x, y),
+                        last: (x, y),
+                        mode: TouchMode::DragHit,
+                    });
+                    self.pointers.insert(output, (x, y));
+                    self.pointer = Some((x, y));
+                    let changed = self.click_inner(output, w, h, x, y, Button::Left);
+                    return changed || hid;
                 }
             }
         }
@@ -108,11 +102,7 @@ impl Shell {
             last: (x, y),
             mode: TouchMode::Pending,
         });
-        let hovered_now = if !self.editing() && self.edit_menu.is_none() {
-            self.hit_at_on(output, (x, y))
-        } else {
-            None
-        };
+        let hovered_now = self.hit_at_on(output, (x, y));
         let changed = hovered_now != self.hovered.get(&output).copied();
         match hovered_now {
             Some(h) => {
@@ -299,7 +289,6 @@ impl Shell {
                 self.pointers.remove(&t.output);
                 self.pointer = None;
                 changed |= self.hovered.remove(&t.output).is_some();
-                changed |= self.edit.hover_card.take().is_some();
                 changed
             }
             TouchMode::Scroll | TouchMode::Moved => {
@@ -329,7 +318,6 @@ impl Shell {
         self.pointer = None;
         changed |= t.mode == TouchMode::DragHit;
         changed |= self.hovered.remove(&t.output).is_some();
-        changed |= self.edit.hover_card.take().is_some();
         changed
     }
 

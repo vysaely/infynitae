@@ -735,47 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn cpu_source_reports_percent_on_second_fetch_of_one_opening() {
-        let dir =
-            std::env::temp_dir().join(format!("infynitae-edge-apps-f1-cpu-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("stat"), "cpu  100 0 50 850 0 0 0 0\n").unwrap();
-        std::env::set_var("INFYNITAE_PROC_DIR", &dir);
-
-        let mut sched = FetchSchedule::default();
-        let ids = [("monitor", "cpu")];
-        let t0 = Instant::now();
-        let make = |p, k| crate::provider::by_id(p).and_then(|prov| prov.source(k));
-
-        let mut due1 = sched.take_due(Some(0), &ids, false, t0, make);
-        assert_eq!(due1.len(), 1);
-        let (id1, mut src1) = due1.pop().unwrap();
-        let d1 = src1
-            .fetch()
-            .downcast::<crate::cards::monitor::CpuData>()
-            .unwrap();
-        assert_eq!(d1.busy_pct, None);
-        let t_done1 = t0 + Duration::from_millis(10);
-        sched.mark_done(id1, Some(src1), t_done1);
-
-        std::fs::write(dir.join("stat"), "cpu  180 0 70 1150 0 0 0 0\n").unwrap();
-        let t1 = t_done1 + Duration::from_secs(2);
-        let mut due2 = sched.take_due(Some(0), &ids, false, t1, make);
-        assert_eq!(due2.len(), 1);
-        let (id2, mut src2) = due2.pop().unwrap();
-        let d2 = src2
-            .fetch()
-            .downcast::<crate::cards::monitor::CpuData>()
-            .unwrap();
-        assert_eq!(d2.busy_pct, Some(25));
-        sched.mark_done(id2, Some(src2), t1 + Duration::from_millis(10));
-
-        std::env::remove_var("INFYNITAE_PROC_DIR");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn config_source_fetches_once_per_open_with_no_timer() {
         let mut sched = FetchSchedule::default();
         let ids = [("windows", "config")];

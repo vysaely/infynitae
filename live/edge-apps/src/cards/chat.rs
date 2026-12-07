@@ -586,7 +586,6 @@ mod tests {
             windows: &[],
             notes: &[],
             list_above: false,
-            editing: false,
             room: f64::INFINITY,
         }
     }
@@ -668,7 +667,7 @@ mod tests {
         assert_eq!(provider::owner_of(&discord).unwrap().id(), "chat");
         assert_eq!(provider::owner_of(&flatpak_discord).unwrap().id(), "chat");
         assert_eq!(provider::owner_of(&telegram).unwrap().id(), "chat");
-        assert_eq!(provider::owner_of(&firefox).unwrap().id(), "simple");
+        assert!(provider::owner_of(&firefox).is_none());
     }
 
     #[test]

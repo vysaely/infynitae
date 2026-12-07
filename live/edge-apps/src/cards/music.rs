@@ -2081,7 +2081,6 @@ mod tests {
             windows: &[],
             notes: &[],
             list_above: false,
-            editing: false,
             room: f64::INFINITY,
         }
     }
@@ -2123,7 +2122,7 @@ mod tests {
             crate::provider::owner_of(&mpv).map(|p| p.id()),
             Some("music")
         );
-        assert_eq!(crate::provider::owner_of(&firefox).unwrap().id(), "simple");
+        assert!(crate::provider::owner_of(&firefox).is_none());
         let (p_untied, a_untied) = crate::provider::resolve("music", &[]).unwrap();
         assert_eq!(p_untied.id(), "music");
         assert!(a_untied.is_none());
