@@ -387,7 +387,7 @@ impl Dispatch<ZwlrVirtualPointerV1, VirtualPointerData> for WaylandState {
     ) {
         use zwlr_virtual_pointer_v1::Request;
         let queue = &mut state.virtual_input.queue;
-        let mut inner = data.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoisoned(&data.inner);
         let axis_of = |inner: &mut PointerInner| {
             *inner.axis.get_or_insert(Axis {
                 source: AxisSource::Continuous,
@@ -492,7 +492,7 @@ impl Dispatch<ZwlrVirtualPointerV1, VirtualPointerData> for WaylandState {
         _resource: &ZwlrVirtualPointerV1,
         data: &VirtualPointerData,
     ) {
-        let held = std::mem::take(&mut data.inner.lock().unwrap().held);
+        let held = std::mem::take(&mut crate::lock_unpoisoned(&data.inner).held);
         for button in held {
             state.virtual_input.queue.push(VirtualInput::Button {
                 button,

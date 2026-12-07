@@ -360,7 +360,7 @@ struct DrmGammaHandler {
 
 impl infynitae_wayland::gamma::GammaHandler for DrmGammaHandler {
     fn gamma_size(&self, output: OutputId) -> Option<u32> {
-        let map = self.screens.lock().unwrap();
+        let map = infynitae_wayland::lock_unpoisoned(&self.screens);
         map.get(&output).map(|s| s.gamma_size).filter(|&s| s > 0)
     }
 
@@ -371,7 +371,7 @@ impl infynitae_wayland::gamma::GammaHandler for DrmGammaHandler {
         green: &[u16],
         blue: &[u16],
     ) -> Result<(), infynitae_wayland::gamma::GammaSetError> {
-        let mut map = self.screens.lock().unwrap();
+        let mut map = infynitae_wayland::lock_unpoisoned(&self.screens);
         let Some(screen) = map.get_mut(&output) else {
             return Err(infynitae_wayland::gamma::GammaSetError);
         };
@@ -383,7 +383,7 @@ impl infynitae_wayland::gamma::GammaHandler for DrmGammaHandler {
     }
 
     fn reset_gamma(&mut self, output: OutputId) {
-        let mut map = self.screens.lock().unwrap();
+        let mut map = infynitae_wayland::lock_unpoisoned(&self.screens);
         if let Some(screen) = map.get_mut(&output) {
             screen.current_gamma = None;
             let (r, g, b) = &screen.original_gamma;
@@ -403,7 +403,7 @@ impl infynitae_wayland::output_power::OutputPowerHandler for DrmOutputPowerHandl
         output: OutputId,
         mode: infynitae_wayland::output_power::OutputPowerMode,
     ) {
-        self.pending.lock().unwrap().push((output, mode));
+        infynitae_wayland::lock_unpoisoned(&self.pending).push((output, mode));
     }
 }
 
@@ -931,7 +931,7 @@ pub fn run_console_with(
                 }
                 // Re-apply client's gamma ramp after VT switch
                 {
-                    let gamma_map = data.gamma_screens.lock().unwrap();
+                    let gamma_map = infynitae_wayland::lock_unpoisoned(&data.gamma_screens);
                     for screen in gamma_map.values() {
                         if let Some((r, g, b)) = &screen.current_gamma {
                             let _ = data.drm.device_fd().set_gamma(screen.crtc, r, g, b);
@@ -1408,7 +1408,9 @@ pub fn run_console_with(
         }
         apply_virtual_input(&mut data);
         // Process client requests to change screen power save modes
-        let pending_power: Vec<_> = data.pending_power.lock().unwrap().drain(..).collect();
+        let pending_power: Vec<_> = infynitae_wayland::lock_unpoisoned(&data.pending_power)
+            .drain(..)
+            .collect();
         for (output_id, mode) in pending_power {
             if let Some(s) = data.screens.iter_mut().find(|s| s.id == output_id) {
                 match mode {
@@ -1423,7 +1425,7 @@ pub fn run_console_with(
                         let _ = s.compositor.reset_state();
                         s.pending = false;
                         s.shows_locked = false;
-                        let gamma_map = data.gamma_screens.lock().unwrap();
+                        let gamma_map = infynitae_wayland::lock_unpoisoned(&data.gamma_screens);
                         if let Some(screen) = gamma_map.get(&output_id)
                             && let Some((r, g, b)) = &screen.current_gamma
                         {

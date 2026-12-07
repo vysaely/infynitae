@@ -145,7 +145,7 @@ impl Dispatch<ZwlrGammaControlManagerV1, ()> for WaylandState {
                     .gamma
                     .handler
                     .as_ref()
-                    .and_then(|h| h.lock().unwrap().gamma_size(output_id));
+                    .and_then(|h| crate::lock_unpoisoned(h).gamma_size(output_id));
 
                 let Some(size) = gamma_size.filter(|&s| s > 0) else {
                     let control = data_init.init(
@@ -216,7 +216,7 @@ impl Dispatch<ZwlrGammaControlV1, GammaControlUserData> for WaylandState {
                     .gamma
                     .handler
                     .as_ref()
-                    .and_then(|h| h.lock().unwrap().gamma_size(output_id))
+                    .and_then(|h| crate::lock_unpoisoned(h).gamma_size(output_id))
                 {
                     Some(s) if s > 0 => s,
                     _ => {
@@ -242,7 +242,7 @@ impl Dispatch<ZwlrGammaControlV1, GammaControlUserData> for WaylandState {
                 let blue = &ramps[2 * sz..3 * sz];
 
                 let res = if let Some(h) = state.gamma.handler.as_ref() {
-                    h.lock().unwrap().set_gamma(output_id, red, green, blue)
+                    crate::lock_unpoisoned(h).set_gamma(output_id, red, green, blue)
                 } else {
                     Err(GammaSetError)
                 };
@@ -270,7 +270,7 @@ impl Dispatch<ZwlrGammaControlV1, GammaControlUserData> for WaylandState {
         {
             state.gamma.active_controls.remove(&output_id);
             if let Some(h) = state.gamma.handler.as_ref() {
-                h.lock().unwrap().reset_gamma(output_id);
+                crate::lock_unpoisoned(h).reset_gamma(output_id);
             }
         }
     }

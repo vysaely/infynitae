@@ -13,7 +13,9 @@ it are in [DECISIONS.md](DECISIONS.md) ("Security and trust", 2026-10-31).
   real program file: the file its process runs (device and inode), never a name the program
   reports or a file name it could copy. A native app already runs with your rights (it can read
   your files and run commands), so for native apps the lists are a guard against mistakes and
-  surprises more than against attacks.
+  surprises more than against attacks. For the same reason, a native app can bind
+  `security-context-v1` and claim any sandbox app id: removing `native` from a list does not
+  isolate against a hostile native program.
 - **Infynitae's own helpers** (the edge, the lock screen, the wallpaper, the portal, the
   recorder, the polkit agent, as installed in `~/.local/bin`) always have what they need.
 - The files are looked up when the session starts and when the config changes. An update writes

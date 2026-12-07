@@ -49,7 +49,7 @@ fn user_activity(data: &mut LoopData) {
         }
         // Re-apply client's gamma ramp after DPMS wake
         {
-            let gamma_map = data.gamma_screens.lock().unwrap();
+            let gamma_map = infynitae_wayland::lock_unpoisoned(&data.gamma_screens);
             for screen in gamma_map.values() {
                 if let Some((r, g, b)) = &screen.current_gamma {
                     let _ = data.drm.device_fd().set_gamma(screen.crtc, r, g, b);

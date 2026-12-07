@@ -335,7 +335,7 @@ impl WaylandState {
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
                 .map(|d| {
-                    let d = d.lock().unwrap();
+                    let d = crate::lock_unpoisoned(d);
                     (
                         d.title.clone().unwrap_or_default(),
                         d.app_id.clone().unwrap_or_default(),
@@ -707,7 +707,7 @@ impl WaylandState {
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
                 .map(|d| {
-                    let d = d.lock().unwrap();
+                    let d = crate::lock_unpoisoned(d);
                     (d.title.clone(), d.app_id.clone())
                 })
                 .unwrap_or_default()
@@ -931,7 +931,11 @@ impl XdgShellHandler for WaylandState {
         }
         let seat = self.seat.clone();
         if let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) {
-            let kb = seat.get_keyboard().unwrap();
+            let Some(kb) = seat.get_keyboard() else {
+                grab.ungrab(PopupUngrabStrategy::All);
+                surface.send_popup_done();
+                return;
+            };
             if kb.is_grabbed()
                 && !(kb.has_grab(serial) || kb.has_grab(grab.previous_serial().unwrap_or(serial)))
             {

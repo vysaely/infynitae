@@ -147,7 +147,7 @@ impl WaylandState {
             }
         }
         session.done();
-        *data.size.lock().unwrap() = Some(size);
+        *crate::lock_unpoisoned(&data.size) = Some(size);
     }
 }
 
@@ -357,10 +357,10 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, FrameData> for WaylandState {
     ) {
         match request {
             ext_image_copy_capture_frame_v1::Request::AttachBuffer { buffer } => {
-                *data.buffer.lock().unwrap() = Some(buffer);
+                *crate::lock_unpoisoned(&data.buffer) = Some(buffer);
             }
             ext_image_copy_capture_frame_v1::Request::Capture => {
-                if std::mem::replace(&mut *data.captured.lock().unwrap(), true) {
+                if std::mem::replace(&mut *crate::lock_unpoisoned(&data.captured), true) {
                     frame.post_error(
                         ext_image_copy_capture_frame_v1::Error::AlreadyCaptured,
                         "capture was already sent",
@@ -371,7 +371,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, FrameData> for WaylandState {
                     frame.failed(FailureReason::Unknown);
                     return;
                 }
-                let Some(buffer) = data.buffer.lock().unwrap().clone() else {
+                let Some(buffer) = crate::lock_unpoisoned(&data.buffer).clone() else {
                     frame.post_error(
                         ext_image_copy_capture_frame_v1::Error::NoBuffer,
                         "capture without attach_buffer",
@@ -395,7 +395,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, FrameData> for WaylandState {
                     frame.failed(FailureReason::Unknown);
                     return;
                 }
-                if *session.size.lock().unwrap() != current {
+                if *crate::lock_unpoisoned(&session.size) != current {
                     // the target changed size: the client reallocates for the new constraints
                     frame.failed(FailureReason::BufferConstraints);
                     state.send_capture_constraints(&data.session, session);
@@ -426,7 +426,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, FrameData> for WaylandState {
                         s.output_name(output_id)
                     ),
                 });
-                state.screencopy.pending.lock().unwrap().push(PendingFrame {
+                crate::lock_unpoisoned(&state.screencopy.pending).push(PendingFrame {
                     frame: CaptureFrame::Ext(frame.clone()),
                     output_id,
                     buffer,

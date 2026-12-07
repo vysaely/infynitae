@@ -65,6 +65,12 @@ pub use handlers::FrameDone;
 pub use keyboard::PreemptionStrategy;
 pub use pointer::{TabletAxes, TabletEvent, TabletPadDescriptor, tablet_tool_button};
 
+/// Acquires a mutex, recovering the inner value if a previous holder panicked.
+/// Prevents one panic from cascading into repeated crashes on later lock acquisitions.
+pub fn lock_unpoisoned<T: ?Sized>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 use infynitae_core::Core;
 use infynitae_core::stage::ElementId;
 use smithay::desktop::{PopupManager, Window};
@@ -3290,5 +3296,22 @@ mod checkout_dir_tests {
         )
         .unwrap();
         assert_eq!(checkout_dir(home), PathBuf::from("/src/my infynitae"));
+    }
+
+    #[test]
+    fn lock_unpoisoned_recovers_after_panic() {
+        use std::sync::{Arc, Mutex};
+        let m = Arc::new(Mutex::new(1u32));
+        let m2 = Arc::clone(&m);
+        let res = std::thread::spawn(move || {
+            let mut g = m2.lock().unwrap();
+            *g = 42;
+            panic!("simulated panic while holding lock");
+        })
+        .join();
+        assert!(res.is_err());
+        assert!(m.is_poisoned());
+        let g = super::lock_unpoisoned(&m);
+        assert_eq!(*g, 42);
     }
 }

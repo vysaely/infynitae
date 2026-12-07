@@ -85,7 +85,7 @@ impl WaylandState {
         };
         smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
             if let Some(d) = states.data_map.get::<XdgToplevelSurfaceData>() {
-                let d = d.lock().unwrap();
+                let d = crate::lock_unpoisoned(d);
                 told.title = d.title.clone().unwrap_or_default();
                 told.app_id = d.app_id.clone().unwrap_or_default();
             }

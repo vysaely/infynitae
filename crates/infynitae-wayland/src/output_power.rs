@@ -69,7 +69,7 @@ impl OutputPowerState {
                 }
             }
             if let Some(h) = self.handler.as_ref() {
-                h.lock().unwrap().set_mode(output, mode);
+                crate::lock_unpoisoned(h).set_mode(output, mode);
             }
         }
     }

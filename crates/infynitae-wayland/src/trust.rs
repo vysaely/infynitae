@@ -357,21 +357,29 @@ fn helper_paths(home: Option<&Path>, name: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// Minimum gap between filesystem re-scans triggered by a refused native app.
+const RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The policy, shared by every gate; a config reload replaces it for the clients that bind after.
 /// A refusal is written to the journal, once per program and capability.
 #[derive(Clone, Default)]
-pub struct SharedPolicy(Arc<RwLock<Policy>>, crate::journal::Journal);
+pub struct SharedPolicy(
+    Arc<RwLock<Policy>>,
+    crate::journal::Journal,
+    Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+);
 
 impl SharedPolicy {
     pub fn set(&self, policy: Policy) {
         if let Ok(mut p) = self.0.write() {
             *p = policy;
         }
+        *crate::lock_unpoisoned(&self.2) = None;
     }
 
     /// The journal refusals are written to.
     pub fn with_journal(journal: crate::journal::Journal) -> SharedPolicy {
-        SharedPolicy(Arc::default(), journal)
+        SharedPolicy(Arc::default(), journal, Arc::default())
     }
 
     pub fn gate(&self, cap: Capability) -> Gate {
@@ -431,6 +439,14 @@ impl SharedPolicy {
         };
         if !current.names(path, cap) {
             return false;
+        }
+        let now = std::time::Instant::now();
+        {
+            let mut last = crate::lock_unpoisoned(&self.2);
+            if last.is_some_and(|t| now.duration_since(t) < RECHECK_INTERVAL) {
+                return false;
+            }
+            *last = Some(now);
         }
         let fresh = current.resolved_again();
         if fresh == current {
@@ -619,6 +635,49 @@ mod tests {
             path: Some(lock.clone()),
         };
         assert!(!shared.allows_identity(&impostor, Capability::Lock));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn refused_recheck_is_throttled_within_interval() {
+        let home =
+            std::env::temp_dir().join(format!("infynitae-trust-throttle-{}", std::process::id()));
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let lock = bin.join("infynitae-lock");
+        std::fs::write(&lock, b"old").unwrap();
+
+        let shared = SharedPolicy::default();
+        shared.set(Policy::from_lists(Some(&home), []));
+
+        // First refusal triggers a re-scan and records the timestamp.
+        let impostor = Identity::Native {
+            exe: FileId::of(Path::new("/bin/sh")),
+            path: Some(lock.clone()),
+        };
+        assert!(!shared.allows_identity(&impostor, Capability::Lock));
+
+        // Immediately replacing the helper on disk is NOT re-scanned while inside RECHECK_INTERVAL.
+        let new_file = bin.join("infynitae-lock.new");
+        std::fs::write(&new_file, b"new").unwrap();
+        std::fs::rename(&new_file, &lock).unwrap();
+        let updated = Identity::Native {
+            exe: FileId::of(&lock),
+            path: Some(lock.clone()),
+        };
+        assert!(
+            !shared.allows_identity(&updated, Capability::Lock),
+            "throttled within RECHECK_INTERVAL"
+        );
+
+        // Once the throttle window elapses, re-resolution runs and allows the updated binary.
+        *crate::lock_unpoisoned(&shared.2) = Some(
+            std::time::Instant::now() - RECHECK_INTERVAL - std::time::Duration::from_millis(10),
+        );
+        assert!(
+            shared.allows_identity(&updated, Capability::Lock),
+            "re-resolved after RECHECK_INTERVAL"
+        );
         std::fs::remove_dir_all(&home).ok();
     }
 }
