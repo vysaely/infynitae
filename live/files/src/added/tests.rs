@@ -492,6 +492,10 @@ fn flatpak_files_install_for_the_user_and_uninstall() {
     assert!(s
         .calls()
         .contains("flatpak uninstall --user --assumeyes --noninteractive org.example.Bundle\n"));
+    // flatpak's own uninstall takes a runtime only once it is end-of-life
+    assert!(s
+        .calls()
+        .contains("flatpak uninstall --user --unused --assumeyes --noninteractive\n"));
 
     let named = s.file(
         "r.flatpakref",
