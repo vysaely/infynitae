@@ -36,3 +36,7 @@ strip = true
 
 # not a member of the compositor's workspace
 [workspace]
+
+[package.metadata.cargo-machete]
+# used by ../winapp/src/icon.rs included via #[path] from src/main.rs
+ignored = ["png"]

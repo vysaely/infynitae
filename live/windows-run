@@ -67,7 +67,7 @@ pick_proton() {
 # Documents, /tmp, an XDG user folder, a filesystem root or the top of a mounted drive.
 broad_folder() {
     local dir="$1" d
-    case "$dir" in / | "$HOME" | "$HOME"/Downloads | "$HOME"/Desktop | "$HOME"/Documents | /tmp) return 0 ;; esac
+    case "$dir" in / | "$HOME" | "$HOME"/Downloads | "$HOME"/Desktop | "$HOME"/Documents | "$HOME"/Pictures | "$HOME"/Videos | "$HOME"/Music | /tmp) return 0 ;; esac
     if [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs" ]; then
         # the file is a list of XDG_*_DIR="$HOME/..." lines, meant to be sourced
         while IFS= read -r d; do
