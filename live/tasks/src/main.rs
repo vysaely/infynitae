@@ -3,6 +3,7 @@
 //! app's use over 30 days; its Settings pages change the config. Started again, it focuses the
 //! open window.
 
+mod about;
 mod actions;
 mod apps;
 // the Files app's drawing and theme code (live/files), built into this binary as it is there;

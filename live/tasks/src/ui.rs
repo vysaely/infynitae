@@ -2,6 +2,7 @@
 //! the pages on the left, then the page's cards, or the search's results. Returns where each
 //! control is, for the pointer.
 
+use crate::about;
 use crate::apps::{Group, Kind};
 use crate::draw::{self, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
 use crate::history::{self, History, Use};
@@ -9,9 +10,10 @@ use crate::lists::{Service, Source, StartItem, Verb};
 use crate::look::{Look, Rgba};
 use crate::procs::{Details, Proc};
 use crate::settings::{self as edits, Edit};
-use crate::state::{Answer, Column, Hit, Line, Row, State, TABS};
+use crate::state::{Act, Answer, Column, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
+use infynitae_settings::config::is_on;
 use infynitae_settings::pages::{self, keys, Page};
 use infynitae_settings::search::Group as Heading;
 use infynitae_settings::After;
@@ -1321,13 +1323,95 @@ fn row_note(state: &State, r: &pages::Row) -> String {
     r.says.into()
 }
 
+/// The About page's facts, the updates and its buttons, above its one row; returns where the
+/// rows start.
+fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top: f64) -> f64 {
+    let look = p.look;
+    let (tx, vx, right) = (x + INSET_X, x + INSET_X + 140.0, x + w - INSET_X);
+    let Some(a) = &state.about else {
+        p.text(tx, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        return top + LINE_H;
+    };
+    let sys = facts.system;
+    let cpu = (sys.cpu_name.as_ref()).map(|n| format!("{n}, {} threads", sys.threads));
+    let mem = (sys.now.mem.2 > 0).then(|| bytes(sys.now.mem.2 * 1024));
+    let rows = [
+        ("System", a.system.clone()),
+        ("Processor", cpu),
+        ("Memory", mem),
+        ("Graphics", sys.gpu_name.clone()),
+        ("Infynitae", a.version.clone()),
+        ("Time zone", a.time_zone.clone()),
+    ];
+    let mut y = top;
+    // a fact nothing could read is left out
+    for (name, value) in rows.iter().filter_map(|(n, v)| Some((n, v.as_ref()?))) {
+        p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, name);
+        p.text(vx, y + 7.0, right - vx, SIZE_BODY, look.text, value);
+        y += LINE_H;
+    }
+    // the status file stays as it was when the checks were turned off
+    let checking = (state.config.as_ref()).is_none_or(|c| is_on(c.value("UPDATE_CHECK")));
+    let words = if checking {
+        about::updates_words(&a.updates)
+    } else {
+        String::new()
+    };
+    let u = a.updates;
+    let waiting = checking && u.system.unwrap_or(0) + u.infynitae.unwrap_or(0) > 0;
+    p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, "Updates");
+    p.text(
+        vx,
+        y + 7.0,
+        right - vx - 100.0,
+        SIZE_BODY,
+        look.text,
+        &words,
+    );
+    let update = if waiting {
+        strong("Update", look.accent_text)
+    } else {
+        quiet("Update", look.text)
+    };
+    p.button(right, y + 7.0, Side::Right, update, Hit::Run(Act::Update));
+    y += LINE_H + 8.0;
+    let mut bx = tx;
+    let undo = (a.last_change.as_ref()).map(|(k, old)| about::undo_words(k, old));
+    let buttons = [
+        Some(("Open the config file".to_string(), Act::OpenConfig)),
+        Some(("Save my settings".to_string(), Act::Save)),
+        undo.map(|u| (u, Act::Undo)),
+    ];
+    for (word, act) in buttons.iter().flatten() {
+        bx += p.button(
+            bx,
+            y + 7.0,
+            Side::Left,
+            quiet(word, look.text),
+            Hit::Run(*act),
+        ) + 24.0;
+    }
+    y += LINE_H;
+    if let Some(name) = &a.saved {
+        let saved = format!("Last saved to Documents/Infynitae/{name}");
+        p.text(tx, y + 4.0, right - tx, SIZE_SMALL, look.muted, &saved);
+        y += LINE_H;
+    }
+    y + 8.0
+}
+
 /// The open Settings page: its rows under their headings, each with its control at the right.
-fn settings_page(p: &mut Paint, state: &State, x: f64, w: f64, h: f64) {
+fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) {
     let look = p.look;
     let y = PAD;
     p.card(x, y, w, h);
     p.title(x, y, w, state.tab.title(), "");
     let top = y + 50.0;
+    let top = if state.tab == Page::About {
+        about_facts(p, state, facts, x, w, top)
+    } else {
+        top
+    };
     let bottom = y + h - 8.0;
     p.hits.page = ((bottom - top) / SETTING_H).floor().max(1.0) as usize;
     let Some(cfg) = &state.config else {
@@ -1655,7 +1739,7 @@ pub fn render(
             Page::Startup | Page::Services | Page::History => {
                 entry_list(&mut p, state, facts, x, w, h)
             }
-            _ => settings_page(&mut p, state, x, w, h),
+            _ => settings_page(&mut p, state, facts, x, w, h),
         }
         p.hits
     })
@@ -1897,6 +1981,31 @@ mod tests {
                     .unwrap_or_else(|| panic!("{page:?}: no {hit:?} drawn"));
                 assert_eq!(hits.at(x, y), Some(hit));
             }
+        }
+    }
+
+    #[test]
+    fn about_draws_its_facts_and_each_button_where_its_click_lands() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::About);
+        state.about = Some(about::About {
+            system: Some("CachyOS, kernel 7.3.7".into()),
+            last_change: Some(("DARK".into(), "true".into())),
+            ..Default::default()
+        });
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        let acts = [Act::Update, Act::OpenConfig, Act::Save, Act::Undo];
+        for hit in acts
+            .map(Hit::Run)
+            .into_iter()
+            .chain([Hit::Switch("UPDATE_CHECK")])
+        {
+            let (x, y) = hits.center_of(hit).unwrap_or_else(|| panic!("no {hit:?}"));
+            assert_eq!(hits.at(x, y), Some(hit));
         }
     }
 

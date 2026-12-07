@@ -3,6 +3,7 @@
 //! changes, and a one-second timer that reads the system. The timer stops while the compositor
 //! sends no frame callback, which is while the window is not on any screen.
 
+use crate::about::{self, About};
 use crate::actions;
 use crate::apps::{application_dirs, group, Desktop};
 use crate::history::{self, History};
@@ -11,7 +12,7 @@ use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
 use crate::procs::{read_details, Details, Machine, ProcReader};
 use crate::settings;
-use crate::state::{Effect, Hit, Press, State};
+use crate::state::{Act, Effect, Hit, Press, State};
 use crate::system::{space, Lines, SystemReader};
 use crate::ui::{self, Facts, Hits, MIN_H, MIN_W};
 use infynitae_settings::config::{
@@ -77,6 +78,8 @@ enum Loaded {
     Changed(Option<String>),
     /// the keys pressed for a shortcut; none when the capture was cancelled
     Captured(Result<Option<String>, String>),
+    /// the About page's facts, after what ran before them failed, if it did
+    About(Result<About, String>, Option<String>),
 }
 
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
@@ -92,11 +95,17 @@ fn load(
         let loaded = match tab {
             Page::Services => Loaded::Services(lists::read_services(), failed),
             Page::History => Loaded::History(history::read()),
+            Page::About => Loaded::About(read_about(), failed),
             _ => Loaded::Startup(lists::read_startup(), failed),
         };
         // the window closed while this ran: nobody is left to tell
         let _ = tx.send(loaded);
     });
+}
+
+fn read_about() -> Result<About, String> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+    Ok(about::read(&home, &checkout_dir(&home)))
 }
 
 /// The owner's config file, and the checkout's `config/config` with the shipped defaults.
@@ -123,12 +132,12 @@ fn read_config(state: &mut State, procs: &[crate::procs::Proc]) -> Result<(), St
     Ok(())
 }
 
-/// Opens the owner's config file in EDITOR, at `key`'s line when the file has one.
-fn open_config_at(key: &str) -> Result<(), String> {
+/// Opens the owner's config file in EDITOR, at `key`'s line when there is one and the file has it.
+fn open_config_at(key: Option<&str>) -> Result<(), String> {
     let (config, _, _) = config_paths()?;
     let line = std::fs::read_to_string(&config)
         .ok()
-        .and_then(|t| parse_user_lines(&t).get(key).copied());
+        .and_then(|t| parse_user_lines(&t).get(key?).copied());
     let editor = std::env::var("EDITOR").ok();
     actions::open_shell(
         &open_file_command(editor.as_deref(), &config, line),
@@ -598,6 +607,16 @@ impl App {
                 Some(failed.unwrap_or(e))
             }
             Loaded::History(Err(e)) => Some(e),
+            // an undo changes the config: read again with the facts
+            Loaded::About(about, failed) => match about {
+                Ok(a) => {
+                    self.state.about = Some(a);
+                    read_config(&mut self.state, &self.readers.procs.procs)
+                        .err()
+                        .or(failed)
+                }
+                Err(e) => Some(failed.unwrap_or(e)),
+            },
             // the file is read again: what was shown at once is now what it holds
             Loaded::Changed(failed) => read_config(&mut self.state, &self.readers.procs.procs)
                 .err()
@@ -653,7 +672,8 @@ impl App {
                     std::thread::spawn(move || {
                         let failed = changes.iter().find_map(|c| {
                             let line = change_command(&c.key, c.old.as_deref(), &c.new, c.after);
-                            actions::change_setting(&c.key, &line).err()
+                            actions::run_waiting(&line, &format!("Could not change {}", c.key))
+                                .err()
                         });
                         // the window closed while this ran: nobody is left to tell
                         let _ = tx.send(Loaded::Changed(failed));
@@ -667,7 +687,34 @@ impl App {
                     });
                     None
                 }
-                Effect::OpenFile(key) => open_config_at(&key).err(),
+                Effect::OpenFile(key) => open_config_at(Some(&key)).err(),
+                Effect::Run(Act::Update) => {
+                    actions::open_shell(about::UPDATE_COMMAND, "the terminal").err()
+                }
+                Effect::Run(Act::OpenConfig) => open_config_at(None).err(),
+                Effect::Run(Act::Save) => {
+                    load(&self.loads, Page::About, || {
+                        actions::run_waiting(about::SAVE_COMMAND, "Could not save the settings")
+                    });
+                    None
+                }
+                Effect::Run(Act::Undo) => {
+                    if let Some((key, old)) = self
+                        .state
+                        .about
+                        .as_ref()
+                        .and_then(|a| a.last_change.clone())
+                    {
+                        load(&self.loads, Page::About, move || {
+                            let line = about::undo_command(&key, &old);
+                            actions::run_waiting(
+                                &line,
+                                &format!("Could not undo the change of {key}"),
+                            )
+                        });
+                    }
+                    None
+                }
                 Effect::Log(i) => self
                     .state
                     .services

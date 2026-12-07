@@ -81,21 +81,19 @@ pub fn open_shell(line: &str, what: &str) -> Result<(), String> {
     start(c, what)
 }
 
-/// Runs a Settings change (`config::change_command`) and waits for it: call it off the window's
-/// thread.
-pub fn change_setting(key: &str, line: &str) -> Result<(), String> {
+/// Runs a shell line and waits for it (a Settings change, a save, an undo): call it off the
+/// window's thread. `what` says what failed ("Could not change DARK").
+pub fn run_waiting(line: &str, what: &str) -> Result<(), String> {
     let status = Command::new("sh")
         .arg("-c")
         .arg(line)
         .stdin(Stdio::null())
         .status()
-        .map_err(|e| format!("Could not change {key}: {e}"))?;
+        .map_err(|e| format!("{what}: {e}"))?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "Could not change {key}: live/settings.sh or the reload after it ended with {status}"
-        ))
+        Err(format!("{what}: the command ended with {status}"))
     }
 }
 

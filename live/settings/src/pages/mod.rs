@@ -2,6 +2,7 @@
 
 use crate::{After, Control, FoundSetting, HideRule, LookControl};
 
+pub mod about;
 pub mod advanced;
 pub mod apps;
 pub mod display;
@@ -33,10 +34,11 @@ pub enum Page {
     Lock,
     Privacy,
     Advanced,
+    About,
 }
 
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::Processes,
         Page::Performance,
         Page::Startup,
@@ -53,6 +55,7 @@ impl Page {
         Page::Lock,
         Page::Privacy,
         Page::Advanced,
+        Page::About,
     ];
 
     /// The name `--page` takes; Settings pages keep their edge card's id where there was one.
@@ -74,6 +77,7 @@ impl Page {
             Page::Lock => "lock",
             Page::Privacy => "privacy",
             Page::Advanced => "advanced",
+            Page::About => "about",
         }
     }
 
@@ -99,6 +103,7 @@ impl Page {
             Page::Lock => "Lock and sleep",
             Page::Privacy => "Privacy",
             Page::Advanced => "Advanced",
+            Page::About => "About and updates",
         }
     }
 
@@ -110,7 +115,7 @@ impl Page {
         )
     }
 
-    /// Other words people use for a Tasks page; the Settings pages' rows carry their own.
+    /// Other words people use for a Tasks page or About; the other pages' rows carry their own.
     pub fn also(self) -> &'static [&'static str] {
         match self {
             Page::Processes => &["task manager", "apps", "end task", "kill", "programs"],
@@ -118,6 +123,15 @@ impl Page {
             Page::Startup => &["autostart", "login items"],
             Page::Services => &["systemd", "units", "daemons"],
             Page::History => &["app usage", "cpu time", "gpu time"],
+            Page::About => &[
+                "this pc",
+                "version",
+                "kernel",
+                "system information",
+                "export settings",
+                "import settings",
+                "backup",
+            ],
             _ => &[],
         }
     }
@@ -209,7 +223,7 @@ fn app(f: &'static FoundSetting) -> Row {
 
 /// Every setting row of every table, in page order.
 pub fn rows() -> impl Iterator<Item = Row> {
-    let tables: [(Page, &'static [crate::Setting]); 9] = [
+    let tables: [(Page, &'static [crate::Setting]); 10] = [
         (Page::Display, display::TABLE),
         (Page::Windows, windows::TABLE),
         (Page::Input, input::TABLE),
@@ -219,6 +233,7 @@ pub fn rows() -> impl Iterator<Item = Row> {
         (Page::Lock, lock::TABLE),
         (Page::Privacy, privacy::TABLE),
         (Page::Advanced, advanced::TABLE),
+        (Page::About, about::TABLE),
     ];
     let looks: [(&'static str, &'static [crate::LookRow]); 3] = [
         ("", look::TABLE_APPEARANCE),

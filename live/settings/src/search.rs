@@ -52,15 +52,22 @@ pub struct Found<T> {
     pub item: T,
 }
 
-/// The settings and the Tasks pages, as candidates for `rank`.
+/// The settings, the Tasks pages and About (its facts are no rows), as candidates for `rank`.
 pub fn index() -> impl Iterator<Item = (Group, Static)> {
     pages::rows()
         .map(|e| (Group::Settings, Static::Setting(e)))
         .chain(
             Page::ALL
                 .into_iter()
-                .filter(|p| p.is_task())
-                .map(|p| (Group::Tasks, Static::Page(p))),
+                .filter(|p| p.is_task() || *p == Page::About)
+                .map(|p| {
+                    let group = if p.is_task() {
+                        Group::Tasks
+                    } else {
+                        Group::Settings
+                    };
+                    (group, Static::Page(p))
+                }),
         )
 }
 
@@ -252,6 +259,14 @@ mod tests {
         assert!(found
             .iter()
             .any(|f| matches!(f.item, Static::Setting(e) if e.key == "SYSTEM_MONITOR")));
+    }
+
+    #[test]
+    fn kernel_finds_the_about_page_among_settings() {
+        let found = top("kernel");
+        assert!(found
+            .iter()
+            .any(|f| f.group == Group::Settings && matches!(f.item, Static::Page(Page::About))));
     }
 
     #[test]

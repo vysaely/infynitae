@@ -1,6 +1,7 @@
 //! What the window shows and what a key or click does to it. No Wayland and no signals here: a
 //! change that reaches past the window is returned as an [`Effect`].
 
+use crate::about::About;
 use crate::apps::{Group, Key, Kind};
 use crate::history::History;
 use crate::lists::{Service, Startup, Verb};
@@ -91,6 +92,17 @@ pub enum Effect {
     /// an index into the services
     Service(usize, Verb),
     Log(usize),
+    Run(Act),
+}
+
+/// The About page's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Update,
+    OpenConfig,
+    Save,
+    /// the last Settings change, back to the value before it
+    Undo,
 }
 
 /// What a click lands on.
@@ -124,6 +136,7 @@ pub enum Hit {
     Capture(&'static str),
     /// give the shortcut in [`State::conflict`] its keys, and the other one this one's
     Swap,
+    Run(Act),
 }
 
 /// Keys just taken for a shortcut that another shortcut uses.
@@ -192,6 +205,8 @@ pub struct State {
     /// the shortcut waiting for the next keys pressed
     pub capturing: Option<&'static str>,
     pub conflict: Option<Conflict>,
+    /// the About page's facts, read each time it opens
+    pub about: Option<About>,
 }
 
 fn by(column: Column, a: &Group, b: &Group) -> Ordering {
@@ -240,6 +255,7 @@ impl State {
             waiting: Vec::new(),
             capturing: None,
             conflict: None,
+            about: None,
         }
     }
 
@@ -379,6 +395,8 @@ impl State {
         match tab {
             Page::Startup | Page::Services | Page::History => vec![Effect::Load(tab)],
             Page::Processes | Page::Performance => Vec::new(),
+            Page::About if self.config.is_none() => vec![Effect::Load(tab), Effect::ReadConfig],
+            Page::About => vec![Effect::Load(tab)],
             _ if self.config.is_none() => vec![Effect::ReadConfig],
             _ => Vec::new(),
         }
@@ -801,6 +819,7 @@ impl State {
                 self.choose_parent(procs);
                 None
             }
+            Hit::Run(act) => Some(Effect::Run(act)),
             Hit::OpenFolder => self
                 .selected_group()
                 .and_then(|g| g.procs.first())
@@ -1215,6 +1234,27 @@ pub mod tests {
             [Effect::Load(Page::History)]
         );
         assert!(s.click(Hit::Tab(Page::Performance), &procs).is_empty());
+    }
+
+    #[test]
+    fn about_reads_its_facts_each_time_it_opens_and_its_buttons_run() {
+        let (mut s, procs) = sample();
+        assert_eq!(
+            s.click(Hit::Tab(Page::About), &procs),
+            [Effect::Load(Page::About), Effect::ReadConfig]
+        );
+        let (mut s, procs) = with_config();
+        for _ in 0..2 {
+            assert_eq!(
+                s.click(Hit::Tab(Page::About), &procs),
+                [Effect::Load(Page::About)]
+            );
+            s.click(Hit::Tab(Page::Processes), &procs);
+        }
+        assert_eq!(
+            s.click(Hit::Run(Act::Undo), &procs),
+            [Effect::Run(Act::Undo)]
+        );
     }
 
     fn row_of(s: &State, name: &str) -> usize {
