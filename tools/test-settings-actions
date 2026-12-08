@@ -114,4 +114,31 @@ cases_result=$(
 )
 check "config.sh parses config-cases, renames, and broken lines under set -e" "$cases_result" "ok"
 
+# FILE_MANAGER changes sync inode/directory via xdg-mime (both set and unset)
+H_FM="$TMP/h_fm"
+CFG_FM="$H_FM/.config/infynitae/config"
+FM_BIN="$TMP/fm-bin"
+FM_LOG="$TMP/xdg-mime.log"
+mkdir -p "$H_FM/.config/infynitae" "$H_FM/.local/share/applications" "$FM_BIN"
+: > "$H_FM/.local/share/applications/infynitae-files.desktop"
+printf '#!/bin/sh\nexit 0\n' > "$FM_BIN/infynitae-files"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$FM_LOG" > "$FM_BIN/xdg-mime"
+chmod +x "$FM_BIN/infynitae-files" "$FM_BIN/xdg-mime"
+
+PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
+    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "infynitae-files" >/dev/null 2>&1
+check "set FILE_MANAGER syncs inode/directory via xdg-mime" \
+    "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infynitae-files.desktop inode/directory"
+
+: > "$FM_LOG"
+PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
+    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "yazi" >/dev/null 2>&1
+check "set FILE_MANAGER to terminal-only manager skips xdg-mime cleanly" \
+    "$([ -s "$FM_LOG" ] && echo called || echo skipped)" "skipped"
+
+PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
+    sh "$REPO_DIR/live/settings.sh" unset FILE_MANAGER >/dev/null 2>&1
+check "unset FILE_MANAGER syncs auto default via xdg-mime" \
+    "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infynitae-files.desktop inode/directory"
+
 exit $fail

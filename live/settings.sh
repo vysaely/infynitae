@@ -1292,6 +1292,47 @@ key_needs_apply() {
     esac
 }
 
+# Syncs inode/directory in xdg-mime when FILE_MANAGER changes (Settings -> Apps -> Files or CLI).
+# Skips silently if xdg-mime is missing or the chosen manager has no .desktop file (e.g. yazi, lf).
+sync_file_manager_mime() {
+    command -v xdg-mime >/dev/null 2>&1 || return 0
+    _fm="${1:-auto}"
+    case "$_fm" in
+        ""|auto)
+            _fm=""
+            for _cand in infynitae-files yazi lf thunar nemo dolphin pcmanfm-qt; do
+                if command -v "$_cand" >/dev/null 2>&1; then
+                    _fm="$_cand"
+                    break
+                fi
+            done
+            ;;
+    esac
+    [ -n "$_fm" ] || return 0
+    _cmd="${_fm%% *}"
+    _cmd="${_cmd##*/}"
+    _desktop=""
+    case "$_cmd" in
+        infynitae-files) _cands="infynitae-files.desktop" ;;
+        thunar)          _cands="thunar.desktop" ;;
+        nemo)            _cands="nemo.desktop" ;;
+        dolphin)         _cands="org.kde.dolphin.desktop dolphin.desktop" ;;
+        pcmanfm-qt)      _cands="pcmanfm-qt.desktop" ;;
+        pcmanfm)         _cands="pcmanfm.desktop" ;;
+        nautilus)        _cands="org.gnome.Nautilus.desktop nautilus.desktop" ;;
+        caja)            _cands="caja.desktop" ;;
+        *)               _cands="${_cmd}.desktop" ;;
+    esac
+    for _cand_d in $_cands; do
+        if [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$_cand_d" ] \
+            || [ -f "/usr/share/applications/$_cand_d" ]; then
+            _desktop="$_cand_d"
+            break
+        fi
+    done
+    [ -n "$_desktop" ] && xdg-mime default "$_desktop" inode/directory >/dev/null 2>&1 || true
+}
+
 cmd_set() {
     KEY="${1:-}"
     VAL="${2:-}"
@@ -1343,6 +1384,9 @@ cmd_set() {
     fi
 
     echo "==> Updated $KEY in $CONFIG_FILE"
+    if [ "$KEY" = "FILE_MANAGER" ]; then
+        sync_file_manager_mime "$VAL"
+    fi
     if key_needs_apply "$KEY"; then
         load_config
         apply_defaults
@@ -1515,6 +1559,9 @@ case "$1" in
             tmp=$(mktemp "${CONFIG_FILE}.tmp.XXXXXX")
             sed "s/^$1=/# $1=/" "$CONFIG_FILE" > "$tmp" && mv -f "$tmp" "$CONFIG_FILE"
             eval "unset $1"
+            if [ "$1" = "FILE_MANAGER" ]; then
+                sync_file_manager_mime "auto"
+            fi
             if key_needs_apply "$1"; then
                 load_config
                 apply_defaults
