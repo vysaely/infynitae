@@ -6,6 +6,7 @@ use crate::added;
 use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
+use crate::manager::dnd::{default_drop_is_copy, resolve_drop_target, DropTarget};
 use crate::manager::drives::{
     load_system_drives, spawn_eject_drive, spawn_format_drive, spawn_mount_drive,
     DriveActionResult, MountWatcher,
@@ -29,9 +30,9 @@ use crate::thumbs::{default_thumb_cache_dir, ThumbLoaded, ThumbWorker};
 use crate::ui::CursorKind;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
-use smithay_client_toolkit::data_device_manager::data_offer::DataOfferHandler;
+use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::data_device_manager::data_source::{
-    CopyPasteSource, DataSourceHandler,
+    CopyPasteSource, DataSourceHandler, DragSource,
 };
 use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -70,6 +71,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::{
     wl_data_device, wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
 };
@@ -88,6 +90,7 @@ use wayland_protocols::wp::viewporter::client::{
 
 const DOUBLE_CLICK_MS: u64 = 400;
 const DOUBLE_CLICK_PX: f64 = 6.0;
+const DRAG_START_PX: f64 = 8.0;
 const MAX_CLIPBOARD_BYTES: usize = 256 * 1024;
 
 enum WorkerMsg {
@@ -106,6 +109,11 @@ enum WorkerMsg {
     Job(JobEvent),
     PasteText(String),
     PasteFiles(ClipboardMode, Vec<PathBuf>),
+    DropFiles {
+        paths: Vec<PathBuf>,
+        dest: PathBuf,
+        copy: bool,
+    },
     MountsChanged,
     DriveActionDone(DriveActionResult),
     AppsDone(PathBuf, Result<added::Done, String>),
@@ -263,6 +271,11 @@ struct ManagerApp {
     data_device: Option<DataDevice>,
     copy_source: Option<CopyPasteSource>,
     clipboard_payload: ClipboardPayload,
+    drag_source: Option<DragSource>,
+    drag_paths: Vec<PathBuf>,
+    drag_press: Option<(f64, f64, u32)>,
+    dnd_target: Option<DropTarget>,
+    dnd_selected_action: DndAction,
     last_serial: u32,
     pointer_enter_serial: u32,
     last_cursor: Option<CursorKind>,
@@ -515,6 +528,11 @@ pub fn run_manager_window(
         data_device: None,
         copy_source: None,
         clipboard_payload: ClipboardPayload::Text(String::new()),
+        drag_source: None,
+        drag_paths: Vec::new(),
+        drag_press: None,
+        dnd_target: None,
+        dnd_selected_action: DndAction::None,
         last_serial: 0,
         pointer_enter_serial: 0,
         last_cursor: None,
@@ -637,6 +655,11 @@ impl ManagerApp {
             }
             WorkerMsg::PasteFiles(mode, paths) => {
                 let fx = self.state.start_paste_job(mode, paths);
+                self.apply_effects(fx);
+                self.dirty = true;
+            }
+            WorkerMsg::DropFiles { paths, dest, copy } => {
+                let fx = self.state.start_drop_transfer(paths, dest, copy);
                 self.apply_effects(fx);
                 self.dirty = true;
             }
@@ -1034,6 +1057,7 @@ impl ManagerApp {
                     lw as f64,
                     lh as f64,
                     self.hover_pos,
+                    self.dnd_target.as_ref().map(|t| t.rect),
                 )
             };
             surf.flush();
@@ -1088,6 +1112,7 @@ impl ManagerApp {
 
     fn handle_left_click(&mut self, pos: (f64, f64), serial: u32) {
         self.last_serial = serial;
+        self.drag_press = None;
         let hit = self.hits.hit_test(pos.0, pos.1).cloned();
         let Some(hit) = hit else {
             if self.state.context_menu.is_some() {
@@ -1184,6 +1209,14 @@ impl ManagerApp {
                         at: now,
                         pos,
                     });
+                    let can_drag = self
+                        .state
+                        .current_tab()
+                        .pane(pane)
+                        .is_some_and(|p| !p.in_trash());
+                    if can_drag {
+                        self.drag_press = Some((pos.0, pos.1, serial));
+                    }
                     self.state.click_row(pane, vi, mods)
                 }
             }
@@ -1307,6 +1340,84 @@ impl ManagerApp {
                 draw::text_x_to_index(&cr, size, ti.as_str(), local_x + scroll)
             });
             ti.set_cursor(idx, self.modifiers.shift);
+        }
+    }
+
+    fn maybe_start_drag(&mut self, pos: (f64, f64)) {
+        let Some((px, py, serial)) = self.drag_press else {
+            return;
+        };
+        let dx = pos.0 - px;
+        let dy = pos.1 - py;
+        if dx * dx + dy * dy < DRAG_START_PX * DRAG_START_PX {
+            return;
+        }
+        self.drag_press = None;
+
+        let paths: Vec<PathBuf> = self
+            .state
+            .active_pane()
+            .selected_entries()
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let (Some(ddm), Some(dd)) = (&self.data_device_mgr, &self.data_device) else {
+            return;
+        };
+        let source = ddm.create_drag_and_drop_source(
+            &self.qh,
+            ["text/uri-list", "text/plain;charset=utf-8", "text/plain"],
+            DndAction::Copy | DndAction::Move,
+        );
+        source.start_drag(dd, self.window.wl_surface(), None, serial);
+        self.drag_paths = paths;
+        self.drag_source = Some(source);
+    }
+
+    fn update_dnd_hover(&mut self, x: f64, y: f64) {
+        let Some(offer) = self
+            .data_device
+            .as_ref()
+            .and_then(|dd| dd.data().drag_offer())
+        else {
+            return;
+        };
+        let has_uri_list =
+            offer.with_mime_types(|mimes| mimes.iter().any(|m| m == "text/uri-list"));
+        if !has_uri_list {
+            offer.accept_mime_type(offer.serial, None);
+            offer.set_actions(DndAction::None, DndAction::None);
+            if self.dnd_target.take().is_some() {
+                self.dirty = true;
+            }
+            return;
+        }
+
+        let target = resolve_drop_target(x, y, &self.state, &self.hits);
+        if let Some(ref tgt) = target {
+            offer.accept_mime_type(offer.serial, Some("text/uri-list".to_string()));
+            let prefer_copy = if !self.drag_paths.is_empty() {
+                default_drop_is_copy(&self.drag_paths, &tgt.dest, self.modifiers.ctrl)
+            } else {
+                self.modifiers.ctrl
+            };
+            let preferred = if prefer_copy {
+                DndAction::Copy
+            } else {
+                DndAction::Move
+            };
+            offer.set_actions(DndAction::Copy | DndAction::Move, preferred);
+        } else {
+            offer.accept_mime_type(offer.serial, None);
+            offer.set_actions(DndAction::None, DndAction::None);
+        }
+
+        if self.dnd_target != target {
+            self.dnd_target = target;
+            self.dirty = true;
         }
     }
 
@@ -1604,11 +1715,13 @@ impl PointerHandler for ManagerApp {
                 }
                 PointerEventKind::Leave { .. } => {
                     self.hover_pos = None;
+                    self.drag_press = None;
                     self.last_cursor = None;
                     self.dirty = true;
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover_pos = Some(ev.position);
+                    self.maybe_start_drag(ev.position);
                     if let Some(menu) = self.state.context_menu.as_mut() {
                         menu.selected = None;
                     }
@@ -1662,7 +1775,9 @@ impl PointerHandler for ManagerApp {
                         }
                     }
                 }
-                PointerEventKind::Release { .. } => {}
+                PointerEventKind::Release { .. } => {
+                    self.drag_press = None;
+                }
             }
         }
     }
@@ -1680,20 +1795,28 @@ impl DataDeviceHandler for ManagerApp {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
-        _: f64,
-        _: f64,
+        x: f64,
+        y: f64,
         _: &wl_surface::WlSurface,
     ) {
+        self.dnd_selected_action = DndAction::None;
+        self.update_dnd_hover(x, y);
     }
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {
+        self.dnd_selected_action = DndAction::None;
+        if self.dnd_target.take().is_some() {
+            self.dirty = true;
+        }
+    }
     fn motion(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
-        _: f64,
-        _: f64,
+        x: f64,
+        y: f64,
     ) {
+        self.update_dnd_hover(x, y);
     }
     fn selection(
         &mut self,
@@ -1708,6 +1831,48 @@ impl DataDeviceHandler for ManagerApp {
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
     ) {
+        let target = self.dnd_target.take();
+        let selected_action = self.dnd_selected_action;
+        self.dnd_selected_action = DndAction::None;
+        self.dirty = true;
+
+        let Some(offer) = self
+            .data_device
+            .as_ref()
+            .and_then(|dd| dd.data().drag_offer())
+        else {
+            return;
+        };
+        let Some(target) = target else {
+            offer.destroy();
+            return;
+        };
+        let Ok(mut pipe) = offer.receive("text/uri-list".to_string()) else {
+            offer.destroy();
+            return;
+        };
+        let dest = target.dest;
+        let ctrl_held = self.modifiers.ctrl;
+        let tx = self.worker_tx.clone();
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let mut limited = (&mut pipe).take(MAX_CLIPBOARD_BYTES as u64);
+            let paths = if limited.read_to_end(&mut buf).is_ok() {
+                String::from_utf8(buf)
+                    .map(|s| parse_uri_list(&s))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            offer.finish();
+            offer.destroy();
+            let copy = if selected_action == DndAction::Copy {
+                true
+            } else {
+                default_drop_is_copy(&paths, &dest, ctrl_held)
+            };
+            let _ = tx.send(WorkerMsg::DropFiles { paths, dest, copy });
+        });
     }
 }
 
@@ -1716,17 +1881,26 @@ impl DataOfferHandler for ManagerApp {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &mut smithay_client_toolkit::data_device_manager::data_offer::DragOffer,
-        _: wayland_client::protocol::wl_data_device_manager::DndAction,
+        offer: &mut DragOffer,
+        actions: DndAction,
     ) {
+        if self.dnd_target.is_some() {
+            let preferred = if self.modifiers.ctrl || !actions.contains(DndAction::Move) {
+                DndAction::Copy
+            } else {
+                DndAction::Move
+            };
+            offer.set_actions(DndAction::Copy | DndAction::Move, preferred);
+        }
     }
     fn selected_action(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &mut smithay_client_toolkit::data_device_manager::data_offer::DragOffer,
-        _: wayland_client::protocol::wl_data_device_manager::DndAction,
+        _: &mut DragOffer,
+        action: DndAction,
     ) {
+        self.dnd_selected_action = action;
     }
 }
 
@@ -1743,19 +1917,30 @@ impl DataSourceHandler for ManagerApp {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_data_source::WlDataSource,
+        source: &wl_data_source::WlDataSource,
         mime: String,
         mut fd: WritePipe,
     ) {
-        let bytes = match &self.clipboard_payload {
-            ClipboardPayload::Text(s) => s.as_bytes().to_vec(),
-            ClipboardPayload::Files { mode, paths } => match mime.as_str() {
-                "x-special/gnome-copied-files" => {
-                    encode_gnome_copied_files(*mode, paths).into_bytes()
-                }
-                "text/uri-list" => encode_uri_list(paths).into_bytes(),
-                _ => encode_plain_paths(paths).into_bytes(),
-            },
+        let bytes = if self
+            .drag_source
+            .as_ref()
+            .is_some_and(|ds| ds.inner() == source)
+        {
+            match mime.as_str() {
+                "text/uri-list" => encode_uri_list(&self.drag_paths).into_bytes(),
+                _ => encode_plain_paths(&self.drag_paths).into_bytes(),
+            }
+        } else {
+            match &self.clipboard_payload {
+                ClipboardPayload::Text(s) => s.as_bytes().to_vec(),
+                ClipboardPayload::Files { mode, paths } => match mime.as_str() {
+                    "x-special/gnome-copied-files" => {
+                        encode_gnome_copied_files(*mode, paths).into_bytes()
+                    }
+                    "text/uri-list" => encode_uri_list(paths).into_bytes(),
+                    _ => encode_plain_paths(paths).into_bytes(),
+                },
+            }
         };
         thread::spawn(move || {
             let _ = fd.write_all(&bytes);
@@ -1765,9 +1950,22 @@ impl DataSourceHandler for ManagerApp {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_data_source::WlDataSource,
+        source: &wl_data_source::WlDataSource,
     ) {
-        self.copy_source = None;
+        if self
+            .drag_source
+            .as_ref()
+            .is_some_and(|ds| ds.inner() == source)
+        {
+            self.drag_source = None;
+            self.drag_paths.clear();
+        } else if self
+            .copy_source
+            .as_ref()
+            .is_some_and(|cs| cs.inner() == source)
+        {
+            self.copy_source = None;
+        }
     }
     fn dnd_dropped(
         &mut self,
@@ -1780,15 +1978,23 @@ impl DataSourceHandler for ManagerApp {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_data_source::WlDataSource,
+        source: &wl_data_source::WlDataSource,
     ) {
+        if self
+            .drag_source
+            .as_ref()
+            .is_some_and(|ds| ds.inner() == source)
+        {
+            self.drag_source = None;
+            self.drag_paths.clear();
+        }
     }
     fn action(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_data_source::WlDataSource,
-        _: wayland_client::protocol::wl_data_device_manager::DndAction,
+        _: DndAction,
     ) {
     }
 }

@@ -135,6 +135,13 @@ inline conflict prompts.
 - Clipboard (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`) exchanges
   `x-special/gnome-copied-files`, `text/uri-list`, and plain text paths over
   Wayland `wl_data_device`.
+- **Wayland drag and drop (`live/files/src/manager/dnd.rs`):** Dragging
+  selected files (8 px threshold) starts an outgoing `wl_data_device` drag
+  offering `text/uri-list` and plain paths (`Copy | Move`). Incoming
+  `text/uri-list` drops highlight the hovered folder row, Places folder or
+  mounted drive, breadcrumb, or pane directory with a 2 px accent outline,
+  move on the same filesystem or copy across filesystems (holding `Ctrl`
+  forces copy), skip no-op drops, and run through the background job pipeline.
 
 ### Add to apps (`live/files/src/added/`)
 
@@ -249,6 +256,7 @@ live/files/src/
   portal/              Stage 1 FileChooser protocol, filters, state machine
   manager/
     mod.rs             Stage 2 module root
+    dnd.rs             Pure drop-target resolution, copy-vs-move device check, no-op drop check
     ipc.rs             Single-instance Unix socket server/client ($XDG_RUNTIME_DIR/infynitae/files.sock)
     drives.rs          /proc/self/mountinfo parser, POLLPRI watcher, eject/format helpers
     search.rs          Bounded, cancellable global plocate search worker
@@ -267,8 +275,8 @@ live/files/src/
 
 The items below remain outside this stage:
 
-- **Wayland drag and drop (`manager/dnd.rs`):** `wl_data_device` outgoing drag
-  source, drag icon surface, incoming drop target, and 700 ms hover spring-load.
+- **Drag-and-drop polish:** custom drag icon surface and 700 ms hover
+  spring-loading of folders during drag.
 - **Disk-queue scheduler and interactive FAT32/exFAT rename prompts:**
   per-physical-disk queueing for > 64 MiB transfers and interactive inline
   rename prompts on FAT32/exFAT collisions (pre-flight rejection with a
