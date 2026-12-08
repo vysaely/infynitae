@@ -55,21 +55,22 @@ if ! command -v lspci >/dev/null 2>&1; then
 fi
 
 # 2. [multilib] in pacman.conf: the 32-bit drivers (gaming)
-if [ "$GAMING" = true ] && ! grep -q "^\[multilib\]" /etc/pacman.conf; then
+PACMAN_CONF="${PACMAN_CONF:-/etc/pacman.conf}"
+if [ "$GAMING" = true ] && ! grep -q "^\[multilib\]" "$PACMAN_CONF"; then
     if [ "$DRY_RUN" = true ]; then
-        echo "==> [Dry-run] would enable [multilib] in /etc/pacman.conf"
+        echo "==> [Dry-run] would enable [multilib] in $PACMAN_CONF"
     else
-        echo "==> Enabling [multilib] in /etc/pacman.conf..."
-        sudo sed -i '/^#\[multilib\]$/,/^#Include/ s/^#//' /etc/pacman.conf
-        if ! grep -q "^\[multilib\]" /etc/pacman.conf; then
-            echo "==> /etc/pacman.conf has no [multilib] section; 32-bit drivers (Steam) are left out." >&2
+        echo "==> Enabling [multilib] in $PACMAN_CONF..."
+        sudo sed -i '/^#\[multilib\]$/,/^#Include/ s/^#//' "$PACMAN_CONF"
+        if ! grep -q "^\[multilib\]" "$PACMAN_CONF"; then
+            echo "==> $PACMAN_CONF has no [multilib] section; 32-bit drivers (Steam) are left out." >&2
         else
             pacman_run -Syu --needed
         fi
     fi
 fi
 MULTILIB=false
-[ "$GAMING" = true ] && grep -q "^\[multilib\]" /etc/pacman.conf && MULTILIB=true
+[ "$GAMING" = true ] && grep -q "^\[multilib\]" "$PACMAN_CONF" && MULTILIB=true
 
 # 3. the GPUs
 GPU_OUTPUT=""

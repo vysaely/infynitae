@@ -118,12 +118,11 @@ run_drivers() {
     bwrap --unshare-user --uid 0 --gid 0 --unshare-ipc --unshare-net --unshare-pid \
         --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /sys \
         --bind "$TMP" "$TMP" \
-        --ro-bind "$TMP/etc/pacman.conf" /etc/pacman.conf \
         --bind "$TMP/modprobe.d" /etc/modprobe.d \
         --ro-bind "$TMP/usr-modprobe.d" /usr/lib/modprobe.d \
         --ro-bind "$TMP/drm" /sys/class/drm \
-        env -i PATH="$bindir:/usr/bin:/bin" HOME="$TMP/home" \
-        bash "$ROOT/live/setup-drivers.sh" "$@" 2>&1
+        env -i PATH="$bindir:/usr/bin:/bin" HOME="$TMP/home" PACMAN_CONF="$TMP/etc/pacman.conf" \
+        bash "$ROOT/live/setup-drivers.sh" "$@" 2>&1 || { echo "bwrap/setup-drivers failed" >&2; return 1; }
 }
 
 # 1. Brand-new NVIDIA GPU with no codename in pci.ids (PCI ID 0x2b85 >= 0x1e00) + linux-cachyos
