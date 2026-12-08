@@ -72,10 +72,13 @@ if [ -f "$_infy_renames_file" ]; then
             *=*)
                 [ -z "$_infy_n" ] || continue
                 _infy_out=
+                case $- in *f*) _infy_noglob=1 ;; *) _infy_noglob=0; set -f ;; esac
                 for _infy_w in $(printf '%s' "$_infy_v" | tr ',' ' '); do
                     [ "$_infy_w" != "${_infy_how%%=*}" ] || _infy_w="${_infy_how#*=}"
                     _infy_out="${_infy_out:+$_infy_out }$_infy_w"
                 done
+                [ "$_infy_noglob" = 0 ] && set +f
+                unset _infy_noglob
                 _infy_v="$_infy_out"
                 ;;
             *) [ -z "$_infy_n" ] || continue ;;

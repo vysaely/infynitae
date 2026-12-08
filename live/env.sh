@@ -91,15 +91,9 @@ if [ -z "$LIBSEAT_BACKEND" ]; then
     fi
 fi
 
-# 6. Load the user config and apply its settings
-if [ -f "$INFYNITAE_DIR/live/config.sh" ]; then
-    . "$INFYNITAE_DIR/live/config.sh"
-fi
-export XCURSOR_THEME="${CURSOR_THEME:-${XCURSOR_THEME:-Adwaita}}"
-export XCURSOR_SIZE="${CURSOR_SIZE:-${XCURSOR_SIZE:-24}}"
-
-# Autodetect system keyboard layout if not explicitly set in ~/.config/infynitae/config
-if [ -z "$XKB_DEFAULT_LAYOUT" ]; then
+# 6. Autodetect system keyboard layout before loading config.sh (which preserves it as fallback
+# when XKB_DEFAULT_LAYOUT is unset or empty in ~/.config/infynitae/config)
+if [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then
     if command -v localectl >/dev/null 2>&1; then
         _SYS_LAYOUT=$(localectl status 2>/dev/null | awk '/X11 Layout:/ {print $3}')
         if [ -n "$_SYS_LAYOUT" ] && [ "$_SYS_LAYOUT" != "n/a" ]; then
@@ -120,6 +114,13 @@ if [ -z "$XKB_DEFAULT_LAYOUT" ]; then
         fi
     fi
 fi
+
+# Load the user config and apply its settings
+if [ -f "$INFYNITAE_DIR/live/config.sh" ]; then
+    . "$INFYNITAE_DIR/live/config.sh"
+fi
+export XCURSOR_THEME="${CURSOR_THEME:-${XCURSOR_THEME:-Adwaita}}"
+export XCURSOR_SIZE="${CURSOR_SIZE:-${XCURSOR_SIZE:-24}}"
 export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-us}"
 export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-}"
 export FOCUS_FOLLOWS_MOUSE="${FOCUS_FOLLOWS_MOUSE:-strict}"
@@ -277,12 +278,32 @@ elif _infy_p=$(pgrep -u "$(id -u)" -f '(^|/)infynitae-portal( |$)' 2>/dev/null |
     _infy_portal_up=true
 fi
 if [ -x "$PORTAL_BIN" ] && [ "$_infy_portal_up" = false ]; then
-    if command -v setpriv >/dev/null 2>&1; then
-        setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+    _infy_portal_lock="${_infy_portal_pid%.pid}.lock"
+    if command -v flock >/dev/null 2>&1; then
+        (
+            flock -n 9 || exit 0
+            if [ -r "$_infy_portal_pid" ] && read -r _infy_p < "$_infy_portal_pid" 2>/dev/null \
+                && [ -n "$_infy_p" ] && [ -d "/proc/$_infy_p" ] && [ -O "/proc/$_infy_p" ] \
+                && [ -r "/proc/$_infy_p/comm" ] && read -r _infy_c < "/proc/$_infy_p/comm" \
+                && [ "$_infy_c" = "infynitae-porta" ]; then
+                exit 0
+            fi
+            if command -v setpriv >/dev/null 2>&1; then
+                setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+            else
+                "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+            fi
+            echo $! > "$_infy_portal_pid" 2>/dev/null
+        ) 9>"$_infy_portal_lock" 2>/dev/null
     else
-        "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+        if command -v setpriv >/dev/null 2>&1; then
+            setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+        else
+            "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+        fi
+        echo $! > "$_infy_portal_pid" 2>/dev/null
     fi
-    echo $! > "$_infy_portal_pid" 2>/dev/null
+    unset _infy_portal_lock
 fi
 unset _infy_portal_pid _infy_portal_up _infy_p _infy_c
 

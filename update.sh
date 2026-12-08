@@ -153,7 +153,8 @@ UPDATE_SCRIPTS_CHANGED=false
 # 1. the source; local changes are stashed and put back
 if [ -d ".git" ]; then
     PRE_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
-    CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || echo "main")
+    CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)
+    [ -n "$CURRENT_BRANCH" ] || CURRENT_BRANCH="main"
     PUSHED_STASH=false
     if ! git diff-index --quiet HEAD -- 2>/dev/null; then
         echo "==> Stashing local changes..."
@@ -171,7 +172,10 @@ if [ -d ".git" ]; then
     # UPDATE_SIGNING_KEY in the config, the new commit must be signed by that key (docs/SECURITY.md);
     # an unsigned or otherwise signed one is not taken, and the source stays as it is
     if git fetch origin "$CURRENT_BRANCH"; then
-        SIGNER=$( . "$HOME/.config/infynitae/config" 2>/dev/null; printf '%s' "${UPDATE_SIGNING_KEY:-}")
+        SIGNER=""
+        if [ -f "$HOME/.config/infynitae/config" ]; then
+            SIGNER=$(CONFIG_FILE="$HOME/.config/infynitae/config" sh "$REPO_DIR/live/settings.sh" get UPDATE_SIGNING_KEY 2>/dev/null || true)
+        fi
         if [ -n "$SIGNER" ] && [ "$(git rev-parse FETCH_HEAD)" != "$(git rev-parse HEAD)" ] \
             && ! signed_by "$SIGNER" FETCH_HEAD; then
             echo "==> The update is not signed by your UPDATE_SIGNING_KEY: not taken; building the source as it is" >&2
@@ -193,6 +197,9 @@ if [ -d ".git" ]; then
     fi
     POST_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
     if [ -n "$PRE_HEAD" ] && [ -n "$POST_HEAD" ] && [ "$PRE_HEAD" != "$POST_HEAD" ]; then
+        # Reload install-lib.sh from the pulled commit so newly pulled install helpers take effect now
+        # shellcheck disable=SC1091
+        [ -f "$REPO_DIR/live/install-lib.sh" ] && . "$REPO_DIR/live/install-lib.sh"
         if ! git diff --quiet "$PRE_HEAD" "$POST_HEAD" -- \
             update.sh install.sh live/ ':(exclude)live/*/*.rs' ':(exclude)live/*/*.c' \
             ':(exclude)live/*/src/' ':(exclude)live/*/Cargo.*' 2>/dev/null; then

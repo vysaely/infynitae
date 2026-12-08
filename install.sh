@@ -142,9 +142,13 @@ command -v pacman >/dev/null 2>&1 || fail "This installer is for Arch Linux (pac
 getent ahosts archlinux.org >/dev/null 2>&1 || getent ahosts github.com >/dev/null 2>&1 \
     || fail "No internet connection (archlinux.org and github.com cannot be resolved)."
 # the build needs ~3 GB (the compiler and the build), packages up to ~2 GB more
-free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }'; }
-[ "$(free_gb "$HOME")" -ge 4 ] || fail "Not enough free space in $HOME: 4 GB are needed for the build."
-[ "$(free_gb /var/cache/pacman)" -ge 2 ] || fail "Not enough free space for packages: 2 GB are needed in /var."
+free_gb() {
+    local d="$1"
+    while [ ! -e "$d" ] && [ "$d" != "/" ]; do d=$(dirname "$d"); done
+    df -Pk "$d" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }'
+}
+[ "${free_home:=$(free_gb "$HOME")}" -ge 4 ] 2>/dev/null || fail "Not enough free space in $HOME: 4 GB are needed for the build."
+[ "${free_var:=$(free_gb /var/cache/pacman)}" -ge 2 ] 2>/dev/null || fail "Not enough free space for packages: 2 GB are needed in /var."
 # what the build and the install write must be this user's: a folder left from a run with sudo
 # (a clone, the compiler, the build) fails the build with "Permission denied (os error 13)"
 not_mine=""
