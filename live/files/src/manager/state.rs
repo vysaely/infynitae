@@ -1885,6 +1885,47 @@ impl ManagerState {
         vec![ManagerEffect::StartJob(spec)]
     }
 
+    pub fn start_drop_transfer(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        copy: bool,
+    ) -> Vec<ManagerEffect> {
+        self.context_menu = None;
+        if crate::manager::dnd::is_noop_drop(&sources, &dest) {
+            return Vec::new();
+        }
+        if self.active_job.is_some() {
+            self.notice = Some(StatusNotice {
+                message: "Wait for the current transfer to finish".to_string(),
+                can_undo: false,
+                is_error: true,
+            });
+            return Vec::new();
+        }
+
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let kind = if copy { JobKind::Copy } else { JobKind::Move };
+        let spec = JobSpec {
+            id,
+            kind,
+            sources,
+            dest_dir: dest.clone(),
+            force_cross_fs: false,
+            dest_fs_override: None,
+        };
+        self.active_job = Some(ActiveJobState {
+            id,
+            kind,
+            dest_dir: dest,
+            progress: JobProgress::default(),
+            paused: false,
+            conflict: None,
+        });
+        vec![ManagerEffect::StartJob(spec)]
+    }
+
     pub fn apply_job_progress(&mut self, id: u64, progress: JobProgress) {
         if let Some(ref mut job) = self.active_job {
             if job.id == id {
@@ -4623,5 +4664,45 @@ mod tests {
 
         let _ = st.handle_key(ManagerKey::Char('1'), ctrl);
         assert_eq!(st.active_pane().view_mode, ViewMode::List);
+    }
+
+    #[test]
+    fn start_drop_transfer_skips_noop_and_respects_active_job() {
+        let env = TestEnv::new("drop-transfer");
+        let src_dir = env.root.join("src");
+        let dst_dir = env.root.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+        let file = src_dir.join("doc.txt");
+        fs::write(&file, b"hello").unwrap();
+
+        let mut st = env.make_state();
+
+        // Empty or same-parent drops are no-ops.
+        assert!(st
+            .start_drop_transfer(vec![], dst_dir.clone(), false)
+            .is_empty());
+        assert!(st
+            .start_drop_transfer(vec![file.clone()], src_dir.clone(), false)
+            .is_empty());
+        assert!(st.active_job.is_none());
+
+        // Real drop emits StartJob with requested kind and sets active_job.
+        let fx = st.start_drop_transfer(vec![file.clone()], dst_dir.clone(), true);
+        assert_eq!(fx.len(), 1);
+        match &fx[0] {
+            ManagerEffect::StartJob(spec) => {
+                assert_eq!(spec.kind, JobKind::Copy);
+                assert_eq!(spec.sources, vec![file.clone()]);
+                assert_eq!(spec.dest_dir, dst_dir);
+            }
+            other => panic!("expected StartJob, got {other:?}"),
+        }
+        assert!(st.active_job.is_some());
+
+        // A second drop while a job is active is rejected with an error notice.
+        let fx2 = st.start_drop_transfer(vec![file], dst_dir, false);
+        assert!(fx2.is_empty());
+        assert!(st.notice.as_ref().is_some_and(|n| n.is_error));
     }
 }

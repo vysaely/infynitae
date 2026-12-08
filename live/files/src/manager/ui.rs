@@ -161,6 +161,7 @@ pub fn render(
     w: f64,
     h: f64,
     hover_pos: Option<(f64, f64)>,
+    dnd_hover: Option<Rect>,
 ) -> ManagerLayoutHits {
     let mut hits = ManagerLayoutHits::default();
 
@@ -220,6 +221,11 @@ pub fn render(
         draw::hline(cr, 0.0, status_r.y, w, look.edge);
         draw_status_bar(cr, look, state, status_r, hover_pos, &mut hits);
 
+        // 5b. Drag-and-drop hover outline
+        if let Some(r) = dnd_hover {
+            draw_dnd_highlight(cr, look, r);
+        }
+
         // 6. Overlays (Properties card, Right-click Context Menu)
         if let Some(ref props) = state.properties {
             draw_properties_card(cr, look, props, w, h, hover_pos, &mut hits);
@@ -230,6 +236,18 @@ pub fn render(
     });
 
     hits
+}
+
+fn draw_dnd_highlight(cr: &Context, look: &Look, r: Rect) {
+    let inset = 1.0;
+    let x = r.x.round() + inset;
+    let y = r.y.round() + inset;
+    let w = (r.w.round() - inset * 2.0).max(0.0);
+    let h = (r.h.round() - inset * 2.0).max(0.0);
+    draw::round_rect(cr, x, y, w, h, look.small_radius);
+    draw::set(cr, look.accent);
+    cr.set_line_width(2.0);
+    let _ = cr.stroke();
 }
 
 fn draw_tab_bar(
@@ -2646,6 +2664,7 @@ mod tests {
             DEFAULT_MGR_W as f64,
             DEFAULT_MGR_H as f64,
             None,
+            None,
         );
         assert!(hits.left_list_rect.is_some());
         assert!(hits.right_list_rect.is_some());
@@ -2680,6 +2699,7 @@ mod tests {
             DEFAULT_MGR_W as f64,
             DEFAULT_MGR_H as f64,
             None,
+            Some(Rect::new(200.0, 100.0, 300.0, 34.0)),
         );
         assert!(hits2
             .targets
@@ -2732,6 +2752,7 @@ mod tests {
             &state,
             DEFAULT_MGR_W as f64,
             DEFAULT_MGR_H as f64,
+            None,
             None,
         );
 
