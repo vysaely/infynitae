@@ -1,0 +1,108 @@
+#!/bin/sh
+# tools/test-portal-file-manager: D-Bus integration test for live/portal/file-manager.c on a
+# private dbus-run-session with a stand-in HOME, XDG_RUNTIME_DIR, and fake infynitae-files stub.
+set -eu
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d "/tmp/infynitae-test-portal-fm.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+P="$REPO_DIR/live/portal"
+
+cc -O1 -Wall -Werror -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+    "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" \
+    "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
+    "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
+    "$P/ext-image-capture-source-v1-protocol.c" \
+    "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
+    $(pkg-config --cflags --libs gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm)
+
+if ! command -v dbus-run-session >/dev/null 2>&1 || ! command -v gdbus >/dev/null 2>&1; then
+    echo "skip: no dbus-run-session or gdbus"
+    exit 0
+fi
+
+# Test 1: infynitae-files installed + default config -> owns org.freedesktop.FileManager1
+HOME1="$TMP/home1"
+RUN1="$TMP/run1"
+LOG="$TMP/calls.log"
+mkdir -p "$HOME1/.local/bin" "$HOME1/.config/infynitae" "$RUN1"
+chmod 700 "$RUN1"
+cat > "$HOME1/.local/bin/infynitae-files" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$LOG"
+EOF
+chmod +x "$HOME1/.local/bin/infynitae-files"
+
+HOME="$HOME1" XDG_RUNTIME_DIR="$RUN1" dbus-run-session -- sh -eu -c '
+    "$1" >/dev/null 2>&1 &
+    pid=$!
+    trap "kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true" EXIT
+    for _ in $(seq 1 50); do
+        if gdbus introspect --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.05
+    done
+    gdbus introspect --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 >/dev/null
+
+    # ShowFolders with 2 URIs (one with percent-encoded space)
+    gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
+        --method org.freedesktop.FileManager1.ShowFolders \
+        "[\"file:///tmp/one\", \"file:///tmp/two%20dir\"]" "" >/dev/null
+
+    # ShowItems passes --select
+    gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
+        --method org.freedesktop.FileManager1.ShowItems \
+        "[\"file:///tmp/my%20file.txt\"]" "" >/dev/null
+
+    # ShowItemProperties passes --select
+    gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
+        --method org.freedesktop.FileManager1.ShowItemProperties \
+        "[\"/tmp/raw.png\"]" "" >/dev/null
+
+    # Non-local URI must return an error and not spawn infynitae-files
+    if gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
+        --method org.freedesktop.FileManager1.ShowItems \
+        "[\"https://example.com/evil\"]" "" >/dev/null 2>&1; then
+        echo "FAIL: non-local URI was accepted"
+        exit 1
+    fi
+
+    # Wait briefly for async children to write their log lines
+    for _ in $(seq 1 40); do
+        [ "$(wc -l < "$2" 2>/dev/null || echo 0)" -ge 4 ] && break
+        sleep 0.05
+    done
+' -- "$TMP/portal" "$LOG"
+
+grep -qx '/tmp/one' "$LOG" || { echo "FAIL: missing /tmp/one in $LOG"; cat "$LOG"; exit 1; }
+grep -qx -- '--tab /tmp/two dir' "$LOG" || { echo "FAIL: missing --tab /tmp/two dir in $LOG"; cat "$LOG"; exit 1; }
+grep -qx -- '--select /tmp/my file.txt' "$LOG" || { echo "FAIL: missing --select /tmp/my file.txt in $LOG"; cat "$LOG"; exit 1; }
+grep -qx -- '--select /tmp/raw.png' "$LOG" || { echo "FAIL: missing --select /tmp/raw.png in $LOG"; cat "$LOG"; exit 1; }
+[ "$(wc -l < "$LOG")" -eq 4 ] || { echo "FAIL: unexpected extra spawns in $LOG"; cat "$LOG"; exit 1; }
+echo "ok FileManager1: ShowFolders, ShowItems, ShowItemProperties, and non-local URI rejection"
+
+# Test 2: explicit FILE_MANAGER="dolphin" -> portal does NOT claim org.freedesktop.FileManager1
+HOME2="$TMP/home2"
+RUN2="$TMP/run2"
+mkdir -p "$HOME2/.local/bin" "$HOME2/.config/infynitae" "$RUN2"
+chmod 700 "$RUN2"
+cp "$HOME1/.local/bin/infynitae-files" "$HOME2/.local/bin/infynitae-files"
+printf 'FILE_MANAGER="dolphin"\n' > "$HOME2/.config/infynitae/config"
+
+HOME="$HOME2" XDG_RUNTIME_DIR="$RUN2" dbus-run-session -- sh -eu -c '
+    "$1" >/dev/null 2>&1 &
+    pid=$!
+    trap "kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true" EXIT
+    # Wait until main portal bus name is up
+    for _ in $(seq 1 50); do
+        if gdbus introspect --session --dest org.freedesktop.impl.portal.desktop.infynitae --object-path /org/freedesktop/portal/desktop >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.05
+    done
+    if gdbus introspect --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 >/dev/null 2>&1; then
+        echo "FAIL: claimed FileManager1 even though FILE_MANAGER=dolphin"
+        exit 1
+    fi
+' -- "$TMP/portal"
+echo "ok FileManager1: skipped when FILE_MANAGER configures another app"

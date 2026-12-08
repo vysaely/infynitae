@@ -13,7 +13,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
 
 cc -O1 -Wall -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
-    "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" \
+    "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" \
     "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
     "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
     "$P/ext-image-capture-source-v1-protocol.c" \

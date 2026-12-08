@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 
 #include "file-chooser.h"
+#include "file-manager.h"
 #include "remote-desktop.h"
 #include "screenshot.h"
 #include "settings.h"
@@ -986,6 +987,7 @@ static void on_config_changed(GFileMonitor *monitor, GFile *file, GFile *other,
     if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_CREATED)
         return;
     portal_settings_config_changed();
+    portal_file_manager_config_changed();
     gchar **overrides = read_global_shortcuts();
     gboolean any = FALSE;
     for (GList *sl = sessions; sl; sl = sl->next) {
@@ -1054,11 +1056,14 @@ int main(int argc, char *argv[]) {
     guint ss_owner_id = g_bus_own_name(G_BUS_TYPE_SESSION, SS_BUS_NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
                                        ss_on_bus_acquired, NULL, NULL, NULL, NULL);
 
+    portal_file_manager_init();
+
     watch_config();
 
     GMainLoop *loop = g_main_loop_new(NULL, FALSE);
     g_main_loop_run(loop);
 
+    portal_file_manager_shutdown();
     g_bus_unown_name(ss_owner_id);
     g_bus_unown_name(owner_id);
     g_main_loop_unref(loop);
