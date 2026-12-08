@@ -6,7 +6,10 @@ use crate::added;
 use crate::draw;
 use crate::fs_list::{DirLoaded, DirWorker};
 use crate::look::{look_path, Look, LookWatcher};
-use crate::manager::dnd::{default_drop_is_copy, resolve_drop_target, DropTarget};
+use crate::manager::dnd::{
+    default_drop_is_copy, resolve_drop_target, resolve_spring_load_target, DropTarget,
+    SpringLoadTracker,
+};
 use crate::manager::drives::{
     load_system_drives, spawn_eject_drive, spawn_format_drive, spawn_mount_drive,
     DriveActionResult, MountWatcher,
@@ -276,6 +279,7 @@ struct ManagerApp {
     drag_press: Option<(f64, f64, u32)>,
     dnd_target: Option<DropTarget>,
     dnd_selected_action: DndAction,
+    spring_load: SpringLoadTracker,
     last_serial: u32,
     pointer_enter_serial: u32,
     last_cursor: Option<CursorKind>,
@@ -533,6 +537,7 @@ pub fn run_manager_window(
         drag_press: None,
         dnd_target: None,
         dnd_selected_action: DndAction::None,
+        spring_load: SpringLoadTracker::new(),
         last_serial: 0,
         pointer_enter_serial: 0,
         last_cursor: None,
@@ -567,11 +572,13 @@ pub fn run_manager_window(
     app.apply_effects(initial_effects);
 
     while !app.state.should_quit {
+        app.check_spring_load();
         if app.configured && app.dirty {
             app.draw();
         }
+        let timeout = app.spring_load.remaining(Instant::now());
         event_loop
-            .dispatch(None, &mut app)
+            .dispatch(timeout, &mut app)
             .map_err(|e| format!("event loop dispatch error: {e}"))?;
     }
 
@@ -1377,12 +1384,28 @@ impl ManagerApp {
         self.drag_source = Some(source);
     }
 
+    fn check_spring_load(&mut self) {
+        if let Some(dir) = self.spring_load.take_ready(Instant::now()) {
+            let fx = self.state.navigate_to(dir.clone());
+            self.apply_effects(fx);
+            let list_rect = match self.state.current_tab().active_pane {
+                PaneId::Left => self.hits.left_list_rect,
+                PaneId::Right => self.hits.right_list_rect,
+            };
+            if let Some(rect) = list_rect {
+                self.dnd_target = Some(DropTarget { dest: dir, rect });
+            }
+            self.dirty = true;
+        }
+    }
+
     fn update_dnd_hover(&mut self, x: f64, y: f64) {
         let Some(offer) = self
             .data_device
             .as_ref()
             .and_then(|dd| dd.data().drag_offer())
         else {
+            self.spring_load.reset();
             return;
         };
         let has_uri_list =
@@ -1390,6 +1413,7 @@ impl ManagerApp {
         if !has_uri_list {
             offer.accept_mime_type(offer.serial, None);
             offer.set_actions(DndAction::None, DndAction::None);
+            self.spring_load.reset();
             if self.dnd_target.take().is_some() {
                 self.dirty = true;
             }
@@ -1397,6 +1421,13 @@ impl ManagerApp {
         }
 
         let target = resolve_drop_target(x, y, &self.state, &self.hits);
+        let spring_target = if target.is_some() {
+            resolve_spring_load_target(x, y, &self.state, &self.hits)
+        } else {
+            None
+        };
+        self.spring_load
+            .update(spring_target.as_deref(), Instant::now());
         if let Some(ref tgt) = target {
             offer.accept_mime_type(offer.serial, Some("text/uri-list".to_string()));
             let prefer_copy = if !self.drag_paths.is_empty() {
@@ -1800,10 +1831,12 @@ impl DataDeviceHandler for ManagerApp {
         _: &wl_surface::WlSurface,
     ) {
         self.dnd_selected_action = DndAction::None;
+        self.spring_load.reset();
         self.update_dnd_hover(x, y);
     }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {
         self.dnd_selected_action = DndAction::None;
+        self.spring_load.reset();
         if self.dnd_target.take().is_some() {
             self.dirty = true;
         }
@@ -1834,6 +1867,7 @@ impl DataDeviceHandler for ManagerApp {
         let target = self.dnd_target.take();
         let selected_action = self.dnd_selected_action;
         self.dnd_selected_action = DndAction::None;
+        self.spring_load.reset();
         self.dirty = true;
 
         let Some(offer) = self
