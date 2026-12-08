@@ -178,7 +178,9 @@ GM_ARGS
         FM="${FILE_MANAGER:-auto}"
         case "$FM" in
             auto|"")
-                if command -v yazi >/dev/null 2>&1; then
+                if command -v infynitae-files >/dev/null 2>&1; then
+                    exec infynitae-files
+                elif command -v yazi >/dev/null 2>&1; then
                     exec $TERM_CMD -e yazi
                 elif command -v lf >/dev/null 2>&1; then
                     exec $TERM_CMD -e lf

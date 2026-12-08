@@ -63,7 +63,7 @@ build() {
 
 build infynitae-portal "gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm" \
     "$LIVE/portal/infynitae-portal.c" "$LIVE/portal/remote-desktop.c" "$LIVE/portal/settings.c" \
-    "$LIVE/portal/screencast.c" "$LIVE/portal/screenshot.c" "$LIVE/portal/file-chooser.c" \
+    "$LIVE/portal/screencast.c" "$LIVE/portal/screenshot.c" "$LIVE/portal/file-chooser.c" "$LIVE/portal/file-manager.c" \
     "$LIVE/portal/wlr-virtual-pointer-protocol.c" "$LIVE/portal/virtual-keyboard-protocol.c" \
     "$LIVE/portal/xdg-output-protocol.c" "$LIVE/portal/ext-image-copy-capture-v1-protocol.c" \
     "$LIVE/portal/ext-image-capture-source-v1-protocol.c" \

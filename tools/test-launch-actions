@@ -97,6 +97,21 @@ check "a terminal with its own arguments executes" "$(grep -c '^term: --single-i
 run_action files "" FILE_MANAGER="\"$TMP/space dir/my-fm\" --custom-flag"
 check "file manager with spaces and flags executes" "$(grep -c '^fm: --custom-flag' "$LOG" 2>/dev/null || true)" 1
 
+# 2b. FILE_MANAGER=auto prefers infynitae-files over fallback file managers
+cat > "$BIN/infynitae-files" <<EOF
+#!/bin/sh
+printf 'infynitae-files: %s\n' "\$*" >> "$LOG"
+EOF
+cat > "$BIN/thunar" <<EOF
+#!/bin/sh
+printf 'thunar: %s\n' "\$*" >> "$LOG"
+EOF
+chmod +x "$BIN/infynitae-files" "$BIN/thunar"
+: > "$LOG"
+run_action files "" FILE_MANAGER="auto"
+check "FILE_MANAGER=auto prefers infynitae-files" "$(grep -c '^infynitae-files:' "$LOG" 2>/dev/null || true)" 1
+rm -f "$BIN/infynitae-files" "$BIN/thunar"
+
 # 3. Launcher configured as command with spaces/flags
 : > "$LOG"
 run_action apps "" LAUNCHER="\"$TMP/space dir/my-launcher\" --drun"

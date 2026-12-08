@@ -273,7 +273,9 @@ The items below remain outside this stage:
   per-physical-disk queueing for > 64 MiB transfers and interactive inline
   rename prompts on FAT32/exFAT collisions (pre-flight rejection with a
   sanitised name suggestion is built).
-- **Desktop integration switchover:** `Settings -> Apps -> Files` updating
-  `inode/directory`, `org.freedesktop.FileManager1` D-Bus activation, and VM
-  tests (`tools/vm-edge/pfilemanager.py`). PCManFM-Qt remains the default
-  `FILE_MANAGER` until those checks are complete.
+- **Desktop integration:** `FILE_MANAGER="auto"` prefers `infynitae-files`,
+  and `infynitae-portal` answers `org.freedesktop.FileManager1` (`ShowFolders`,
+  `ShowItems`, `ShowItemProperties`) whenever `infynitae-files` is installed
+  and `FILE_MANAGER` is unset, `auto`, or `infynitae-files`. Still remaining:
+  `Settings -> Apps -> Files` updating `inode/directory` and VM tests
+  (`tools/vm-edge/pfilemanager.py`).
