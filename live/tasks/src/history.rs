@@ -6,7 +6,7 @@
 
 use crate::apps::{self, Desktop, Group};
 use crate::procs::{Machine, Proc, ProcReader, KFD_DIR};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -94,6 +94,48 @@ pub fn read() -> Result<History, String> {
     }
 }
 
+/// Compacts lines older than `recent_from` (but >= `from`) into one daily total per `(day, app)`,
+/// keeps lines from `recent_from` on as-is, and enforces the `keep` byte cap as a final safety
+/// bound so 30 full days fit well within the cap.
+fn compact(text: &str, from: u64, recent_from: u64, keep: usize) -> String {
+    const DAY_MIN: u64 = 24 * 60;
+    // (day_index, app_name) -> (earliest_minute_in_day, cpu_s, gpu_s)
+    let mut daily: BTreeMap<(u64, &str), (u64, u64, u64)> = BTreeMap::new();
+    let mut recent = String::new();
+    for line in text.lines() {
+        let mut f = line.splitn(4, ' ');
+        let (Some(m), Some(cpu), Some(gpu), Some(name)) = (f.next(), f.next(), f.next(), f.next())
+        else {
+            continue;
+        };
+        let (Ok(m), Ok(cpu), Ok(gpu)) = (m.parse::<u64>(), cpu.parse::<u64>(), gpu.parse::<u64>())
+        else {
+            continue;
+        };
+        if m < from || name.is_empty() {
+            continue;
+        }
+        if m < recent_from {
+            let entry = daily.entry((m / DAY_MIN, name)).or_insert((m, 0, 0));
+            entry.0 = entry.0.min(m);
+            entry.1 = entry.1.saturating_add(cpu);
+            entry.2 = entry.2.saturating_add(gpu);
+        } else {
+            recent.push_str(line);
+            recent.push('\n');
+        }
+    }
+    let mut out = String::with_capacity(recent.len() + daily.len() * 32);
+    for ((_, name), (min_m, cpu_s, gpu_s)) in daily {
+        let _ = writeln!(out, "{min_m} {cpu_s} {gpu_s} {name}");
+    }
+    out.push_str(&recent);
+    if out.len() <= keep {
+        out
+    } else {
+        cut(&out, from, keep).to_string()
+    }
+}
 /// What a cut of the file keeps: the lines from minute `from` on, and of those at most `keep`
 /// bytes, the newest, from a line's start.
 fn cut(text: &str, from: u64, keep: usize) -> &str {
@@ -146,7 +188,7 @@ impl Sampler {
     ) {
         if self.read_once {
             for g in groups {
-                let (mut ticks, mut ns) = (0u64, 0u64);
+                let (mut ticks, mut ns, mut kfd_ms) = (0u64, 0u64, 0u64);
                 for &i in &g.procs {
                     let p = &procs[i];
                     // one that was not there last time started since: all of its use is new
@@ -158,10 +200,17 @@ impl Sampler {
                         Err(_) => (0, 0),
                     };
                     ticks = ticks.saturating_add(p.cpu_ticks.saturating_sub(t0));
-                    ns = ns.saturating_add(p.gpu_ns.map_or(0, |n| n.saturating_sub(n0)));
+                    if let Some(n) = p.gpu_ns {
+                        ns = ns.saturating_add(n.saturating_sub(n0));
+                    } else if let Some(pct) = p.gpu {
+                        // ROCm/KFD compute processes report cu_occupancy (%) without fdinfo engine ns.
+                        let est = ((pct.clamp(0.0, 100.0) as f64) / 100.0 * elapsed_ms as f64)
+                            .round() as u64;
+                        kfd_ms = kfd_ms.saturating_add(est);
+                    }
                 }
                 let cpu_ms = (ticks as f64 * 1000.0 / clk_tck) as u64;
-                let gpu_ms = (ns / 1_000_000).min(elapsed_ms);
+                let gpu_ms = (ns / 1_000_000).saturating_add(kfd_ms).min(elapsed_ms);
                 let c = self.carry.entry(g.name.clone()).or_default();
                 c.0 += cpu_ms;
                 c.1 += gpu_ms;
@@ -202,7 +251,13 @@ fn append(path: &Path, lines: &str) -> Result<(), String> {
     }
     drop(f);
     let text = std::fs::read_to_string(path).map_err(failed)?;
-    let kept = cut(&text, minute_now().saturating_sub(DAYS * 24 * 60), KEEP);
+    let now = minute_now();
+    let kept = compact(
+        &text,
+        now.saturating_sub(DAYS * 24 * 60),
+        now.saturating_sub(24 * 60),
+        KEEP,
+    );
     let new = path.with_extension("new");
     std::fs::write(&new, kept).map_err(failed)?;
     std::fs::rename(&new, path).map_err(failed)
@@ -396,5 +451,59 @@ garbage line
         let len = std::fs::metadata(&path).unwrap().len();
         assert!(len <= KEEP as u64 && len > KEEP as u64 - line.len() as u64);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compact_folds_older_days_while_preserving_30_day_totals() {
+        const DAY: u64 = 24 * 60;
+        let now = 40 * DAY + 500;
+        let from = now - DAYS * DAY;
+        let recent_from = now - DAY;
+        // 29 days ago (3 separate minute lines for same app) + 1 line within last 24h + 1 expired
+        let text = format!(
+            "{} 10 5 Expired\n\
+             {} 12 4 Python\n\
+             {} 18 6 Python\n\
+             {} 5 0 Firefox\n\
+             {} 3 1 Python\n",
+            from - 1,
+            from + 10,
+            from + 20,
+            from + 30,
+            recent_from + 5,
+        );
+        let before = parse(&text, from);
+        let compacted = compact(&text, from, recent_from, KEEP);
+        let after = parse(&compacted, from);
+        assert_eq!(
+            after, before,
+            "compacting must preserve exact 30-day totals"
+        );
+        // Two minute lines for Python on the same old day collapse into one line
+        assert_eq!(compacted.lines().count(), 3);
+    }
+
+    #[test]
+    fn sampler_counts_kfd_compute_gpu_when_fdinfo_ns_absent() {
+        let mut procs = vec![proc(42, 1, "python", None, 0.0, 0)];
+        procs[0].cpu_ticks = 100;
+        procs[0].gpu_ns = None;
+        procs[0].gpu = Some(50.0);
+        let mut s = Sampler::default();
+        let mut out = String::new();
+        s.add(&procs, &group(&procs, &[], 1000), 100.0, 0, 1, &mut out);
+        assert_eq!(out, "");
+
+        procs[0].cpu_ticks += 200;
+        procs[0].gpu = Some(50.0);
+        s.add(
+            &procs,
+            &group(&procs, &[], 1000),
+            100.0,
+            60_000,
+            2,
+            &mut out,
+        );
+        assert_eq!(out, "2 2 30 python\n");
     }
 }
