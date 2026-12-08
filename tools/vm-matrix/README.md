@@ -31,7 +31,7 @@ In each shape, in this order:
    Laptop: a battery appears and the session runs on at 5% without power; a backlight is looked
    for; a touchpad tap outside the open control menu closes it. No XWayland: `xterm` gets no
    window and no X server starts.
-2. Tests from `tools/everyday-use-tests` (copied in as `~/g/everyday.py`): `EVERYDAY_TESTS`, by
+2. Tests from `tools/vm-edge/everyday.py` (copied in as `~/g/everyday.py`): `EVERYDAY_TESTS`, by
    default those that leave the session running and need only a terminal, mousepad and xterm.
 3. Scripts from `tools/vm-edge` (copied into `~`): `VM_EDGE_TESTS`. The ones built on `~/g/feat.py`
    run only where the VM image has that file (it is not in this repository); otherwise their row

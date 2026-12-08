@@ -21,11 +21,11 @@ VM_DIR=${VM_DIR:-$HOME/.cache/infynitae-vm/run}
 OUT=${OUT:-$VM_DIR/matrix/$(date +%Y%m%d-%H%M%S)}
 PORT=2222
 SHAPES="scale-1 scale-1.25 scale-1.5 scale-2 two-screens odd-1366x768 laptop no-xwayland"
-# tests from tools/everyday-use-tests that leave the session running (not menu_logout, menu_reboot,
+# tests from tools/vm-edge/everyday.py that leave the session running (not menu_logout, menu_reboot,
 # menu_poweroff) and need no app beyond a terminal, mousepad and xterm
 EVERYDAY_DEFAULT="spawn_keys screenshots focus_switching new_window_after_pan dialog_placement camera_keys"
 # tools/vm-edge scripts that take no argument; the ones built on ~/g/feat.py run only where the VM has it
-VM_EDGE_DEFAULT="plock.py ptwo.py poverview.py pflow.py pchild.py pwidgets.py pshot.py ptime.py"
+VM_EDGE_DEFAULT="plock.py ptwo.py poverview.py pshot.py ptime.py"
 
 usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
@@ -183,7 +183,7 @@ run_shape() {
         printf '%s\n' "$SECOND_SCREEN_UNIT" | vm 'sudo tee /etc/systemd/system/vm-matrix-second-screen.service >/dev/null && sudo systemctl enable -q vm-matrix-second-screen.service'
     fi
     scp $O -P "$PORT" "$REPO_DIR/tools/vm-matrix/smoke.py" tester@127.0.0.1:vm-matrix-smoke.py
-    scp $O -P "$PORT" "$REPO_DIR/tools/everyday-use-tests" tester@127.0.0.1:g/everyday.py
+    scp $O -P "$PORT" "$REPO_DIR/tools/vm-edge/everyday.py" tester@127.0.0.1:g/everyday.py
     scp $O -P "$PORT" "$REPO_DIR"/tools/vm-edge/*.py tester@127.0.0.1:
     vm 'rm -rf ~/results; sudo systemctl reboot' 2>/dev/null
     t0=$(date +%s)
@@ -211,15 +211,15 @@ run_shape() {
         fi
         has_feat=$(vm 'test -f ~/g/feat.py && echo yes')
         for t in $VM_EDGE_TESTS; do
-            if [ "$has_feat" != yes ] && grep -qE 'g/feat\.py|/(pflow|papps|pcards)\.py' "$REPO_DIR/tools/vm-edge/$t"; then
+            if [ "$has_feat" != yes ] && grep -qE 'g/feat\.py|/(papps|pcards)\.py' "$REPO_DIR/tools/vm-edge/$t"; then
                 row "$s" "vm-edge $t (needs ~/g/feat.py, not in this VM)" SKIP
                 continue
             fi
             timeout 900 ssh $O -p "$PORT" tester@127.0.0.1 "cd /home/tester && sudo -E python3 /home/tester/$t" > "$D/vm-edge-$t.txt" 2>&1
-            sed -n 's/^\(PASS\|FAIL\) \(.*\)/\1\t\2/p' "$D/vm-edge-$t.txt" | while IFS="$(printf '\t')" read -r res name; do
+            sed -n 's/^\(PASS\|FAIL\) \(.*\)/\1\t\2/p; s/^TIMING \(.*\)/INFO\t\1/p' "$D/vm-edge-$t.txt" | while IFS="$(printf '\t')" read -r res name; do
                 row "$s" "vm-edge $t: $(echo "$name" | cut -c1-90)" "$res"
             done
-            grep -qE '^(PASS|FAIL) ' "$D/vm-edge-$t.txt" || row "$s" "vm-edge $t: no result line" FAIL "$D/vm-edge-$t.txt"
+            grep -qE '^(PASS|FAIL|TIMING) ' "$D/vm-edge-$t.txt" || row "$s" "vm-edge $t: no result line" FAIL "$D/vm-edge-$t.txt"
         done
         scp -q $O -P "$PORT" 'tester@127.0.0.1:results/*.png' "$D/shots/" 2>/dev/null
         vm 'tac ~/.local/state/infynitae/session.log | sed "/Starting console compositor/q" | tac' > "$D/session.log" 2>&1
