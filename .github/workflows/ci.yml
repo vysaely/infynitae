@@ -139,6 +139,7 @@ jobs:
       - run: bash tools/test-windows-run
       - run: bash tools/test-android-run
       - run: sh tools/test-setup-autologin
+      - run: sh tools/test-setup-drivers
 
   # The screenshot helper in Rust (live/shot-rs): its own crate, built and tested like edge-apps.
   shot-rs:
