@@ -49,16 +49,13 @@ pub fn row(r: Rect, i: usize) -> Rect {
 pub fn draw(cr: &cairo::Context, cx: &Cx, hits: &mut Hits, r: Rect, rows: &[(&str, bool)]) {
     crate::draw::card(cr, cx.theme, r.0, r.1, r.2, r.3);
     for (i, (label, checked)) in rows.iter().enumerate() {
-        crate::cards::tray_menu::draw_menu_row(
-            cr,
-            cx,
-            hits,
-            i as u32,
-            row(r, i),
-            label,
-            true,
-            *checked,
-        );
+        let rr = row(r, i);
+        if i > 0 && *label == "Close" {
+            crate::draw::set(cr, cx.theme.edge);
+            cr.rectangle(rr.0 + 4.0, rr.1, rr.2 - 8.0, 1.0);
+            let _ = cr.fill();
+        }
+        crate::cards::tray_menu::draw_menu_row(cr, cx, hits, i as u32, rr, label, true, *checked);
     }
 }
 

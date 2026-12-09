@@ -820,10 +820,13 @@ pub fn answer(world: &mut World, ans: Option<&str>) {
             }
         }
     }
+    #[cfg(test)]
     match ans {
         Some(a) => world.actions.push(format!("ask:answer:{a}")),
         None => world.actions.push("ask:cancel".to_string()),
     }
+    #[cfg(not(test))]
+    let _ = ans;
     world.ask.advance_queue();
 }
 

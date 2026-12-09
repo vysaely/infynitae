@@ -796,13 +796,16 @@ pub fn spawn_format_drive(drive: &DrivePlace) -> Result<(), String> {
     let Some(cmd) = resolve_format_cmd(drive, &dirs) else {
         return Err("infynitae-format-drive is not installed".to_string());
     };
-    Command::new(&cmd.program)
+    let mut child = Command::new(&cmd.program)
         .args(&cmd.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Cannot run {}: {e}", cmd.program.display()))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

@@ -281,7 +281,10 @@ fn parse_attr(attrs: &str, target: &str) -> Option<String> {
             i += 1;
         }
         if i >= bytes.len() || bytes[i] != b'=' {
-            if i < bytes.len() {
+            if i == name_start && i < bytes.len() {
+                let step = attrs[i..].chars().next().map_or(1, char::len_utf8);
+                i += step;
+            } else if i < bytes.len() && bytes[i] == b'/' {
                 i += 1;
             }
             continue;
