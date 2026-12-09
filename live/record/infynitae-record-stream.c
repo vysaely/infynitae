@@ -98,7 +98,7 @@ static int create_shm_buffer(RecorderState *s, int idx, size_t size) {
 
     struct wl_shm_pool *pool = wl_shm_create_pool(s->shm, fd, size);
     struct wl_buffer *buf = wl_shm_pool_create_buffer(
-        pool, 0, s->width, s->height, s->stride, WL_SHM_FORMAT_ARGB8888
+        pool, 0, s->width, s->height, s->stride, s->format
     );
     wl_shm_pool_destroy(pool);
 
@@ -121,8 +121,14 @@ static void frame_buffer(void *data, struct zwlr_screencopy_frame_v1 *frame,
         exit(0);
     }
 
-    /* the first format offered is used; the others of the same frame are ignored */
+    /* accept the first supported 32-bit format offered; ignore other formats of the same frame */
     if (s->have_buffer) {
+        return;
+    }
+    if (format != WL_SHM_FORMAT_ARGB8888 && format != WL_SHM_FORMAT_XRGB8888) {
+        return;
+    }
+    if (width == 0 || height == 0 || stride < width * 4) {
         return;
     }
     s->have_buffer = true;

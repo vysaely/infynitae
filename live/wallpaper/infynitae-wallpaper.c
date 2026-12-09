@@ -595,6 +595,8 @@ static void registry_global_remove(void *data, struct wl_registry *registry, uin
         if ((*curr)->name == name) {
             struct wallpaper_output *to_free = *curr;
             *curr = (*curr)->next;
+            if (to_free->frame_cb) wl_callback_destroy(to_free->frame_cb);
+            if (to_free->viewport) wp_viewport_destroy(to_free->viewport);
             if (to_free->layer_surface) zwlr_layer_surface_v1_destroy(to_free->layer_surface);
             if (to_free->surface) wl_surface_destroy(to_free->surface);
             if (to_free->buffer) wl_buffer_destroy(to_free->buffer);

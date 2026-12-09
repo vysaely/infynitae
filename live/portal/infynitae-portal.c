@@ -48,6 +48,7 @@ typedef struct {
     char *session_handle;
     char *app_id;
     GList *shortcuts; // List of ShortcutEntry*
+    guint reg_id;
 } SessionEntry;
 
 static GList *sessions = NULL; // List of SessionEntry*
@@ -131,6 +132,10 @@ static void free_shortcut(ShortcutEntry *sc) {
 
 static void free_session(SessionEntry *s) {
     if (!s) return;
+    if (s->reg_id && dbus_conn) {
+        g_dbus_connection_unregister_object(dbus_conn, s->reg_id);
+        s->reg_id = 0;
+    }
     g_free(s->session_handle);
     g_free(s->app_id);
     g_list_free_full(s->shortcuts, (GDestroyNotify)free_shortcut);
@@ -542,16 +547,16 @@ static void handle_method_call(GDBusConnection *connection,
                 sessions = g_list_append(sessions, sess);
             }
 
-            if (global_node_info) {
+            if (global_node_info && sess->reg_id == 0) {
                 GDBusInterfaceInfo *sess_iface = g_dbus_node_info_lookup_interface(global_node_info, "org.freedesktop.impl.portal.Session");
                 if (sess_iface) {
-                    g_dbus_connection_register_object(connection,
-                                                      session_handle,
-                                                      sess_iface,
-                                                      &vtable,
-                                                      NULL,
-                                                      NULL,
-                                                      NULL);
+                    sess->reg_id = g_dbus_connection_register_object(connection,
+                                                                     session_handle,
+                                                                     sess_iface,
+                                                                     &vtable,
+                                                                     NULL,
+                                                                     NULL,
+                                                                     NULL);
                 }
             }
 

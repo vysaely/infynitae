@@ -500,6 +500,10 @@ static void stream_connect(Stream *s) {
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
     const struct spa_pod *params[2];
     uint32_t n = formats(s, &b, params);
+    if (n == 0) {
+        stream_fail(s);
+        return;
+    }
     s->stream = pw_stream_new(pw_core, "infynitae-screencast",
                               pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", NULL));
     if (!s->stream) {
@@ -582,6 +586,11 @@ static void stream_add_buffer(void *data, struct pw_buffer *pb) {
         zwp_linux_buffer_params_v1_destroy(p);
         d->type = SPA_DATA_DmaBuf;
     } else {
+        if (s->w == 0 || s->h == 0 || (uint64_t)s->w * 4 * s->h > (uint64_t)INT32_MAX) {
+            g_free(buf);
+            pw_stream_set_error(s->stream, -EINVAL, "invalid frame size");
+            return;
+        }
         stride = s->w * 4;
         fd = memfd_create("infynitae-screencast", MFD_CLOEXEC);
         if (fd < 0 || ftruncate(fd, (off_t)stride * s->h) < 0) {
@@ -591,9 +600,16 @@ static void stream_add_buffer(void *data, struct pw_buffer *pb) {
             pw_stream_set_error(s->stream, -errno, "no memory for a frame");
             return;
         }
-        struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, stride * s->h);
-        buf->wl = wl_shm_pool_create_buffer(pool, 0, s->w, s->h, stride, WL_SHM_FORMAT_XRGB8888);
-        wl_shm_pool_destroy(pool);
+        struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)(stride * s->h));
+        buf->wl = pool ? wl_shm_pool_create_buffer(pool, 0, s->w, s->h, stride, WL_SHM_FORMAT_XRGB8888) : NULL;
+        if (pool)
+            wl_shm_pool_destroy(pool);
+        if (!buf->wl) {
+            close(fd);
+            g_free(buf);
+            pw_stream_set_error(s->stream, -ENOMEM, "no shm buffer");
+            return;
+        }
         d->type = SPA_DATA_MemFd;
     }
     d->fd = fd;
@@ -670,6 +686,8 @@ static void session_done(void *d, struct ext_image_copy_capture_session_v1 *x) {
         stream_connect(s);
         return;
     }
+    if (!s->stream)
+        return;
     uint8_t pod[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
     const struct spa_pod *params[2];
