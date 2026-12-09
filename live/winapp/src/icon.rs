@@ -112,7 +112,11 @@ impl<'a> Resources<'a> {
     fn offset(&self, rva: u32) -> Option<usize> {
         self.sections.iter().find_map(|&(va, vsize, ptr, raw)| {
             let span = vsize.max(raw);
-            (rva >= va && rva - va < span).then(|| (ptr + (rva - va)) as usize)
+            if rva >= va && rva - va < span {
+                ptr.checked_add(rva - va).map(|off| off as usize)
+            } else {
+                None
+            }
         })
     }
 
@@ -196,7 +200,7 @@ fn dib_to_rgba(d: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let w = u32_at(d, 4)? as i32;
     let h2 = u32_at(d, 8)? as i32;
     let bits = u16_at(d, 14)? as usize;
-    if u32_at(d, 16)? != 0 || w <= 0 || h2 <= 0 || w > 1024 {
+    if u32_at(d, 16)? != 0 || w <= 0 || h2 < 2 || w > 1024 || h2 > 2048 {
         return None;
     }
     let (w, h) = (w as usize, (h2 / 2) as usize);
@@ -206,11 +210,11 @@ fn dib_to_rgba(d: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         _ => 0,
     };
     let palette = d.get(header..header.checked_add(colours * 4)?)?;
-    let pixels = header + colours * 4;
-    let stride = (w * bits).div_ceil(32) * 4;
-    let mask = pixels + stride * h;
-    let mask_stride = w.div_ceil(32) * 4;
-    let mut out = vec![0u8; w * h * 4];
+    let pixels = header.checked_add(colours * 4)?;
+    let stride = (w.checked_mul(bits)?).div_ceil(32).checked_mul(4)?;
+    let mask = pixels.checked_add(stride.checked_mul(h)?)?;
+    let mask_stride = w.div_ceil(32).checked_mul(4)?;
+    let mut out = vec![0u8; w.checked_mul(h)?.checked_mul(4)?];
     let mut any_alpha = false;
     for y in 0..h {
         let row = d.get(pixels + (h - 1 - y) * stride..pixels + (h - y) * stride)?;

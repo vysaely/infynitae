@@ -199,6 +199,9 @@ pub fn run_plocate_query(
     let status = child
         .wait()
         .map_err(|e| format!("plocate wait failed: {e}"))?;
+    // Clear active_pid immediately after reaping so a later cancellation during the stat loop
+    // can never signal a reused PID.
+    drop(_pid_guard);
 
     if is_cancelled() {
         return Ok(SearchResult {

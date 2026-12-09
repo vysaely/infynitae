@@ -871,7 +871,7 @@ pub fn extract_health_disk_warnings(
 
 fn split_leading_timestamp(line: &str) -> Option<(&str, &str)> {
     // Expects "YYYY-MM-DD HH:MM:SS[.fff] message"
-    if line.len() < 20 {
+    if line.len() < 20 || !line.is_char_boundary(19) {
         return None;
     }
     let b = line.as_bytes();
@@ -884,6 +884,9 @@ fn split_leading_timestamp(line: &str) -> Option<(&str, &str)> {
         while line.as_bytes().get(end).is_some_and(u8::is_ascii_digit) {
             end += 1;
         }
+    }
+    if !line.is_char_boundary(end) {
+        return None;
     }
     let rest = line[end..].trim();
     (!rest.is_empty()).then_some((&line[..end], rest))

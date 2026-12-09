@@ -120,7 +120,10 @@ fn unescape_mount(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'\\' && b.len() - i >= 4 {
+        if b[i] == b'\\'
+            && b.len() - i >= 4
+            && b[i + 1..i + 4].iter().all(|&c| (b'0'..=b'7').contains(&c))
+        {
             if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 4], 8) {
                 out.push(v);
                 i += 4;
