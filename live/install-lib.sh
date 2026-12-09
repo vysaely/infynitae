@@ -451,15 +451,19 @@ install_tasks_entry() {
     local apps="$HOME/.local/share/applications" id=infynitae-tasks.desktop
     [ -x "$HOME/.local/bin/infynitae-tasks" ] || return 0
     mkdir -p "$apps"
-    install -m 644 "$1/live/tasks/$id" "$apps/$id" || warn "Could not install $apps/$id"
+    sed "s|^Exec=infynitae-tasks|Exec=$HOME/.local/bin/infynitae-tasks|" "$1/live/tasks/$id" > "$apps/$id.tmp" \
+        && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
+        || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
 }
 
-# The file manager's entry, so the launcher lists it; none where its program was not built.
+# The file manager's entry, so the launcher and portals find it even when systemd's PATH omits ~/.local/bin.
 install_files_entry() {
     local apps="$HOME/.local/share/applications" id=infynitae-files.desktop
     [ -x "$HOME/.local/bin/infynitae-files" ] || return 0
     mkdir -p "$apps"
-    install -m 644 "$1/live/applications/$id" "$apps/$id" || warn "Could not install $apps/$id"
+    sed "s|^Exec=infynitae-files|Exec=$HOME/.local/bin/infynitae-files|" "$1/live/applications/$id" > "$apps/$id.tmp" \
+        && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
+        || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
 }
 
 # The checkout at $1 is the one Infynitae runs from: the session scripts, the programs in

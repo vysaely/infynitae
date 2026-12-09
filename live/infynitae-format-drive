@@ -105,9 +105,12 @@ case "$target" in
         [ -n "$part" ] || fail "$target is not a drive. Choose the drive's own folder."
         ;;
 esac
-# the whole disk under a partition (or the disk itself)
-parent=$(blk -ndo PKNAME "$part" 2>/dev/null | head -n 1)
-disk="/dev/${parent:-${part#/dev/}}"
+# the whole disk under a partition or dm-crypt/LUKS mapper (or the disk itself)
+disk="$part"
+while parent=$(blk -ndo PKNAME "$disk" 2>/dev/null | head -n 1) && [ -n "$parent" ]; do
+    [ "/dev/$parent" != "$disk" ] || break
+    disk="/dev/$parent"
+done
 name_of_disk="${disk#/dev/}"
 
 drive=$(udisks info -b "$disk" 2>/dev/null | awk '$1 == "Drive:" { d = $2; gsub(/\047/, "", d); print d; exit }')

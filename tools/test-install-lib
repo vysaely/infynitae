@@ -391,7 +391,7 @@ tasks_entry() {
     HOME="$home" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_tasks_entry "'"$REPO_DIR"'"' 2>&1
     grep -x 'Exec=.*' "$home/.local/share/applications/infynitae-tasks.desktop" 2>/dev/null || echo none
 }
-check "Tasks built: the launcher has its entry" "$(tasks_entry built)" "Exec=infynitae-tasks"
+check "Tasks built: the launcher has its entry" "$(tasks_entry built)" "Exec=$TMP/tasks-entry-built/.local/bin/infynitae-tasks"
 check "Tasks not built: no entry" "$(tasks_entry missing)" "none"
 
 # 9d. The file manager's entry (install_files_entry): in the launcher only with its program.
@@ -402,7 +402,7 @@ files_entry() {
     HOME="$home" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_files_entry "'"$REPO_DIR"'"' 2>&1
     grep -x 'Exec=.*' "$home/.local/share/applications/infynitae-files.desktop" 2>/dev/null || echo none
 }
-check "Files built: the launcher has its entry" "$(files_entry built)" "Exec=infynitae-files %U"
+check "Files built: the launcher has its entry" "$(files_entry built)" "Exec=$TMP/files-entry-built/.local/bin/infynitae-files %U"
 check "Files not built: no entry" "$(files_entry missing)" "none"
 
 # 10. Disk guard install (install_disk_guard / install_btrfs_guard): non-btrfs no-op vs btrfs

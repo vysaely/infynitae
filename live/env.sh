@@ -95,18 +95,20 @@ fi
 # when XKB_DEFAULT_LAYOUT is unset or empty in ~/.config/infynitae/config)
 if [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then
     if command -v localectl >/dev/null 2>&1; then
-        _SYS_LAYOUT=$(localectl status 2>/dev/null | awk '/X11 Layout:/ {print $3}')
+        _SYS_LCTL=$(localectl status 2>/dev/null || true)
+        _SYS_LAYOUT=$(printf '%s\n' "$_SYS_LCTL" | awk '/X11 Layout:/ {print $3; exit}')
         if [ -n "$_SYS_LAYOUT" ] && [ "$_SYS_LAYOUT" != "n/a" ]; then
             export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
         fi
-        _SYS_VARIANT=$(localectl status 2>/dev/null | awk '/X11 Variant:/ {print $3}')
+        _SYS_VARIANT=$(printf '%s\n' "$_SYS_LCTL" | awk '/X11 Variant:/ {print $3; exit}')
         if [ -n "$_SYS_VARIANT" ] && [ "$_SYS_VARIANT" != "n/a" ]; then
             export XKB_DEFAULT_VARIANT="$_SYS_VARIANT"
         fi
-        _SYS_OPTIONS=$(localectl status 2>/dev/null | awk -F': ' '/X11 Options:/ {print $2}')
+        _SYS_OPTIONS=$(printf '%s\n' "$_SYS_LCTL" | awk -F': ' '/X11 Options:/ {print $2; exit}')
         if [ -n "$_SYS_OPTIONS" ] && [ "$_SYS_OPTIONS" != "n/a" ]; then
             export XKB_DEFAULT_OPTIONS="$_SYS_OPTIONS"
         fi
+        unset _SYS_LCTL
     elif [ -f /etc/vconsole.conf ]; then
         _SYS_LAYOUT=$(grep -E '^KEYMAP=' /etc/vconsole.conf 2>/dev/null | cut -d= -f2 | tr -d '"')
         if [ -n "$_SYS_LAYOUT" ]; then
@@ -185,7 +187,12 @@ case "${REMOTE_DESKTOP:-false}" in
         REMOTE_IFACES="org.freedesktop.impl.portal.RemoteDesktop;org.freedesktop.impl.portal.ScreenCast;"
         SCREENCAST_BACKEND="infynitae" RD_BACKEND="infynitae" ;;
 esac
-if grep -qF infynitae-screencast "$HOME/.local/bin/infynitae-portal" 2>/dev/null; then
+if [ "${INFYNITAE_PORTAL_HAS_SCREENCAST:-}" != "1" ]; then
+    if grep -qF infynitae-screencast "$HOME/.local/bin/infynitae-portal" 2>/dev/null; then
+        export INFYNITAE_PORTAL_HAS_SCREENCAST="1"
+    fi
+fi
+if [ "${INFYNITAE_PORTAL_HAS_SCREENCAST:-}" = "1" ]; then
     REMOTE_IFACES="${REMOTE_IFACES:-org.freedesktop.impl.portal.ScreenCast;}org.freedesktop.impl.portal.Screenshot;"
     SCREENCAST_BACKEND="infynitae" SCREENSHOT_BACKEND="infynitae" DEFAULT_BACKEND="gtk"
 fi
@@ -364,8 +371,9 @@ if [ -n "$XAUTHORITY" ] && [ -f "$XAUTHORITY" ]; then
     if [ -n "$XDG_RUNTIME_DIR" ] && [ "$XAUTHORITY" != "$XDG_RUNTIME_DIR/infynitae-xauth" ]; then
         ln -sf "$XAUTHORITY" "$XDG_RUNTIME_DIR/infynitae-xauth" 2>/dev/null || true
     fi
-    # never replace a real ~/.Xauthority (another desktop's); only ours, a symlink
-    if [ "$XAUTHORITY" != "$HOME/.Xauthority" ] && { [ -L "$HOME/.Xauthority" ] || [ ! -e "$HOME/.Xauthority" ]; }; then
+    # never replace a real ~/.Xauthority (another desktop's); only ours, a symlink, and skip if already pointing to it
+    if [ "$XAUTHORITY" != "$HOME/.Xauthority" ] && ! [ "$HOME/.Xauthority" -ef "$XAUTHORITY" ] \
+        && { [ -L "$HOME/.Xauthority" ] || [ ! -e "$HOME/.Xauthority" ]; }; then
         ln -sf "$XAUTHORITY" "$HOME/.Xauthority" 2>/dev/null || true
     fi
 fi
@@ -379,6 +387,7 @@ _infy_env_old=""
 if [ "$_infy_env_old" != "$_infy_env_key" ]; then
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd \
+        PATH \
         WAYLAND_DISPLAY \
         DISPLAY \
         XAUTHORITY \
@@ -393,6 +402,7 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
 fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user import-environment \
+        PATH \
         WAYLAND_DISPLAY \
         DISPLAY \
         XAUTHORITY \
