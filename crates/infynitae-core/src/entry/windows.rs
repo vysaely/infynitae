@@ -128,17 +128,20 @@ impl Core {
             };
 
             // If camera zoom is not 1.0, reset camera zoom to 1.0 when the user asked (proof).
-            // An app's own set_maximized (proof == None) never moves the camera, but still
-            // maximizes the window at the screen's usable size.
-            if let Some(proof) = proof
-                && let Some(camera) = self.cameras.camera_for_output(output)
-            {
+            // Without proof, an already-open app's maximize button (into_free == true) is only
+            // answered while zoomed; a newly opening window (maximize_opened, into_free == false)
+            // still maximizes on the canvas without moving the camera.
+            if let Some(camera) = self.cameras.camera_for_output(output) {
                 let zoom = self.cameras.zoom(camera).unwrap_or(1.0);
-                if (zoom - 1.0).abs() > 0.001
-                    && let Some(center) = self.cameras.center(camera)
-                {
-                    self.cameras.set_zoom_and_center(proof, camera, 1.0, center);
-                    self.camera_written(output, camera, out);
+                if (zoom - 1.0).abs() > 0.001 {
+                    if let Some(proof) = proof {
+                        if let Some(center) = self.cameras.center(camera) {
+                            self.cameras.set_zoom_and_center(proof, camera, 1.0, center);
+                            self.camera_written(output, camera, out);
+                        }
+                    } else if into_free {
+                        return;
+                    }
                 }
             }
 
