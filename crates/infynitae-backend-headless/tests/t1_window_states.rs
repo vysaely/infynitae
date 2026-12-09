@@ -1057,3 +1057,97 @@ fn the_shell_brings_a_window_back_fullscreen_or_normal_if_output_gone() {
     );
     assert_eq!(last_size(&r, a), Some((800, 600)));
 }
+
+#[test]
+fn remembered_app_size_reopens_at_last_windowed_size() {
+    let mut r = rig(output((1920, 1080), 120));
+    let qh = r.ls.qh.clone();
+
+    // First Firefox window opens, sets app_id, draws 1400x900, and closes.
+    let a =
+        r.ls.probe
+            .toplevel_uncommitted(&qh, "firefox-1", (1400, 900));
+    r.ls.probe.surfaces[a]
+        .toplevel
+        .as_ref()
+        .unwrap()
+        .set_app_id("org.mozilla.firefox".into());
+    r.ls.probe.surfaces[a].wl.commit();
+    r.ls.pump();
+    r.frame();
+    r.frame();
+    r.ls.probe.destroy_toplevel(a);
+    r.ls.pump();
+    r.frame();
+
+    // Second Firefox window opens: its initial configure offers the remembered 1400x900 size.
+    let b =
+        r.ls.probe
+            .toplevel_uncommitted(&qh, "firefox-2", (240, 292));
+    r.ls.probe.surfaces[b]
+        .toplevel
+        .as_ref()
+        .unwrap()
+        .set_app_id("org.mozilla.firefox".into());
+    r.ls.probe.surfaces[b].wl.commit();
+    r.ls.pump();
+    assert_eq!(
+        last_size(&r, b),
+        Some((1400, 900)),
+        "second launch receives remembered windowed size on initial configure"
+    );
+}
+
+#[test]
+fn premap_maximize_configures_maximized_even_when_zoomed() {
+    let mut r = rig(output((1920, 1080), 120));
+    let qh = r.ls.qh.clone();
+
+    // Zoom camera away from 1.0 before opening Firefox.
+    let o = r.ls.output();
+    let fx =
+        r.ls.state
+            .core_mut()
+            .shell_command(
+                &mut r.ls.shell,
+                infynitae_core::ShellCommand::Navigate {
+                    output: o,
+                    to: infynitae_core::NavigateTo::Canvas(960.0, 540.0),
+                    zoom: Some(0.75),
+                    stream: infynitae_core::ShellStream::Atomic,
+                },
+            )
+            .expect("zoom camera");
+    r.ls.state.apply(&fx);
+    r.frame();
+
+    // Window asks for set_maximized before its initial commit (as Firefox does), then maps.
+    let a =
+        r.ls.probe
+            .toplevel_uncommitted(&qh, "firefox-max", (240, 292));
+    r.ls.probe.surfaces[a]
+        .toplevel
+        .as_ref()
+        .unwrap()
+        .set_maximized();
+    r.ls.probe.surfaces[a].wl.commit();
+    r.ls.pump();
+    r.frame();
+    r.frame();
+    r.frame();
+
+    // Once mapped, maximize_opened grants Maximized (state 1) and full usable size even at zoom 0.75.
+    let states =
+        r.ls.probe
+            .toplevel_configures
+            .iter()
+            .rev()
+            .find(|(i, _, _)| *i == a)
+            .map(|(_, _, st)| st.clone())
+            .expect("maximize configure");
+    assert!(
+        states.contains(&1),
+        "mapped configure carries Maximized state even when zoomed: {states:?}"
+    );
+    assert_eq!(last_size(&r, a), Some(usable(&r)));
+}

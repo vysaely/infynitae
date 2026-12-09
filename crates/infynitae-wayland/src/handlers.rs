@@ -257,6 +257,17 @@ impl WaylandState {
         self.list_toplevel(id, mapped);
         if opens && !acked_fullscreen {
             self.fit_opening_window(id, &window);
+            if let Some(sz) = self.remembered_app_size(id) {
+                let geom = window.geometry().size;
+                if (geom.w, geom.h) != sz {
+                    self.core.toplevel_size_offered(
+                        id,
+                        infynitae_core::geom::LocalSize { w: sz.0, h: sz.1 },
+                    );
+                    self.configure_toplevel(id, Some(sz));
+                    let _ = self.with_effects(|core, fx| core.place_opening_at_size(id, sz, fx));
+                }
+            }
         }
         // it asked to be maximized before it was shown: it fills the screen now
         if opens && self.core.take_maximize_on_map(id) {
@@ -326,7 +337,10 @@ impl WaylandState {
     }
 
     /// The title and app id of the element's toplevel, empty when unset.
-    fn toplevel_title_app_id(&self, id: infynitae_core::stage::ElementId) -> (String, String) {
+    pub(crate) fn toplevel_title_app_id(
+        &self,
+        id: infynitae_core::stage::ElementId,
+    ) -> (String, String) {
         let Some(surface) = self.window_surface(id) else {
             return Default::default();
         };
@@ -768,6 +782,9 @@ impl XdgShellHandler for WaylandState {
             .filter(|e| e.window.toplevel() == Some(&surface))
             .map(|e| e.id)
             .collect();
+        for &id in &gone {
+            self.record_app_size(id);
+        }
         self.elements
             .retain(|e| e.window.toplevel() != Some(&surface));
         for id in gone {
@@ -1503,10 +1520,10 @@ impl
             Request::GetTabletSeat { tablet_seat, seat } => {
                 let ours = smithay::input::Seat::<WaylandState>::from_resource(&seat)
                     .is_some_and(|s| s == state.seat);
+                let seat_obj = data_init.init(tablet_seat, ());
                 if !ours {
                     return;
                 }
-                let seat_obj = data_init.init(tablet_seat, ());
                 let tablet_seat = smithay::reexports::wayland_server::New::wrap(seat_obj.clone());
                 <smithay::wayland::tablet_manager::TabletManagerState as smithay::reexports::wayland_server::Dispatch<
                     smithay::reexports::wayland_protocols::wp::tablet::zv2::server::zwp_tablet_manager_v2::ZwpTabletManagerV2,

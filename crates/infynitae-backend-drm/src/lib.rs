@@ -881,6 +881,10 @@ pub fn run_console_with(
     {
         log_line!("[infynitae] Journal: cannot open {}: {e}", dir.display());
     }
+    // remembered per-app window sizes (independent of SESSION_RESTORE)
+    if let Some(path) = infynitae_wayland::app_sizes::default_path() {
+        state.load_app_sizes(path);
+    }
     // the shortcut actions get this session's socket and X display too (INV-XWAYLAND-1)
     state.set_client_env(
         session.socket_name(),

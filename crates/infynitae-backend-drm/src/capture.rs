@@ -680,8 +680,16 @@ fn copy_into_shm(
         {
             return false;
         }
-        let h = (buffer_data.height.max(0) as usize).min(size.1 as usize);
-        let w_bytes = (buffer_data.width.max(0) as usize).min(size.0 as usize) * 4;
+        if buffer_data.width <= 0 || buffer_data.height <= 0 {
+            return false;
+        }
+        let h = (buffer_data.height as usize).min((size.1.max(0) as usize).saturating_sub(ry));
+        let max_w_bytes = src_stride.saturating_sub(rx.saturating_mul(4));
+        let w_bytes =
+            ((buffer_data.width as usize).min(size.0.max(0) as usize) * 4).min(max_w_bytes);
+        if h == 0 || w_bytes == 0 {
+            return false;
+        }
         let dest_stride = buffer_data.stride.max(0) as usize;
         let offset = buffer_data.offset.max(0) as usize;
 

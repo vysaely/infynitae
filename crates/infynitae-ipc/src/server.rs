@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -88,7 +88,7 @@ struct PendingCapture {
 pub struct ShellServer {
     port: ShellPort,
     wake: Wake,
-    tx: Sender<Inbound>,
+    tx: SyncSender<Inbound>,
     rx: Receiver<Inbound>,
     next_id: Arc<Mutex<u64>>,
     conns: Vec<Conn>,
@@ -118,7 +118,7 @@ pub struct ShellServer {
 impl ShellServer {
     /// `ipc::serve(ShellPort)` (C7.4): the port is consumed; no connection exists yet.
     pub fn new(port: ShellPort, wake: Wake) -> ShellServer {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(1024);
         ShellServer {
             port,
             wake,
@@ -228,7 +228,13 @@ impl ShellServer {
 
     pub fn service(&mut self, core: &mut Core) -> Serviced {
         let mut done = Serviced::default();
-        while let Ok(msg) = self.rx.try_recv() {
+        const MAX_PER_TURN: usize = 64;
+        let mut processed = 0;
+        while processed < MAX_PER_TURN {
+            let Ok(msg) = self.rx.try_recv() else {
+                break;
+            };
+            processed += 1;
             match msg {
                 Inbound::Opened { id, out, stream } => self.conns.push(Conn {
                     id,
@@ -244,6 +250,9 @@ impl ShellServer {
                     }
                 }
             }
+        }
+        if processed == MAX_PER_TURN {
+            (self.wake)();
         }
         if self.conns.iter().any(|c| c.subscribed) {
             if core.window_menu().is_none() && self.next_refresh.is_some_and(|t| Instant::now() < t)
@@ -502,7 +511,7 @@ impl Drop for Live {
 /// started the connection is closed; nothing panics.
 fn open(
     stream: UnixStream,
-    tx: &Sender<Inbound>,
+    tx: &SyncSender<Inbound>,
     wake: &Wake,
     ids: &Mutex<u64>,
     live: &Arc<std::sync::atomic::AtomicUsize>,
@@ -561,7 +570,7 @@ fn write_lines(mut w: UnixStream, outbox: Receiver<String>) {
 
 /// Reads lines until the end or an error; a line longer than [`MAX_LINE`] or not UTF-8 ends the
 /// connection (the shell is broken; it reconnects).
-fn read_lines(id: u64, mut r: UnixStream, tx: &Sender<Inbound>, wake: &Wake) {
+fn read_lines(id: u64, mut r: UnixStream, tx: &SyncSender<Inbound>, wake: &Wake) {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     'read: loop {
@@ -571,6 +580,9 @@ fn read_lines(id: u64, mut r: UnixStream, tx: &Sender<Inbound>, wake: &Wake) {
         };
         buf.extend_from_slice(&chunk[..n]);
         while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+            if nl > MAX_LINE {
+                break 'read;
+            }
             let line: Vec<u8> = buf.drain(..=nl).collect();
             let Ok(text) = String::from_utf8(line) else {
                 break 'read;
@@ -579,8 +591,8 @@ fn read_lines(id: u64, mut r: UnixStream, tx: &Sender<Inbound>, wake: &Wake) {
             if text.is_empty() {
                 continue;
             }
-            if tx.send(Inbound::Line(id, text.to_owned())).is_err() {
-                return;
+            if tx.try_send(Inbound::Line(id, text.to_owned())).is_err() {
+                break 'read;
             }
             wake();
         }
@@ -588,6 +600,6 @@ fn read_lines(id: u64, mut r: UnixStream, tx: &Sender<Inbound>, wake: &Wake) {
             break;
         }
     }
-    let _ = tx.send(Inbound::Closed(id));
+    let _ = tx.try_send(Inbound::Closed(id));
     wake();
 }
