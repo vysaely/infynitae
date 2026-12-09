@@ -615,7 +615,7 @@ pub fn local_civil_to_unix(
 /// `2026-11-16T16:00:45+02:00`, `2026-11-28 07:41:58.337`, or `2026-11-28`.
 pub fn parse_timestamp_to_unix(s: &str) -> Option<i64> {
     let t = s.trim();
-    if t.len() < 10 {
+    if t.len() < 10 || !t.is_ascii() {
         return None;
     }
     let b = t.as_bytes();

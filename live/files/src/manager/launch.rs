@@ -241,8 +241,8 @@ pub fn spawn_open_file(path: PathBuf) -> Result<(), String> {
                         return;
                     }
                 }
-            } else {
-                let _ = proc.spawn();
+            } else if let Ok(mut child) = proc.spawn() {
+                let _ = child.wait();
             }
         }
     });
@@ -255,13 +255,16 @@ pub fn spawn_open_with(path: PathBuf) -> Result<(), String> {
     let Some(cmd) = resolve_open_with_cmd(&path, &dirs) else {
         return Err("infynitae-open-with not found".to_string());
     };
-    Command::new(&cmd.program)
+    let mut child = Command::new(&cmd.program)
         .args(&cmd.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Cannot run {}: {e}", cmd.program.display()))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 
@@ -275,7 +278,7 @@ pub fn spawn_terminal_in(dir: &Path) -> Result<(), String> {
             "No terminal emulator found (set TERMINAL in ~/.config/infynitae/config)".to_string(),
         );
     };
-    Command::new(&cmd.program)
+    let mut child = Command::new(&cmd.program)
         .args(&cmd.args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -283,6 +286,9 @@ pub fn spawn_terminal_in(dir: &Path) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Cannot start {}: {e}", cmd.program.display()))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

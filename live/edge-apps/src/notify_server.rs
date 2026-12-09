@@ -245,9 +245,14 @@ pub fn start(tx: Sender<Incoming>) -> Result<zbus::Connection, String> {
     // held: by a mako that D-Bus started by itself (a notification sent while the edge was not
     // running, e.g. restarted by an update); the config asks for the edge, so that mako goes and
     // the name is asked for again. Any other daemon is someone's choice and stays.
-    let holder = owner_program(&conn);
+    let holder_pid = owner_pid(&conn);
+    let holder = holder_pid.and_then(|pid| {
+        std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .ok()
+            .map(|s| s.trim().to_string())
+    });
     if holder.as_deref() == Some("mako") {
-        if let Some(pid) = owner_pid(&conn) {
+        if let Some(pid) = holder_pid.filter(|&p| p > 1 && p <= i32::MAX as u32) {
             unsafe { libc::kill(pid as i32, libc::SIGTERM) };
             for _ in 0..20 {
                 std::thread::sleep(Duration::from_millis(50));
@@ -270,14 +275,6 @@ fn owner_pid(conn: &zbus::Connection) -> Option<u32> {
         let name = zbus::names::BusName::try_from(NAME).ok()?;
         dbus.get_connection_unix_process_id(name).await.ok()
     })
-}
-
-/// Its program's name (/proc/PID/comm).
-fn owner_program(conn: &zbus::Connection) -> Option<String> {
-    let pid = owner_pid(conn)?;
-    std::fs::read_to_string(format!("/proc/{pid}/comm"))
-        .ok()
-        .map(|s| s.trim().to_string())
 }
 
 /// The program (/proc/PID/comm) of the bus connection `sender`; None when the bus or /proc do not

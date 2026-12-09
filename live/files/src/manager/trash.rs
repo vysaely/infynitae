@@ -485,29 +485,59 @@ pub fn restore_trash_entry(
     match rename_res {
         Ok(()) => {}
         Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-            // Restore across filesystems safely via ops engine (copy+verify+unlink).
+            // Stage into a unique empty directory inside `parent` so a collision-suffixed trash
+            // entry (e.g. `foo.2` restoring to `foo`) can never overwrite or collide with an
+            // unrelated `parent/foo.2`.
+            let stage_dir = parent.join(format!(
+                ".infynitae-restore-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            fs::create_dir(&stage_dir)
+                .map_err(|err| format!("Cannot create restore staging dir: {err}"))?;
             let ctrl = JobControl::new();
             let out = run_job_sync(
                 JobSpec {
                     id: 0,
                     kind: JobKind::Move,
                     sources: vec![entry.files_path.clone()],
-                    dest_dir: parent.to_path_buf(),
+                    dest_dir: stage_dir.clone(),
                     force_cross_fs: true,
                     dest_fs_override: None,
                 },
                 &ctrl,
-                ConflictPolicy::Fixed(conflict_policy),
+                ConflictPolicy::Fixed(ConflictChoice::Overwrite),
                 |_| {},
             );
             if let Some(err) = out.error {
+                let _ = fs::remove_dir_all(&stage_dir);
                 return Err(err);
             }
-            if let Some(rec) = out.items.first() {
-                if rec.moved_to != target && !path_exists_any(&target) {
-                    let _ = fs::rename(&rec.moved_to, &target);
-                }
+            let Some(rec) = out.items.first() else {
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err(format!(
+                    "Cannot restore {}: cross-filesystem move produced no item",
+                    entry.original_path.display()
+                ));
+            };
+            let place_res = if replace {
+                fs::rename(&rec.moved_to, &target)
+            } else {
+                renameat2_noreplace(&rec.moved_to, &target)
+            };
+            if let Err(err) = place_res {
+                // Move payload back to Trash/files if final placement failed (e.g. race with target).
+                let _ = fs::rename(&rec.moved_to, &entry.files_path);
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err(format!(
+                    "Cannot restore {}: {err}",
+                    entry.original_path.display()
+                ));
             }
+            let _ = fs::remove_dir(&stage_dir);
         }
         Err(e) => {
             return Err(format!(
