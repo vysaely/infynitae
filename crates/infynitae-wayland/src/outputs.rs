@@ -41,7 +41,16 @@ impl WaylandState {
         for effect in effects {
             self.kick_before(effect);
             match *effect {
-                Effect::InitialConfigure(id) | Effect::ToplevelConfigure(id) => {
+                Effect::InitialConfigure(id) => {
+                    let remembered = self.remembered_app_size(id);
+                    if let Some((w, h)) = remembered {
+                        self.core
+                            .toplevel_size_offered(id, infynitae_core::geom::LocalSize { w, h });
+                    }
+                    self.configure_toplevel(id, remembered);
+                    self.wlr_toplevels.dirty = true;
+                }
+                Effect::ToplevelConfigure(id) => {
                     self.configure_toplevel(id, None);
                     self.wlr_toplevels.dirty = true;
                 }
@@ -477,6 +486,58 @@ impl WaylandState {
             s.fullscreen_output = None;
         });
         t.send_configure();
+    }
+
+    /// Loads persisted per-app remembered window sizes from `path` (called by real sessions;
+    /// headless tests stay in-memory so host state is never touched).
+    pub fn load_app_sizes(&mut self, path: std::path::PathBuf) {
+        self.app_sizes = crate::app_sizes::AppSizes::load(path);
+    }
+
+    /// Remembered size for a newly opening normal (non-dialog, non-fullscreen, non-maximized)
+    /// window, clamped to `window_room()`.
+    pub(crate) fn remembered_app_size(
+        &self,
+        id: infynitae_core::stage::ElementId,
+    ) -> Option<(i32, i32)> {
+        let state = self.core.toplevel_configure_state(id);
+        if state.fullscreen.is_some()
+            || state.maximized
+            || state.size.is_some()
+            || state.held.is_some()
+        {
+            return None;
+        }
+        let w = self.window(id)?;
+        let t = w.toplevel()?;
+        if t.parent().is_some() {
+            return None;
+        }
+        let (_, app_id) = self.toplevel_title_app_id(id);
+        self.app_sizes.get(&app_id, self.window_room())
+    }
+
+    /// Saves a normal mapped window's current geometry size under its `app_id`.
+    pub(crate) fn record_app_size(&mut self, id: infynitae_core::stage::ElementId) {
+        if self.core.stage().state(id) != Some(infynitae_core::stage::Lifecycle::Mapped) {
+            return;
+        }
+        let state = self.core.toplevel_configure_state(id);
+        if state.fullscreen.is_some() || state.maximized {
+            return;
+        }
+        let Some(w) = self.window(id) else {
+            return;
+        };
+        let Some(t) = w.toplevel() else {
+            return;
+        };
+        if t.parent().is_some() {
+            return;
+        }
+        let geom = w.geometry().size;
+        let (_, app_id) = self.toplevel_title_app_id(id);
+        self.app_sizes.record(&app_id, (geom.w, geom.h));
     }
 
     /// The Core output a client's `wl_output` object stands for.

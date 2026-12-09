@@ -12,6 +12,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod app_sizes;
 pub mod background;
 pub mod capture_indicator;
 pub mod clipboard;
@@ -313,6 +314,8 @@ pub struct WaylandState {
     capture_indicator: capture_indicator::CaptureIndicator,
     /// The desktop journal (`journal`): written only once a session opens it.
     journal: journal::Journal,
+    /// Per-app remembered window sizes across launches (`app_sizes`).
+    app_sizes: app_sizes::AppSizes,
     /// Apps out of sight yield the CPU; the game gets game mode (`background`).
     background: background::Background,
     pub(crate) cursor_theme: std::sync::Mutex<Option<cursor::CursorThemeManager>>,
@@ -838,6 +841,7 @@ impl WaylandState {
             arrow: cursor::Arrow::default(),
             capture_indicator: capture_indicator::CaptureIndicator::with_journal(journal.clone()),
             journal,
+            app_sizes: app_sizes::AppSizes::in_memory(),
             background: background::Background::default(),
             cursor_theme: std::sync::Mutex::new(None),
             config_home: None,

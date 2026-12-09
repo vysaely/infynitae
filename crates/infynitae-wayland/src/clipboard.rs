@@ -75,8 +75,14 @@ fn is_text(mime: &str) -> bool {
     mime.starts_with("text/") || matches!(mime, "UTF8_STRING" | "STRING" | "TEXT")
 }
 
-/// The types of an offer to read: every text type and one image type (PNG when offered; an app
-/// converting one picture to a dozen formats is read once). `None` for a password manager's copy.
+/// Maximum number of distinct text MIME types read from a single clipboard offer, and maximum
+/// concurrent in-flight paste sends (prevents FD/memory exhaustion from abusive clients).
+const MAX_READ_TYPES: usize = 16;
+const MAX_CONCURRENT_SENDS: usize = 32;
+
+/// The types of an offer to read: deduplicated text types (capped) and one image type (PNG when
+/// offered; an app converting one picture to a dozen formats is read once). `None` for a password
+/// manager's copy.
 pub fn types_to_read(offered: &[String]) -> Option<Vec<String>> {
     if offered.iter().any(|m| m == SECRET_HINT) {
         return None;
@@ -85,13 +91,22 @@ pub fn types_to_read(offered: &[String]) -> Option<Vec<String>> {
         .iter()
         .find(|m| *m == "image/png")
         .or_else(|| offered.iter().find(|m| m.starts_with("image/")));
-    Some(
-        offered
-            .iter()
-            .filter(|m| is_text(m) || Some(*m) == image)
-            .cloned()
-            .collect(),
-    )
+    let mut out: Vec<String> = Vec::new();
+    let mut text_count = 0usize;
+    for m in offered {
+        if out.iter().any(|seen| seen == m) {
+            continue;
+        }
+        if is_text(m) {
+            if text_count < MAX_READ_TYPES {
+                out.push(m.clone());
+                text_count += 1;
+            }
+        } else if Some(m) == image {
+            out.push(m.clone());
+        }
+    }
+    Some(out)
 }
 
 /// A history entry.
@@ -598,6 +613,14 @@ impl WaylandState {
             Transfer::Write { fd: Some(fd), .. } => rustix::io::dup(fd),
             _ => return,
         };
+        self.clipboard.sends.retain(|t| {
+            t.lock()
+                .map(|g| matches!(&*g, Transfer::Write { fd: Some(_), .. }))
+                .unwrap_or(false)
+        });
+        if self.clipboard.sends.len() >= MAX_CONCURRENT_SENDS {
+            return;
+        }
         let t: Shared = Arc::new(Mutex::new(write));
         match watched {
             Ok(copy) => self.clipboard.watch.push((copy, t.clone(), true)),

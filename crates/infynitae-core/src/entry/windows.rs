@@ -127,16 +127,20 @@ impl Core {
                 return;
             };
 
-            // If camera zoom is not 1.0, reset camera zoom to 1.0
+            // If camera zoom is not 1.0, reset camera zoom to 1.0 when the user asked (proof).
+            // Without proof, an already-open app's maximize button (into_free == true) is only
+            // answered while zoomed; a newly opening window (maximize_opened, into_free == false)
+            // still maximizes on the canvas without moving the camera.
             if let Some(camera) = self.cameras.camera_for_output(output) {
                 let zoom = self.cameras.zoom(camera).unwrap_or(1.0);
                 if (zoom - 1.0).abs() > 0.001 {
-                    let Some(proof) = proof else {
+                    if let Some(proof) = proof {
+                        if let Some(center) = self.cameras.center(camera) {
+                            self.cameras.set_zoom_and_center(proof, camera, 1.0, center);
+                            self.camera_written(output, camera, out);
+                        }
+                    } else if into_free {
                         return;
-                    };
-                    if let Some(center) = self.cameras.center(camera) {
-                        self.cameras.set_zoom_and_center(proof, camera, 1.0, center);
-                        self.camera_written(output, camera, out);
                     }
                 }
             }
@@ -322,10 +326,12 @@ impl Core {
         let output = self
             .pointer_output()
             .or_else(|| self.outputs.first().map(|o| o.id));
+        let focused_or_opening =
+            self.focus.target() == Some(id) || self.opening == Some((id, self.focus.target()));
         if let Some(output) = output
             && !dragging_it
             && on != is_on
-            && self.focus.target() == Some(id)
+            && focused_or_opening
             && self.fullscreen_of(id).is_none()
             && !self.input.interaction.active()
             && self.stage.mapped(id).is_some()

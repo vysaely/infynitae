@@ -449,8 +449,12 @@ impl WaylandState {
         self.lift_fifo_barriers(&surface);
     }
 
-    /// The lock surface's size for `output`: the output's logical size.
+    /// The lock surface's size for `output`: the output's logical size (including rotation).
     fn lock_surface_size(&self, output: OutputId) -> Option<(u32, u32)> {
+        if let Some(desc) = self.core.output(output) {
+            let (w, h) = desc.logical_extent();
+            return Some((w.round().max(1.0) as u32, h.round().max(1.0) as u32));
+        }
         let o = self.smithay_output(output)?;
         let mode = o.current_mode()?;
         let scale = o.current_scale().fractional_scale().max(0.001);

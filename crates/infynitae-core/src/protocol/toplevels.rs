@@ -612,6 +612,9 @@ impl Core {
             return Vec::new();
         }
         self.frame_liveness.destroyed(id);
+        if self.window_menu.as_ref().is_some_and(|m| m.0 == id) {
+            self.window_menu = None;
+        }
         let live: Vec<ElementId> = self.focusable_elements();
         fx.extend(self.lose_focus_target(id, &live));
         self.drop_fullscreen(id);
