@@ -258,9 +258,7 @@ impl WaylandState {
         let maximize_on_map = opens && self.core.take_maximize_on_map(id);
         if opens && !acked_fullscreen {
             self.fit_opening_window(id, &window);
-            if !maximize_on_map
-                && let Some(sz) = self.remembered_app_size(id)
-            {
+            if !maximize_on_map && let Some(sz) = self.remembered_app_size(id) {
                 let geom = window.geometry().size;
                 if (geom.w, geom.h) != sz {
                     self.core.toplevel_size_offered(
