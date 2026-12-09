@@ -1201,8 +1201,14 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
         close(fd);
         return;
     }
-    if (app->xkb_keymap) xkb_keymap_unref(app->xkb_keymap);
-    if (app->xkb_state) xkb_state_unref(app->xkb_state);
+    if (app->xkb_keymap) {
+        xkb_keymap_unref(app->xkb_keymap);
+        app->xkb_keymap = NULL;
+    }
+    if (app->xkb_state) {
+        xkb_state_unref(app->xkb_state);
+        app->xkb_state = NULL;
+    }
 
     app->xkb_keymap = xkb_keymap_new_from_string(app->xkb_ctx, map_str,
         XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
@@ -1288,7 +1294,12 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
 
     if (sym == XKB_KEY_BackSpace) {
         if (app->password_len > 0) {
-            app->password[--app->password_len] = '\0';
+            while (app->password_len > 0 && ((unsigned char)app->password[app->password_len - 1] & 0xC0) == 0x80) {
+                app->password[--app->password_len] = '\0';
+            }
+            if (app->password_len > 0) {
+                app->password[--app->password_len] = '\0';
+            }
             app->auth_state = app->password_len > 0 ? AUTH_STATE_TYPING : AUTH_STATE_IDLE;
             damage_all_outputs(app);
         }

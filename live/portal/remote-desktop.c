@@ -776,6 +776,21 @@ static void keep_streams(Session *s, GVariant *streams, GVariantBuilder *out) {
 }
 
 static void rd_finish_start(Call *call, GVariant *streams) {
+    /* If the compositor disconnected, wl_ready() calls wl_teardown() which ends every active
+     * session (calling call_cancel on s->starting and freeing both s and call). Handle that
+     * before touching s or call further. */
+    if (!wl || wl_display_get_error(wl) != 0) {
+        Session *pre = session_find(call->session);
+        gboolean owns_call = (pre && pre->starting == call);
+        gboolean had_wl = (wl != NULL);
+        if (!wl_ready()) {
+            if (!(had_wl && owns_call))
+                call_complete(call, 2, NULL);
+            return;
+        }
+        if (had_wl && owns_call)
+            return;
+    }
     Session *s = session_find(call->session);
     if (!s || call->closed) {
         call_complete(call, 2, NULL);

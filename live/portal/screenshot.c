@@ -43,8 +43,12 @@ static void shot_done(GObject *source, GAsyncResult *res, gpointer data) {
     guint32 response = 0;
     if (g_subprocess_wait_check_finish(G_SUBPROCESS(source), res, &error)) {
         char *uri = g_filename_to_uri(shot->file, NULL, NULL);
-        g_variant_builder_add(&results, "{sv}", "uri", g_variant_new_string(uri));
-        g_free(uri);
+        if (uri) {
+            g_variant_builder_add(&results, "{sv}", "uri", g_variant_new_string(uri));
+            g_free(uri);
+        } else {
+            response = 2;
+        }
     } else {
         /* infynitae-shot ends with 1 when the pick was cancelled, and says why on a failure */
         printf("[infynitae-portal] Screenshot not taken: %s\n", error->message);
@@ -72,11 +76,14 @@ static void method_call(GDBusConnection *c, const gchar *sender, const gchar *pa
     g_variant_lookup(options, "interactive", "b", &interactive);
     g_variant_unref(options);
 
+    static guint64 shot_seq = 0;
     char *dir = g_build_filename(g_get_user_runtime_dir(), "infynitae", NULL);
     g_mkdir_with_parents(dir, 0700);
     Shot *shot = g_new0(Shot, 1);
     shot->inv = inv;
-    shot->file = g_build_filename(dir, "screenshot.png", NULL);
+    char *name = g_strdup_printf("screenshot-%" G_GUINT64_FORMAT ".png", ++shot_seq);
+    shot->file = g_build_filename(dir, name, NULL);
+    g_free(name);
     g_free(dir);
     char *bin = g_build_filename(g_get_home_dir(), ".local", "bin", "infynitae-shot", NULL);
     GError *error = NULL;
@@ -104,9 +111,13 @@ static const GDBusInterfaceVTable vtable = { method_call, get_property, NULL, { 
 void screenshot_init(GDBusConnection *conn, const char *object_path) {
     GError *error = NULL;
     GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(ss_xml, &error);
-    if (node && g_dbus_connection_register_object(conn, object_path, node->interfaces[0], &vtable,
-                                                  NULL, NULL, &error))
-        return;
+    if (node) {
+        guint id = g_dbus_connection_register_object(conn, object_path, node->interfaces[0], &vtable,
+                                                     NULL, NULL, &error);
+        g_dbus_node_info_unref(node);
+        if (id)
+            return;
+    }
     g_printerr("[infynitae-portal] %s not registered: %s\n", SS_IFACE, error->message);
     g_clear_error(&error);
 }

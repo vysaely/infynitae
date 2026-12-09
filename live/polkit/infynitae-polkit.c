@@ -42,6 +42,7 @@ typedef struct {
     GtkWidget *btn_cancel;
     GtkWidget *lbl_error;
     GtkWidget *lbl_prompt;
+    guint cancel_idle_id;
 } AuthDialogData;
 
 static void free_auth_dialog(AuthDialogData *data) {
@@ -49,6 +50,11 @@ static void free_auth_dialog(AuthDialogData *data) {
         g_cancellable_disconnect(data->cancellable, data->cancellable_handler_id);
         data->cancellable_handler_id = 0;
     }
+    if (data->cancel_idle_id > 0) {
+        g_source_remove(data->cancel_idle_id);
+        data->cancel_idle_id = 0;
+    }
+    g_clear_object(&data->cancellable);
     if (data->window) {
         gtk_widget_destroy(data->window);
         data->window = NULL;
@@ -88,6 +94,13 @@ static gboolean on_window_key_press(GtkWidget *widget, GdkEventKey *event, gpoin
         return TRUE;
     }
     return FALSE;
+}
+
+static gboolean on_window_delete(GtkWidget *widget, GdkEvent *event, gpointer user_data) {
+    (void)widget;
+    (void)event;
+    on_cancel_clicked(NULL, user_data);
+    return TRUE;
 }
 
 static void on_submit_clicked(GtkWidget *widget, gpointer user_data) {
@@ -204,13 +217,21 @@ static void on_session_completed(PolkitAgentSession *session,
     }
 }
 
+static gboolean on_cancellable_cancelled_idle(gpointer user_data) {
+    AuthDialogData *data = (AuthDialogData *)user_data;
+    data->cancel_idle_id = 0;
+    on_cancel_clicked(NULL, data);
+    return G_SOURCE_REMOVE;
+}
+
 static void on_cancellable_cancelled(GCancellable *cancellable, gpointer user_data) {
     (void)cancellable;
     AuthDialogData *data = (AuthDialogData *)user_data;
-    /* g_cancellable_disconnect from inside this handler deadlocks (GLib docs); a cancellable
-     * is cancelled once, so the handler is left connected */
-    data->cancellable_handler_id = 0;
-    on_cancel_clicked(NULL, data);
+    /* GCancellable::cancelled can fire on a GDBus worker thread: dispatch GTK teardown onto
+     * the default main loop instead of calling GTK or free_auth_dialog directly here. */
+    if (data->cancel_idle_id == 0) {
+        data->cancel_idle_id = g_idle_add(on_cancellable_cancelled_idle, data);
+    }
 }
 
 static int hex_nibble(char c) {
@@ -519,7 +540,7 @@ static void infynitae_agent_listener_initiate_authentication(
     AuthDialogData *data = g_new0(AuthDialogData, 1);
     data->listener = INFYNITAE_AGENT_LISTENER(listener);
     data->task = g_task_new(listener, cancellable, callback, user_data);
-    data->cancellable = cancellable;
+    data->cancellable = cancellable ? g_object_ref(cancellable) : NULL;
     data->action_id = g_strdup(action_id);
     const gchar *subject_pid = details ? polkit_details_lookup(details, "polkit.subject-pid") : NULL;
     data->subject_pid = subject_pid ? (pid_t)atoi(subject_pid) : 0;
@@ -585,6 +606,7 @@ static void infynitae_agent_listener_initiate_authentication(
     gtk_style_context_add_class(context, "infynitae-polkit");
 
     g_signal_connect(data->window, "key-press-event", G_CALLBACK(on_window_key_press), data);
+    g_signal_connect(data->window, "delete-event", G_CALLBACK(on_window_delete), data);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
     gtk_container_set_border_width(GTK_CONTAINER(vbox), 24);

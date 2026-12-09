@@ -235,6 +235,7 @@ GreetdResult greetd_login(const char *socket_path, const char *username, const c
         }
         if (strcmp(type, "error") == 0) {
             char desc[160] = "";
+            sub[0] = '\0';
             (void)greetd_json_string(msg, "error_type", sub, sizeof(sub));
             (void)greetd_json_string(msg, "description", desc, sizeof(desc));
             free(msg);
