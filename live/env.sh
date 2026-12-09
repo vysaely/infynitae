@@ -402,6 +402,7 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
 fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user import-environment \
+        PATH \
         WAYLAND_DISPLAY \
         DISPLAY \
         XAUTHORITY \

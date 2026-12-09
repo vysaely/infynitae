@@ -209,7 +209,7 @@ check "wifi: and connects to exact SSID 'Office [secured]'" \
 printf '%s\n' "My:Colon  40% [secured]" > "$TMP/picks"
 MOCK_PASS="secret123" run_menu wifi
 check "wifi: SSID with escaped colon asks password and connects with colon restored" \
-    "$(grep '^nmcli:dev wifi connect ' "$LOG" || true)" "nmcli:dev wifi connect My:Colon passwd-file /dev/stdin"
+    "$(grep '^nmcli:dev wifi connect ' "$LOG" || true)" "nmcli:dev wifi connect My:Colon password secret123"
 MOCK_PASS=""
 
 cat > "$TMP/wifi.list" << 'EOF'

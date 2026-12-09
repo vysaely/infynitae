@@ -108,6 +108,7 @@ esac
 # the whole disk under a partition or dm-crypt/LUKS mapper (or the disk itself)
 disk="$part"
 while parent=$(blk -ndo PKNAME "$disk" 2>/dev/null | head -n 1) && [ -n "$parent" ]; do
+    [ "/dev/$parent" != "$disk" ] || break
     disk="/dev/$parent"
 done
 name_of_disk="${disk#/dev/}"
