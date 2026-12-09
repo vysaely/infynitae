@@ -264,6 +264,9 @@ static void frame_buffer_done(void *data, struct zwlr_screencopy_frame_v1 *frame
     /* every format is offered: copy once into the buffer made for the first */
     if (s->have_buffer && s->running && s->wl_buffer[s->current_buf]) {
         zwlr_screencopy_frame_v1_copy(frame, s->wl_buffer[s->current_buf]);
+    } else {
+        zwlr_screencopy_frame_v1_destroy(frame);
+        s->running = false;
     }
 }
 
@@ -319,8 +322,12 @@ static void sigint_handler(int sig) {
 
 int main(int argc, char **argv) {
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-    signal(SIGINT, sigint_handler);
-    signal(SIGTERM, sigint_handler);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = sigint_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     memset(&state, 0, sizeof(state));

@@ -300,9 +300,20 @@ static gboolean ready(void) {
     if (!pw_ctx) {
         pw_init(NULL, NULL);
         pw_main = pw_loop_new(NULL);
+        if (!pw_main) {
+            g_printerr("[infynitae-portal] screen sharing: could not create PipeWire loop\n");
+            return FALSE;
+        }
         pw_loop_enter(pw_main);
-        g_unix_fd_add(pw_loop_get_fd(pw_main), G_IO_IN, pw_readable, NULL);
         pw_ctx = pw_context_new(pw_main, NULL, 0);
+        if (!pw_ctx) {
+            pw_loop_leave(pw_main);
+            pw_loop_destroy(pw_main);
+            pw_main = NULL;
+            g_printerr("[infynitae-portal] screen sharing: could not create PipeWire context\n");
+            return FALSE;
+        }
+        g_unix_fd_add(pw_loop_get_fd(pw_main), G_IO_IN, pw_readable, NULL);
     }
     if (!pw_core) {
         pw_core = pw_ctx ? pw_context_connect(pw_ctx, NULL, 0) : NULL;

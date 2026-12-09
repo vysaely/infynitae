@@ -1427,9 +1427,33 @@ static Call *call_new(GDBusMethodInvocation *inv, const char *handle, Consent co
     return call;
 }
 
+static char *portal_owner = NULL;
+static gboolean portal_owner_known = FALSE;
+
+static void on_portal_appeared(GDBusConnection *c, const gchar *name, const gchar *owner, gpointer data) {
+    (void)c;
+    (void)name;
+    (void)data;
+    g_free(portal_owner);
+    portal_owner = g_strdup(owner);
+    portal_owner_known = TRUE;
+}
+
+static void on_portal_vanished(GDBusConnection *c, const gchar *name, gpointer data) {
+    (void)c;
+    (void)name;
+    (void)data;
+    g_clear_pointer(&portal_owner, g_free);
+    portal_owner_known = TRUE;
+}
+
 /* Whether `sender` is xdg-desktop-portal, the only caller a portal backend serves: the app id
- * it passes is the one it checked; any other caller could name any app. */
+ * it passes is the one it checked; any other caller could name any app. Uses the cached bus
+ * watch owner on the main connection so high-rate remote-desktop input never blocks on D-Bus. */
 gboolean from_portal(GDBusConnection *c, const gchar *sender) {
+    if (c == conn && portal_owner_known) {
+        return portal_owner != NULL && g_strcmp0(portal_owner, sender) == 0;
+    }
     GVariant *ret = g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus",
                                                 "org.freedesktop.DBus", "GetNameOwner",
                                                 g_variant_new("(s)", "org.freedesktop.portal.Desktop"),
@@ -1440,6 +1464,11 @@ gboolean from_portal(GDBusConnection *c, const gchar *sender) {
     const char *owner;
     g_variant_get(ret, "(&s)", &owner);
     gboolean yes = g_strcmp0(owner, sender) == 0;
+    if (c == conn) {
+        g_free(portal_owner);
+        portal_owner = g_strdup(owner);
+        portal_owner_known = TRUE;
+    }
     g_variant_unref(ret);
     return yes;
 }
@@ -1576,6 +1605,9 @@ static GVariant *get_property(GDBusConnection *c, const gchar *sender, const gch
 
 void remote_desktop_init(GDBusConnection *connection, const char *object_path) {
     conn = connection;
+    g_bus_watch_name_on_connection(conn, "org.freedesktop.portal.Desktop",
+                                   G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                   on_portal_appeared, on_portal_vanished, NULL, NULL);
     GError *error = NULL;
     node = g_dbus_node_info_new_for_xml(rd_xml, &error);
     if (!node) {

@@ -350,7 +350,8 @@ static void render_output(struct wallpaper_output *out) {
     int32_t w = out->width + 2 * out->margin;
     int32_t h = out->height + 2 * out->margin;
     int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w);
-    size_t size = (size_t)stride * h;
+    if (stride <= 0 || h <= 0 || (size_t)h > SIZE_MAX / (size_t)stride) return;
+    size_t size = (size_t)stride * (size_t)h;
 
     if (out->buffer) {
         wl_buffer_destroy(out->buffer);
@@ -450,6 +451,10 @@ static void render_output(struct wallpaper_output *out) {
 
     cairo_destroy(cr);
     cairo_surface_destroy(cairo_surf);
+    /* We never write into shm_data again: unmap it now so full-screen SHM pages are not pinned. */
+    munmap(out->shm_data, out->shm_size);
+    out->shm_data = NULL;
+    out->shm_size = 0;
 
     wl_surface_attach(out->surface, out->buffer, 0, 0);
     wl_surface_damage_buffer(out->surface, 0, 0, w, h);
@@ -1051,8 +1056,9 @@ int main(int argc, char *argv[]) {
                 if (wl_display_dispatch_pending(app.display) < 0) goto done;
             wl_display_flush(app.display);
             pfd[1].fd = app.ipc_fd;
-            if (poll(pfd, app.ipc_fd >= 0 ? 2 : 1, -1) < 0 && errno != EINTR) {
+            if (poll(pfd, app.ipc_fd >= 0 ? 2 : 1, -1) < 0) {
                 wl_display_cancel_read(app.display);
+                if (errno == EINTR) continue;
                 break;
             }
             if (pfd[0].revents & POLLIN) {

@@ -128,8 +128,12 @@ static void run_next(Feed *f) {
         log_line(f, "cannot run %s: %s", j->argv[0], err->message);
         g_error_free(err);
         g_queue_pop_head(&f->jobs);
+        After after = j->after;
         g_strfreev(j->argv);
         g_free(j);
+        if (after == AFTER_TAKE) {
+            take();
+        }
     }
 }
 
