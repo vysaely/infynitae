@@ -502,7 +502,7 @@ pub fn restore_trash_entry(
             let out = run_job_sync(
                 JobSpec {
                     id: 0,
-                    kind: JobKind::Move,
+                    kind: JobKind::Copy,
                     sources: vec![entry.files_path.clone()],
                     dest_dir: stage_dir.clone(),
                     force_cross_fs: true,
@@ -519,7 +519,7 @@ pub fn restore_trash_entry(
             let Some(rec) = out.items.first() else {
                 let _ = fs::remove_dir_all(&stage_dir);
                 return Err(format!(
-                    "Cannot restore {}: cross-filesystem move produced no item",
+                    "Cannot restore {}: cross-filesystem copy produced no item",
                     entry.original_path.display()
                 ));
             };
@@ -529,8 +529,6 @@ pub fn restore_trash_entry(
                 renameat2_noreplace(&rec.moved_to, &target)
             };
             if let Err(err) = place_res {
-                // Move payload back to Trash/files if final placement failed (e.g. race with target).
-                let _ = fs::rename(&rec.moved_to, &entry.files_path);
                 let _ = fs::remove_dir_all(&stage_dir);
                 return Err(format!(
                     "Cannot restore {}: {err}",
@@ -538,6 +536,7 @@ pub fn restore_trash_entry(
                 ));
             }
             let _ = fs::remove_dir(&stage_dir);
+            let _ = remove_trash_payload(&entry.files_path);
         }
         Err(e) => {
             return Err(format!(
