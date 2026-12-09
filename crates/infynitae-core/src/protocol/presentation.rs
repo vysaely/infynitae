@@ -342,7 +342,20 @@ impl Core {
                     .for_each(|(_, o)| *o = first);
                 self.refit_maximized(first, &mut fx);
             }
-            None => self.maximized.retain(|(_, o)| *o != output),
+            None => {
+                let dropped: Vec<ElementId> = self
+                    .maximized
+                    .iter()
+                    .filter(|(_, o)| *o == output)
+                    .map(|(e, _)| *e)
+                    .collect();
+                self.maximized.retain(|(_, o)| *o != output);
+                for e in dropped {
+                    self.stage.set_saved_floating(e, None);
+                    self.maximized_at.retain(|(id, _)| *id != e);
+                    fx.push(Effect::ToplevelConfigure(e));
+                }
+            }
         }
         self.premap_fullscreen
             .iter_mut()

@@ -136,9 +136,11 @@ impl WaylandState {
                 Effect::DismissPopupGrab(target) => {
                     let serial = SERIAL_COUNTER.next_serial();
                     self.popups.cleanup();
+                    let mut had_popup_grab = false;
                     if let Some(mut g) = self.popup_grab.take()
                         && !g.has_ended()
                     {
+                        had_popup_grab = true;
                         g.ungrab(PopupUngrabStrategy::All);
                         let kb = self.keyboard_handle();
                         if kb.has_grab(g.serial())
@@ -151,12 +153,12 @@ impl WaylandState {
                         if self.pointer_has_grab(pg_serial) {
                             self.set_pan_dismissed_pointer_grab(serial);
                         }
-                    } else if self.is_pointer_grabbed() {
+                    } else if had_popup_grab && self.is_pointer_grabbed() {
                         self.set_pan_dismissed_pointer_grab(serial);
                     }
                     let target_surface = self.window_surface(target);
                     let kb = self.keyboard_handle();
-                    if !self.is_locked() {
+                    if !self.is_locked() && self.core.focus().layer().is_none() {
                         kb.set_focus(self, target_surface, serial);
                     }
                 }
@@ -627,6 +629,7 @@ impl WaylandState {
         h.tracker = convert::damage_tracker(&model, &view, self.target);
         h.tracker_k = view.k;
         self.output_heads_changed(id);
+        self.reconfigure_lock_surface(id);
         if self
             .session_lock
             .as_ref()
@@ -638,6 +641,7 @@ impl WaylandState {
 
     fn output_removed(&mut self, id: OutputId) {
         self.fitted_windows.remove(&id);
+        self.remove_lock_surface(id);
         if let Some(i) = self.outputs.iter().position(|h| h.id == id) {
             let h = self.outputs.remove(i);
             self.screencopy.fail_pending_output(id);

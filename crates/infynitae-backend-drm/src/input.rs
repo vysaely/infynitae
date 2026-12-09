@@ -176,7 +176,18 @@ fn handle_input(data: &mut LoopData, event: InputEvent<LibinputInputBackend>) {
         }
         InputEvent::PointerMotion { event } => {
             data.last_abs_pointer = None;
-            let scale = (f64::from(data.scale_120) / 120.0).max(0.001);
+            let scale = match data.state.core().pointer() {
+                infynitae_core::pointer::PointerState::Located { output, .. } => data
+                    .state
+                    .core()
+                    .output(output)
+                    .map(|o| o.scale)
+                    .unwrap_or_else(|| f64::from(data.scale_120) / 120.0),
+                infynitae_core::pointer::PointerState::NoOutput => {
+                    f64::from(data.scale_120) / 120.0
+                }
+            }
+            .max(0.001);
             let delta = (event.delta_x() / scale, event.delta_y() / scale);
             let delta_unaccel = (
                 event.delta_x_unaccel() / scale,
@@ -202,18 +213,30 @@ fn handle_input(data: &mut LoopData, event: InputEvent<LibinputInputBackend>) {
             let screen = current_output
                 .and_then(|out_id| data.screens.iter().find(|s| s.id == out_id))
                 .or_else(|| data.screens.first());
-            let (target_phys_x, target_phys_y) = match (screen, &data.virtual_screen) {
-                (Some(s), _) => (event.x_transformed(s.size.0), event.y_transformed(s.size.1)),
-                (None, Some(_)) => (
+            let output_model = screen
+                .map(|s| s.id)
+                .or(data.virtual_screen.as_ref().map(|v| v.id))
+                .and_then(|id| data.state.core().output(id));
+            let (target_phys_x, target_phys_y) = match (output_model, screen, &data.virtual_screen)
+            {
+                (Some(model), _, _) => {
+                    let (vw, vh) = model.view_size();
+                    (
+                        event.x_transformed(vw as i32),
+                        event.y_transformed(vh as i32),
+                    )
+                }
+                (None, Some(s), _) => {
+                    (event.x_transformed(s.size.0), event.y_transformed(s.size.1))
+                }
+                (None, None, Some(_)) => (
                     event.x_transformed(VIRTUAL_SCREEN_SIZE.0),
                     event.y_transformed(VIRTUAL_SCREEN_SIZE.1),
                 ),
-                (None, None) => (event.x(), event.y()),
+                (None, None, None) => (event.x(), event.y()),
             };
-            let scale = screen
-                .map(|s| s.id)
-                .or(data.virtual_screen.as_ref().map(|v| v.id))
-                .and_then(|id| data.state.core().output(id).map(|o| o.scale))
+            let scale = output_model
+                .map(|o| o.scale)
                 .unwrap_or_else(|| (f64::from(data.scale_120) / 120.0).max(0.001));
             let delta =
                 calculate_abs_pointer_delta_scale((target_phys_x, target_phys_y), current_p, scale);
