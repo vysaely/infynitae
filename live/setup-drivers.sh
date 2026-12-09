@@ -55,21 +55,22 @@ if ! command -v lspci >/dev/null 2>&1; then
 fi
 
 # 2. [multilib] in pacman.conf: the 32-bit drivers (gaming)
-if [ "$GAMING" = true ] && ! grep -q "^\[multilib\]" /etc/pacman.conf; then
+PACMAN_CONF="${PACMAN_CONF:-/etc/pacman.conf}"
+if [ "$GAMING" = true ] && ! grep -q "^\[multilib\]" "$PACMAN_CONF"; then
     if [ "$DRY_RUN" = true ]; then
-        echo "==> [Dry-run] would enable [multilib] in /etc/pacman.conf"
+        echo "==> [Dry-run] would enable [multilib] in $PACMAN_CONF"
     else
-        echo "==> Enabling [multilib] in /etc/pacman.conf..."
-        sudo sed -i '/^#\[multilib\]$/,/^#Include/ s/^#//' /etc/pacman.conf
-        if ! grep -q "^\[multilib\]" /etc/pacman.conf; then
-            echo "==> /etc/pacman.conf has no [multilib] section; 32-bit drivers (Steam) are left out." >&2
+        echo "==> Enabling [multilib] in $PACMAN_CONF..."
+        sudo sed -i '/^#\[multilib\]$/,/^#Include/ s/^#//' "$PACMAN_CONF"
+        if ! grep -q "^\[multilib\]" "$PACMAN_CONF"; then
+            echo "==> $PACMAN_CONF has no [multilib] section; 32-bit drivers (Steam) are left out." >&2
         else
             pacman_run -Syu --needed
         fi
     fi
 fi
 MULTILIB=false
-[ "$GAMING" = true ] && grep -q "^\[multilib\]" /etc/pacman.conf && MULTILIB=true
+[ "$GAMING" = true ] && grep -q "^\[multilib\]" "$PACMAN_CONF" && MULTILIB=true
 
 # 3. the GPUs
 GPU_OUTPUT=""
@@ -78,11 +79,24 @@ if command -v lspci >/dev/null 2>&1; then
 fi
 
 SYS_DRM_VENDORS=""
-for v in /sys/class/drm/card*/device/vendor; do
-    if [ -f "$v" ]; then
-        SYS_DRM_VENDORS="$SYS_DRM_VENDORS $(cat "$v" 2>/dev/null || true)"
+NVIDIA_PCI_IDS=""
+for card in /sys/class/drm/card*/device; do
+    if [ -f "$card/vendor" ]; then
+        v=$(cat "$card/vendor" 2>/dev/null || true)
+        SYS_DRM_VENDORS="$SYS_DRM_VENDORS $v"
+        if [ "${v,,}" = "0x10de" ] && [ -f "$card/device" ]; then
+            d=$(cat "$card/device" 2>/dev/null || true)
+            d="${d#0x}"
+            d="${d#0X}"
+            [ -n "$d" ] && NVIDIA_PCI_IDS="$NVIDIA_PCI_IDS $d"
+        fi
     fi
 done
+if [ -n "$GPU_OUTPUT" ]; then
+    while IFS= read -r id; do
+        [ -n "$id" ] && NVIDIA_PCI_IDS="$NVIDIA_PCI_IDS $id"
+    done < <(printf '%s\n' "$GPU_OUTPUT" | grep -ioE '\[10de:[0-9a-f]{4}\]' | sed -E 's/.*:([0-9a-fA-F]{4})\].*/\1/' || true)
+fi
 
 DETECTED_AMD=false
 DETECTED_INTEL=false
@@ -133,17 +147,38 @@ if [ "$DETECTED_NVIDIA" = true ]; then
     echo "    Found: NVIDIA GPU"
     TARGET_PKGS+=(nvidia-utils lib32-nvidia-utils egl-wayland libva-nvidia-driver)
     # the kernel driver: nvidia-utils is only its user-space half. The open modules (the only
-    # ones in Arch's repositories now) need a Turing card or newer (RTX, GTX 16xx); an older
-    # card needs a legacy driver from the AUR, and nouveau drives it until then.
+    # ones in Arch's repositories now) need a Turing card or newer (PCI device id >= 0x1e00:
+    # GTX 16xx, RTX 20xx+); an older card needs a legacy driver from the AUR, and nouveau drives
+    # it until then. PCI device ids work even when pci.ids is too old to name a new card.
     if ! pacman -Qq 2>/dev/null | grep -qE '^nvidia(-open)?(-dkms|-lts)?$|^nvidia-[0-9]+xx-dkms$'; then
-        if echo "$GPU_OUTPUT" | grep -qE '\b(TU|GA|GH|AD|GB)[0-9]{3}'; then
+        NVIDIA_OPEN_SUPPORTED=false
+        for dev in $NVIDIA_PCI_IDS; do
+            if [[ "$dev" =~ ^[0-9a-fA-F]+$ ]] && [ "$((16#$dev))" -ge "$((16#1e00))" ]; then
+                NVIDIA_OPEN_SUPPORTED=true
+                break
+            fi
+        done
+        if [ -z "$NVIDIA_PCI_IDS" ] && echo "$GPU_OUTPUT" | grep -qE '\b(TU|GA|GH|AD|GB)[0-9]{3}'; then
+            NVIDIA_OPEN_SUPPORTED=true
+        fi
+        if [ "$NVIDIA_OPEN_SUPPORTED" = true ]; then
             TARGET_PKGS+=(nvidia-open-dkms)
             # dkms builds it for every installed kernel: each needs its headers
-            for k in $(pacman -Qq 2>/dev/null | grep -E '^linux(-lts|-zen|-hardened|-rt|-rt-lts)?$'); do
-                TARGET_PKGS+=("$k-headers")
+            for k in $(pacman -Qq 2>/dev/null | grep -E '^linux(-[a-z0-9-]+)?$' | grep -vE '^linux-(headers|docs|firmware|api-headers|tools)|-(headers|docs|firmware|tools)$' || true); do
+                case "$k" in
+                    linux|linux-lts|linux-zen|linux-hardened|linux-rt|linux-rt-lts)
+                        TARGET_PKGS+=("$k-headers")
+                        ;;
+                    *)
+                        if pacman -Qq "$k-headers" >/dev/null 2>&1 || pacman -Si "$k-headers" >/dev/null 2>&1; then
+                            TARGET_PKGS+=("$k-headers")
+                        fi
+                        ;;
+                esac
             done
         else
-            # nouveau needs none of the NVIDIA driver's packages (exact names, not substrings)
+            # nouveau needs none of the NVIDIA driver's packages (exact names, not substrings);
+            # add vulkan-nouveau so Vulkan/Steam does not pull lib32-nvidia-utils (which blacklists nouveau)
             KEEP=()
             for pkg in "${TARGET_PKGS[@]}"; do
                 case "$pkg" in
@@ -151,9 +186,13 @@ if [ "$DETECTED_NVIDIA" = true ]; then
                     *) KEEP+=("$pkg") ;;
                 esac
             done
-            TARGET_PKGS=("${KEEP[@]}")
+            TARGET_PKGS=("${KEEP[@]}" vulkan-nouveau lib32-vulkan-nouveau)
             NVIDIA_NOTE="This NVIDIA card is older than Turing: Arch's driver no longer supports it. It runs on nouveau (slow, no reclocking); for full speed install a legacy driver from the AUR (e.g. nvidia-580xx-dkms)."
         fi
+    fi
+    # hybrid graphics (integrated AMD/Intel + discrete NVIDIA): prime-run offloads apps to NVIDIA
+    if [ -z "$NVIDIA_NOTE" ] && { [ "$DETECTED_AMD" = true ] || [ "$DETECTED_INTEL" = true ]; }; then
+        TARGET_PKGS+=(nvidia-prime)
     fi
 fi
 
@@ -198,6 +237,18 @@ if [ "$DETECTED_NVIDIA" = true ] && [ -z "$NVIDIA_NOTE" ] \
     else
         echo "options nvidia_drm modeset=1 fbdev=1" | sudo tee /etc/modprobe.d/infynitae-nvidia.conf >/dev/null
         echo "==> NVIDIA kernel modesetting turned on (applies after a reboot)"
+    fi
+fi
+# NVIDIA: keep video memory across sleep/wake so Wayland surfaces do not come back black
+if [ "$DETECTED_NVIDIA" = true ] && [ -z "$NVIDIA_NOTE" ] \
+    && ! grep -rqs 'NVreg_PreserveVideoMemoryAllocations=1' /etc/modprobe.d /usr/lib/modprobe.d \
+    && ! grep -qs 'NVreg_PreserveVideoMemoryAllocations=1' /proc/cmdline; then
+    if [ "$DRY_RUN" = true ]; then
+        echo "==> [Dry-run] would preserve NVIDIA video memory across sleep (/etc/modprobe.d/infynitae-nvidia-sleep.conf)"
+    else
+        echo "options nvidia NVreg_PreserveVideoMemoryAllocations=1" | sudo tee /etc/modprobe.d/infynitae-nvidia-sleep.conf >/dev/null
+        sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
+        echo "==> NVIDIA sleep memory preservation turned on (applies after a reboot)"
     fi
 fi
 if [ -n "$NVIDIA_NOTE" ]; then

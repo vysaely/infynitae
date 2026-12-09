@@ -1,0 +1,200 @@
+#!/bin/sh
+# tools/test-setup-drivers: checks GPU detection and package selection in live/setup-drivers.sh
+# (PCI device id classification for NVIDIA Turing+ vs older cards, nouveau Vulkan ICD, hybrid
+# nvidia-prime, custom kernel headers, /sys/class/drm fallback, and NVIDIA sleep/modeset configs).
+# Runs inside bwrap with stubbed pacman, lspci, sudo, systemctl and empty /etc/modprobe.d + /sys,
+# so nothing touches the host machine.
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+if ! command -v bwrap >/dev/null 2>&1; then
+    echo "skip: bwrap not installed"
+    exit 0
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin" "$TMP/etc" "$TMP/modprobe.d" "$TMP/usr-modprobe.d" "$TMP/drm" "$TMP/home"
+
+cat > "$TMP/bin/sudo" <<'EOF'
+#!/bin/sh
+exec "$@"
+EOF
+
+cat > "$TMP/bin/systemctl" <<EOF
+#!/bin/sh
+echo "systemctl \$*" >> "$TMP/systemctl.log"
+EOF
+
+cat > "$TMP/bin/pacman" <<EOF
+#!/bin/sh
+case "\$1" in
+    -Qq)
+        shift
+        if [ \$# -eq 0 ]; then
+            cat "$TMP/installed.txt" 2>/dev/null || true
+            exit 0
+        fi
+        found=0
+        for p in "\$@"; do
+            if grep -qxF "\$p" "$TMP/installed.txt" 2>/dev/null; then
+                echo "\$p"
+                found=1
+            fi
+        done
+        [ "\$found" -eq 1 ]
+        ;;
+    -Qi)
+        grep -qxF "\$2" "$TMP/installed.txt" 2>/dev/null
+        ;;
+    -Si)
+        grep -qxF "\$2" "$TMP/repo.txt" 2>/dev/null
+        ;;
+    -S)
+        echo "pacman \$*" >> "$TMP/pacman.log"
+        ;;
+    *)
+        echo "pacman \$*" >> "$TMP/pacman.log"
+        ;;
+esac
+EOF
+
+cat > "$TMP/bin/lspci" <<EOF
+#!/bin/sh
+cat "$TMP/lspci.txt" 2>/dev/null || true
+EOF
+
+chmod +x "$TMP/bin/sudo" "$TMP/bin/systemctl" "$TMP/bin/pacman" "$TMP/bin/lspci"
+
+printf '[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' > "$TMP/etc/pacman.conf"
+
+fails=0
+check() {
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: got [$2], want [$3]"
+        fails=$((fails + 1))
+    fi
+}
+has() {
+    if printf '%s\n' "$2" | grep -qF -- "$3"; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: missing [$3] in [$2]"
+        fails=$((fails + 1))
+    fi
+}
+lacks() {
+    if ! printf '%s\n' "$2" | grep -qF -- "$3"; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: unexpected [$3] in [$2]"
+        fails=$((fails + 1))
+    fi
+}
+
+reset_case() {
+    rm -rf "$TMP/modprobe.d" "$TMP/drm" "$TMP/pacman.log" "$TMP/systemctl.log" "$TMP/lspci.txt" "$TMP/installed.txt" "$TMP/repo.txt"
+    mkdir -p "$TMP/modprobe.d" "$TMP/drm"
+    : > "$TMP/pacman.log"
+    : > "$TMP/systemctl.log"
+    : > "$TMP/lspci.txt"
+    : > "$TMP/installed.txt"
+    : > "$TMP/repo.txt"
+}
+
+run_drivers() {
+    use_lspci="$1"
+    shift
+    bindir="$TMP/bin"
+    if [ "$use_lspci" = no-lspci ]; then
+        rm -rf "$TMP/bin-nolspci"
+        mkdir -p "$TMP/bin-nolspci"
+        for f in sudo systemctl pacman; do
+            ln -s "$TMP/bin/$f" "$TMP/bin-nolspci/$f"
+        done
+        bindir="$TMP/bin-nolspci"
+    fi
+    bwrap --unshare-user --uid 0 --gid 0 --unshare-ipc --unshare-net --unshare-pid \
+        --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /sys \
+        --bind "$TMP" "$TMP" \
+        --bind "$TMP/modprobe.d" /etc/modprobe.d \
+        --ro-bind "$TMP/usr-modprobe.d" /usr/lib/modprobe.d \
+        --ro-bind "$TMP/drm" /sys/class/drm \
+        env -i PATH="$bindir:/usr/bin:/bin" HOME="$TMP/home" PACMAN_CONF="$TMP/etc/pacman.conf" \
+        bash "$ROOT/live/setup-drivers.sh" "$@" 2>&1 || { echo "bwrap/setup-drivers failed" >&2; return 1; }
+}
+
+# 1. Brand-new NVIDIA GPU with no codename in pci.ids (PCI ID 0x2b85 >= 0x1e00) + linux-cachyos
+reset_case
+printf '01:00.0 VGA compatible controller [0300]: NVIDIA Corporation Device [10de:2b85] (rev a1)\n' > "$TMP/lspci.txt"
+printf 'linux-cachyos\n' > "$TMP/installed.txt"
+printf 'linux-cachyos-headers\n' > "$TMP/repo.txt"
+out=$(run_drivers with-lspci)
+pac=$(cat "$TMP/pacman.log")
+sys=$(cat "$TMP/systemctl.log")
+has "new NVIDIA without codename picks nvidia-open-dkms" "$pac" "nvidia-open-dkms"
+has "  and custom kernel headers (linux-cachyos-headers)" "$pac" "linux-cachyos-headers"
+has "  and nvidia-utils" "$pac" "nvidia-utils"
+lacks "  does not add nvidia-prime on single-GPU desktop" "$pac" "nvidia-prime"
+has "  writes modeset modprobe config" "$(cat "$TMP/modprobe.d/infynitae-nvidia.conf" 2>/dev/null || true)" "modeset=1 fbdev=1"
+has "  writes sleep preservation modprobe config" "$(cat "$TMP/modprobe.d/infynitae-nvidia-sleep.conf" 2>/dev/null || true)" "NVreg_PreserveVideoMemoryAllocations=1"
+has "  enables nvidia sleep services" "$sys" "nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service"
+
+# 2. Pre-Turing NVIDIA GPU (GTX 1080, 0x1b80 < 0x1e00) with --gaming: nouveau + vulkan-nouveau
+reset_case
+printf '01:00.0 VGA compatible controller [0300]: NVIDIA Corporation GP104 [GeForce GTX 1080] [10de:1b80] (rev a1)\n' > "$TMP/lspci.txt"
+printf 'linux\n' > "$TMP/installed.txt"
+out=$(run_drivers with-lspci --gaming)
+pac=$(cat "$TMP/pacman.log")
+has "pre-Turing NVIDIA adds vulkan-nouveau" "$pac" "vulkan-nouveau"
+has "  and lib32-vulkan-nouveau with --gaming" "$pac" "lib32-vulkan-nouveau"
+lacks "  drops nvidia-utils on nouveau" "$pac" "nvidia-utils"
+lacks "  drops libva-nvidia-driver on nouveau" "$pac" "libva-nvidia-driver"
+lacks "  does not install nvidia-open-dkms" "$pac" "nvidia-open-dkms"
+has "  prints legacy note" "$out" "older than Turing"
+check "  writes no nvidia modprobe files" "$(ls "$TMP/modprobe.d")" ""
+
+# 3. Hybrid graphics (Intel + RTX 4060): installs nvidia-prime
+reset_case
+printf '00:02.0 VGA compatible controller [0300]: Intel Corporation Raptor Lake-P [8086:a7a0]\n' > "$TMP/lspci.txt"
+printf '01:00.0 3D controller [0302]: NVIDIA Corporation AD107M [GeForce RTX 4060] [10de:28e0]\n' >> "$TMP/lspci.txt"
+printf 'linux\n' > "$TMP/installed.txt"
+out=$(run_drivers with-lspci)
+pac=$(cat "$TMP/pacman.log")
+has "hybrid Intel+NVIDIA installs vulkan-intel" "$pac" "vulkan-intel"
+has "  and nvidia-open-dkms" "$pac" "nvidia-open-dkms"
+has "  and nvidia-prime" "$pac" "nvidia-prime"
+has "  and linux-headers" "$pac" "linux-headers"
+
+# 4. /sys/class/drm fallback when lspci has no output (RTX 3090, 0x2204 >= 0x1e00)
+reset_case
+mkdir -p "$TMP/drm/card0/device"
+printf '0x10de\n' > "$TMP/drm/card0/device/vendor"
+printf '0x2204\n' > "$TMP/drm/card0/device/device"
+printf 'linux\n' > "$TMP/installed.txt"
+out=$(run_drivers with-lspci --dry-run)
+has "sysfs drm fallback detects Turing+ NVIDIA" "$out" "nvidia-open-dkms"
+has "  dry-run reports sleep preservation" "$out" "infynitae-nvidia-sleep.conf"
+check "  dry-run does not run pacman" "$(cat "$TMP/pacman.log")" ""
+check "  dry-run writes no modprobe files" "$(ls "$TMP/modprobe.d")" ""
+
+# 5. AMD GPU: vulkan-radeon only, no NVIDIA config
+reset_case
+printf '03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [1002:744c]\n' > "$TMP/lspci.txt"
+out=$(run_drivers with-lspci)
+pac=$(cat "$TMP/pacman.log")
+has "AMD GPU installs vulkan-radeon" "$pac" "vulkan-radeon"
+lacks "  does not install nvidia-prime" "$pac" "nvidia-prime"
+check "  writes no nvidia modprobe files" "$(ls "$TMP/modprobe.d")" ""
+
+# 6. VM GPU: vulkan-virtio + vulkan-swrast
+reset_case
+printf '00:01.0 VGA compatible controller [0300]: Red Hat, Inc. Virtio 1.0 GPU [1af4:1050]\n' > "$TMP/lspci.txt"
+out=$(run_drivers with-lspci)
+pac=$(cat "$TMP/pacman.log")
+has "VM GPU installs vulkan-virtio" "$pac" "vulkan-virtio"
+has "  and vulkan-swrast" "$pac" "vulkan-swrast"
+
+[ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
+echo "all passed"
