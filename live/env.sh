@@ -289,9 +289,9 @@ if [ -x "$PORTAL_BIN" ] && [ "$_infy_portal_up" = false ]; then
                 exit 0
             fi
             if command -v setpriv >/dev/null 2>&1; then
-                setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+                setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 9>&- &
             else
-                "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
+                "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 9>&- &
             fi
             echo $! > "$_infy_portal_pid" 2>/dev/null
         ) 9>"$_infy_portal_lock" 2>/dev/null
