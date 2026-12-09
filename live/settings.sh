@@ -275,7 +275,7 @@ EOF
 # Load current config and fill defaults only for commands that apply or read full config state
 # (get/set/update/etc. avoid sourcing user config unless key_needs_apply triggers it)
 case "${1:-}" in
-    get|set|log|unset|list|edit|reload|restore|reset-zoom|update) ;;
+    get|set|log|unset|edit|reload|restore|reset-zoom|update) ;;
     *)
         load_config
         apply_defaults
