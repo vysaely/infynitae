@@ -272,9 +272,15 @@ LOOK_FONT="${LOOK_FONT}"
 EOF
 }
 
-# Load current config and fill defaults
-load_config
-apply_defaults
+# Load current config and fill defaults only for commands that apply or read full config state
+# (get/set/update/etc. avoid sourcing user config unless key_needs_apply triggers it)
+case "${1:-}" in
+    get|set|log|unset|edit|reload|restore|reset-zoom|update) ;;
+    *)
+        load_config
+        apply_defaults
+        ;;
+esac
 
 # Writes stdin to $1 only when it differs: an unchanged login touches no file, so the apps that
 # watch their config (kitty, alacritty, mako) are not reloaded for nothing. PUT_CHANGED says
@@ -1596,6 +1602,7 @@ case "$1" in
         echo "==> Canvas reset to 100% (zoom 1.0)."
         ;;
     update)
+        shift
         if command -v infynitae-update >/dev/null 2>&1; then
             exec infynitae-update "$@"
         elif [ -x "$INFYNITAE_DIR/update.sh" ]; then

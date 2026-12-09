@@ -81,7 +81,11 @@ AUTORUN_MARKER="# Infynitae tty1 autostart v4"
 if ! grep -q "$AUTORUN_MARKER" "$PROFILE_TARGET"; then
     # an older block is replaced; the block goes first in the file, so nothing before it runs
     # in a shell that a key could stop
-    sed -i '/^# Infynitae tty1 autostart/,/^fi$/d' "$PROFILE_TARGET"
+    if grep -q '^# end Infynitae tty1 autostart$' "$PROFILE_TARGET"; then
+        sed -i '/^# Infynitae tty1 autostart/,/^# end Infynitae tty1 autostart$/d' "$PROFILE_TARGET"
+    elif grep -q '^# Infynitae tty1 autostart' "$PROFILE_TARGET" && grep -q '^fi$' "$PROFILE_TARGET"; then
+        sed -i '/^# Infynitae tty1 autostart/,/^fi$/d' "$PROFILE_TARGET"
+    fi
     BLOCK=$(mktemp)
     cat <<'EOF' > "$BLOCK"
 # Infynitae tty1 autostart v4
@@ -107,6 +111,7 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$XDG_VTNR" = 1 ] && [ -x "$HOME/.local/bin/in
         exec su -l "$(id -un)"
     '
 fi
+# end Infynitae tty1 autostart
 
 EOF
     cat "$PROFILE_TARGET" >> "$BLOCK"

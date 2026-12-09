@@ -585,8 +585,15 @@ install_btrfs_guard() {
     while read -r devid slack unalloc; do
         [ -n "$devid" ] || continue
         if [ "$unalloc" = "NA" ] && [ "$dev_count" -eq 1 ]; then
-            [ -n "$fs_unalloc" ] || fs_unalloc=$(btrfs filesystem usage -b / 2>/dev/null \
-                | awk '/^[[:space:]]*Device unallocated:/ { print $NF; exit }')
+            if [ -z "$fs_unalloc" ]; then
+                if [ "$dry" = true ]; then
+                    fs_unalloc=$(btrfs filesystem usage -b / 2>/dev/null \
+                        | awk '/^[[:space:]]*Device unallocated:/ { print $NF; exit }')
+                else
+                    fs_unalloc=$(sudo btrfs filesystem usage -b / 2>/dev/null \
+                        | awk '/^[[:space:]]*Device unallocated:/ { print $NF; exit }')
+                fi
+            fi
             unalloc="${fs_unalloc:-0}"
         fi
         case "$unalloc" in '' | *[!0-9]*) unalloc=0 ;; esac
@@ -645,8 +652,7 @@ install_disk_guard() {
 }
 
 install_update_check() {
-    src="$1"
-    dry="${2:-}"
+    local src="$1" dry="${2:-}" svc tmr unit_dir reload_user unit_src base
     svc="$src/live/update-check/infynitae-update-check.service"
     tmr="$src/live/update-check/infynitae-update-check.timer"
     unit_dir="$HOME/.config/systemd/user"
@@ -671,8 +677,7 @@ install_update_check() {
 }
 
 install_health_timer() {
-    src="$1"
-    dry="${2:-}"
+    local src="$1" dry="${2:-}" svc tmr unit_dir reload_user unit_src base
     svc="$src/live/health/infynitae-health.service"
     tmr="$src/live/health/infynitae-health.timer"
     unit_dir="$HOME/.config/systemd/user"

@@ -135,16 +135,11 @@ if { infy_on "${START_LOCKED:-0}" && [ "${INFYNITAE_SIGNED_IN:-}" != "1" ]; } ||
     fi
 fi
 
-# 1c. When memory runs out, the kernel ends an app before the desktop. A process cannot lower its
-# out-of-memory score below the one it started with (that needs root), so the desktop keeps the
-# score it was given (the compositor, this script so far, the lock screen) and what this script
-# starts from here on gets 300: the kernel then counts 30% of the memory against an app
-# (oom_score_adj; launch.sh does the same for what a shortcut opens).
+# 1c. Desktop helpers started below keep the session's original out-of-memory score (a process
+# cannot lower oom_score_adj without root); we raise it to 300 right after bus-watch/sleep-lock
+# so user apps (autostart, restore, terminal) are ended before the desktop when memory runs out.
 DESKTOP_OOM=""
 read -r DESKTOP_OOM < /proc/self/oom_score_adj 2>/dev/null || true
-if [ -n "$DESKTOP_OOM" ] && [ "$DESKTOP_OOM" -lt 300 ]; then
-    echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
-fi
 
 # 2. Synchronize Wayland & D-Bus environment for Portals, PipeWire, and screensharing
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
@@ -353,10 +348,8 @@ if [ -z "$BUS_WATCH_BIN" ] && [ -n "$AUTOMOUNT_BIN" ]; then
     AUTOMOUNT_BIN=""
 fi
 if [ -n "$AUTOMOUNT_BIN$SLEEP_LOCK_BIN" ]; then
-    # the lock screen it starts keeps the desktop's out-of-memory score (1c); infynitae-automount
-    # gives what it opens an app's
+    # started before raising oom_score_adj to 300 below so the lock screen keeps the desktop's score
     (
-        [ -n "$DESKTOP_OOM" ] && echo "$DESKTOP_OOM" > /proc/self/oom_score_adj 2>/dev/null
         [ -n "$BUS_WATCH_BIN" ] || exec "$SLEEP_LOCK_BIN"
         set --
         [ -n "$AUTOMOUNT_BIN" ] && set -- --udisks "$AUTOMOUNT_BIN"
@@ -366,6 +359,11 @@ if [ -n "$AUTOMOUNT_BIN$SLEEP_LOCK_BIN" ]; then
         fi
         exec "$BUS_WATCH_BIN" "$@"
     ) >/dev/null 2>&1 &
+fi
+
+# Raise oom_score_adj to 300 for everything started from here on (user apps, autostart, terminal)
+if [ -n "$DESKTOP_OOM" ] && [ "$DESKTOP_OOM" -lt 300 ]; then
+    echo 300 > /proc/self/oom_score_adj 2>/dev/null || true
 fi
 
 # 6f. Screen auto-rotation on convertible laptops (AUTO_ROTATE; needs iio-sensor-proxy)

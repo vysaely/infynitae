@@ -101,7 +101,7 @@ case "$ACTION" in
         }
         if [ "$2" = show ]; then
             gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled false 2>/dev/null
-            if ! pgrep -x squeekboard >/dev/null; then
+            if ! pgrep -u "$(id -u)" -x squeekboard >/dev/null; then
                 squeekboard >/dev/null 2>&1 &
                 # on the bus within about two seconds
                 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -111,7 +111,7 @@ case "$ACTION" in
             fi
             osk_call true
         else
-            pgrep -x squeekboard >/dev/null && osk_call false
+            pgrep -u "$(id -u)" -x squeekboard >/dev/null && osk_call false
         fi
         ;;
     game-mode)
@@ -163,7 +163,7 @@ GM_ARGS
                 for m in btop htop top; do
                     if command -v "$m" >/dev/null 2>&1; then
                         TERM_CMD=$(resolve_terminal)
-                        exec $TERM_CMD -e "$m"
+                        [ -n "$TERM_CMD" ] && exec $TERM_CMD -e "$m"
                     fi
                 done
                 ;;
@@ -180,9 +180,9 @@ GM_ARGS
             auto|"")
                 if command -v infynitae-files >/dev/null 2>&1; then
                     exec infynitae-files
-                elif command -v yazi >/dev/null 2>&1; then
+                elif command -v yazi >/dev/null 2>&1 && [ -n "$TERM_CMD" ]; then
                     exec $TERM_CMD -e yazi
-                elif command -v lf >/dev/null 2>&1; then
+                elif command -v lf >/dev/null 2>&1 && [ -n "$TERM_CMD" ]; then
                     exec $TERM_CMD -e lf
                 elif command -v thunar >/dev/null 2>&1; then
                     exec thunar
@@ -192,18 +192,18 @@ GM_ARGS
                     exec dolphin --new-window
                 elif command -v pcmanfm-qt >/dev/null 2>&1; then
                     exec pcmanfm-qt
-                else
+                elif [ -n "$TERM_CMD" ]; then
                     exec $TERM_CMD -e sh -c "ls -la; exec \$SHELL"
                 fi
                 ;;
             yazi)
-                exec $TERM_CMD -e yazi
+                [ -n "$TERM_CMD" ] && exec $TERM_CMD -e yazi
                 ;;
             lf)
-                exec $TERM_CMD -e lf
+                [ -n "$TERM_CMD" ] && exec $TERM_CMD -e lf
                 ;;
             ranger)
-                exec $TERM_CMD -e ranger
+                [ -n "$TERM_CMD" ] && exec $TERM_CMD -e ranger
                 ;;
             dolphin)
                 exec dolphin --new-window
@@ -345,7 +345,7 @@ GM_ARGS
             fi
         fi
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a Infynitae "$name is not responding" \
+            notify-send -a Infynitae -- "$name is not responding" \
                 "Super+Shift+Delete ends it." 2>/dev/null || true
         fi
         ;;
