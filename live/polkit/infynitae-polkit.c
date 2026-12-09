@@ -46,13 +46,13 @@ typedef struct {
 } AuthDialogData;
 
 static void free_auth_dialog(AuthDialogData *data) {
-    if (data->cancel_idle_id > 0) {
-        g_source_remove(data->cancel_idle_id);
-        data->cancel_idle_id = 0;
-    }
     if (data->cancellable_handler_id > 0 && data->cancellable != NULL) {
         g_cancellable_disconnect(data->cancellable, data->cancellable_handler_id);
         data->cancellable_handler_id = 0;
+    }
+    if (data->cancel_idle_id > 0) {
+        g_source_remove(data->cancel_idle_id);
+        data->cancel_idle_id = 0;
     }
     g_clear_object(&data->cancellable);
     if (data->window) {
@@ -227,10 +227,8 @@ static gboolean on_cancellable_cancelled_idle(gpointer user_data) {
 static void on_cancellable_cancelled(GCancellable *cancellable, gpointer user_data) {
     (void)cancellable;
     AuthDialogData *data = (AuthDialogData *)user_data;
-    /* g_cancellable_disconnect from inside this handler deadlocks (GLib docs), and
-     * GCancellable::cancelled can fire on a GDBus worker thread: dispatch GTK teardown onto
-     * the default main loop instead of calling GTK directly here. */
-    data->cancellable_handler_id = 0;
+    /* GCancellable::cancelled can fire on a GDBus worker thread: dispatch GTK teardown onto
+     * the default main loop instead of calling GTK or free_auth_dialog directly here. */
     if (data->cancel_idle_id == 0) {
         data->cancel_idle_id = g_idle_add(on_cancellable_cancelled_idle, data);
     }
