@@ -265,7 +265,7 @@ check "  cancelled leaves it" "$(grep -c '^infynitae-bin:\|^notify:' "$LOG" || t
 : > "$LOG"
 not_responding EDGE_RC=3
 check "  the edge gone: a notification instead" "$(grep '^notify:' "$LOG")" \
-    "notify: -a Infynitae Notes is not responding Super+Shift+Delete ends it."
+    "notify: -a Infynitae -- Notes is not responding Super+Shift+Delete ends it."
 rm "$RUN/infynitae-edge-rs.features"
 : > "$LOG"
 not_responding EDGE_ANSWER=End
