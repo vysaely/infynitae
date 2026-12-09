@@ -633,26 +633,33 @@ pub fn image_surface_from_decoded(img: &DecodedImage) -> Option<cairo::ImageSurf
 }
 
 thread_local! {
-    static DECODED_SURFACES: RefCell<HashMap<usize, (Arc<DecodedImage>, cairo::ImageSurface)>> =
+    static DECODED_SURFACES: RefCell<HashMap<usize, (std::sync::Weak<DecodedImage>, cairo::ImageSurface)>> =
         RefCell::new(HashMap::new());
 }
 
 /// Converts and caches a `DecodedImage` as a Cairo `ImageSurface` on the draw thread, keyed by
-/// the `Arc` allocation pointer so identical decoded bitmaps are copied at most once.
+/// the `Arc` allocation pointer so identical decoded bitmaps are copied at most once without
+/// pinning evicted `DecodedImage` allocations in RAM.
 pub fn surface_for_decoded(img: &Arc<DecodedImage>) -> Option<cairo::ImageSurface> {
     let key = Arc::as_ptr(img) as usize;
     DECODED_SURFACES.with(|cache| {
         let mut map = cache.borrow_mut();
         if let Some((held, surf)) = map.get(&key) {
-            if Arc::ptr_eq(held, img) {
+            if held
+                .upgrade()
+                .is_some_and(|strong| Arc::ptr_eq(&strong, img))
+            {
                 return Some(surf.clone());
             }
         }
         let surf = image_surface_from_decoded(img)?;
         if map.len() >= 256 {
-            map.clear();
+            map.retain(|_, (w, _)| w.strong_count() > 0);
+            if map.len() >= 256 {
+                map.clear();
+            }
         }
-        map.insert(key, (Arc::clone(img), surf.clone()));
+        map.insert(key, (Arc::downgrade(img), surf.clone()));
         Some(surf)
     })
 }

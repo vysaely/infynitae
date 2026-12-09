@@ -155,9 +155,9 @@ fn cut(text: &str, from: u64, keep: usize) -> &str {
     if rest.len() <= keep {
         return rest;
     }
-    // from the first line that starts at or after `over`
+    // from the first line that starts at or after `over` (byte search avoids UTF-8 boundary panic)
     let over = rest.len() - keep;
-    match rest[over - 1..].find('\n') {
+    match rest.as_bytes()[over - 1..].iter().position(|&b| b == b'\n') {
         Some(n) => &rest[over + n..],
         None => "",
     }

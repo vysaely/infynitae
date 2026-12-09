@@ -36,7 +36,8 @@ impl Shell {
                 .selected
                 .filter(|(c, _)| self.keyboard && *c == 0)
                 .map(|(_, h)| h);
-            let mut hits = Hits::new(self.pointer, sel);
+            let ptr = self.pointers.get(&output).copied().or(self.pointer);
+            let mut hits = Hits::new(ptr, sel);
             let rows = wm.items().map(|(_, label, checked)| (label, checked));
             crate::menu::draw(cr, &cx, &mut hits, r, &rows);
             *self.frame.borrow_mut() = vec![(0, r, hits)];

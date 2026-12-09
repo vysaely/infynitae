@@ -83,33 +83,24 @@ where
 // Disks and btrfs metadata
 
 pub fn unescape_octal(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            let mut octal = String::new();
-            for _ in 0..3 {
-                if let Some(&n) = chars.peek() {
-                    if n.is_digit(8) {
-                        octal.push(chars.next().unwrap());
-                    } else {
-                        break;
-                    }
-                }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && b.len() - i >= 4
+            && b[i + 1..i + 4].iter().all(|&c| (b'0'..=b'7').contains(&c))
+        {
+            if let Ok(byte) = u8::from_str_radix(&s[i + 1..i + 4], 8) {
+                out.push(byte);
+                i += 4;
+                continue;
             }
-            if octal.len() == 3 {
-                if let Ok(byte) = u8::from_str_radix(&octal, 8) {
-                    out.push(byte as char);
-                    continue;
-                }
-            }
-            out.push('\\');
-            out.push_str(&octal);
-        } else {
-            out.push(c);
         }
+        out.push(b[i]);
+        i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1539,14 +1530,15 @@ pub fn parse_session_log(mut log: impl BufRead) -> SessionLogParsed {
         let text = String::from_utf8_lossy(&raw);
         let line = text.trim();
         if let Some(rest) = line.strip_prefix("[infynitae-session] ") {
-            if rest.ends_with("Starting Infynitae compositor...") && rest.len() >= 19 {
-                let ts = &rest[..19];
-                out = SessionLogParsed {
-                    session_start: Some(ts.to_string()),
-                    session_start_unix: parse_timestamp_to_unix(ts),
-                    ..SessionLogParsed::default()
-                };
-                per_output.clear();
+            if rest.ends_with("Starting Infynitae compositor...") {
+                if let Some(ts) = rest.get(..19) {
+                    out = SessionLogParsed {
+                        session_start: Some(ts.to_string()),
+                        session_start_unix: parse_timestamp_to_unix(ts),
+                        ..SessionLogParsed::default()
+                    };
+                    per_output.clear();
+                }
             }
             continue;
         }
