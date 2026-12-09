@@ -459,6 +459,30 @@ impl WaylandState {
             (f64::from(mode.size.h) / scale).round().max(1.0) as u32,
         ))
     }
+
+    /// Reconfigures the lock surface on `output` after a mode, scale, or rotation change.
+    pub(crate) fn reconfigure_lock_surface(&mut self, output: OutputId) {
+        let Some((w, h)) = self.lock_surface_size(output) else {
+            return;
+        };
+        let Some(l) = self.session_lock.as_mut() else {
+            return;
+        };
+        l.surfaces.retain(|(_, s)| s.alive());
+        for (o, s) in &l.surfaces {
+            if *o == output {
+                s.with_pending_state(|state| state.size = Some((w, h).into()));
+                s.send_configure();
+            }
+        }
+    }
+
+    /// Drops any lock surface associated with a disconnected `output`.
+    pub(crate) fn remove_lock_surface(&mut self, output: OutputId) {
+        if let Some(l) = self.session_lock.as_mut() {
+            l.surfaces.retain(|(o, s)| *o != output && s.alive());
+        }
+    }
 }
 
 impl SessionLockHandler for WaylandState {

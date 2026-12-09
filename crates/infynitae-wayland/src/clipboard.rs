@@ -408,6 +408,18 @@ impl Clipboard {
             Err(e) => log_line!("[infynitae] Clipboard pipe not watched: {e}"),
         }
     }
+
+    /// Cancels all in-flight selection reads so watched pipes close immediately and buffers free.
+    fn abandon_reading(&mut self) {
+        for (_, t) in self.reading.drain(..) {
+            if let Ok(mut g) = t.lock()
+                && let Transfer::Read { fd, bytes, .. } = &mut *g
+            {
+                *fd = None;
+                bytes.clear();
+            }
+        }
+    }
 }
 
 /// `fd` without blocking.
@@ -428,7 +440,7 @@ impl WaylandState {
         }
         self.clipboard.cleared = false;
         let c = &mut self.clipboard;
-        c.reading.clear();
+        c.abandon_reading();
         c.orphaned = false;
         c.held = None;
         c.due = offered
@@ -453,7 +465,7 @@ impl WaylandState {
                     Ok(p) => p,
                     Err(e) => {
                         log_line!("[infynitae] Clipboard not read: {e}");
-                        self.clipboard.reading.clear();
+                        self.clipboard.abandon_reading();
                         break;
                     }
                 };
@@ -614,7 +626,7 @@ impl WaylandState {
                 Some(contents) => {
                     // the copy the compositor offers is no app's: nothing of it is read again
                     c.due = None;
-                    c.reading.clear();
+                    c.abandon_reading();
                     c.orphaned = false;
                     self.selection_owners[0] = None;
                     self.selection_sources[0] = None;

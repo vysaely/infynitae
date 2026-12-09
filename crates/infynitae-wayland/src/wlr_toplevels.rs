@@ -402,9 +402,13 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ElementId> for WaylandState {
         match request {
             Request::Activate { .. } => state.wlr_toplevel_activate(client, id),
             Request::Close => state.request_close(id),
-            Request::SetMaximized => state.wlr_toplevel_request(id, ToplevelRequest::SetMaximized),
+            Request::SetMaximized => {
+                let fx = state.core.client_maximize(id, true);
+                state.apply(&fx);
+            }
             Request::UnsetMaximized => {
-                state.wlr_toplevel_request(id, ToplevelRequest::UnsetMaximized)
+                let fx = state.core.client_maximize(id, false);
+                state.apply(&fx);
             }
             Request::SetFullscreen { output } => {
                 let output = output.and_then(|o| state.output_id_from_wl(&o));

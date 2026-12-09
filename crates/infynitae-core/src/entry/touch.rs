@@ -144,7 +144,7 @@ impl Core {
         };
         let location = match tp.anchor {
             crate::touch::Anchor::Canvas => {
-                let Some(view) = self.current_frame(tp.output).map(|f| f.view) else {
+                let Some(view) = self.view(tp.output) else {
                     return;
                 };
                 view.unproject(crate::geom::OutputLogicalPoint { x: p.0, y: p.1 })
