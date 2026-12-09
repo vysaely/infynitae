@@ -41,7 +41,9 @@ prefix_name() {
     local base="${1##*/}"
     base="${base%.*}"
     base=$(printf '%s' "$base" | tr -c 'A-Za-z0-9.-' '-')
-    base="${base#.}"
+    while [[ "$base" == .* ]]; do
+        base="${base#.}"
+    done
     printf '%s' "${base:-program}"
 }
 
@@ -219,9 +221,9 @@ main() {
     [ $# -ge 1 ] || { echo "usage: infynitae-windows-run [--offline] [--x11] [--prefix NAME] FILE [ARGS...]" >&2; exit 2; }
     FILE=$(realpath -e "$1") || fail "Cannot open" "$1"
     shift
+    [ -n "$NAME" ] || NAME=$(prefix_name "$FILE")
     case "$NAME" in
-        '') NAME=$(prefix_name "$FILE") ;;
-        *[!A-Za-z0-9.-]* | .*) fail "Not a prefix name" "$NAME" ;;
+        '' | *[!A-Za-z0-9.-]* | .*) fail "Not a prefix name" "$NAME" ;;
     esac
     PREFIX="$WINDOWS_PREFIXES/$NAME"
 

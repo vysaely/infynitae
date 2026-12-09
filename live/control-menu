@@ -83,7 +83,8 @@ wifi_menu() {
                 *) in_terminal nmcli --ask dev wifi connect "$ssid" ;;
             esac
             [ -z "$pass" ] && return
-            nmcli dev wifi connect "$ssid" password "$pass" >/dev/null 2>&1 \
+            printf '802-11-wireless-security.psk:%s\n' "$pass" \
+                | nmcli dev wifi connect "$ssid" passwd-file /dev/stdin >/dev/null 2>&1 \
                 && note "Connected" "$ssid" || note "Could not connect" "$ssid"
         else
             nmcli dev wifi connect "$ssid" >/dev/null 2>&1 && note "Connected" "$ssid" || note "Could not connect" "$ssid"
