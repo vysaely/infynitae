@@ -600,6 +600,7 @@ fn read_lines(id: u64, mut r: UnixStream, tx: &SyncSender<Inbound>, wake: &Wake)
             break;
         }
     }
-    let _ = tx.try_send(Inbound::Closed(id));
+    wake();
+    let _ = tx.send(Inbound::Closed(id));
     wake();
 }

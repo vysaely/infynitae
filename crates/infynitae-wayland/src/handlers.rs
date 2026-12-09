@@ -255,9 +255,12 @@ impl WaylandState {
             self.sync_wlr_toplevels();
         }
         self.list_toplevel(id, mapped);
+        let maximize_on_map = opens && self.core.take_maximize_on_map(id);
         if opens && !acked_fullscreen {
             self.fit_opening_window(id, &window);
-            if let Some(sz) = self.remembered_app_size(id) {
+            if !maximize_on_map
+                && let Some(sz) = self.remembered_app_size(id)
+            {
                 let geom = window.geometry().size;
                 if (geom.w, geom.h) != sz {
                     self.core.toplevel_size_offered(
@@ -270,7 +273,7 @@ impl WaylandState {
             }
         }
         // it asked to be maximized before it was shown: it fills the screen now
-        if opens && self.core.take_maximize_on_map(id) {
+        if maximize_on_map {
             let fx = self.core.maximize_opened(id);
             self.apply(&fx);
         }
