@@ -50,6 +50,7 @@ static int roundtrip_calls = 0;
 static int wl_disconnect_calls = 0;
 static int wl_connect_calls = 0;
 static int wl_reconnect_populate = 0;
+static int wl_hotplug_connector_delay = 0;
 
 typedef struct {
     struct pw_stream *stream;
@@ -142,6 +143,24 @@ int __wrap_wl_display_roundtrip(struct wl_display *d) {
         s->connector = g_strdup("DP-2");
         s->x = 0; s->y = 0; s->w = 2560; s->h = 1440;
         screens = g_list_append(screens, s);
+    }
+    if (wl_hotplug_connector_delay == 1) {
+        /* First roundtrip learns wl_output global (connector still NULL until xdg_output.name). */
+        Screen *s = g_new0(Screen, 1);
+        s->name = 101;
+        s->output = (struct wl_output *)(uintptr_t)0x3300;
+        s->connector = NULL;
+        s->x = 0; s->y = 0; s->w = 1920; s->h = 1080;
+        screens = g_list_append(screens, s);
+        wl_hotplug_connector_delay = 2;
+    } else if (wl_hotplug_connector_delay == 2) {
+        /* Second roundtrip delivers zxdg_output_v1.name for the hotplugged output. */
+        for (GList *l = screens; l; l = l->next) {
+            Screen *s = l->data;
+            if (!s->connector)
+                s->connector = g_strdup("HDMI-A-1");
+        }
+        wl_hotplug_connector_delay = 0;
     }
     return 0;
 }
@@ -652,6 +671,42 @@ int main(int argc, char **argv) {
             cast_free(c2);
         }
         g_free(offered_file);
+        wl_teardown();
+
+        /* 3f. ready() tears down wl when capture globals are absent so a later retry reconnects. */
+        wl_disconnect_calls = 0;
+        wl_connect_calls = 0;
+        wl_reconnect_populate = 0;
+        check_ok("ready() returns FALSE and tears down wl when capture globals are missing",
+                 !ready() && wl == NULL && wl_disconnect_calls == 1);
+
+        /* 3g. Hotplugged output whose connector name arrives on the second roundtrip is offered. */
+        wl_teardown();
+        wl_reconnect_populate = 1;
+        Cast *c3 = cast_new();
+        clear_fake_screens();
+        wl_hotplug_connector_delay = 1;
+        char *hp_offered_file = g_build_filename(home_dir, "hp-offered.txt", NULL);
+        char *hp_chooser = g_strdup_printf("#!/bin/sh\ncat > '%s'\ncat '%s'\n", hp_offered_file, hp_offered_file);
+        g_file_set_contents(chooser_path, hp_chooser, -1, NULL);
+        chmod(chooser_path, 0755);
+        g_free(hp_chooser);
+        if (c3) {
+            CastObs obs3 = { 0 };
+            cast_start(c3, obs_started, obs_ended, &obs3);
+            pump_until(choose_done, c3, 2000);
+            char *offered = NULL;
+            g_file_get_contents(hp_offered_file, &offered, NULL, NULL);
+            check_ok("cast_start runs second roundtrip when a hotplugged output has no connector yet",
+                     offered != NULL && strstr(offered, "Monitor: HDMI-A-1") != NULL &&
+                     c3->streams->len == 1);
+            g_free(offered);
+            cast_free(c3);
+        } else {
+            check_ok("cast_start runs second roundtrip when a hotplugged output has no connector yet", FALSE);
+        }
+        g_free(hp_offered_file);
+        wl_hotplug_connector_delay = 0;
         wl_teardown();
         pw_ctx = NULL;
         pw_core = NULL;

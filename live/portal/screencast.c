@@ -309,6 +309,7 @@ static gboolean ready(void) {
     if (!copy_manager || !screen_sources || !shm) {
         g_printerr("[infynitae-portal] screen sharing: the compositor does not let this portal "
                    "capture (ALLOW_CAPTURE)\n");
+        wl_teardown();
         return FALSE;
     }
     if (!pw_ctx) {
@@ -989,6 +990,18 @@ void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
             g_printerr("[infynitae-portal] screen sharing: cannot reach compositor\n");
             started(NULL, data);
             return;
+        }
+    }
+    /* A wl_output learned during the roundtrip above binds zxdg_output_v1 asynchronously; one more
+     * roundtrip delivers its connector name before building the chooser list. */
+    for (GList *l = screens; l; l = l->next) {
+        if (!((Screen *)l->data)->connector) {
+            if (wl_display_roundtrip(wl) < 0) {
+                wl_teardown();
+                started(NULL, data);
+                return;
+            }
+            break;
         }
     }
     c->started = started;
