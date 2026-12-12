@@ -719,4 +719,77 @@ check "ScreenCast is version 3 (no restore tokens)" "$(val version)" "(<uint32 3
 check "Screenshot is there" "$(val ssversion)" "(<uint32 1>,)"
 check "a Screenshot from another caller is refused" "$(val ss)" "AccessDenied"
 check "a ScreenCast session from another caller is refused" "$(val sc)" "AccessDenied"
+
+# Screenshot portal learns WAYLAND_DISPLAY from org.freedesktop.systemd1 when started unset
+cat > "$TMP/ss_driver.c" <<'EOF'
+#include <gio/gio.h>
+#include <stdio.h>
+#include <stdlib.h>
+static const gchar sd_xml[] =
+  "<node><interface name='org.freedesktop.systemd1.Manager'>"
+  "  <property name='Environment' type='as' access='read'/>"
+  "</interface></node>";
+static GVariant *sd_get(GDBusConnection *c, const gchar *s, const gchar *p,
+                        const gchar *i, const gchar *prop, GError **e, gpointer d) {
+    (void)c;(void)s;(void)p;(void)i;(void)e;(void)d;
+    if (g_strcmp0(prop, "Environment") == 0) {
+        const gchar *arr[] = { "WAYLAND_DISPLAY=wayland-9", NULL };
+        return g_variant_new_strv(arr, -1);
+    }
+    return NULL;
+}
+static const GDBusInterfaceVTable sd_vt = { NULL, sd_get, NULL, { 0 } };
+typedef struct { GMainLoop *loop; GVariant *reply; } Call;
+static void done(GObject *s, GAsyncResult *r, gpointer d) {
+    Call *c = d;
+    c->reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(s), r, NULL);
+    g_main_loop_quit(c->loop);
+}
+int main(void) {
+    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    GDBusNodeInfo *ni = g_dbus_node_info_new_for_xml(sd_xml, NULL);
+    g_dbus_connection_register_object(c, "/org/freedesktop/systemd1", ni->interfaces[0], &sd_vt, NULL, NULL, NULL);
+    g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.systemd1", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+    g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.portal.Desktop", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+    GVariantBuilder opts;
+    g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+    Call call = { g_main_loop_new(NULL, FALSE), NULL };
+    g_dbus_connection_call(c, "org.freedesktop.impl.portal.desktop.infynitae", "/org/freedesktop/portal/desktop",
+        "org.freedesktop.impl.portal.Screenshot", "Screenshot",
+        g_variant_new("(ossa{sv})", "/r/ss1", "org.test.App", "", &opts),
+        G_VARIANT_TYPE("(ua{sv})"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, done, &call);
+    g_main_loop_run(call.loop);
+    guint32 code = 99;
+    if (call.reply) {
+        GVariant *res = NULL;
+        g_variant_get(call.reply, "(u@a{sv})", &code, &res);
+        if (res) g_variant_unref(res);
+        g_variant_unref(call.reply);
+    }
+    return code == 0 ? 0 : 1;
+}
+EOF
+cc -O1 -Wall -Werror -o "$TMP/ss_driver" "$TMP/ss_driver.c" $(pkg-config --cflags --libs gio-2.0)
+mkdir -p "$TMP/home/.local/bin"
+cat > "$TMP/home/.local/bin/infynitae-shot" <<EOF
+#!/bin/sh
+printf '%s\n' "\${WAYLAND_DISPLAY:-}" > "$TMP/ss.wd"
+: > "\$2"
+EOF
+chmod +x "$TMP/home/.local/bin/infynitae-shot"
+cat > "$TMP/ss_bus.sh" <<'BUS'
+set -u
+D=org.freedesktop.impl.portal.desktop.infynitae O=/org/freedesktop/portal/desktop
+env -u WAYLAND_DISPLAY -u DISPLAY HOME="$1" XDG_RUNTIME_DIR="$2" "$3" > "$1/ss-portal.log" 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null || true' EXIT
+for _ in $(seq 50); do gdbus introspect --session --dest $D --object-path $O 2>/dev/null | grep -q Screenshot && break; sleep 0.05; done
+"$4"
+BUS
+dbus-run-session -- sh "$TMP/ss_bus.sh" "$TMP/home" "$TMP/run" "$TMP/portal" "$TMP/ss_driver" >/dev/null 2>&1 || true
+check "Screenshot portal child learns WAYLAND_DISPLAY from systemd1" "$(cat "$TMP/ss.wd" 2>/dev/null || true)" "wayland-9"
 exit $fail

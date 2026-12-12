@@ -955,7 +955,7 @@ char *checkout_dir(void) {
 }
 
 static void ask(Call *call) {
-    learn_wayland_display();
+    ensure_wayland_display();
     char *checkout = checkout_dir();
     char *script = g_build_filename(checkout, "live", "remote",
                                     call->consent == CONSENT_SCREEN ? "screenshare-ask"

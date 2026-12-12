@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 #include "remote-desktop.h"
+#include "screencast.h"
 #include "screenshot.h"
 
 #define SS_IFACE "org.freedesktop.impl.portal.Screenshot"
@@ -85,6 +86,7 @@ static void method_call(GDBusConnection *c, const gchar *sender, const gchar *pa
     shot->file = g_build_filename(dir, name, NULL);
     g_free(name);
     g_free(dir);
+    ensure_wayland_display();
     char *bin = g_build_filename(g_get_home_dir(), ".local", "bin", "infynitae-shot", NULL);
     GError *error = NULL;
     GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, bin,

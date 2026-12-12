@@ -261,6 +261,20 @@ void refresh_wayland_display(void) {
     load_wayland_display(TRUE);
 }
 
+void ensure_wayland_display(void) {
+    const char *wd = g_getenv("WAYLAND_DISPLAY");
+    if (!wd || !*wd) {
+        refresh_wayland_display();
+        return;
+    }
+    struct wl_display *d = wl_display_connect(NULL);
+    if (d) {
+        wl_display_disconnect(d);
+        return;
+    }
+    refresh_wayland_display();
+}
+
 struct wl_display *portal_wl_connect(void) {
     learn_wayland_display();
     struct wl_display *d = wl_display_connect(NULL);

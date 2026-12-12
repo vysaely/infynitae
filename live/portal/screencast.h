@@ -20,6 +20,8 @@ typedef void (*CastEnded)(gpointer data);
 void learn_wayland_display(void);
 /* Refreshes WAYLAND_DISPLAY from systemd's user manager (e.g. after a compositor restart). */
 void refresh_wayland_display(void);
+/* Ensures WAYLAND_DISPLAY points to a live socket before spawning Wayland child helpers. */
+void ensure_wayland_display(void);
 /* Connects to the compositor, refreshing WAYLAND_DISPLAY from systemd if the first attempt fails. */
 struct wl_display *portal_wl_connect(void);
 /* A cast, or NULL when the compositor offers no capture or PipeWire is not there. */

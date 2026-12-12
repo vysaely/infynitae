@@ -90,6 +90,23 @@ static void gtk_method(GDBusConnection *c, const gchar *sender, const gchar *pat
 
 static const GDBusInterfaceVTable gtk_vtable = { gtk_method, NULL, NULL, { 0 } };
 
+static const gchar systemd_xml[] =
+  "<node><interface name='org.freedesktop.systemd1.Manager'>"
+  "  <property name='Environment' type='as' access='read'/>"
+  "</interface></node>";
+
+static GVariant *systemd_get_prop(GDBusConnection *c, const gchar *s, const gchar *p,
+                                  const gchar *i, const gchar *prop, GError **e, gpointer d) {
+    (void)c;(void)s;(void)p;(void)i;(void)e;(void)d;
+    if (g_strcmp0(prop, "Environment") == 0) {
+        const gchar *arr[] = { "WAYLAND_DISPLAY=wayland-8", NULL };
+        return g_variant_new_strv(arr, -1);
+    }
+    return NULL;
+}
+
+static const GDBusInterfaceVTable systemd_vtable = { NULL, systemd_get_prop, NULL, { 0 } };
+
 typedef struct {
     GMainLoop *loop;
     GVariant *reply;
@@ -197,15 +214,26 @@ int main(int argc, char **argv) {
     if (!req_gtk) fail("could not own fake GTK portal");
     g_variant_unref(req_gtk);
 
+    GDBusNodeInfo *sd_info = g_dbus_node_info_new_for_xml(systemd_xml, NULL);
+    g_dbus_connection_register_object(conn, "/org/freedesktop/systemd1", sd_info->interfaces[0], &systemd_vtable, NULL, NULL, &err);
+    GVariant *req_sd = g_dbus_connection_call_sync(
+        conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.systemd1", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &err);
+    if (!req_sd) fail("could not own fake org.freedesktop.systemd1");
+    g_variant_unref(req_sd);
+
     /* 2. OpenFile with options (multiple, directory, filters, choices, current_folder raw bytes). */
     char *seen_json = g_build_filename(tmp_dir, "seen.json", NULL);
+    char *seen_wd = g_build_filename(tmp_dir, "seen.wd", NULL);
     char *stub_open = g_strdup_printf(
         "#!/bin/sh\n"
+        "printf '%%s\\n' \"${WAYLAND_DISPLAY:-}\" > '%s'\n"
         "cat > '%s'\n"
         "printf '{\"response\":0,\"uris\":[\"file:///tmp/a.png\",\"file:///tmp/b.png\"],"
         "\"writable\":true,\"choices\":[[\"enc\",\"utf8\"]],"
         "\"current_filter\":{\"label\":\"Images\",\"patterns\":[{\"kind\":0,\"pattern\":\"*.png\"}]}}\\n'\n",
-        seen_json);
+        seen_wd, seen_json);
     write_stub(stub_bin, stub_open);
     g_free(stub_open);
 
@@ -258,6 +286,13 @@ int main(int argc, char **argv) {
         g_variant_get_child(ch, 0, "(&s&s)", &ch_id, &ch_val);
         if (strcmp(ch_id, "enc") != 0 || strcmp(ch_val, "utf8") != 0) fail("OpenFile choices mismatch");
         g_variant_unref(ch);
+        gchar *wd_txt = NULL;
+        if (!g_file_get_contents(seen_wd, &wd_txt, NULL, NULL) || g_strcmp0(g_strstrip(wd_txt), "wayland-8") != 0) {
+            fprintf(stderr, "FAIL FileChooser child did not learn WAYLAND_DISPLAY=wayland-8 (got '%s')\n", wd_txt ? wd_txt : "(null)");
+            exit(1);
+        }
+        g_free(wd_txt);
+        printf("ok   FileChooser child inherits WAYLAND_DISPLAY learned from systemd1\n");
         g_variant_unref(res);
         g_variant_unref(r);
 
@@ -484,9 +519,11 @@ int main(int argc, char **argv) {
     }
 
     g_free(seen_json);
+    g_free(seen_wd);
     g_free(ready_file);
     g_free(term_file);
     g_dbus_node_info_unref(gtk_info);
+    g_dbus_node_info_unref(sd_info);
     g_object_unref(conn);
     return 0;
 }

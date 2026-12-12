@@ -13,6 +13,7 @@
  */
 
 #include "file-manager.h"
+#include "screencast.h"
 
 #include <ctype.h>
 #include <gio/gio.h>
@@ -146,6 +147,7 @@ static void fm_method_call(GDBusConnection *connection, const gchar *sender,
         return;
     }
 
+    ensure_wayland_display();
     int opened = 0;
     GError *first_err = NULL;
     for (int i = 0; uris && uris[i] && opened < FM_MAX_URIS; i++) {
