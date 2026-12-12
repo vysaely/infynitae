@@ -39,7 +39,7 @@ pub const BATTERY_LIMIT: Setting = Setting {
     name: "Stop charging at",
     says: "Below full wears the battery more slowly",
     control: Control::Pick(&[("off", "Full"), ("80", "80 %"), ("90", "90 %")]),
-    after: After::Save,
+    after: After::Reload("battery-limit"),
     more: false,
     needs: &[],
     also: &["charge limit"],
@@ -79,3 +79,13 @@ pub const TABLE: &[Setting] = &[
 // slice without `BATTERY_LIMIT` when sysfs has no `BAT*/charge_control_end_threshold`.
 pub const TABLE_NO_BATTERY: &[Setting] =
     &[SCREENS_OFF, LOCK_WHEN_AWAY, START_LOCKED, SHUTDOWN_SCREEN];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn battery_limit_triggers_reload() {
+        assert_eq!(BATTERY_LIMIT.after, After::Reload("battery-limit"));
+    }
+}
