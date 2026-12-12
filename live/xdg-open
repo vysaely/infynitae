@@ -6,7 +6,7 @@
 INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
 INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
 if command -v gio >/dev/null 2>&1; then
-    gio open "$@" && exit 0
+    gio open "$@" </dev/null >/dev/null 2>&1 && exit 0
     # no app for its type: say so, or let you pick (infynitae-open-with)
     for o in "$HOME/.local/bin/infynitae-open-with" "$INFYNITAE_DIR/live/infynitae-open-with"; do
         [ -x "$o" ] && exec "$o" "$1"

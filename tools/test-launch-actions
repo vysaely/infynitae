@@ -467,4 +467,22 @@ rm "$HOMEDIR/.local/bin/infynitae-tasks"
 check "  not installed: the first other one found" "$(monitor SYSTEM_MONITOR=infynitae)" "missioncenter"
 rm "$BIN/missioncenter"
 
+# live/xdg-open must not block callers capturing stdout/stderr when gio spawns a long-lived GUI app
+XO_BIN="$TMP/xo-bin"
+mkdir -p "$XO_BIN"
+cat > "$XO_BIN/gio" <<EOF
+#!/bin/sh
+if [ "\$1" = "open" ]; then
+    sleep 15 &
+    echo \$! > "$TMP/xo-child.pid"
+    exit 0
+fi
+exit 1
+EOF
+chmod +x "$XO_BIN/gio"
+xo_rc=0
+timeout 2 sh -c 'out=$(HOME="$1" PATH="$2:/usr/bin:/bin" sh "$3/live/xdg-open" /tmp/dir 2>&1)' _ "$HOMEDIR" "$XO_BIN" "$REPO_DIR" || xo_rc=$?
+[ -f "$TMP/xo-child.pid" ] && kill "$(cat "$TMP/xo-child.pid")" 2>/dev/null || true
+check "live/xdg-open returns without blocking caller pipes when gio spawns an app" "$xo_rc" "0"
+
 exit $fail
