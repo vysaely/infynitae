@@ -938,6 +938,21 @@ check "build-helpers: every part without the argument" "$(build_helpers)" \
 check "install.sh --help lists --with-all" \
     "$("$REPO_DIR/install.sh" --help | grep -c -- '--with-all' || true)" "1"
 
+# 15. install_default_apps registers infynitae-files.desktop for inode/directory on default builds
+# without overwriting an existing user choice.
+DA_H="$TMP/da-home"
+mkdir -p "$DA_H/.local/share/applications" "$DA_H/.config"
+cp "$REPO_DIR/live/applications/infynitae-files.desktop" "$DA_H/.local/share/applications/infynitae-files.desktop"
+HOME="$DA_H" XDG_DATA_HOME="$DA_H/.local/share" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_default_apps' >/dev/null 2>&1
+check "install_default_apps sets inode/directory=infynitae-files.desktop on default build" \
+    "$(grep '^inode/directory=' "$DA_H/.config/mimeapps.list" 2>/dev/null || echo missing)" \
+    "inode/directory=infynitae-files.desktop"
+printf '[Default Applications]\ninode/directory=dolphin.desktop\n' > "$DA_H/.config/mimeapps.list"
+HOME="$DA_H" XDG_DATA_HOME="$DA_H/.local/share" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_default_apps' >/dev/null 2>&1
+check "install_default_apps keeps existing user inode/directory default" \
+    "$(grep '^inode/directory=' "$DA_H/.config/mimeapps.list" 2>/dev/null || echo missing)" \
+    "inode/directory=dolphin.desktop"
+
 check "no unstubbed systemctl call escaped to default PATH" \
     "$([ -s "$TMP/guard-systemctl.calls" ] && echo yes || echo no)" "no"
 

@@ -822,18 +822,25 @@ GUARD
     install_health_timer "$src"
 }
 
-# The parts' own apps open their files: folders in Thunar (not a terminal that also says it opens
-# them), videos and music in Celluloid, pictures in Ristretto, text in Mousepad. Only for the types
+# The parts' own apps open their files: folders in infynitae-files (or Thunar when chosen without
+# it), videos and music in Celluloid, pictures in Ristretto, text in Mousepad. Only for the types
 # with no default of yours in ~/.config/mimeapps.list: a choice you made is never changed.
 install_default_apps() {
-    local list="$HOME/.config/mimeapps.list" d t types chosen add=""
+    local list="$HOME/.config/mimeapps.list" user_apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    local d p t types chosen add=""
     mkdir -p "$HOME/.config"
     [ -f "$list" ] || : > "$list"
     chosen=$(awk '/^\[/ { s = ($0 == "[Default Applications]") } s && /=/ { sub(/=.*/, ""); print }' "$list")
-    for d in thunar.desktop io.github.celluloid_player.Celluloid.desktop \
+    for d in infynitae-files.desktop thunar.desktop io.github.celluloid_player.Celluloid.desktop \
         org.xfce.ristretto.desktop org.xfce.mousepad.desktop; do
-        [ -f "/usr/share/applications/$d" ] || continue
-        types=$(sed -n 's/^MimeType=//p' "/usr/share/applications/$d" | tr ';' '\n')
+        if [ -f "$user_apps/$d" ]; then
+            p="$user_apps/$d"
+        elif [ -f "/usr/share/applications/$d" ]; then
+            p="/usr/share/applications/$d"
+        else
+            continue
+        fi
+        types=$(sed -n 's/^MimeType=//p' "$p" | tr ';' '\n')
         for t in $types; do
             printf '%s\n' "$chosen" | grep -qxF "$t" && continue
             add="$add$t=$d
