@@ -279,3 +279,14 @@ if [ "$sdl_got" != "UNSET|wayland,x11" ]; then
     exit 1
 fi
 echo "ok SDL env: SDL_VIDEODRIVER left unset, SDL_VIDEO_DRIVER=wayland,x11"
+
+# ---- 9. Toolkit Wayland/portal variables are pushed to systemd/D-Bus activation environment so
+# D-Bus-activated apps (e.g. Nautilus, GNOME Text Editor) receive them too.
+for var in GTK_USE_PORTAL GDK_DEBUG QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME \
+    MOZ_ENABLE_WAYLAND ELECTRON_OZONE_PLATFORM_HINT GDK_BACKEND; do
+    if ! grep -q "$var" "$TMP/systemctl.calls" 2>/dev/null; then
+        echo "FAIL activation env: $var not imported into systemd user environment"
+        exit 1
+    fi
+done
+echo "ok activation env: toolkit Wayland and portal variables imported for D-Bus-activated apps"
