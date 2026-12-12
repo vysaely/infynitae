@@ -1,0 +1,216 @@
+#!/bin/sh
+# tools/vm-app-checks: runs the app compatibility matrix (docs/APP_CHECKS.md) in throwaway
+# copy-on-write VM overlays over a fresh-installed Infynitae image, one batch per overlay so apps
+# do not pollute each other and disk usage stays bounded.
+#
+#   tools/vm-app-checks --installed IMG [options]
+#   tools/vm-app-checks --dry-run [--batch LIST]
+#   tools/vm-app-checks --list
+#
+# Options:
+#   --installed IMG      fresh-installed Infynitae qcow2 image (with IMG.key alongside or --ssh-key)
+#   --ssh-key KEY        SSH private key for tester@guest
+#   --batch LIST         comma-separated batches (default: all native batches)
+#   --with-flatpak       also run the Flatpak batches (flatpak-browsers,flatpak-apps)
+#   --sync-repo          rebuild current worktree into each overlay before testing
+#   --out DIR            output directory for results.tsv and logs
+#   --dry-run            print QEMU and batch commands without creating or starting anything
+#   --list               list available batch names
+set -eu
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+INSTALLED=""
+SSH_KEY_IN=""
+BATCHES="browsers,electron,file-managers,office-media,steam-obs,toolkits-x11"
+WITH_FLATPAK=0
+SYNC_REPO=0
+DRY=0
+OUT=""
+CPUS=4
+MEM=4096
+
+ALL_BATCHES="browsers electron file-managers office-media steam-obs toolkits-x11 flatpak-browsers flatpak-apps"
+
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --installed) INSTALLED=$2; shift ;;
+        --ssh-key) SSH_KEY_IN=$2; shift ;;
+        --batch) BATCHES=$2; shift ;;
+        --with-flatpak) WITH_FLATPAK=1 ;;
+        --sync-repo) SYNC_REPO=1 ;;
+        --out) OUT=$2; shift ;;
+        --dry-run) DRY=1 ;;
+        --list) printf '%s\n' $ALL_BATCHES; exit 0 ;;
+        --cpus) CPUS=$2; shift ;;
+        --mem) MEM=$2; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "vm-app-checks: unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+if [ "$WITH_FLATPAK" = 1 ]; then
+    BATCHES="$BATCHES,flatpak-browsers,flatpak-apps"
+fi
+
+BATCH_LIST=$(printf '%s' "$BATCHES" | tr ',' ' ')
+for b in $BATCH_LIST; do
+    case " $ALL_BATCHES " in
+        *" $b "*) ;;
+        *) echo "vm-app-checks: unknown batch '$b' (--list shows them)" >&2; exit 2 ;;
+    esac
+done
+
+OUT=${OUT:-/tmp/infynitae-vm-apps-$(date +%Y%m%d-%H%M%S)}
+case "$OUT$INSTALLED" in
+    *" "*) echo "vm-app-checks: paths may not contain spaces" >&2; exit 2 ;;
+esac
+
+qemu_cmd() {
+    disk=$1 ssh_port=$2 mon=$3 serial=$4
+    echo "nice -n 19 qemu-system-x86_64 -enable-kvm -cpu host -smp $CPUS -m $MEM -machine q35" \
+        "-drive file=$disk,if=virtio,cache=unsafe" \
+        "-nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22" \
+        "-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0" \
+        "-device qemu-xhci -device usb-kbd -device usb-tablet" \
+        "-device virtio-vga,xres=1920,yres=1080 -display none" \
+        "-monitor unix:$mon,server,nowait -serial file:$serial"
+}
+
+if [ "$DRY" = 1 ]; then
+    echo "== vm-app-checks (dry-run)"
+    echo "installed: ${INSTALLED:-<required>}"
+    echo "out: $OUT"
+    for b in $BATCH_LIST; do
+        echo "-- batch: $b"
+        echo "qemu-img create -f qcow2 -b ${INSTALLED:-<img.qcow2>} -F qcow2 $OUT/$b/disk.qcow2"
+        qemu_cmd "$OUT/$b/disk.qcow2" "<ssh_port>" "$OUT/$b/mon.sock" "$OUT/$b/serial.log"
+        echo "guest: sudo -E python3 /home/tester/vm-app-checks.py --batch $b"
+    done
+    exit 0
+fi
+
+[ -n "$INSTALLED" ] && [ -f "$INSTALLED" ] || { echo "vm-app-checks: --installed IMG is required and must exist" >&2; exit 1; }
+KEY=${SSH_KEY_IN:-${INSTALLED}.key}
+[ -f "$KEY" ] || { echo "vm-app-checks: SSH key not found: $KEY (pass --ssh-key)" >&2; exit 1; }
+
+WORK=$(mktemp -d /tmp/infynitae-apps-work.XXXXXX)
+mkdir -p "$OUT"
+TABLE="$OUT/results.tsv"
+printf 'batch\tapp\tcheck\tresult\tevidence\n' > "$TABLE"
+row() {
+    ev=$(printf '%s' "${5:-}" | tr '\t\r\n' '   ' | cut -c1-260)
+    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$ev" >> "$TABLE"
+    printf '%-5s %-15s %-22s %s  [%s]\n' "$4" "$1" "$2" "$3" "$ev"
+}
+
+QEMU_PID=""
+cleanup() {
+    [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
+    rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+SSH_OPTS="-q -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -o BatchMode=yes"
+
+run_batch() {
+    b=$1
+    D="$OUT/$b"
+    mkdir -p "$D"
+    SSH_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+    DISK="$WORK/$b.qcow2"
+    MON="$WORK/$b.mon"
+    qemu-img create -q -f qcow2 -b "$INSTALLED" -F qcow2 "$DISK"
+    CMD=$(qemu_cmd "$DISK" "$SSH_PORT" "$MON" "$D/serial.log")
+    sh -c "exec $CMD" 2> "$D/qemu.err" &
+    QEMU_PID=$!
+
+    vm() { ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 "$@"; }
+    vm_copy() { scp -q $SSH_OPTS -P "$SSH_PORT" "$1" "tester@127.0.0.1:$2"; }
+
+    t0=$(date +%s)
+    up=0
+    while [ $(($(date +%s) - t0)) -lt 240 ]; do
+        if vm 'pgrep -x infynitae-lock' >/dev/null 2>&1; then
+            up=1
+            break
+        fi
+        kill -0 "$QEMU_PID" 2>/dev/null || break
+        sleep 2
+    done
+    if [ "$up" != 1 ]; then
+        row "$b" "vm" "boots to session lock screen" FAIL "timeout (see $D/serial.log)"
+        kill "$QEMU_PID" 2>/dev/null || true; wait "$QEMU_PID" 2>/dev/null || true; QEMU_PID=""
+        rm -f "$DISK" "$MON"
+        return
+    fi
+    sleep 2
+
+    if [ "$SYNC_REPO" = 1 ]; then
+        git -C "$REPO_DIR" bundle create "$WORK/repo.bundle" HEAD >/dev/null 2>&1
+        git -C "$REPO_DIR" diff HEAD > "$WORK/worktree.diff"
+        vm_copy "$WORK/repo.bundle" "/tmp/repo.bundle"
+        vm_copy "$WORK/worktree.diff" "/tmp/worktree.diff"
+        vm '
+            set -eu
+            rm -rf ~/infynitae-origin.git
+            git clone --bare -q /tmp/repo.bundle ~/infynitae-origin.git
+            git -C ~/infynitae remote set-url origin ~/infynitae-origin.git
+            git -C ~/infynitae fetch -q origin
+            git -C ~/infynitae reset --hard -q origin/HEAD
+            [ -s /tmp/worktree.diff ] && git -C ~/infynitae apply /tmp/worktree.diff
+            rm -f /tmp/repo.bundle /tmp/worktree.diff
+            cd ~/infynitae && source live/install-lib.sh && load_install_choices \
+                && cargo build --release -p infynitae -j 4 \
+                && install_programs ~/infynitae && install_system_files ~/infynitae \
+                && install_config ~/infynitae && install_default_apps
+        ' > "$D/sync.log" 2>&1
+        vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
+        sleep 6
+        t0=$(date +%s)
+        while [ $(($(date +%s) - t0)) -lt 240 ]; do
+            vm 'pgrep -x infynitae-lock' >/dev/null 2>&1 && break
+            sleep 2
+        done
+        sleep 2
+    fi
+
+    vm_copy "$REPO_DIR/tools/vm-app-checks.py" "/home/tester/vm-app-checks.py"
+    set +e
+    timeout 2400 ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 \
+        "sudo -E python3 /home/tester/vm-app-checks.py --batch $b" > "$D/checks.txt" 2>&1
+    rc=$?
+    set -e
+
+    while IFS="$(printf '\t')" read -r res app name ev; do
+        case "$res" in
+            PASS|FAIL|SKIP) row "$b" "$app" "$name" "$res" "$ev" ;;
+        esac
+    done < "$D/checks.txt"
+    if [ "$rc" -ne 0 ] && ! grep -q '^SUMMARY' "$D/checks.txt"; then
+        row "$b" "runner" "batch completed" FAIL "rc=$rc (see $D/checks.txt)"
+    fi
+
+    vm 'cat ~/.local/state/infynitae/session.log' > "$D/session.log" 2>&1 || true
+    vm 'cat ~/.local/state/infynitae/portal.log' > "$D/portal.log" 2>&1 || true
+    vm 'sudo systemctl poweroff' >/dev/null 2>&1 || true
+    t0=$(date +%s)
+    while kill -0 "$QEMU_PID" 2>/dev/null && [ $(($(date +%s) - t0)) -lt 60 ]; do sleep 2; done
+    kill "$QEMU_PID" 2>/dev/null || true
+    wait "$QEMU_PID" 2>/dev/null || true
+    QEMU_PID=""
+    rm -f "$DISK" "$MON"
+}
+
+for b in $BATCH_LIST; do
+    echo "=== batch: $b ==="
+    run_batch "$b"
+done
+
+PASS_N=$(awk -F '\t' 'NR > 1 && $4 == "PASS" { n++ } END { print n + 0 }' "$TABLE")
+FAIL_N=$(awk -F '\t' 'NR > 1 && $4 == "FAIL" { n++ } END { print n + 0 }' "$TABLE")
+SKIP_N=$(awk -F '\t' 'NR > 1 && $4 == "SKIP" { n++ } END { print n + 0 }' "$TABLE")
+echo "=== APPS SUMMARY: PASS=$PASS_N FAIL=$FAIL_N SKIP=$SKIP_N TABLE=$TABLE ==="
+[ "$FAIL_N" -eq 0 ]
