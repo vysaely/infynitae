@@ -1298,10 +1298,39 @@ key_needs_apply() {
     esac
 }
 
-# Syncs inode/directory in xdg-mime when FILE_MANAGER changes (Settings -> Apps -> Files or CLI).
-# Skips silently if xdg-mime is missing or the chosen manager has no .desktop file (e.g. yazi, lf).
+# Sets a default .desktop handler for one or more MIME types (prefers xdg-mime, falls back to gio
+# from glib2 so the default build without xdg-utils still updates ~/.config/mimeapps.list).
+set_mime_default() {
+    _desk="$1"
+    shift
+    for _mime in "$@"; do
+        if command -v xdg-mime >/dev/null 2>&1; then
+            xdg-mime default "$_desk" "$_mime" >/dev/null 2>&1 || true
+        elif command -v gio >/dev/null 2>&1; then
+            gio mime "$_mime" "$_desk" >/dev/null 2>&1 || true
+        fi
+    done
+}
+
+# Locates the first installed .desktop id from a space-separated candidate list.
+find_desktop_id() {
+    _data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    for _cand_d in $1; do
+        for _dir in "$_data/applications" /usr/share/applications \
+            "$_data/flatpak/exports/share/applications" /var/lib/flatpak/exports/share/applications; do
+            if [ -f "$_dir/$_cand_d" ]; then
+                printf '%s\n' "$_cand_d"
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# Syncs inode/directory when FILE_MANAGER changes (Settings -> Apps -> Files or CLI).
+# Skips silently if neither xdg-mime nor gio is present or the chosen manager has no .desktop file.
 sync_file_manager_mime() {
-    command -v xdg-mime >/dev/null 2>&1 || return 0
+    command -v xdg-mime >/dev/null 2>&1 || command -v gio >/dev/null 2>&1 || return 0
     _fm="${1:-auto}"
     case "$_fm" in
         ""|auto)
@@ -1317,7 +1346,6 @@ sync_file_manager_mime() {
     [ -n "$_fm" ] || return 0
     _cmd="${_fm%% *}"
     _cmd="${_cmd##*/}"
-    _desktop=""
     case "$_cmd" in
         infynitae-files) _cands="infynitae-files.desktop" ;;
         thunar)          _cands="thunar.desktop" ;;
@@ -1329,14 +1357,44 @@ sync_file_manager_mime() {
         caja)            _cands="caja.desktop" ;;
         *)               _cands="${_cmd}.desktop" ;;
     esac
-    for _cand_d in $_cands; do
-        if [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$_cand_d" ] \
-            || [ -f "/usr/share/applications/$_cand_d" ]; then
-            _desktop="$_cand_d"
-            break
-        fi
-    done
-    [ -n "$_desktop" ] && xdg-mime default "$_desktop" inode/directory >/dev/null 2>&1 || true
+    _desktop=$(find_desktop_id "$_cands" || true)
+    if [ -n "$_desktop" ]; then
+        set_mime_default "$_desktop" inode/directory
+    fi
+}
+
+# Syncs http/https/html handlers when BROWSER changes (Settings -> Default apps -> Browser or CLI).
+sync_browser_mime() {
+    command -v xdg-mime >/dev/null 2>&1 || command -v gio >/dev/null 2>&1 || return 0
+    _br="${1:-}"
+    case "$_br" in
+        ""|auto|xdg-open|"gio open") return 0 ;;
+    esac
+    _cmd="${_br%% *}"
+    _cmd="${_cmd##*/}"
+    case "$_cmd" in
+        firefox)       _cands="firefox.desktop org.mozilla.firefox.desktop" ;;
+        chromium)      _cands="chromium.desktop org.chromium.Chromium.desktop" ;;
+        brave|brave-browser) _cands="brave-browser.desktop brave.desktop com.brave.Browser.desktop" ;;
+        google-chrome|google-chrome-stable) _cands="google-chrome.desktop com.google.Chrome.desktop" ;;
+        vivaldi|vivaldi-stable) _cands="vivaldi-stable.desktop vivaldi.desktop" ;;
+        librewolf)     _cands="librewolf.desktop io.gitlab.librewolf-community.desktop" ;;
+        zen|zen-browser) _cands="zen.desktop app.zen_browser.zen.desktop" ;;
+        epiphany)      _cands="org.gnome.Epiphany.desktop epiphany.desktop" ;;
+        qutebrowser)   _cands="org.qutebrowser.qutebrowser.desktop qutebrowser.desktop" ;;
+        floorp)        _cands="floorp.desktop one.ablaze.floorp.desktop" ;;
+        waterfox)      _cands="waterfox.desktop net.waterfox.waterfox.desktop" ;;
+        flatpak)
+            _fp_id=$(printf '%s\n' "$_br" | awk '{ for (i=1; i<=NF; i++) if ($i ~ /\./ && $i !~ /^-/) { print $i; exit } }')
+            [ -n "$_fp_id" ] || return 0
+            _cands="${_fp_id}.desktop"
+            ;;
+        *)             _cands="${_cmd}.desktop" ;;
+    esac
+    _desktop=$(find_desktop_id "$_cands" || true)
+    if [ -n "$_desktop" ]; then
+        set_mime_default "$_desktop" x-scheme-handler/http x-scheme-handler/https text/html
+    fi
 }
 
 cmd_set() {
@@ -1392,6 +1450,8 @@ cmd_set() {
     echo "==> Updated $KEY in $CONFIG_FILE"
     if [ "$KEY" = "FILE_MANAGER" ]; then
         sync_file_manager_mime "$VAL"
+    elif [ "$KEY" = "BROWSER" ]; then
+        sync_browser_mime "$VAL"
     fi
     if key_needs_apply "$KEY"; then
         load_config

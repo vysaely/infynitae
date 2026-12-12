@@ -173,6 +173,29 @@ run_action browser "" BROWSER=""
 check "browser with empty BROWSER falls back to system default" \
     "$(grep -c '^gtk-launch:' "$LOG" 2>/dev/null || true)" 1
 
+# 8b. When xdg-settings is absent (default build), browser queries gio mime x-scheme-handler/https
+GIO_ONLY="$TMP/gio-only"
+mkdir -p "$GIO_ONLY"
+for cmd in sh sed awk grep cut tr head tail basename dirname id mktemp rm mv cp cat; do
+    p=$(command -v "$cmd" 2>/dev/null || true)
+    [ -n "$p" ] && ln -sf "$p" "$GIO_ONLY/$cmd"
+done
+cp "$BIN/gtk-launch" "$GIO_ONLY/gtk-launch"
+cp "$BIN/systemctl" "$GIO_ONLY/systemctl"
+cat << 'EOF' > "$GIO_ONLY/gio"
+#!/bin/sh
+if [ "$1" = "mime" ] && [ "$2" = "x-scheme-handler/https" ]; then
+    echo "Default application for 'x-scheme-handler/https': chromium.desktop"
+fi
+EOF
+chmod +x "$GIO_ONLY/gio"
+: > "$LOG"
+env -i HOME="$HOMEDIR" PATH="$GIO_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
+    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 BROWSER="xdg-open" \
+    sh "$REPO_DIR/live/launch.sh" browser "" >/dev/null 2>&1 || true
+check "browser queries gio mime x-scheme-handler/https when xdg-settings is absent" \
+    "$(cat "$LOG" 2>/dev/null || echo missing)" "gtk-launch: chromium.desktop"
+
 # 9. Finding 5: Brightness divide by zero check (verify max_brightness 0 does not divide by zero)
 sys_dir="$TMP/sys/class/backlight/panel"
 mkdir -p "$sys_dir"
