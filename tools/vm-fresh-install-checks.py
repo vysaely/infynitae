@@ -316,7 +316,7 @@ print(f"OK node={node} size={props.get('size')} frames={frames}")
     time.sleep(0.8)
     rc, out = sh("python3 /tmp/vm-sc-probe.py", timeout=35)
     sc_log = sh_out("tail -n 3 ~/.local/state/infynitae/screenshare.log 2>/dev/null || true")
-    wlr = sh_out("pgrep -f xdg-desktop-portal-wlr || true")
+    wlr = sh_out("pgrep -f '[x]dg-desktop-portal-wlr' || true")
     ok = rc == 0 and "OK node=" in out and "0 screen(s)" not in sc_log
     m = re.search(r"frames=(-?\d+)", out)
     frames = int(m.group(1)) if m else -1
@@ -1114,15 +1114,16 @@ print(res.unpack()[0])
             sf2 = until(lambda: sh_out("ls -1t ~/Pictures/Screenshots/shot-*.png 2>/dev/null | head -1"), 8)
             check("screenshots", "PrintScreen saves screenshot", bool(sf2), sf2)
 
-            # Super+S region screenshot opens infynitae-shot and cancels cleanly on Escape
+            # Super+S region screenshot opens infynitae-shot region and cancels cleanly on Escape
+            # (match 'infynitae-shot region' so the background clipboard daemon from screen mode is excluded)
             ui.chord("super+s")
-            shot_up = until(lambda: sh_out("pgrep -u tester -x infynitae-shot") != "", 6)
+            shot_up = until(lambda: sh_out("pgrep -u tester -f 'infynitae-shot region'") != "", 6)
             time.sleep(1.8)
             ui.chord("esc")
-            shot_gone = until(lambda: sh_out("pgrep -u tester -x infynitae-shot") == "", 4)
+            shot_gone = until(lambda: sh_out("pgrep -u tester -f 'infynitae-shot region'") == "", 4)
             if not shot_gone:
                 ui.chord("esc")
-                shot_gone = until(lambda: sh_out("pgrep -u tester -x infynitae-shot") == "", 4)
+                shot_gone = until(lambda: sh_out("pgrep -u tester -f 'infynitae-shot region'") == "", 4)
             check("screenshots", "Super+S opens region picker and Escape cancels",
                   bool(shot_up) and bool(shot_gone), f"opened={shot_up} closed={shot_gone}")
 
