@@ -31,10 +31,15 @@ edge_ask_bin() {
     done
     return 1
 }
+# The card holds 64 choices of 159 bytes (ask.rs: ASK_MAX, MAX_ITEM_BYTES) and cleans control
+# characters. A longer or odd list goes to fuzzel, so no choice is lost or comes back changed.
+ask_fits() {
+    printf '%s\n' "$1" | LC_ALL=C awk 'length($0) > 159 || /[[:cntrl:]]/ { bad = 1 } END { exit (bad || NR > 64) }'
+}
 run_picker() {
     _title="${1:-Choose}"
     _items=$(cat)
-    if _eb=$(edge_ask_bin); then
+    if _eb=$(edge_ask_bin) && ask_fits "$_items"; then
         _rc=0
         _ans=$(printf '%s\n' "$_items" | "$_eb" ask "$_title") || _rc=$?
         if [ "$_rc" -eq 0 ]; then

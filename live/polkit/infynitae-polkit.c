@@ -651,6 +651,8 @@ static void infynitae_agent_listener_initiate_authentication(
     gtk_label_set_max_width_chars(GTK_LABEL(lbl_action), 44);
     gtk_widget_set_halign(lbl_action, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(lbl_action), "action");
+    /* the exact action stays readable on hover */
+    if (action_id && *action_id) gtk_widget_set_tooltip_text(lbl_action, action_id);
     gtk_box_pack_start(GTK_BOX(vbox), lbl_action, FALSE, FALSE, 0);
 
     /* whose password: plain text, the identity's user name (or group) */

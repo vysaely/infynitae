@@ -483,7 +483,6 @@ save_replay_clip() {
     if [ ! -d "$REPLAY_DIR" ]; then
         notify_toast "The replay is off" "Turn it on in Settings, Screenshots and recording"
         echo "Error: Replay directory $REPLAY_DIR does not exist" >&2
-        notify_err "No replay buffer running" "Turn on Replay in Settings or start the recorder first."
         return 1
     fi
 
@@ -497,7 +496,6 @@ save_replay_clip() {
     if [ -z "$CHUNKS" ]; then
         notify_toast "Nothing to save yet" "The replay started a moment ago. Try again in a few seconds."
         echo "Error: No chunks found in $REPLAY_DIR" >&2
-        notify_err "No replay clip ready yet" "Wait a few seconds for the buffer to record."
         return 1
     fi
 

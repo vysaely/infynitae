@@ -204,7 +204,10 @@ stop_matching() {
 
 reload_settings() {
     s=$(first "$LIVE/settings.sh" "$BIN_DIR/infynitae-settings")
-    [ -n "$s" ] && sh "$s" apply >> "$LOG" 2>&1
+    if [ -n "$s" ] && ! sh "$s" apply >> "$LOG" 2>&1; then
+        echo "settings: could not be applied (see helpers.log)"
+        return 1
+    fi
     echo "settings: re-applied"
 }
 
@@ -590,10 +593,12 @@ status() {
 }
 
 [ $# -eq 0 ] && set -- all
+# the exit code says whether the settings were applied (launch.sh tells the user)
+rc=0
 for what in "$@"; do
     case "$what" in
-        all) reload_settings; reload_wallpaper; reload_edge; reload_restore; reload_bus_watch; reload_notifications; reload_recorder; reload_portal; reload_polkit; reload_screenshare; reload_clipboard; reload_osk; reload_battery_limit; reload_autorotate; reload_winapps ;;
-        settings) reload_settings ;;
+        all) reload_settings || rc=1; reload_wallpaper; reload_edge; reload_restore; reload_bus_watch; reload_notifications; reload_recorder; reload_portal; reload_polkit; reload_screenshare; reload_clipboard; reload_osk; reload_battery_limit; reload_autorotate; reload_winapps ;;
+        settings) reload_settings || rc=1 ;;
         wallpaper) reload_wallpaper ;;
         edge|island) reload_edge ;;
         restore) reload_restore ;;
@@ -616,3 +621,4 @@ for what in "$@"; do
             ;;
     esac
 done
+exit "$rc"
