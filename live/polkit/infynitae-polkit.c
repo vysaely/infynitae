@@ -122,7 +122,16 @@ static void on_session_request(PolkitAgentSession *session,
     (void)echo_on;
     AuthDialogData *data = (AuthDialogData *)user_data;
     if (data->lbl_prompt) {
-        gtk_label_set_text(GTK_LABEL(data->lbl_prompt), request ? request : "Password: ");
+        const gchar *req = request ? request : "";
+        /* Skip PAM's generic "Password:" prompt because "Password for <user>" is already shown. */
+        gboolean generic = (g_ascii_strncasecmp(req, "Password", 8) == 0 &&
+                            (req[8] == '\0' || req[8] == ':' || req[8] == ' '));
+        if (*req == '\0' || generic) {
+            gtk_widget_hide(data->lbl_prompt);
+        } else {
+            gtk_label_set_text(GTK_LABEL(data->lbl_prompt), req);
+            gtk_widget_show(data->lbl_prompt);
+        }
     }
     if (data->entry) {
         gtk_entry_set_text(GTK_ENTRY(data->entry), "");
@@ -330,6 +339,7 @@ static void read_font_val(const char *line, const char *key, char *dst, size_t d
 
 static gchar *build_css(void) {
     char surface[32] = "#111317";
+    double card_alpha = 1.0;
     char border_act[32] = "#7aa2f7";
     char cfg_accent[32] = "";
     char accent_text[32] = "";
@@ -337,6 +347,8 @@ static gchar *build_css(void) {
     char border_inact[32] = "#333b54";
     double edge_alpha = 0.90;
     char text_col[32] = "#eef2f8";
+    char track_col[32] = "";
+    double track_alpha = 0.12;
     char muted[64] = "";
     char font[128] = "sans-serif";
     int radius = 8;
@@ -375,6 +387,7 @@ static gchar *build_css(void) {
             char line[256];
             while (fgets(line, sizeof(line), lf)) {
                 read_cfg_val(line, "LOOK_CARD", surface, sizeof(surface));
+                read_hex_alpha(line, "LOOK_CARD_AA", &card_alpha);
                 read_cfg_val(line, "LOOK_EDGE", border_inact, sizeof(border_inact));
                 read_hex_alpha(line, "LOOK_EDGE_AA", &edge_alpha);
                 read_cfg_val(line, "LOOK_TEXT", text_col, sizeof(text_col));
@@ -382,6 +395,8 @@ static gchar *build_css(void) {
                 read_cfg_val(line, "LOOK_ACCENT", border_act, sizeof(border_act));
                 read_cfg_val(line, "LOOK_ACCENT_TEXT", accent_text, sizeof(accent_text));
                 read_cfg_val(line, "LOOK_ALERT", alert, sizeof(alert));
+                read_cfg_val(line, "LOOK_TRACK", track_col, sizeof(track_col));
+                read_hex_alpha(line, "LOOK_TRACK_AA", &track_alpha);
                 read_radius_val(line, "LOOK_CORNERS", &radius);
                 read_radius_val(line, "LOOK_SMALL_RADIUS", &small);
                 read_font_val(line, "LOOK_FONT", font, sizeof(font));
@@ -394,6 +409,7 @@ static gchar *build_css(void) {
     if (small < 0) small = (radius * 55 + 50) / 100;
     if (accent_text[0] == '\0') g_strlcpy(accent_text, border_act, sizeof(accent_text));
     if (alert[0] == '\0') g_strlcpy(alert, accent_text, sizeof(alert));
+    if (track_col[0] == '\0') g_strlcpy(track_col, text_col, sizeof(track_col));
     if (muted[0] == '\0') {
         unsigned int t_rgb[3], s_rgb[3];
         if (parse_hex_bytes(text_col, t_rgb) && parse_hex_bytes(surface, s_rgb)) {
@@ -417,6 +433,16 @@ static gchar *build_css(void) {
 
     char edge_alpha_str[G_ASCII_DTOSTR_BUF_SIZE];
     g_ascii_formatd(edge_alpha_str, sizeof(edge_alpha_str), "%.2f", edge_alpha);
+    char track_alpha_str[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_formatd(track_alpha_str, sizeof(track_alpha_str), "%.2f", track_alpha);
+    char bg_css[80];
+    if (card_alpha >= 0.995) {
+        g_snprintf(bg_css, sizeof(bg_css), "%s", surface);
+    } else {
+        char card_alpha_str[G_ASCII_DTOSTR_BUF_SIZE];
+        g_ascii_formatd(card_alpha_str, sizeof(card_alpha_str), "%.2f", card_alpha);
+        g_snprintf(bg_css, sizeof(bg_css), "alpha(%s, %s)", surface, card_alpha_str);
+    }
 
     return g_strdup_printf(
         "window.infynitae-polkit {\n"
@@ -434,20 +460,20 @@ static gchar *build_css(void) {
         "}\n"
         "label.action {\n"
         "    color: %s;\n"
-        "    font-size: 11px;\n"
+        "    font-size: 12px;\n"
         "}\n"
         "label.error {\n"
         "    color: %s;\n"
-        "    font-size: 11px;\n"
+        "    font-size: 12px;\n"
         "    font-weight: 600;\n"
         "}\n"
         "entry.pass {\n"
-        "    background-color: alpha(%s, 0.12);\n"
+        "    background-color: alpha(%s, %s);\n"
         "    background-image: none;\n"
         "    color: %s;\n"
         "    border: 1px solid alpha(%s, %s);\n"
         "    border-radius: %dpx;\n"
-        "    padding: 6px 10px;\n"
+        "    padding: 7px 10px;\n"
         "    font-size: 13px;\n"
         "    box-shadow: none;\n"
         "}\n"
@@ -461,7 +487,7 @@ static gchar *build_css(void) {
         "    font-size: 12px;\n"
         "    font-weight: 600;\n"
         "    border-radius: %dpx;\n"
-        "    padding: 6px 14px;\n"
+        "    padding: 7px 14px;\n"
         "    border: none;\n"
         "    box-shadow: none;\n"
         "    text-shadow: none;\n"
@@ -475,7 +501,7 @@ static gchar *build_css(void) {
         "    color: %s;\n"
         "    font-size: 12px;\n"
         "    border-radius: %dpx;\n"
-        "    padding: 6px 14px;\n"
+        "    padding: 7px 14px;\n"
         "    border: none;\n"
         "    box-shadow: none;\n"
         "    text-shadow: none;\n"
@@ -484,16 +510,16 @@ static gchar *build_css(void) {
         "    background-color: alpha(%s, 0.14);\n"
         "    color: %s;\n"
         "}\n",
-        surface, text_col, border_inact, edge_alpha_str, radius, font_css, /* the dialog */
-        text_col,                                                          /* title */
-        muted,                                                             /* action and prompt */
-        alert,                                                             /* error */
-        text_col, text_col, border_inact, edge_alpha_str, small,           /* the password field */
-        border_act,                                                        /* the field focused */
-        border_act, accent_text, small,                                    /* Allow */
-        border_act,                                                        /* Allow pointed at */
-        text_col, muted, small,                                            /* Cancel */
-        text_col, text_col);                                               /* Cancel pointed at */
+        bg_css, text_col, border_inact, edge_alpha_str, radius, font_css, /* the dialog */
+        text_col,                                                         /* title */
+        muted,                                                            /* action and prompt */
+        alert,                                                            /* error */
+        track_col, track_alpha_str, text_col, border_inact, edge_alpha_str, small, /* the password field */
+        border_act,                                                       /* the field focused */
+        border_act, accent_text, small,                                   /* Allow */
+        border_act,                                                       /* Allow pointed at */
+        text_col, muted, small,                                           /* Cancel */
+        text_col, text_col);                                              /* Cancel pointed at */
 }
 
 static void apply_css(void) {
@@ -608,8 +634,8 @@ static void infynitae_agent_listener_initiate_authentication(
     g_signal_connect(data->window, "key-press-event", G_CALLBACK(on_window_key_press), data);
     g_signal_connect(data->window, "delete-event", G_CALLBACK(on_window_delete), data);
 
-    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_container_set_border_width(GTK_CONTAINER(vbox), 24);
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(vbox), 18);
     gtk_container_add(GTK_CONTAINER(data->window), vbox);
 
     GtkWidget *lbl_title = gtk_label_new("Password needed");
@@ -617,13 +643,16 @@ static void infynitae_agent_listener_initiate_authentication(
     gtk_style_context_add_class(gtk_widget_get_style_context(lbl_title), "title");
     gtk_box_pack_start(GTK_BOX(vbox), lbl_title, FALSE, FALSE, 0);
 
-    gchar *action_desc = g_strdup_printf("%s\n%s", message ? message : "A program asks to change the system.", action_id ? action_id : "");
-    GtkWidget *lbl_action = gtk_label_new(action_desc);
-    g_free(action_desc);
+    const gchar *desc_text = (message && *message) ? message
+                           : (action_id && *action_id) ? action_id
+                           : "A program asks to change the system.";
+    GtkWidget *lbl_action = gtk_label_new(desc_text);
     gtk_label_set_line_wrap(GTK_LABEL(lbl_action), TRUE);
-    gtk_label_set_max_width_chars(GTK_LABEL(lbl_action), 48);
+    gtk_label_set_max_width_chars(GTK_LABEL(lbl_action), 44);
     gtk_widget_set_halign(lbl_action, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(lbl_action), "action");
+    /* the exact action stays readable on hover */
+    if (action_id && *action_id) gtk_widget_set_tooltip_text(lbl_action, action_id);
     gtk_box_pack_start(GTK_BOX(vbox), lbl_action, FALSE, FALSE, 0);
 
     /* whose password: plain text, the identity's user name (or group) */
@@ -641,9 +670,10 @@ static void infynitae_agent_listener_initiate_authentication(
     gtk_widget_set_no_show_all(data->lbl_error, TRUE);
     gtk_box_pack_start(GTK_BOX(vbox), data->lbl_error, FALSE, FALSE, 0);
 
-    data->lbl_prompt = gtk_label_new("Password: ");
+    data->lbl_prompt = gtk_label_new("");
     gtk_widget_set_halign(data->lbl_prompt, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(data->lbl_prompt), "action");
+    gtk_widget_set_no_show_all(data->lbl_prompt, TRUE);
     gtk_box_pack_start(GTK_BOX(vbox), data->lbl_prompt, FALSE, FALSE, 0);
 
     data->entry = gtk_entry_new();
@@ -652,9 +682,9 @@ static void infynitae_agent_listener_initiate_authentication(
     g_signal_connect(data->entry, "activate", G_CALLBACK(on_submit_clicked), data);
     gtk_box_pack_start(GTK_BOX(vbox), data->entry, FALSE, FALSE, 0);
 
-    GtkWidget *btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget *btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(btn_box, GTK_ALIGN_END);
-    gtk_box_pack_start(GTK_BOX(vbox), btn_box, FALSE, FALSE, 8);
+    gtk_box_pack_start(GTK_BOX(vbox), btn_box, FALSE, FALSE, 4);
 
     data->btn_cancel = gtk_button_new_with_label("Cancel");
     gtk_style_context_add_class(gtk_widget_get_style_context(data->btn_cancel), "btn-cancel");
@@ -690,6 +720,7 @@ static void infynitae_agent_listener_init(InfynitaeAgentListener *listener) {
 }
 
 int main(int argc, char **argv) {
+    g_set_prgname("infynitae-polkit");
     if (argc > 1 && strcmp(argv[1], "--print-css") == 0) {
         gchar *css = build_css();
         g_print("%s", css);

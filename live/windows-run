@@ -198,6 +198,10 @@ make_prefix() {
     FILE="" FILE_DIR=""
     sandbox_args setup
     echo "==> Making the C: drive for $NAME (the first time takes a few minutes)" >&2
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a Infynitae -h int:transient:1 "Setting up $NAME" \
+            "Creating its Windows drive for the first time (this can take a few minutes)." 2>/dev/null || true
+    fi
     infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" umu-run ""
     if [ ! -s "$PREFIX/version" ]; then
         rm -rf "$PREFIX"

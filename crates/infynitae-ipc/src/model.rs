@@ -258,15 +258,40 @@ pub fn window_menu_event(
     core: &Core,
     id: infynitae_core::stage::ElementId,
     pos: (f64, f64),
+    output: Option<infynitae_core::output::OutputId>,
 ) -> Value {
     let instance = core.stage().instance().get();
+    let out_name = output
+        .and_then(|oid| core.outputs().iter().find(|o| o.id == oid))
+        .map(|o| Value::from(o.key.connector.as_str()))
+        .unwrap_or(Value::Null);
     Value::obj([
         ("event", "window_menu".into()),
         ("element", element_ref(instance, id.get().get())),
         ("position", pair(pos.0, pos.1)),
+        ("output", out_name),
         ("on_top", core.stage().is_above(id).into()),
         ("maximized", core.is_maximized(id).into()),
         ("fullscreen", core.fullscreen_of(id).is_some().into()),
+    ])
+}
+
+/// Event emitted when a plain right-click lands on empty canvas (desktop context menu).
+pub fn desktop_menu_event(
+    core: &Core,
+    output: infynitae_core::output::OutputId,
+    pos: (f64, f64),
+) -> Value {
+    let out_name = core
+        .outputs()
+        .iter()
+        .find(|o| o.id == output)
+        .map(|o| Value::from(o.key.connector.as_str()))
+        .unwrap_or(Value::Null);
+    Value::obj([
+        ("event", "desktop_menu".into()),
+        ("position", pair(pos.0, pos.1)),
+        ("output", out_name),
     ])
 }
 

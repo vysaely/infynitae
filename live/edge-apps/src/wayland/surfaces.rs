@@ -177,8 +177,8 @@ impl OutputSurface {
         let (w, h) = (self.width as f64, self.height as f64);
         let show_here = shell.visible_on(self.id);
         if w > 0.0 && h > 0.0 {
-            if show_here && (shell.ask.ask.on || shell.shortcuts.open) {
-                // questions and overlays take the whole screen: a click outside closes
+            if show_here && (shell.ask.ask.on || shell.shortcuts.open || shell.has_popup_menu()) {
+                // questions, overlays and popup menus take the whole screen: a click outside closes
                 rects.push((0, 0, w.ceil() as i32, h.ceil() as i32));
             } else if show_here && shell.open.is_some() {
                 let r = open_input_rect(shell, shell.open.unwrap(), w, h);
@@ -1254,6 +1254,91 @@ mod tests {
         let after_commit = mock.last_commit(sid);
         assert!(after_commit.input_rects.is_empty());
         assert_eq!(after_commit.keyboard_interactivity, 0);
+    }
+
+    #[test]
+    fn headless_window_menu_takes_fullscreen_input_region_and_clicks_work() {
+        let (mock, conn) = MockWayland::start(
+            vec![MockOutputSpec {
+                width: 1280,
+                height: 800,
+                scale: 1,
+                fractional_120: 120,
+            }],
+            false,
+        );
+        let mut sh = Shell::new(
+            crate::config::Config::from_text(
+                "PANEL_CONTROL=\"SUPER+A top right 380 settings/session\"\n",
+            ),
+            Vec::new(),
+        );
+        for p in &mut sh.panels {
+            p.panel.hover = false;
+        }
+        let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
+        let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
+        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        eq.roundtrip(&mut app).unwrap();
+        eq.roundtrip(&mut app).unwrap();
+        let sid = surface_wl_id(&app.outputs[0]);
+        let out_id = app.outputs[0].id;
+
+        // First open and draw a panel on out_id so self.frames/self.pointers hold stale panel state
+        let idx = app
+            .shell
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        assert!(app
+            .shell
+            .open_panel_on(Some(out_id), idx, false, Instant::now()));
+        app.sync_all();
+        eq.roundtrip(&mut app).unwrap();
+
+        // Open the window menu (closes panel): surface MUST keep full-screen input region
+        assert!(app.shell.open_window_menu(crate::shell::WindowMenu {
+            element: (1, 7),
+            toplevel: None,
+            at: (400.0, 300.0),
+            on_top: false,
+            maximized: false,
+            fullscreen: false,
+        }));
+        app.sync_all();
+        eq.roundtrip(&mut app).unwrap();
+        let wm_commit = mock.last_commit(sid);
+        assert_eq!(
+            wm_commit.input_rects,
+            vec![(0, 0, 1280, 800)],
+            "window_menu must take full-screen Wayland input region so hover and outside clicks work"
+        );
+        assert_eq!(wm_commit.keyboard_interactivity, 1);
+
+        // Moving pointer onto row 1 (Minimize) must hit row 1 (not stale panel frames)
+        let r = app.shell.window_menu_rect(1280.0, 800.0).unwrap();
+        let row1_x = r.0 + 40.0;
+        let row1_y = r.1 + crate::menu::PAD + crate::ui::LIST_ROW_H * 1.5;
+        assert!(app
+            .shell
+            .pointer_motion_on(out_id, 1280.0, 800.0, row1_x, row1_y, Instant::now()));
+        let hit_row1 = app
+            .shell
+            .frame_hits(Some(out_id))
+            .iter()
+            .find_map(|(_, _, h)| h.top_at((row1_x, row1_y)));
+        assert_eq!(
+            hit_row1,
+            Some(1),
+            "frame_hits for out_id must contain window menu row 1"
+        );
+
+        // Clicking outside dismisses the window menu
+        assert!(app
+            .shell
+            .click_on(out_id, 1280.0, 800.0, 10.0, 10.0, crate::card::Button::Left));
+        assert!(app.shell.window_menu.is_none());
     }
 
     #[test]

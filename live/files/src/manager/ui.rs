@@ -75,7 +75,9 @@ pub enum ManagerHit {
     JobTogglePause,
     JobCancel,
     UndoBtn,
-    ContextItem(ContextMenuAction),
+    ContextBackdrop,
+    ContextMenuBg,
+    ContextItem(usize, ContextMenuAction),
     PropertiesClose,
     ModalBackdrop,
 }
@@ -102,6 +104,7 @@ pub struct ManagerLayoutHits {
     pub right_grid_cols: usize,
     pub missing_thumbs: Vec<(PathBuf, i64)>,
     pub text_boxes: Vec<(ManagerFocus, Rect, f64, bool)>,
+    pub tooltips: Vec<(Rect, &'static str)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -283,6 +286,7 @@ fn draw_tab_bar(
         if close_hov { look.text } else { look.muted },
     );
     hits.push(close_r, ManagerHit::CloseWindow, CursorKind::Pointer);
+    hits.tooltips.push((close_r, "Close"));
 
     // Tabs + New Tab button on the left
     let avail_w = (close_r.x - 44.0).max(80.0);
@@ -393,6 +397,7 @@ fn draw_tab_bar(
             if phov { look.text } else { look.muted },
         );
         hits.push(plus_r, ManagerHit::NewTabBtn, CursorKind::Pointer);
+        hits.tooltips.push((plus_r, "New tab"));
     }
 }
 
@@ -412,17 +417,24 @@ fn draw_toolbar(
     let mut x = 12.0;
 
     let nav_items = [
-        (Icon::Back, active_pane.can_go_back(), ManagerHit::BackBtn),
+        (
+            Icon::Back,
+            active_pane.can_go_back(),
+            ManagerHit::BackBtn,
+            "Back",
+        ),
         (
             Icon::Forward,
             active_pane.can_go_forward(),
             ManagerHit::ForwardBtn,
+            "Forward",
         ),
-        (Icon::Up, active_pane.can_go_up(), ManagerHit::UpBtn),
+        (Icon::Up, active_pane.can_go_up(), ManagerHit::UpBtn, "Up"),
     ];
-    for (ic, enabled, action) in nav_items {
+    for (ic, enabled, action, tip) in nav_items {
         let r = Rect::new(x, btn_y, 28.0, 28.0);
         draw_icon_button(cr, look, r, ic, enabled, false, hover_pos);
+        hits.tooltips.push((r, tip));
         if enabled {
             hits.push(r, action, CursorKind::Pointer);
         }
@@ -434,41 +446,52 @@ fn draw_toolbar(
     let tools_w = 5.0 * 30.0;
     let tools_x = w - 12.0 - tools_w + 2.0;
     let in_dir = matches!(active_pane.location, PaneLocation::Dir(_));
+    let view_tip = if active_pane.view_mode == ViewMode::Grid {
+        "List view"
+    } else {
+        "Grid view"
+    };
     let tool_items = [
         (
             Icon::GridView,
             true,
             active_pane.view_mode == ViewMode::Grid,
             ManagerHit::ToggleViewMode,
+            view_tip,
         ),
         (
             Icon::SplitView,
             true,
             state.is_split(),
             ManagerHit::ToggleSplit,
+            "Split view",
         ),
         (
             Icon::Preview,
             true,
             state.preview_open,
             ManagerHit::TogglePreview,
+            "Preview",
         ),
         (
             Icon::Hidden,
             !active_pane.in_trash(),
             active_pane.show_hidden,
             ManagerHit::ToggleHidden,
+            "Show hidden files",
         ),
         (
             Icon::NewFolder,
             in_dir,
             matches!(state.inline_bar, Some(InlineBar::NewFolder(_))),
             ManagerHit::NewFolderBtn,
+            "New folder",
         ),
     ];
-    for (i, (ic, enabled, pressed, action)) in tool_items.into_iter().enumerate() {
+    for (i, (ic, enabled, pressed, action, tip)) in tool_items.into_iter().enumerate() {
         let r = Rect::new(tools_x + i as f64 * 30.0, btn_y, 28.0, 28.0);
         draw_icon_button(cr, look, r, ic, enabled, pressed, hover_pos);
+        hits.tooltips.push((r, tip));
         if enabled {
             hits.push(r, action, CursorKind::Pointer);
         }
@@ -2380,13 +2403,20 @@ fn draw_context_menu(
     if menu.items.is_empty() {
         return;
     }
+    const SEP_H: f64 = 9.0;
     let text = |label, color| Text {
         size: SIZE_BODY,
         bold: false,
         color,
         text: label,
     };
-    let menu_h = menu.items.len() as f64 * MENU_ITEM_H + MENU_PAD * 2.0;
+    let sep_count = menu
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(i, it)| *i > 0 && it.separator_before)
+        .count();
+    let menu_h = menu.items.len() as f64 * MENU_ITEM_H + sep_count as f64 * SEP_H + MENU_PAD * 2.0;
     let mut menu_w = MENU_MIN_W;
     for item in &menu.items {
         let tw = draw::measure(cr, &text(&item.label, look.text)).0;
@@ -2394,16 +2424,31 @@ fn draw_context_menu(
     }
     let mr = place_menu(menu.pos, (menu_w, menu_h), (win_w, win_h));
 
+    // Full-window backdrop catches outside clicks; menu box catches padding/disabled rows so
+    // clicks never bleed through to file rows underneath.
+    hits.push(
+        Rect::new(0.0, 0.0, win_w, win_h),
+        ManagerHit::ContextBackdrop,
+        CursorKind::Default,
+    );
+    hits.push(mr, ManagerHit::ContextMenuBg, CursorKind::Default);
+
     draw::fill_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.corners, look.window_bg());
     draw::stroke_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.corners, look.edge);
 
+    let mut y = mr.y + MENU_PAD;
     for (i, item) in menu.items.iter().enumerate() {
-        let ir = Rect::new(
-            mr.x + MENU_PAD,
-            mr.y + MENU_PAD + i as f64 * MENU_ITEM_H,
-            mr.w - MENU_PAD * 2.0,
-            MENU_ITEM_H,
-        );
+        if i > 0 && item.separator_before {
+            draw::hline(
+                cr,
+                mr.x + MENU_PAD + 4.0,
+                (y + SEP_H * 0.5).floor(),
+                mr.w - MENU_PAD * 2.0 - 8.0,
+                look.edge,
+            );
+            y += SEP_H;
+        }
+        let ir = Rect::new(mr.x + MENU_PAD, y, mr.w - MENU_PAD * 2.0, MENU_ITEM_H);
         // a keyboard choice is the one lit until the pointer moves
         let lit = item.enabled
             && match menu.selected {
@@ -2434,10 +2479,11 @@ fn draw_context_menu(
         if item.enabled {
             hits.push(
                 ir,
-                ManagerHit::ContextItem(item.action),
+                ManagerHit::ContextItem(i, item.action),
                 CursorKind::Pointer,
             );
         }
+        y += MENU_ITEM_H;
     }
 }
 
@@ -2450,7 +2496,10 @@ fn draw_properties_card(
     hover_pos: Option<(f64, f64)>,
     hits: &mut ManagerLayoutHits,
 ) {
-    // Clicking outside closes the modal card.
+    // Dimmed modal backdrop; clicking outside closes the card.
+    draw::set(cr, look.card.alpha(0.45));
+    cr.rectangle(0.0, 0.0, win_w, win_h);
+    let _ = cr.fill();
     hits.push(
         Rect::new(0.0, 0.0, win_w, win_h),
         ManagerHit::ModalBackdrop,
@@ -2788,6 +2837,69 @@ mod tests {
         // Uncached image entry is queued in missing_thumbs.
         assert_eq!(hits.missing_thumbs.len(), 1);
         assert!(hits.missing_thumbs[0].0.ends_with("b-photo.png"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn context_menu_backdrop_blocks_clicks_on_disabled_rows_and_outside() {
+        let root =
+            std::env::temp_dir().join(format!("infynitae-files-mgr-ctx-bg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let data_home = root.join("data");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&data_home).unwrap();
+        fs::write(home.join("doc.txt"), b"hello").unwrap();
+
+        let (mut state, _) = ManagerState::new(
+            home.clone(),
+            Places::default(),
+            Arc::new(MimeDb::default()),
+            Some(home.clone()),
+            Vec::new(),
+            Some(data_home),
+        );
+        let entries = crate::fs_list::list_directory_sync(&home, &state.mime_db);
+        let _ = state.apply_dir_loaded(0, PaneId::Left, home.clone(), entries);
+        let _ = state.open_context_menu(PaneId::Left, Some(0), (300.0, 200.0));
+
+        let surf = cairo::ImageSurface::create(
+            cairo::Format::ARgb32,
+            DEFAULT_MGR_W as i32,
+            DEFAULT_MGR_H as i32,
+        )
+        .unwrap();
+        let cr = cairo::Context::new(&surf).unwrap();
+        let hits = render(
+            &cr,
+            &Look::default(),
+            &state,
+            DEFAULT_MGR_W as f64,
+            DEFAULT_MGR_H as f64,
+            None,
+            None,
+        );
+
+        // Clicking outside the menu lands on ContextBackdrop (never on underlying FileRow).
+        assert_eq!(
+            hits.hit_test(10.0, 10.0).map(|h| h.action.clone()),
+            Some(ManagerHit::ContextBackdrop)
+        );
+        // Clicking the menu's padding / disabled Paste row lands on ContextMenuBg (not FileRow).
+        let menu_bg = hits
+            .targets
+            .iter()
+            .find(|t| t.action == ManagerHit::ContextMenuBg)
+            .expect("ContextMenuBg target");
+        assert_eq!(
+            hits.hit_test(menu_bg.rect.x + 2.0, menu_bg.rect.y + 2.0)
+                .map(|h| h.action.clone()),
+            Some(ManagerHit::ContextMenuBg)
+        );
+        // Toolbar icon buttons record tooltips.
+        assert!(hits.tooltips.iter().any(|(_, l)| *l == "Back"));
+        assert!(hits.tooltips.iter().any(|(_, l)| *l == "New folder"));
 
         let _ = fs::remove_dir_all(&root);
     }

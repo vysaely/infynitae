@@ -138,6 +138,9 @@ export XWAYLAND="${XWAYLAND:-true}"
 export SCREENCOPY_CURSOR="${SCREENCOPY_CURSOR:-false}"
 export SCALING_FILTER="${SCALING_FILTER:-sharp}"
 export OUTPUT_SCALE="${OUTPUT_SCALE:-1.0}"
+if [ -z "${STEAM_FORCE_DESKTOPUI_SCALING:-}" ]; then
+    export STEAM_FORCE_DESKTOPUI_SCALING="$OUTPUT_SCALE"
+fi
 export FILE_PICKER="${FILE_PICKER:-infynitae}"
 # Apps ask the FileChooser portal for Open and Save dialogs, so they get the picker the portal
 # routes to (section 7: Infynitae's, or GTK's when it is not installed). GTK 3 apps and Firefox read
@@ -157,18 +160,20 @@ case "$FILE_PICKER" in
         ;;
 esac
 
-if [ "${INFYNITAE_SETTINGS_APPLIED:-0}" != "1" ] && [ -f "$INFYNITAE_DIR/live/settings.sh" ]; then
-    export INFYNITAE_SETTINGS_APPLIED="1"
-    sh "$INFYNITAE_DIR/live/settings.sh" apply >/dev/null 2>&1 || true
-fi
-
-# 6b. Isolated D-Bus/dconf database profile (prevents inheriting host desktop defaults)
+# 6b. Isolated D-Bus/dconf database profile (prevents inheriting host desktop defaults).
+# Must be created and exported BEFORE settings.sh apply so gsettings writes into user-db:infynitae
+# on first login.
 INFYNITAE_CFG_DIR="$HOME/.config/infynitae"
 [ -d "$INFYNITAE_CFG_DIR" ] || mkdir -p "$INFYNITAE_CFG_DIR"
 if [ ! -f "$INFYNITAE_CFG_DIR/dconf-profile" ]; then
     printf 'user-db:infynitae\n' > "$INFYNITAE_CFG_DIR/dconf-profile"
 fi
 export DCONF_PROFILE="$INFYNITAE_CFG_DIR/dconf-profile"
+
+if [ "${INFYNITAE_SETTINGS_APPLIED:-0}" != "1" ] && [ -f "$INFYNITAE_DIR/live/settings.sh" ]; then
+    export INFYNITAE_SETTINGS_APPLIED="1"
+    sh "$INFYNITAE_DIR/live/settings.sh" apply >/dev/null 2>&1 || true
+fi
 
 # 7. XDG Desktop Portal routing & Global Shortcuts backend
 PORTAL_DATA_DIR="$HOME/.local/share/xdg-desktop-portal/portals"
@@ -380,7 +385,7 @@ fi
 
 # 9. Notify D-Bus / systemd activation environment if available: once per session and again only
 # when a pushed value changed (an Xwayland restart: new DISPLAY or XAUTHORITY), not on every Super+key
-_infy_env_key="$WAYLAND_DISPLAY|$DISPLAY|$XAUTHORITY|$XDG_CURRENT_DESKTOP|$XCURSOR_THEME|$XCURSOR_SIZE|$DCONF_PROFILE|$BROWSER|${GTK_USE_PORTAL:-}|${GDK_DEBUG:-}|${QT_QPA_PLATFORMTHEME:-}"
+_infy_env_key="$WAYLAND_DISPLAY|$DISPLAY|$XAUTHORITY|$XDG_CURRENT_DESKTOP|$XCURSOR_THEME|$XCURSOR_SIZE|$DCONF_PROFILE|$BROWSER|${GTK_USE_PORTAL:-}|${GDK_DEBUG:-}|${QT_QPA_PLATFORMTHEME:-}|${STEAM_FORCE_DESKTOPUI_SCALING:-}"
 _infy_env_stamp="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/infynitae}/infynitae-env-pushed"
 _infy_env_old=""
 [ -r "$_infy_env_stamp" ] && read -r _infy_env_old < "$_infy_env_stamp" 2>/dev/null
@@ -402,8 +407,10 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         GDK_BACKEND \
         MOZ_ENABLE_WAYLAND \
         ELECTRON_OZONE_PLATFORM_HINT \
+        STEAM_FORCE_DESKTOPUI_SCALING \
         QT_QPA_PLATFORM \
         QT_QPA_PLATFORMTHEME \
+        QT_AUTO_SCREEN_SCALE_FACTOR \
         QT_WAYLAND_DISABLE_WINDOWDECORATION \
         QT_WAYLAND_RECONNECT \
         GTK_USE_PORTAL \
@@ -426,8 +433,10 @@ if command -v systemctl >/dev/null 2>&1; then
         GDK_BACKEND \
         MOZ_ENABLE_WAYLAND \
         ELECTRON_OZONE_PLATFORM_HINT \
+        STEAM_FORCE_DESKTOPUI_SCALING \
         QT_QPA_PLATFORM \
         QT_QPA_PLATFORMTHEME \
+        QT_AUTO_SCREEN_SCALE_FACTOR \
         QT_WAYLAND_DISABLE_WINDOWDECORATION \
         QT_WAYLAND_RECONNECT \
         GTK_USE_PORTAL \

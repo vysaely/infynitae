@@ -342,4 +342,21 @@ run_menu
 check "replay: \"no\" shows off, and turning it on writes true" \
     "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infynitae/config")" true
 
+# ---- 8. The edge's ask card takes a list it can show whole; a longer one goes to fuzzel.
+rm -f "$HOMEDIR/.config/infynitae/checkout"
+echo ask > "$RUN/infynitae-edge.features"
+printf '#!/bin/sh\necho "ask:$*" >> "$CALL_LOG"\ncat >/dev/null\nexit 1\n' > "$HOMEDIR/.local/bin/infynitae-edge"
+chmod +x "$HOMEDIR/.local/bin/infynitae-edge"
+wifi_rows() { i=0; while [ "$i" -lt "$1" ]; do echo " :50::Net$i"; i=$((i + 1)); done > "$TMP/wifi.list"; }
+wifi_rows 3
+: > "$TMP/picks"
+run_menu wifi
+check "ask: a short list is shown on the edge's card" "$(grep -c '^ask:' "$LOG" || true)" 1
+wifi_rows 80
+printf 'Net79  50%%\n' > "$TMP/picks"
+run_menu wifi
+check "ask: 80 networks go to fuzzel" "$(grep -c '^ask:' "$LOG" || true)" 0
+check "ask: and the last one can be picked" \
+    "$(grep '^nmcli:dev wifi connect ' "$LOG" || true)" "nmcli:dev wifi connect Net79"
+
 [ "$fail" -eq 0 ] && echo "test-control-menu: passed" || { echo "test-control-menu: FAILED"; exit 1; }

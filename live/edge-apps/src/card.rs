@@ -113,6 +113,12 @@ pub trait Card {
         None
     }
 
+    /// Clickable `(hit_id, label)` entries when this card is a menu (e.g. tray menu): keys jump
+    /// by first letter and Space activates instead of filtering a search query.
+    fn menu_entries(&self) -> Option<Vec<(u32, String)>> {
+        None
+    }
+
     /// The body's height at `width` (the header and padding are the core's), with a list opened in
     /// place at its present height.
     fn height(&self, cx: &Cx, width: f64) -> f64;
@@ -415,6 +421,17 @@ pub fn scroll_rows(
     true
 }
 
+/// Window state operations dispatched through `zwlr_foreign_toplevel_handle_v1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOp {
+    Minimize,
+    Unminimize,
+    Maximize,
+    Unmaximize,
+    Fullscreen,
+    Unfullscreen,
+}
+
 /// What a card asks the core to do. Cards never start a process or touch a window themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -428,6 +445,13 @@ pub enum Action {
     OpenUri(String),
     Focus(u64),
     CloseWindow(u64),
+    /// window state toggle from the panel window-list context menu
+    WindowOp(u64, WindowOp),
+    /// right-click on a window row in the panel window list
+    OpenWindowMenu {
+        id: u64,
+        at: (i32, i32),
+    },
     /// a notification
     Dismiss(u32),
     /// a notification's action
@@ -445,6 +469,11 @@ pub enum Action {
     /// files by name with plocate, the search before cancelled ("": only cancel); the answer comes
     /// to the card's "located" source key (`crate::locate`)
     Locate(String),
+    /// right-click on a text field (e.g. SearchCard): opens the unified text-field context menu
+    OpenTextMenu {
+        at: (i32, i32),
+        has_text: bool,
+    },
 }
 
 /// The fixture's values (`INFYNITAE_EDGE_RENDER_DATA`: `key=value` lines, `\n` and `\t` escaped),

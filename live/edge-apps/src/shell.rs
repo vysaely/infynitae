@@ -304,6 +304,7 @@ struct TouchState {
 /// or `BIND_WINDOW_MENU`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowMenuAction {
+    Focus,
     KeepOnTop,
     Minimize,
     Maximize,
@@ -311,10 +312,12 @@ pub enum WindowMenuAction {
     Close,
 }
 
-/// The window menu shown at `at` for `element` (`[instance, element]`).
+/// The window menu shown at `at` for either a compositor element (`toplevel: None`) or a panel
+/// window-list toplevel (`toplevel: Some((id, minimized))`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowMenu {
     pub element: (u64, u64),
+    pub toplevel: Option<(u64, bool)>,
     pub at: (f64, f64),
     pub on_top: bool,
     pub maximized: bool,
@@ -322,11 +325,38 @@ pub struct WindowMenu {
 }
 
 impl WindowMenu {
+    pub fn for_toplevel(
+        id: u64,
+        at: (f64, f64),
+        maximized: bool,
+        minimized: bool,
+        fullscreen: bool,
+    ) -> Self {
+        Self {
+            element: (0, 0),
+            toplevel: Some((id, minimized)),
+            at,
+            on_top: false,
+            maximized,
+            fullscreen,
+        }
+    }
+
     /// The menu's items in order: `(action, label, checked)`.
     pub fn items(&self) -> [(WindowMenuAction, &'static str, bool); 5] {
+        let first = if self.toplevel.is_some() {
+            (WindowMenuAction::Focus, "Focus", false)
+        } else {
+            (WindowMenuAction::KeepOnTop, "Keep on top", self.on_top)
+        };
+        let min_label = if self.toplevel.is_some_and(|(_, minimized)| minimized) {
+            "Unminimize"
+        } else {
+            "Minimize"
+        };
         [
-            (WindowMenuAction::KeepOnTop, "Keep on top", self.on_top),
-            (WindowMenuAction::Minimize, "Minimize", false),
+            first,
+            (WindowMenuAction::Minimize, min_label, false),
             (
                 WindowMenuAction::Maximize,
                 if self.maximized {
@@ -341,10 +371,34 @@ impl WindowMenu {
         ]
     }
 
+    /// Structured menu rows with a real `SEP_H` separator before `Close` (`danger: true`).
+    pub fn menu_items(&self) -> [crate::menu::MenuItem<'static>; 6] {
+        use crate::menu::MenuItem;
+        let items = self.items();
+        let row =
+            |(action, label, checked): (WindowMenuAction, &'static str, bool)| MenuItem::Action {
+                label,
+                checked,
+                enabled: true,
+                danger: action == WindowMenuAction::Close,
+            };
+        [
+            row(items[0]),
+            row(items[1]),
+            row(items[2]),
+            row(items[3]),
+            MenuItem::Separator,
+            row(items[4]),
+        ]
+    }
+
     /// The shell IPC command line for `action` on `self.element`.
     pub fn command_line(&self, action: WindowMenuAction) -> String {
         let (inst, elem) = self.element;
         match action {
+            WindowMenuAction::Focus => {
+                format!("{{\"id\":1,\"cmd\":\"focus\",\"element\":[{inst},{elem}]}}\n")
+            }
             WindowMenuAction::KeepOnTop => format!(
                 "{{\"id\":1,\"cmd\":\"keep_on_top\",\"element\":[{inst},{elem}],\"on\":{}}}\n",
                 !self.on_top
@@ -370,6 +424,7 @@ impl WindowMenu {
     pub fn from_render_env(raw: &str) -> Self {
         let mut wm = Self {
             element: (1, 1),
+            toplevel: None,
             at: (200.0, 200.0),
             on_top: true,
             maximized: false,
@@ -398,6 +453,169 @@ impl WindowMenu {
     }
 }
 
+/// One item in the desktop right-click menu (empty canvas).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopMenuAction {
+    Terminal,
+    Files,
+    Screenshot,
+    ControlPanel,
+    Shortcuts,
+    Settings,
+    LockScreen,
+}
+
+/// Desktop context menu shown at `at` on empty canvas right-click.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DesktopMenu {
+    pub at: (f64, f64),
+}
+
+impl DesktopMenu {
+    pub fn items() -> &'static [crate::menu::MenuItem<'static>] {
+        use crate::menu::MenuItem;
+        &[
+            MenuItem::Action {
+                label: "Open terminal",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Action {
+                label: "Open files",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Action {
+                label: "Screenshot",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Separator,
+            MenuItem::Action {
+                label: "Control panel",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Action {
+                label: "Shortcuts",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Action {
+                label: "Settings",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Separator,
+            MenuItem::Action {
+                label: "Lock screen",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+        ]
+    }
+
+    pub fn actions() -> [(DesktopMenuAction, &'static str); 7] {
+        [
+            (DesktopMenuAction::Terminal, "Open terminal"),
+            (DesktopMenuAction::Files, "Open files"),
+            (DesktopMenuAction::Screenshot, "Screenshot"),
+            (DesktopMenuAction::ControlPanel, "Control panel"),
+            (DesktopMenuAction::Shortcuts, "Shortcuts"),
+            (DesktopMenuAction::Settings, "Settings"),
+            (DesktopMenuAction::LockScreen, "Lock screen"),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextMenuTarget {
+    Search(usize),
+    Ask,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextMenuAction {
+    Copy,
+    Paste,
+    Clear,
+}
+
+/// Right-click context menu for custom text fields (`SearchCard` and `ask --text/--secret`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextMenu {
+    pub at: (f64, f64),
+    pub target: TextMenuTarget,
+    pub has_text: bool,
+    pub secret: bool,
+}
+
+impl TextMenu {
+    pub fn items(&self) -> [crate::menu::MenuItem<'static>; 3] {
+        use crate::menu::MenuItem;
+        [
+            MenuItem::Action {
+                label: "Copy",
+                checked: false,
+                enabled: self.has_text && !self.secret,
+                danger: false,
+            },
+            MenuItem::Action {
+                label: "Paste",
+                checked: false,
+                enabled: true,
+                danger: false,
+            },
+            MenuItem::Action {
+                label: "Clear",
+                checked: false,
+                enabled: self.has_text,
+                danger: false,
+            },
+        ]
+    }
+
+    pub fn actions(&self) -> [(TextMenuAction, &'static str, bool); 3] {
+        [
+            (TextMenuAction::Copy, "Copy", self.has_text && !self.secret),
+            (TextMenuAction::Paste, "Paste", true),
+            (TextMenuAction::Clear, "Clear", self.has_text),
+        ]
+    }
+}
+
+/// Extracts an optional `"output":"NAME"` field from a compact IPC event line.
+pub fn parse_event_output(line: &str) -> Option<String> {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    let after = compact.split_once("\"output\":\"")?.1;
+    let name = after.split_once('"')?.0;
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Parses a `"desktop_menu"` event line from `$XDG_RUNTIME_DIR/infynitae/shell.sock`.
+pub fn parse_desktop_menu_event(line: &str) -> Option<(DesktopMenu, Option<String>)> {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    if !compact.contains("\"event\":\"desktop_menu\"") {
+        return None;
+    }
+    let after = compact.split_once("\"position\":[")?.1;
+    let inside = after.split_once(']')?.0;
+    let (x_s, y_s) = inside.split_once(',')?;
+    Some((
+        DesktopMenu {
+            at: (x_s.parse().ok()?, y_s.parse().ok()?),
+        },
+        parse_event_output(line),
+    ))
+}
+
 /// Parses a `"window_menu"` event line from `$XDG_RUNTIME_DIR/infynitae/shell.sock`.
 pub fn parse_window_menu_event(line: &str) -> Option<WindowMenu> {
     let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
@@ -418,6 +636,7 @@ pub fn parse_window_menu_event(line: &str) -> Option<WindowMenu> {
     let (x_s, y_s) = pair("position")?;
     Some(WindowMenu {
         element: (inst_s.parse().ok()?, elem_s.parse().ok()?),
+        toplevel: None,
         at: (x_s.parse().ok()?, y_s.parse().ok()?),
         on_top: bool_of("on_top"),
         maximized: bool_of("maximized"),
@@ -486,6 +705,12 @@ pub struct Shell {
     pub transient: Option<usize>,
     /// the compositor's window menu (`xdg_toplevel.show_window_menu` or `BIND_WINDOW_MENU`)
     pub window_menu: Option<WindowMenu>,
+    /// the desktop right-click menu (plain right-click on empty canvas)
+    pub desktop_menu: Option<DesktopMenu>,
+    /// right-click text-field menu over `SearchCard` or `ask`
+    pub text_menu: Option<TextMenu>,
+    /// the output where a popup menu (`window_menu`, `desktop_menu`, `text_menu`) is open
+    pub menu_output: Option<OutputId>,
     /// the keyboard shortcut help overlay (`Super+/` or `Super+F1`)
     pub shortcuts: crate::shortcuts::ShortcutsOverlay,
     /// the config file's time when it was last read (None: not looked at yet)
@@ -547,6 +772,9 @@ impl Shell {
             transient: None,
             keyboard_held: false,
             window_menu: None,
+            desktop_menu: None,
+            text_menu: None,
+            menu_output: None,
             shortcuts: Default::default(),
             query: String::new(),
             selected: None,
@@ -906,15 +1134,44 @@ impl Shell {
         true
     }
 
+    /// True when any context popup menu (`window_menu`, `desktop_menu`, `text_menu`) is open.
+    pub fn has_popup_menu(&self) -> bool {
+        self.window_menu.is_some() || self.desktop_menu.is_some() || self.text_menu.is_some()
+    }
+
+    /// Closes any open context popup menu (`window_menu`, `desktop_menu`, `text_menu`).
+    pub fn close_popup_menu(&mut self) -> bool {
+        let had = self.window_menu.take().is_some()
+            || self.desktop_menu.take().is_some()
+            || self.text_menu.take().is_some();
+        if had {
+            self.menu_output = None;
+            self.hovered.clear();
+            self.selected = None;
+            self.keyboard = false;
+        }
+        had
+    }
+
     /// Opens the window menu for `menu.element` at `menu.at`, closing any open panel.
     pub fn open_window_menu(&mut self, menu: WindowMenu) -> bool {
+        self.open_window_menu_on(menu, self.last_output)
+    }
+
+    pub fn open_window_menu_on(&mut self, menu: WindowMenu, output: Option<OutputId>) -> bool {
         if self.ask.ask.on {
             crate::ask::answer(&mut self.ask, None);
+            self.ask_output = None;
         }
         if self.open.is_some() {
             self.close();
         }
+        self.closing = None;
+        let _ = self.shortcuts.close();
+        self.desktop_menu = None;
+        self.text_menu = None;
         self.window_menu = Some(menu);
+        self.menu_output = output;
         self.hovered.clear();
         self.pressed = None;
         self.touch = None;
@@ -923,11 +1180,263 @@ impl Shell {
         true
     }
 
+    /// Opens the desktop right-click menu on empty canvas at `menu.at`.
+    pub fn open_desktop_menu_on(&mut self, menu: DesktopMenu, output: Option<OutputId>) -> bool {
+        if self.ask.ask.on {
+            crate::ask::answer(&mut self.ask, None);
+            self.ask_output = None;
+        }
+        if self.open.is_some() {
+            self.close();
+        }
+        self.closing = None;
+        let _ = self.shortcuts.close();
+        self.window_menu = None;
+        self.text_menu = None;
+        self.desktop_menu = Some(menu);
+        self.menu_output = output;
+        self.hovered.clear();
+        self.pressed = None;
+        self.touch = None;
+        self.selected = None;
+        self.keyboard = false;
+        true
+    }
+
+    /// Opens the text-field context menu over an open Search card or active `ask` text input.
+    pub fn open_text_menu_on(&mut self, menu: TextMenu, output: Option<OutputId>) -> bool {
+        self.window_menu = None;
+        self.desktop_menu = None;
+        self.text_menu = Some(menu);
+        self.menu_output = output.or(self.open_output).or(self.ask_output);
+        self.hovered.clear();
+        self.selected = None;
+        self.keyboard = false;
+        true
+    }
+
+    /// Runs one action from `wm` (IPC command for compositor element, foreign-toplevel action for
+    /// panel window-list row) and closes the popup menu.
+    pub fn run_window_menu_action(&mut self, wm: WindowMenu, action: WindowMenuAction) -> bool {
+        if let Some((id, minimized)) = wm.toplevel {
+            let act = match action {
+                WindowMenuAction::Focus => Action::Focus(id),
+                WindowMenuAction::Minimize => Action::WindowOp(
+                    id,
+                    if minimized {
+                        crate::card::WindowOp::Unminimize
+                    } else {
+                        crate::card::WindowOp::Minimize
+                    },
+                ),
+                WindowMenuAction::Maximize => Action::WindowOp(
+                    id,
+                    if wm.maximized {
+                        crate::card::WindowOp::Unmaximize
+                    } else {
+                        crate::card::WindowOp::Maximize
+                    },
+                ),
+                WindowMenuAction::Fullscreen => Action::WindowOp(
+                    id,
+                    if wm.fullscreen {
+                        crate::card::WindowOp::Unfullscreen
+                    } else {
+                        crate::card::WindowOp::Fullscreen
+                    },
+                ),
+                WindowMenuAction::Close => Action::CloseWindow(id),
+                WindowMenuAction::KeepOnTop => return false,
+            };
+            self.actions
+                .push((act, "window/menu".into(), "windows", &[]));
+        } else {
+            self.actions.push((
+                Action::ShellCommand(wm.command_line(action)),
+                "window/menu".into(),
+                "windows",
+                &[],
+            ));
+        }
+        self.close_popup_menu();
+        true
+    }
+
+    /// Runs a desktop menu action and closes the desktop menu.
+    pub fn run_desktop_action(&mut self, action: DesktopMenuAction) -> bool {
+        let out = self.menu_output.or(self.last_output);
+        self.desktop_menu = None;
+        self.menu_output = None;
+        self.hovered.clear();
+        self.selected = None;
+        self.keyboard = false;
+        let launch_cmd = |sub: &str| {
+            format!(
+                "INFY=$(cat \"$HOME/.config/infynitae/checkout\" 2>/dev/null || echo \"$HOME/infynitae\"); exec sh \"$INFY/live/launch.sh\" {sub}"
+            )
+        };
+        match action {
+            DesktopMenuAction::Terminal => {
+                self.actions.push((
+                    Action::RunBackground(launch_cmd("terminal")),
+                    "desktop/menu".into(),
+                    "session",
+                    &[],
+                ));
+            }
+            DesktopMenuAction::Files => {
+                self.actions.push((
+                    Action::RunBackground(launch_cmd("files")),
+                    "desktop/menu".into(),
+                    "session",
+                    &[],
+                ));
+            }
+            DesktopMenuAction::Screenshot => {
+                self.actions.push((
+                    Action::RunBackground(launch_cmd("region-screenshot")),
+                    "desktop/menu".into(),
+                    "session",
+                    &[],
+                ));
+            }
+            DesktopMenuAction::ControlPanel => {
+                if let Some(idx) = self.panels.iter().position(|p| p.panel.name == "control") {
+                    return self.open_panel_on(out, idx, false, Instant::now());
+                }
+            }
+            DesktopMenuAction::Shortcuts => {
+                return self.open_shortcuts_on(out);
+            }
+            DesktopMenuAction::Settings => {
+                self.actions.push((
+                    Action::RunBackground(crate::cards::settings::open_system_page("display")),
+                    "desktop/menu".into(),
+                    "settings",
+                    &[],
+                ));
+            }
+            DesktopMenuAction::LockScreen => {
+                self.actions.push((
+                    Action::RunBackground(launch_cmd("lock-screen")),
+                    "desktop/menu".into(),
+                    "session",
+                    &[],
+                ));
+            }
+        }
+        true
+    }
+
+    /// Runs a text-field context menu action (`Copy`, `Paste`, `Clear`) and closes the menu.
+    pub fn run_text_menu_action(&mut self, action: TextMenuAction) -> bool {
+        let Some(tm) = self.text_menu.take() else {
+            return false;
+        };
+        self.menu_output = None;
+        self.hovered.clear();
+        self.selected = None;
+        self.keyboard = false;
+        match (tm.target, action) {
+            (TextMenuTarget::Search(idx), TextMenuAction::Copy) => {
+                if !self.query.is_empty() {
+                    copy_to_clipboard(&self.query);
+                }
+                let _ = idx;
+            }
+            (TextMenuTarget::Search(idx), TextMenuAction::Paste) => {
+                if let Some(clip) = paste_from_clipboard() {
+                    let clean: String =
+                        clip.chars().filter(|c| !c.is_control()).take(128).collect();
+                    if !clean.is_empty() {
+                        self.query.push_str(&clean);
+                        if self.open == Some(idx) {
+                            self.send_text(idx);
+                        }
+                    }
+                }
+            }
+            (TextMenuTarget::Search(idx), TextMenuAction::Clear) => {
+                self.query.clear();
+                if self.open == Some(idx) {
+                    self.send_text(idx);
+                }
+            }
+            (TextMenuTarget::Ask, TextMenuAction::Copy) => {
+                if !tm.secret && !self.ask.ask.buf.is_empty() {
+                    copy_to_clipboard(&self.ask.ask.buf);
+                }
+            }
+            (TextMenuTarget::Ask, TextMenuAction::Paste) => {
+                if let Some(clip) = paste_from_clipboard() {
+                    for c in clip.chars() {
+                        if c == '\n' || c == '\r' {
+                            break;
+                        }
+                        if !c.is_control()
+                            && (c as u32) >= 32
+                            && (c as u32) != 127
+                            && self.ask.ask.buf.len() + c.len_utf8() <= crate::ask::MAX_TEXT_BYTES
+                        {
+                            self.ask.ask.buf.push(c);
+                        }
+                    }
+                }
+            }
+            (TextMenuTarget::Ask, TextMenuAction::Clear) => {
+                self.ask.ask.buf.clear();
+            }
+        }
+        true
+    }
+
     /// The window menu's card rectangle, flipped at the screen's edges.
     pub fn window_menu_rect(&self, w: f64, h: f64) -> Option<Rect> {
         let wm = self.window_menu?;
-        let size = (crate::menu::WIDTH, crate::menu::height(wm.items().len()));
+        let items = wm.menu_items();
+        let size = (
+            crate::menu::width_items(&items),
+            crate::menu::height_items(&items),
+        );
         Some(crate::menu::place(wm.at, size, (w, h)))
+    }
+
+    /// The desktop menu's card rectangle, flipped at the screen's edges.
+    pub fn desktop_menu_rect(&self, w: f64, h: f64) -> Option<Rect> {
+        let dm = self.desktop_menu?;
+        let items = DesktopMenu::items();
+        let size = (
+            crate::menu::width_items(items),
+            crate::menu::height_items(items),
+        );
+        Some(crate::menu::place(dm.at, size, (w, h)))
+    }
+
+    /// The text-field context menu's card rectangle, flipped at the screen's edges.
+    pub fn text_menu_rect(&self, w: f64, h: f64) -> Option<Rect> {
+        let tm = self.text_menu?;
+        let items = tm.items();
+        let size = (
+            crate::menu::width_items(&items),
+            crate::menu::height_items(&items),
+        );
+        Some(crate::menu::place(tm.at, size, (w, h)))
+    }
+
+    /// Clickable `(card_idx, hit_id, label)` menu entries when the open panel holds a `MenuCard`.
+    pub fn open_tray_menu_entries(&self, idx: usize) -> Option<Vec<(usize, u32, String)>> {
+        let ps = self.panels.get(idx)?;
+        let mut out = Vec::new();
+        let mut found = false;
+        for (ci, pc) in ps.cards.iter().enumerate() {
+            if let Some(entries) = pc.card.menu_entries() {
+                found = true;
+                for (hit, label) in entries {
+                    out.push((ci, hit, label));
+                }
+            }
+        }
+        found.then_some(out)
     }
 
     /// The config file changed (a Settings card, `settings.sh set`, the owner's editor): read it
@@ -1085,6 +1594,9 @@ impl Shell {
             self.refresh_apps_if_changed();
         }
         self.window_menu = None;
+        self.desktop_menu = None;
+        self.text_menu = None;
+        self.menu_output = None;
         let _ = self.shortcuts.close();
         let resume_alpha = self
             .closing
@@ -1200,7 +1712,10 @@ impl Shell {
                 }
             }
         }
-        let had_wm = self.window_menu.take().is_some();
+        let had_wm = self.window_menu.take().is_some()
+            || self.desktop_menu.take().is_some()
+            || self.text_menu.take().is_some();
+        self.menu_output = None;
         let had_shortcuts = self.shortcuts.close();
         self.query.clear();
         self.selected = None;
@@ -1390,6 +1905,7 @@ impl Shell {
         let mut requery = None;
         let mut show = None;
         let mut remove = false;
+        let mut text_menu = None;
         for a in out {
             match a {
                 Action::ShowCards(w) => show = Some(w),
@@ -1399,8 +1915,21 @@ impl Shell {
                 }
                 Action::RemoveCard => remove = true,
                 Action::SetQuery(q) => requery = Some(q),
+                Action::OpenTextMenu { at, has_text } => text_menu = Some((at, has_text)),
                 a => self.actions.push((a, card.clone(), prov, keys)),
             }
+        }
+        if let Some((at, has_text)) = text_menu {
+            let out_id = self.open_output.or(self.last_output);
+            return self.open_text_menu_on(
+                TextMenu {
+                    at: (f64::from(at.0), f64::from(at.1)),
+                    target: TextMenuTarget::Search(idx),
+                    has_text,
+                    secret: false,
+                },
+                out_id,
+            );
         }
         if remove {
             return self.remove_placed_card(idx, ci);
@@ -1418,9 +1947,9 @@ impl Shell {
         changed
     }
 
-    /// Something shows: a panel, the window menu, the question, or the shortcut help overlay.
+    /// Something shows: a panel, a popup menu, the question, or the shortcut help overlay.
     pub fn active(&self) -> bool {
-        self.open.is_some() || self.ask.ask.on || self.window_menu.is_some() || self.shortcuts.open
+        self.open.is_some() || self.ask.ask.on || self.has_popup_menu() || self.shortcuts.open
     }
 
     #[cfg(test)]
@@ -1471,6 +2000,8 @@ impl Shell {
     pub fn visible_output(&self) -> Option<OutputId> {
         if self.ask.ask.on {
             self.ask_output
+        } else if self.has_popup_menu() {
+            self.menu_output
         } else if self.shortcuts.open {
             self.shortcuts.output
         } else if self.open.is_some() {
@@ -1500,6 +2031,9 @@ impl Shell {
             return Some(self.ask.ask.geometry(w, h));
         }
         if let Some(r) = self.window_menu_rect(w, h) {
+            return Some(r);
+        }
+        if let Some(r) = self.desktop_menu_rect(w, h) {
             return Some(r);
         }
         if self.shortcuts.open {
@@ -1673,6 +2207,34 @@ impl Shell {
     pub fn wants_frame(&self) -> bool {
         self.opened_at.is_some() || self.closing.is_some()
     }
+}
+
+fn copy_to_clipboard(text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    if let Ok(mut child) = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+}
+
+/// The shell waits for this, so an app that never hands over its text is given one second.
+fn paste_from_clipboard() -> Option<String> {
+    use std::process::Command;
+    let out = Command::new("timeout")
+        .args(["1", "wl-paste", "--no-newline", "--type", "text"])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -2227,7 +2789,7 @@ mod tests {
         assert!(sh.active());
         frame(&sh);
         let dump = crate::boxes::text(&sh, 1920.0, 1080.0);
-        assert!(dump.contains("windowmenu 320 180 180 172\n"));
+        assert!(dump.contains("windowmenu 320 180 180 181\n"));
         assert!(dump.contains("hit window/menu 0 "));
         assert!(dump.contains("hit window/menu 4 "));
 
@@ -2294,8 +2856,62 @@ mod tests {
         });
         assert_eq!(
             sh.window_menu_rect(1920.0, 1080.0),
-            Some((1730.0, 898.0, 180.0, 172.0))
+            Some((1730.0, 889.0, 180.0, 181.0))
         );
+    }
+
+    #[test]
+    fn desktop_menu_text_menu_and_panel_window_menu_work_with_keys_and_clicks() {
+        let mut sh = Shell::new(Config::from_text(""), Vec::new());
+
+        // Desktop menu opens at pointer, clamps at screen edges, runs action on Enter/Space/click
+        let (dm, out_name) =
+            parse_desktop_menu_event(r#"{"event":"desktop_menu","position":[1900,1060],"output":"Virtual-1","generation":2}"#)
+                .expect("parsed desktop_menu event");
+        assert_eq!(out_name.as_deref(), Some("Virtual-1"));
+        assert!(sh.open_desktop_menu_on(dm, None));
+        let dr = sh.desktop_menu_rect(1920.0, 1080.0).unwrap();
+        assert!(dr.0 + dr.2 <= 1920.0 - 4.0 && dr.1 + dr.3 <= 1080.0 - 4.0);
+        assert!(sh.key(Key::Char('s'))); // "Screenshot"
+        assert!(sh.key(Key::Char(' ')));
+        assert!(!sh.active());
+        assert!(
+            matches!(&std::mem::take(&mut sh.actions)[0].0, Action::RunBackground(c) if c.contains("region-screenshot"))
+        );
+
+        // Panel window-list right-click menu dispatches foreign-toplevel WindowOp / CloseWindow
+        let wm_top = WindowMenu::for_toplevel(9, (300.0, 200.0), true, false, false);
+        assert!(sh.open_window_menu(wm_top));
+        assert!(sh.key(Key::Char('r'))); // "Restore"
+        assert!(sh.key(Key::Char(' ')));
+        assert!(!sh.active());
+        assert_eq!(
+            std::mem::take(&mut sh.actions)[0].0,
+            Action::WindowOp(9, crate::card::WindowOp::Unmaximize)
+        );
+        assert!(sh.open_window_menu(wm_top));
+        assert!(sh.key(Key::Char('c'))); // "Close"
+        assert!(sh.key(Key::Enter));
+        assert_eq!(std::mem::take(&mut sh.actions)[0].0, Action::CloseWindow(9));
+
+        // Text menu on ask --text: Clear empties buffer without closing ask
+        sh.ask.ask = crate::ask::AskState::from_render_spec("text:Name", None, None);
+        sh.ask.ask.buf = "hello".into();
+        assert!(sh.open_text_menu_on(
+            TextMenu {
+                at: (400.0, 400.0),
+                target: TextMenuTarget::Ask,
+                has_text: true,
+                secret: false,
+            },
+            None,
+        ));
+        assert!(sh.key(Key::Char('c'))); // "Copy"
+        assert!(sh.key(Key::Char('c'))); // "Clear"
+        assert!(sh.key(Key::Enter));
+        assert!(sh.text_menu.is_none());
+        assert!(sh.ask.ask.on);
+        assert!(sh.ask.ask.buf.is_empty());
     }
 
     #[test]

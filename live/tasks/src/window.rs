@@ -33,7 +33,7 @@ use smithay_client_toolkit::seat::keyboard::{
     KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
 };
 use smithay_client_toolkit::seat::pointer::{
-    PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT,
+    PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT, BTN_RIGHT,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::xdg::window::{
@@ -764,6 +764,22 @@ impl App {
                     .as_ref()
                     .and_then(|v| v.get(i))
                     .and_then(|s| actions::open_log(&s.unit, s.system).err()),
+                Effect::Copy(text) => actions::copy(&text).err(),
+                Effect::CopyCommand => self
+                    .readers
+                    .details
+                    .as_ref()
+                    .and_then(|d| actions::copy(&d.command).err()),
+                Effect::PasteText(target) => match actions::paste() {
+                    Ok(text) => {
+                        let fx = self
+                            .state
+                            .apply_paste(target, &text, &self.readers.procs.procs);
+                        self.apply(fx);
+                        None
+                    }
+                    Err(e) => Some(e),
+                },
             };
             if failed.is_some() {
                 self.state.message = failed;
@@ -788,13 +804,19 @@ impl App {
         let press = match event.keysym {
             Keysym::Up => Press::Up,
             Keysym::Down => Press::Down,
+            Keysym::Home => Press::Home,
+            Keysym::End => Press::End,
             Keysym::Page_Up => Press::PageUp,
             Keysym::Page_Down => Press::PageDown,
             Keysym::Return | Keysym::KP_Enter => Press::Enter,
             Keysym::Escape => Press::Escape,
             Keysym::BackSpace => Press::Backspace,
             Keysym::Delete | Keysym::KP_Delete => Press::Delete { shift: m.shift },
+            Keysym::Menu => Press::Menu,
+            Keysym::F10 if m.shift => Press::Menu,
             Keysym::Tab if m.ctrl => Press::NextTab,
+            Keysym::Tab => Press::Tab { shift: m.shift },
+            Keysym::ISO_Left_Tab => Press::Tab { shift: true },
             Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 | Keysym::_5 if m.ctrl => {
                 Press::TabNumber((event.keysym.raw() - Keysym::_1.raw()) as usize)
             }
@@ -803,10 +825,28 @@ impl App {
                 _ => return,
             },
         };
+        if press == Press::Menu {
+            let hit = self.state.menu_key_hit(&self.readers.procs.procs);
+            self.state.menu_anchor = hit.and_then(|h| self.hits.under(h));
+        }
         let fx = self
             .state
             .press(press, self.hits.page, &self.readers.procs.procs);
         self.changed(fx);
+    }
+
+    fn right_click(&mut self, pos: (f64, f64)) {
+        if self.state.menu.is_some()
+            && matches!(
+                self.hits.at(pos.0, pos.1),
+                Some(Hit::MenuBg | Hit::MenuItem(_, _))
+            )
+        {
+            return;
+        }
+        let hit = self.hits.at_ignoring_menu(pos.0, pos.1);
+        self.state.right_click(hit, pos, &self.readers.procs.procs);
+        self.changed(Vec::new());
     }
 
     fn click(&mut self, pos: (f64, f64)) {
@@ -1001,6 +1041,10 @@ impl KeyboardHandler for App {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
+        if self.state.menu.take().is_some() {
+            self.dirty = true;
+            self.wake();
+        }
     }
     fn press_key(
         &mut self,
@@ -1063,12 +1107,22 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => {
                     self.hover = None;
                     self.hover_hit = None;
+                    if let Some(menu) = self.state.menu.as_mut() {
+                        menu.hovered = None;
+                    }
                     self.dirty = true;
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover = Some(ev.position);
                     // redrawn only when what is under the pointer changes
                     let hit = self.hits.at(ev.position.0, ev.position.1);
+                    if let Some(menu) = self.state.menu.as_mut() {
+                        menu.selected = None;
+                        menu.hovered = match hit {
+                            Some(Hit::MenuItem(i, _)) => Some(i),
+                            _ => None,
+                        };
+                    }
                     if hit != self.hover_hit {
                         self.hover_hit = hit;
                         self.dirty = true;
@@ -1078,9 +1132,17 @@ impl PointerHandler for App {
                     self.hover = Some(ev.position);
                     if button == BTN_LEFT {
                         self.click(ev.position);
+                    } else if button == BTN_RIGHT {
+                        self.right_click(ev.position);
+                    } else if self.state.menu.take().is_some() {
+                        self.dirty = true;
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
+                    if self.state.menu.take().is_some() {
+                        self.dirty = true;
+                        continue;
+                    }
                     let rows = if vertical.discrete != 0 {
                         vertical.discrete as f64 * 3.0
                     } else {

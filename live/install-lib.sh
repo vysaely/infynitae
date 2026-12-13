@@ -823,23 +823,37 @@ GUARD
 }
 
 # The parts' own apps open their files: folders in infynitae-files (or Thunar when chosen without
-# it), videos and music in Celluloid, pictures in Ristretto, text in Mousepad. Only for the types
-# with no default of yours in ~/.config/mimeapps.list: a choice you made is never changed.
+# it), archives in Xarchiver, videos and music in Celluloid/mpv/VLC, pictures in Ristretto/Loupe/imv,
+# PDFs in Evince/Papers/Okular/Zathura, text in Mousepad/TextEditor, web links in any installed
+# browser, and mailto links in any installed mail client. Only for types with no default of yours in
+# ~/.config/mimeapps.list: a choice you made is never changed.
 install_default_apps() {
     local list="$HOME/.config/mimeapps.list" user_apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-    local d p t types chosen add=""
+    local d dir p t types chosen add=""
     mkdir -p "$HOME/.config"
     [ -f "$list" ] || : > "$list"
     chosen=$(awk '/^\[/ { s = ($0 == "[Default Applications]") } s && /=/ { sub(/=.*/, ""); print }' "$list")
-    for d in infynitae-files.desktop thunar.desktop io.github.celluloid_player.Celluloid.desktop \
-        org.xfce.ristretto.desktop org.xfce.mousepad.desktop; do
-        if [ -f "$user_apps/$d" ]; then
-            p="$user_apps/$d"
-        elif [ -f "/usr/share/applications/$d" ]; then
-            p="/usr/share/applications/$d"
-        else
-            continue
-        fi
+    for d in \
+        infynitae-files.desktop thunar.desktop \
+        xarchiver.desktop \
+        firefox.desktop org.mozilla.firefox.desktop chromium.desktop org.chromium.Chromium.desktop \
+        brave-browser.desktop brave.desktop com.brave.Browser.desktop \
+        google-chrome.desktop com.google.Chrome.desktop vivaldi-stable.desktop librewolf.desktop zen.desktop \
+        org.gnome.Evince.desktop org.gnome.Papers.desktop okularApplication_pdf.desktop org.pwmt.zathura.desktop mupdf.desktop \
+        io.github.celluloid_player.Celluloid.desktop mpv.desktop vlc.desktop \
+        org.xfce.ristretto.desktop org.gnome.Loupe.desktop imv.desktop \
+        org.xfce.mousepad.desktop org.gnome.TextEditor.desktop \
+        thunderbird.desktop org.mozilla.Thunderbird.desktop org.gnome.Geary.desktop betterbird.desktop claws-mail.desktop; do
+        p=""
+        for dir in "$user_apps" /usr/share/applications \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications" \
+            /var/lib/flatpak/exports/share/applications; do
+            if [ -f "$dir/$d" ]; then
+                p="$dir/$d"
+                break
+            fi
+        done
+        [ -n "$p" ] || continue
         types=$(sed -n 's/^MimeType=//p' "$p" | tr ';' '\n')
         for t in $types; do
             printf '%s\n' "$chosen" | grep -qxF "$t" && continue

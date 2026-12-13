@@ -118,6 +118,8 @@ struct Toplevel {
     title: String,
     app_id: String,
     focused: bool,
+    maximized: bool,
+    minimized: bool,
     fullscreen: bool,
     outputs: Vec<wl_output::WlOutput>,
 }
@@ -777,6 +779,34 @@ impl App {
                         t.handle.close();
                     }
                 }
+                Action::WindowOp(id, op) => {
+                    if let Some(t) = self.toplevels.iter().find(|t| t.id == id) {
+                        use crate::card::WindowOp;
+                        match op {
+                            WindowOp::Minimize => t.handle.set_minimized(),
+                            WindowOp::Unminimize => t.handle.unset_minimized(),
+                            WindowOp::Maximize => t.handle.set_maximized(),
+                            WindowOp::Unmaximize => t.handle.unset_maximized(),
+                            WindowOp::Fullscreen => t.handle.set_fullscreen(None),
+                            WindowOp::Unfullscreen => t.handle.unset_fullscreen(),
+                        }
+                    }
+                }
+                Action::OpenWindowMenu { id, at } => {
+                    if let Some(t) = self.toplevels.iter().find(|t| t.id == id) {
+                        let out_id = self.shell.open_output.or_else(|| self.key_target_output());
+                        self.shell.open_window_menu_on(
+                            crate::shell::WindowMenu::for_toplevel(
+                                id,
+                                (f64::from(at.0), f64::from(at.1)),
+                                t.maximized,
+                                t.minimized,
+                                t.fullscreen,
+                            ),
+                            out_id,
+                        );
+                    }
+                }
                 Action::Dismiss(id) => {
                     let now = self.now();
                     notes_changed |= self.shell.notify.dismiss_at(id, now);
@@ -809,7 +839,10 @@ impl App {
                     });
                 }
                 // the shell takes these before they get here
-                Action::SetQuery(_) | Action::ShowCards(_) | Action::RemoveCard => {}
+                Action::SetQuery(_)
+                | Action::ShowCards(_)
+                | Action::RemoveCard
+                | Action::OpenTextMenu { .. } => {}
             }
         }
         if notes_changed {
@@ -1232,11 +1265,29 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
                     // whole lines only: a read can end inside a line, or inside a character
                     while let Some(nl) = app.shell_buf.iter().position(|&b| b == b'\n') {
                         let line: Vec<u8> = app.shell_buf.drain(..=nl).collect();
-                        if let Some(wm) = std::str::from_utf8(&line)
-                            .ok()
-                            .and_then(crate::shell::parse_window_menu_event)
+                        let Ok(text) = std::str::from_utf8(&line) else {
+                            continue;
+                        };
+                        let resolve_out = |name: Option<String>| {
+                            name.and_then(|want| {
+                                app.outputs.iter().find_map(|o| {
+                                    app.output_state
+                                        .info(&o.output)
+                                        .and_then(|i| i.name)
+                                        .filter(|n| n == &want)
+                                        .map(|_| o.id)
+                                })
+                            })
+                            .or_else(|| app.key_target_output())
+                        };
+                        if let Some(wm) = crate::shell::parse_window_menu_event(text) {
+                            let out = resolve_out(crate::shell::parse_event_output(text));
+                            changed |= app.shell.open_window_menu_on(wm, out);
+                        } else if let Some((dm, out_name)) =
+                            crate::shell::parse_desktop_menu_event(text)
                         {
-                            changed |= app.shell.open_window_menu(wm);
+                            let out = resolve_out(out_name);
+                            changed |= app.shell.open_desktop_menu_on(dm, out);
                         }
                     }
                     if changed {
@@ -1356,8 +1407,6 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
 fn open_input_rect(shell: &Shell, idx: usize, w: f64, h: f64) -> (f64, f64, f64, f64) {
     if shell.opened_by_hover {
         shell.hover_box(idx, w, h)
-    } else if shell.window_menu.is_some() {
-        (0.0, 0.0, w, h)
     } else {
         shell.layout(idx, w, h).0
     }
@@ -1366,7 +1415,7 @@ fn open_input_rect(shell: &Shell, idx: usize, w: f64, h: f64) -> (f64, f64, f64,
 fn keyboard_interactivity(shell: &Shell) -> KeyboardInteractivity {
     if !shell.active() {
         KeyboardInteractivity::None
-    } else if shell.ask.ask.on || shell.shortcuts.open {
+    } else if shell.ask.ask.on || shell.shortcuts.open || shell.has_popup_menu() {
         KeyboardInteractivity::Exclusive
     } else if shell.opened_by_hover || shell.keyboard_held {
         // on demand: a click on the panel gives it the keyboard, a click on a window gives it

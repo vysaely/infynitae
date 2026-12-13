@@ -155,7 +155,7 @@ echo "ok Finding 26: reload_screenshare uses safe temp file with cleanup trap"
 parts="$tmp/parts"
 mkdir -p "$parts/bin" "$parts/ps/BAT0" "$parts/home/.config/xdg-desktop-portal" \
     "$parts/home/.local/share/xdg-desktop-portal/portals"
-for f in first spawn stop_helper reload_battery_limit reload_autorotate reload_portal; do
+for f in first spawn stop_helper reload_settings reload_battery_limit reload_autorotate reload_portal; do
     sed -n "/^$f() {/,/^}/p" "$here/live/infynitae-reload" > "$parts/fn_$f"
 done
 (
@@ -169,6 +169,16 @@ done
     spawn() { echo "spawn ${1##*/}" >> "$parts/calls"; }
     stop_helper() { echo "stop $1" >> "$parts/calls"; }
     fail() { echo "FAIL $*"; exit 1; }
+
+    . "$parts/fn_reload_settings"
+    mkdir -p "$parts/set"
+    echo 'exit 3' > "$parts/set/settings.sh"
+    chmod +x "$parts/set/settings.sh"
+    out=$(LIVE="$parts/set"; reload_settings) && fail "settings: a failed apply reads as applied"
+    [ "$out" = "settings: could not be applied (see helpers.log)" ] || fail "settings: said $out"
+    echo 'exit 0' > "$parts/set/settings.sh"
+    out=$(LIVE="$parts/set"; reload_settings) || fail "settings: an apply that worked reads as failed"
+    [ "$out" = "settings: re-applied" ] || fail "settings: said $out"
 
     echo 100 > "$parts/ps/BAT0/charge_control_end_threshold"
     BATTERY_LIMIT=80

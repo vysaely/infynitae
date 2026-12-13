@@ -67,6 +67,12 @@ edge_on() {
     return 1
 }
 
+notify_err() {
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a Infynitae "$1" "${2:-}" 2>/dev/null || true
+    fi
+}
+
 case "$ACTION" in
     terminal)
         # Super+Q: Terminal emulator (auto-detects kitty, alacritty, foot, or uses $TERMINAL);
@@ -79,6 +85,7 @@ case "$ACTION" in
             exec $TERM_CMD
         else
             echo "[infynitae] Error: No terminal emulator found. Please install kitty, alacritty, or foot." >&2
+            notify_err "No terminal installed" "Install foot, kitty or alacritty, or set TERMINAL in config."
         fi
         ;;
     tablet-mode)
@@ -166,6 +173,7 @@ GM_ARGS
                         [ -n "$TERM_CMD" ] && exec $TERM_CMD -e "$m"
                     fi
                 done
+                notify_err "No system monitor installed" "Run infynitae-update or install btop or htop."
                 ;;
             *)
                 exec sh -c "$SM"
@@ -194,6 +202,8 @@ GM_ARGS
                     exec pcmanfm-qt
                 elif [ -n "$TERM_CMD" ]; then
                     exec $TERM_CMD -e sh -c "ls -la; exec \$SHELL"
+                else
+                    notify_err "No file manager installed" "Run infynitae-update or set FILE_MANAGER in config."
                 fi
                 ;;
             yazi)
@@ -240,6 +250,8 @@ GM_ARGS
                     exec tofi-drun
                 elif command -v wofi >/dev/null 2>&1; then
                     exec wofi --show drun
+                else
+                    notify_err "No app launcher installed" "Enable the edge or install fuzzel."
                 fi
                 ;;
             fuzzel)
@@ -269,7 +281,8 @@ GM_ARGS
         ;;
     reload|reload-shell|restart-shell)
         # Re-apply settings and reload all configured helpers (windows stay open)
-        "$INFYNITAE_DIR/live/infynitae-reload" all >/dev/null 2>&1 || true
+        reload_rc=0
+        "$INFYNITAE_DIR/live/infynitae-reload" all >/dev/null 2>&1 || reload_rc=$?
 
         if pidof waybar >/dev/null 2>&1; then
             killall -SIGUSR2 waybar 2>/dev/null || true
@@ -279,7 +292,12 @@ GM_ARGS
         fi
 
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a Infynitae -u low "Settings reloaded" 2>/dev/null || true
+            if [ "$reload_rc" -eq 0 ]; then
+                notify-send -a Infynitae -u low -h int:transient:1 "Settings reloaded" 2>/dev/null || true
+            else
+                notify-send -a Infynitae -u critical "Could not reload settings" \
+                    "Check ~/.local/state/infynitae/helpers.log or run infynitae-reload." 2>/dev/null || true
+            fi
         fi
         ;;
     screenshot)
@@ -309,6 +327,8 @@ GM_ARGS
             if [ -f "$SHOT_FILE" ] && command -v wl-copy >/dev/null 2>&1; then
                 wl-copy < "$SHOT_FILE"
             fi
+        else
+            notify_err "Screenshot tool not found" "Run infynitae-update or install grim."
         fi
         ;;
     force-close-x11)
@@ -415,6 +435,8 @@ GM_ARGS
             if [ -f "$SHOT_FILE" ] && command -v wl-copy >/dev/null 2>&1; then
                 wl-copy < "$SHOT_FILE"
             fi
+        else
+            notify_err "Region screenshot tool not found" "Run infynitae-update or install grim and slurp."
         fi
         ;;
     browser)
@@ -448,7 +470,10 @@ GM_ARGS
                 notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -h "int:value:$VOL" -t 1200 "Volume: ${VOL}%"
             fi
         elif command -v amixer >/dev/null 2>&1; then
-            amixer set Master 5%+ >/dev/null 2>&1
+            VOL=$(amixer set Master 5%+ 2>/dev/null | grep -o '[0-9]*%' | head -1 | tr -d '%')
+            if [ -n "$VOL" ] && command -v notify-send >/dev/null 2>&1; then
+                notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -h "int:value:$VOL" -t 1200 "Volume: ${VOL}%"
+            fi
         fi
         ;;
     volume-down)
@@ -466,7 +491,10 @@ GM_ARGS
                 notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -h "int:value:$VOL" -t 1200 "Volume: ${VOL}%"
             fi
         elif command -v amixer >/dev/null 2>&1; then
-            amixer set Master 5%- >/dev/null 2>&1
+            VOL=$(amixer set Master 5%- 2>/dev/null | grep -o '[0-9]*%' | head -1 | tr -d '%')
+            if [ -n "$VOL" ] && command -v notify-send >/dev/null 2>&1; then
+                notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -h "int:value:$VOL" -t 1200 "Volume: ${VOL}%"
+            fi
         fi
         ;;
     volume-mute)
@@ -496,7 +524,16 @@ GM_ARGS
                 notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -t 1200 "$MSG"
             fi
         elif command -v amixer >/dev/null 2>&1; then
-            amixer set Master toggle >/dev/null 2>&1
+            AM_OUT=$(amixer set Master toggle 2>/dev/null)
+            if printf '%s' "$AM_OUT" | grep -q '\[off\]'; then
+                MSG="Muted"
+            else
+                VOL=$(printf '%s' "$AM_OUT" | grep -o '[0-9]*%' | head -1 | tr -d '%')
+                MSG="Unmuted (${VOL:-0}%)"
+            fi
+            if command -v notify-send >/dev/null 2>&1; then
+                notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -t 1200 "$MSG"
+            fi
         fi
         ;;
     brightness-up)
@@ -609,6 +646,8 @@ GM_ARGS
                     exec gtklock
                 elif command -v waylock >/dev/null 2>&1; then
                     exec waylock
+                else
+                    notify_err "No screen locker installed" "Run infynitae-update or install swaylock."
                 fi
                 ;;
             *)
@@ -648,7 +687,7 @@ GM_ARGS
             PICK=$(cliphist list | $PICKER)
             [ -n "$PICK" ] && printf '%s\n' "$PICK" | cliphist decode | wl-copy
         elif command -v notify-send >/dev/null 2>&1; then
-            notify-send "Clipboard history needs cliphist: sudo pacman -S cliphist"
+            notify-send -a Infynitae "Clipboard history needs cliphist" "Install it with: sudo pacman -S cliphist"
             exit 0
         fi
         ;;
@@ -698,39 +737,39 @@ GM_ARGS
         ;;
     notify-privacy-on)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i security-high -h string:x-canonical-private-synchronous:privacy -t 1500 "This window is hidden from captures" 2>/dev/null || true
+            notify-send -a "Infynitae" -i security-high -h int:transient:1 -h string:x-canonical-private-synchronous:privacy -t 1500 "This window is hidden from captures" 2>/dev/null || true
         fi
         ;;
     notify-privacy-off)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i security-low -h string:x-canonical-private-synchronous:privacy -t 1500 "This window shows in captures again" 2>/dev/null || true
+            notify-send -a "Infynitae" -i security-low -h int:transient:1 -h string:x-canonical-private-synchronous:privacy -t 1500 "This window shows in captures again" 2>/dev/null || true
         fi
         ;;
     notify-capture-hidden)
         # the capture dot steps aside over a fullscreen window: a capture is still never silent
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i camera-web -h string:x-canonical-private-synchronous:capture -t 4000 "Screen is being captured" "The red dot is hidden while a window is fullscreen" 2>/dev/null || true
+            notify-send -a "Infynitae" -i camera-web -h int:transient:1 -h string:x-canonical-private-synchronous:capture -t 4000 "Screen is being captured" "The red dot is hidden while a window is fullscreen" 2>/dev/null || true
         fi
         ;;
     notify-tearing-on)
         # Super+Shift+O (Super+Shift+T too): the focused window tears while fullscreen
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i video-display -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is on for this window" "Fullscreen frames show at once: lowest latency" 2>/dev/null || true
+            notify-send -a "Infynitae" -i video-display -h int:transient:1 -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is on for this window" "Fullscreen frames show at once: lowest latency" 2>/dev/null || true
         fi
         ;;
     notify-tearing-off)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i video-display -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is off for this window" "Frames wait for the screen's refresh" 2>/dev/null || true
+            notify-send -a "Infynitae" -i video-display -h int:transient:1 -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is off for this window" "Frames wait for the screen's refresh" 2>/dev/null || true
         fi
         ;;
     notify-idle-inhibit-on)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i display -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is on" "The screens stay on until you turn it off" 2>/dev/null || true
+            notify-send -a "Infynitae" -i display -h int:transient:1 -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is on" "The screens stay on until you turn it off" 2>/dev/null || true
         fi
         ;;
     notify-idle-inhibit-off)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i display -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is off" "The screens turn off after the usual time" 2>/dev/null || true
+            notify-send -a "Infynitae" -i display -h int:transient:1 -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is off" "The screens turn off after the usual time" 2>/dev/null || true
         fi
         ;;
     toggle-idle-inhibit|inhibit-idle)

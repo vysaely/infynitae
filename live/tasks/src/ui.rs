@@ -11,7 +11,7 @@ use crate::look::{Look, Rgba};
 use crate::procs::{user_name, Details, Proc};
 use crate::screens::Field;
 use crate::settings::{self as edits, Edit};
-use crate::state::{lower, Act, Answer, Column, Detail, Hit, Line, Row, State, TABS};
+use crate::state::{lower, Act, Answer, Column, ContextMenu, Detail, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
 use infynitae_settings::config::is_on;
@@ -82,6 +82,24 @@ impl Hits {
             .map(|r| r.4)
     }
 
+    /// The underlying control at a point, skipping any open context menu overlay.
+    pub fn at_ignoring_menu(&self, px: f64, py: f64) -> Option<Hit> {
+        self.rects
+            .iter()
+            .rev()
+            .find(|(x, y, w, h, h_kind)| {
+                px >= *x
+                    && px < x + w
+                    && py >= *y
+                    && py < y + h
+                    && !matches!(
+                        h_kind,
+                        Hit::MenuBackdrop | Hit::MenuBg | Hit::MenuItem(_, _)
+                    )
+            })
+            .map(|r| r.4)
+    }
+
     /// How far along the control at a point the point is, 0 to 1: where a slider was clicked.
     pub fn along(&self, px: f64, py: f64) -> f64 {
         self.rects
@@ -89,6 +107,14 @@ impl Hits {
             .rev()
             .find(|(x, y, w, h, _)| px >= *x && px < x + w && py >= *y && py < y + h)
             .map_or(0.0, |(x, _, w, _, _)| ((px - x) / w).clamp(0.0, 1.0))
+    }
+
+    /// Just under a control's left end: where the Menu key opens its menu.
+    pub fn under(&self, hit: Hit) -> Option<(f64, f64)> {
+        self.rects
+            .iter()
+            .find(|r| r.4 == hit)
+            .map(|(x, y, _, h, _)| (x + 24.0, y + h))
     }
 
     #[cfg(test)]
@@ -365,6 +391,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
         (state.search.as_str(), look.text)
     };
     p.text(PAD + 34.0, sy + 6.0, NAV_W - 44.0, SIZE_BODY, color, shown);
+    p.hits.add(PAD, sy, NAV_W, sh, Hit::Search);
     let mut y = sy + sh + 10.0;
     for (heading, task) in [("Tasks", true), ("Settings", false)] {
         p.text(PAD + 12.0, y + 12.0, NAV_W, SIZE_SMALL, look.muted, heading);
@@ -377,7 +404,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                 } else {
                     look.hover_fill()
                 };
-                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.corners, fill);
+                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.small_radius, fill);
             }
             let color = if on { look.accent_text } else { look.text };
             p.text(
@@ -389,7 +416,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                 tab.title(),
             );
             let (hint, alert) = tab_hint(state, facts, tab);
-            let hint_color = if alert { look.accent_text } else { look.muted };
+            let hint_color = if alert { look.alert } else { look.muted };
             p.right(PAD + NAV_W - 12.0, y + 8.0, SIZE_SMALL, hint_color, &hint);
             p.hits.add(PAD, y, NAV_W, LINE_H, Hit::Tab(tab));
             y += LINE_H;
@@ -1416,11 +1443,7 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             look.text,
             &e.name,
         );
-        let note_color = if e.alert {
-            look.accent_text
-        } else {
-            look.muted
-        };
+        let note_color = if e.alert { look.alert } else { look.muted };
         p.text(
             x + INSET_X,
             ry + 22.0,
@@ -1462,9 +1485,9 @@ fn name_and_note(p: &Paint, x: f64, y: f64, w: f64, name: &str, note: &str, colo
 fn row_light(p: &Paint, x: f64, y: f64, w: f64, h: f64, on: bool) {
     let look = p.look;
     if on {
-        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.chosen_fill());
+        draw::fill_round_rect(p.cr, x, y, w, h, look.small_radius, look.chosen_fill());
     } else if p.hovered(x, y, w, h) {
-        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.hover_fill());
+        draw::fill_round_rect(p.cr, x, y, w, h, look.small_radius, look.hover_fill());
     }
 }
 
@@ -1943,6 +1966,103 @@ fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) 
     }
 }
 
+fn draw_context_menu(p: &mut Paint, menu: &ContextMenu, width: f64, height: f64) {
+    if menu.items.is_empty() {
+        return;
+    }
+    const PAD_M: f64 = 6.0;
+    const ITEM_H: f64 = 32.0;
+    const SEP_H: f64 = 9.0;
+    const MARGIN: f64 = 4.0;
+    let sep_count = menu
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(i, it)| *i > 0 && it.separator_before)
+        .count();
+    let mh = menu.items.len() as f64 * ITEM_H + sep_count as f64 * SEP_H + PAD_M * 2.0;
+    let mut mw = 180.0_f64;
+    for it in &menu.items {
+        let tw = draw::measure(
+            p.cr,
+            &Text {
+                size: SIZE_BODY,
+                bold: false,
+                color: p.look.text,
+                text: it.label,
+            },
+        )
+        .0;
+        mw = mw.max((tw + 2.0 * PAD_M + 20.0).min(280.0));
+    }
+    let axis = |at: f64, len: f64, room: f64| {
+        let at = if at + len > room - MARGIN && at - len >= MARGIN {
+            at - len
+        } else {
+            at
+        };
+        at.min(room - len - MARGIN).max(MARGIN)
+    };
+    let mx = axis(menu.pos.0, mw, width);
+    let my = axis(menu.pos.1, mh, height);
+
+    p.hits.add(0.0, 0.0, width, height, Hit::MenuBackdrop);
+    p.hits.add(mx, my, mw, mh, Hit::MenuBg);
+
+    draw::fill_round_rect(p.cr, mx, my, mw, mh, p.look.corners, p.look.window_bg());
+    draw::stroke_round_rect(p.cr, mx, my, mw, mh, p.look.corners, p.look.edge);
+
+    let mut y = my + PAD_M;
+    for (i, it) in menu.items.iter().enumerate() {
+        if i > 0 && it.separator_before {
+            draw::hline(
+                p.cr,
+                mx + PAD_M + 4.0,
+                (y + SEP_H * 0.5).floor(),
+                mw - PAD_M * 2.0 - 8.0,
+                p.look.edge,
+            );
+            y += SEP_H;
+        }
+        let (rx, ry, rw, rh) = (mx + PAD_M, y, mw - PAD_M * 2.0, ITEM_H);
+        let lit = it.enabled
+            && match menu.selected {
+                Some(s) => s == i,
+                None => p.hovered(rx, ry, rw, rh),
+            };
+        if lit {
+            draw::fill_round_rect(
+                p.cr,
+                rx,
+                ry,
+                rw,
+                rh,
+                p.look.small_radius,
+                p.look.hover_fill(),
+            );
+        }
+        let col = if !it.enabled {
+            p.look.muted
+        } else if it.danger {
+            p.look.alert
+        } else {
+            p.look.text
+        };
+        let t = Text {
+            size: SIZE_BODY,
+            bold: false,
+            color: col,
+            text: it.label,
+        };
+        let th = draw::measure(p.cr, &t).1;
+        draw::text_max(p.cr, rx + 10.0, ry + (rh - th) * 0.5, rw - 20.0, &t);
+        if it.enabled {
+            p.hits.add(rx, ry, rw, rh, Hit::MenuItem(i, it.action));
+        }
+        y += ITEM_H;
+    }
+}
+
 pub fn render(
     cr: &Context,
     look: &Look,
@@ -1970,19 +2090,22 @@ pub fn render(
         let h = height - 2.0 * PAD;
         if !state.search.is_empty() {
             results(&mut p, state, facts, x, w, h);
-            return p.hits;
+        } else {
+            match state.tab {
+                Page::Processes => {
+                    let list_w = w - ASIDE_W - PAD;
+                    process_list(&mut p, state, facts, x, list_w, h);
+                    aside(&mut p, state, facts, x + list_w + PAD, h);
+                }
+                Page::Performance => performance(&mut p, state, facts, x, w),
+                Page::Startup | Page::Services | Page::History => {
+                    entry_list(&mut p, state, facts, x, w, h)
+                }
+                _ => settings_page(&mut p, state, facts, x, w, h),
+            }
         }
-        match state.tab {
-            Page::Processes => {
-                let list_w = w - ASIDE_W - PAD;
-                process_list(&mut p, state, facts, x, list_w, h);
-                aside(&mut p, state, facts, x + list_w + PAD, h);
-            }
-            Page::Performance => performance(&mut p, state, facts, x, w),
-            Page::Startup | Page::Services | Page::History => {
-                entry_list(&mut p, state, facts, x, w, h)
-            }
-            _ => settings_page(&mut p, state, facts, x, w, h),
+        if let Some(menu) = &state.menu {
+            draw_context_menu(&mut p, menu, width, height);
         }
         p.hits
     })
@@ -2424,5 +2547,32 @@ mod tests {
             let (x, y) = hits.center_of(hit).unwrap();
             assert_eq!(hits.at(x, y), Some(hit));
         }
+    }
+
+    #[test]
+    fn context_menu_blocks_background_clicks_and_clamps_inside_window() {
+        let (mut state, procs) = sample();
+        let firefox = state
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if state.groups[*i].name.as_ref() == "Firefox"))
+            .unwrap();
+        state.right_click(Some(Hit::Row(firefox)), (1270.0, 810.0), &procs);
+        assert!(state.menu.is_some());
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &state, f, 1280.0, 820.0, None)
+        });
+        assert_eq!(hits.at(10.0, 10.0), Some(Hit::MenuBackdrop));
+        let (mx, my, mw, mh, _) = hits
+            .rects
+            .iter()
+            .find(|r| r.4 == Hit::MenuBg)
+            .copied()
+            .expect("MenuBg rect");
+        assert!(mx + mw <= 1280.0 - 4.0);
+        assert!(my + mh <= 820.0 - 4.0);
+        assert!(hits.center_of(Hit::Search).is_some());
     }
 }

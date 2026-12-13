@@ -579,6 +579,10 @@ pub struct Core {
     /// Pending window menu request (`show_window_menu`): the mapped element and its output-logical
     /// screen position `(x, y)`.
     window_menu: Option<(stage::ElementId, (f64, f64))>,
+    /// Output where the pending window menu should open.
+    window_menu_output: Option<output::OutputId>,
+    /// Pending desktop context menu request (plain right-click on empty canvas).
+    desktop_menu: Option<(output::OutputId, (f64, f64))>,
     /// `xdg_toplevel` parents, (child, parent), from the adapter (`set_toplevel_parent`).
     toplevel_parents: Vec<(stage::ElementId, stage::ElementId)>,
     /// The centre of each app's last destroyed window (app_id lowercase), newest last, at most
@@ -695,6 +699,8 @@ impl Core {
                 key_bindings: input::keys::UserBindings::default(),
                 key_capture: None,
                 window_menu: None,
+                window_menu_output: None,
+                desktop_menu: None,
                 toplevel_parents: Vec::new(),
                 closed_windows: Vec::new(),
                 cluster_sort: arrange::ClusterSort::default(),
@@ -1099,6 +1105,19 @@ impl Core {
         })
     }
 
+    /// Whether `id` is a system password/keyring prompt (`infynitae-polkit`, `gcr-prompter`,
+    /// `pinentry*`) that should always open centred over the active view rather than beside a cluster.
+    pub fn is_system_prompt(&self, id: stage::ElementId) -> bool {
+        self.stage.meta(id).is_some_and(|m| {
+            m.app_id.as_deref().is_some_and(|a| {
+                a.eq_ignore_ascii_case("infynitae-polkit")
+                    || a.eq_ignore_ascii_case("gcr-prompter")
+                    || a.eq_ignore_ascii_case("gcr-ssh-askpass")
+                    || a.to_ascii_lowercase().starts_with("pinentry")
+            })
+        })
+    }
+
     /// Grants initial focus to `target` if the seat is eligible for initial activation (INV-INPUT-8, Section 5).
     pub fn grant_initial_focus(
         &mut self,
@@ -1331,9 +1350,33 @@ impl Core {
         self.window_menu
     }
 
+    /// Output of the pending window menu request, if any.
+    pub fn window_menu_output(&self) -> Option<output::OutputId> {
+        self.window_menu_output
+    }
+
     /// Collects and clears the pending window menu request (`show_window_menu`).
     pub fn take_window_menu(&mut self) -> Option<(stage::ElementId, (f64, f64))> {
+        self.window_menu_output = None;
         self.window_menu.take()
+    }
+
+    /// Collects and clears the pending window menu request along with its target output.
+    pub fn take_window_menu_with_output(
+        &mut self,
+    ) -> Option<(stage::ElementId, (f64, f64), Option<output::OutputId>)> {
+        let out = self.window_menu_output.take();
+        self.window_menu.take().map(|(id, pos)| (id, pos, out))
+    }
+
+    /// Pending desktop context menu request (plain right-click on empty canvas), if any.
+    pub fn desktop_menu(&self) -> Option<(output::OutputId, (f64, f64))> {
+        self.desktop_menu
+    }
+
+    /// Collects and clears the pending desktop context menu request.
+    pub fn take_desktop_menu(&mut self) -> Option<(output::OutputId, (f64, f64))> {
+        self.desktop_menu.take()
     }
 
     /// The output the pointer is currently located on, if any.

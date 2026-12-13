@@ -27,32 +27,7 @@ impl Shell {
         w: f64,
         h: f64,
     ) -> Option<Rect> {
-        if self.ask.ask.on {
-            return Some(crate::ask::draw(cr, &self.theme, &self.ask.ask, (w, h)));
-        }
-        if let (Some(wm), Some(r)) = (self.window_menu, self.window_menu_rect(w, h)) {
-            let cx = self.cx(Size::M, None, false);
-            let sel = self
-                .selected
-                .filter(|(c, _)| self.keyboard && *c == 0)
-                .map(|(_, h)| h);
-            let ptr = self.pointers.get(&output).copied().or(self.pointer);
-            let mut hits = Hits::new(ptr, sel);
-            let rows = wm.items().map(|(_, label, checked)| (label, checked));
-            crate::menu::draw(cr, &cx, &mut hits, r, &rows);
-            *self.frame.borrow_mut() = vec![(0, r, hits)];
-            return Some(r);
-        }
-        if self.shortcuts.open {
-            let cx = self.cx(Size::M, None, false);
-            let sel = self
-                .selected
-                .filter(|(c, _)| self.keyboard && *c == 0)
-                .map(|(_, h)| h);
-            let ptr = self.pointers.get(&output).copied().or(self.pointer);
-            let mut hits = Hits::new(ptr, sel);
-            let r =
-                crate::shortcuts::draw(cr, &cx, &self.shortcuts, &self.cfg.keys, w, h, &mut hits);
+        let store_menu_frame = |r: Rect, hits: Hits| {
             let frame = vec![(0, r, hits)];
             self.frames.borrow_mut().insert(
                 output,
@@ -65,18 +40,77 @@ impl Shell {
             *self.frame.borrow_mut() = frame;
             self.frame_scroll.set(0.0);
             self.frame_screen.set((w, h));
+        };
+        if self.ask.ask.on {
+            let ask_r = crate::ask::draw(cr, &self.theme, &self.ask.ask, (w, h));
+            if let (Some(tm), Some(mr)) = (self.text_menu, self.text_menu_rect(w, h)) {
+                let cx = self.cx(Size::M, None, false);
+                let sel = self
+                    .selected
+                    .filter(|(c, _)| self.keyboard && *c == 0)
+                    .map(|(_, h)| h);
+                let ptr = self.pointers.get(&output).copied().or(self.pointer);
+                let mut hits = Hits::new(ptr, sel);
+                let items = tm.items();
+                crate::menu::draw_items(cr, &cx, &mut hits, mr, &items);
+                store_menu_frame(mr, hits);
+            }
+            return Some(ask_r);
+        }
+        if let (Some(wm), Some(r)) = (self.window_menu, self.window_menu_rect(w, h)) {
+            let cx = self.cx(Size::M, None, false);
+            let sel = self
+                .selected
+                .filter(|(c, _)| self.keyboard && *c == 0)
+                .map(|(_, h)| h);
+            let ptr = self.pointers.get(&output).copied().or(self.pointer);
+            let mut hits = Hits::new(ptr, sel);
+            let items = wm.menu_items();
+            crate::menu::draw_items(cr, &cx, &mut hits, r, &items);
+            store_menu_frame(r, hits);
+            return Some(r);
+        }
+        if let (Some(_dm), Some(r)) = (self.desktop_menu, self.desktop_menu_rect(w, h)) {
+            let cx = self.cx(Size::M, None, false);
+            let sel = self
+                .selected
+                .filter(|(c, _)| self.keyboard && *c == 0)
+                .map(|(_, h)| h);
+            let ptr = self.pointers.get(&output).copied().or(self.pointer);
+            let mut hits = Hits::new(ptr, sel);
+            crate::menu::draw_items(cr, &cx, &mut hits, r, DesktopMenu::items());
+            store_menu_frame(r, hits);
+            return Some(r);
+        }
+        if self.shortcuts.open {
+            let cx = self.cx(Size::M, None, false);
+            let sel = self
+                .selected
+                .filter(|(c, _)| self.keyboard && *c == 0)
+                .map(|(_, h)| h);
+            let ptr = self.pointers.get(&output).copied().or(self.pointer);
+            let mut hits = Hits::new(ptr, sel);
+            let r =
+                crate::shortcuts::draw(cr, &cx, &self.shortcuts, &self.cfg.keys, w, h, &mut hits);
+            store_menu_frame(r, hits);
             return Some(r);
         }
         if let Some(idx) = self.open {
-            return Some(self.draw_panel(
-                output,
-                cr,
-                w,
-                h,
-                &self.panels[idx],
-                self.panel_scroll,
-                true,
-            ));
+            let panel_r =
+                self.draw_panel(output, cr, w, h, &self.panels[idx], self.panel_scroll, true);
+            if let (Some(tm), Some(mr)) = (self.text_menu, self.text_menu_rect(w, h)) {
+                let cx = self.cx(Size::M, None, false);
+                let sel = self
+                    .selected
+                    .filter(|(c, _)| self.keyboard && *c == 0)
+                    .map(|(_, h)| h);
+                let ptr = self.pointers.get(&output).copied().or(self.pointer);
+                let mut hits = Hits::new(ptr, sel);
+                let items = tm.items();
+                crate::menu::draw_items(cr, &cx, &mut hits, mr, &items);
+                store_menu_frame(mr, hits);
+            }
+            return Some(panel_r);
         }
         if let Some(c) = &self.closing {
             let ps = c.transient.as_ref().or_else(|| self.panels.get(c.idx))?;

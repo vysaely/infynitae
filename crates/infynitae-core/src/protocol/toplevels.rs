@@ -41,6 +41,7 @@ impl Core {
             s[..end].to_owned()
         };
         let was_notification = self.is_notification(id);
+        let was_prompt = self.is_system_prompt(id);
         let was_on_top = self.stage.is_above(id);
         self.stage
             .set_meta(
@@ -57,6 +58,14 @@ impl Core {
             && self.stage.mapped(id).is_some()
             && let Some(tree) = self.stage.tree(id).cloned()
             && let Some(at) = self.notification_anchor(id, &tree)
+        {
+            self.place_by_shell(id, at, &mut out)?;
+        }
+        if !was_prompt
+            && self.is_system_prompt(id)
+            && self.stage.mapped(id).is_some()
+            && let Some(tree) = self.stage.tree(id).cloned()
+            && let Some(at) = self.system_prompt_anchor(&tree)
         {
             self.place_by_shell(id, at, &mut out)?;
         }
@@ -614,6 +623,7 @@ impl Core {
         self.frame_liveness.destroyed(id);
         if self.window_menu.as_ref().is_some_and(|m| m.0 == id) {
             self.window_menu = None;
+            self.window_menu_output = None;
         }
         let live: Vec<ElementId> = self.focusable_elements();
         fx.extend(self.lose_focus_target(id, &live));
@@ -770,8 +780,8 @@ impl Core {
                 .saturating_mul(Q16_ONE),
         };
         let output = self
-            .pointer_output()
-            .or_else(|| self.clock_output_of(id))
+            .clock_output_of(id)
+            .or_else(|| self.pointer_output())
             .or_else(|| self.outputs.first().map(|o| o.id));
         let pos = output
             .and_then(|o| self.view(o))
@@ -781,6 +791,7 @@ impl Core {
             })
             .unwrap_or((f64::from(location.x), f64::from(location.y)));
         self.window_menu = Some((id, pos));
+        self.window_menu_output = output;
     }
 
     /// The effect that ends a client's popup grab made with the press its window menu opened on

@@ -543,8 +543,20 @@ static void load_theme_config(LockApp *app) {
     }
 }
 
-static void draw_sharp_rect(cairo_t *cr, double x, double y, double w, double h) {
-    cairo_rectangle(cr, round(x) + 0.5, round(y) + 0.5, round(w) - 1.0, round(h) - 1.0);
+/* A rectangle rounded by the small corner (square at 0), at most half-height, as the current path. */
+static void scene_rect(cairo_t *cr, const LockApp *app, double x, double y, double w, double h) {
+    double r = app->small_corners;
+    if (r <= 0) {
+        cairo_rectangle(cr, x, y, w, h);
+        return;
+    }
+    if (r > h / 2) r = h / 2;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
+    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
+    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
 }
 
 /* Draws `text` centered at `(cx, cy)` using exact Pango sub-pixel extents, at `size_px` in pixels.
@@ -676,8 +688,10 @@ static void osk_draw(cairo_t *cr, PangoLayout *layout, const LockApp *app, const
     for (int i = 0; i < n; i++) {
         bool pressed = app->osk_pressed == i && app->osk_pressed_output == output;
         bool lit = keys[i].kind == OSK_SHIFT && app->osk_shift;
+        double kx = round(keys[i].x), ky = round(keys[i].y);
+        double kw = round(keys[i].w), kh = round(keys[i].h);
         cairo_set_source_rgba(cr, app->surface_rgb[0], app->surface_rgb[1], app->surface_rgb[2], 0.96);
-        cairo_rectangle(cr, round(keys[i].x), round(keys[i].y), round(keys[i].w), round(keys[i].h));
+        scene_rect(cr, app, kx, ky, kw, kh);
         cairo_fill_preserve(cr);
         if (pressed || lit)
             cairo_set_source_rgba(cr, app->border_act_rgb[0], app->border_act_rgb[1], app->border_act_rgb[2], pressed ? 0.22 : 0.16);
@@ -690,7 +704,7 @@ static void osk_draw(cairo_t *cr, PangoLayout *layout, const LockApp *app, const
         else
             cairo_set_source_rgba(cr, app->border_inact_rgb[0], app->border_inact_rgb[1], app->border_inact_rgb[2], app->edge_alpha);
         cairo_set_line_width(cr, 1.0);
-        draw_sharp_rect(cr, keys[i].x, keys[i].y, keys[i].w, keys[i].h);
+        scene_rect(cr, app, kx + 0.5, ky + 0.5, kw - 1.0, kh - 1.0);
         cairo_stroke(cr);
 
         char label[8];
@@ -811,22 +825,6 @@ static const struct wl_touch_listener touch_listener = {
     .frame = touch_frame,
     .cancel = touch_cancel,
 };
-
-/* A rectangle rounded by the small corner (square at 0), at most half-height, as the current path. */
-static void scene_rect(cairo_t *cr, const LockApp *app, double x, double y, double w, double h) {
-    double r = app->small_corners;
-    if (r <= 0) {
-        cairo_rectangle(cr, x, y, w, h);
-        return;
-    }
-    if (r > h / 2) r = h / 2;
-    cairo_new_sub_path(cr);
-    cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-    cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-    cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-    cairo_close_path(cr);
-}
 
 /* The background at w x h: the blurred wallpaper scaled to cover the screen and darkened toward
  * CANVAS_COLOR, or the canvas colour alone. Drawn once per screen size, not per key press. */

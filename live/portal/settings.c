@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define APPEARANCE "org.freedesktop.appearance"
 #define SETTINGS_IFACE "org.freedesktop.impl.portal.Settings"
@@ -88,21 +89,65 @@ static gboolean config_value(const char *text, const char *key, char *out, size_
     return found;
 }
 
+static gchar *resolve_look_path(void) {
+    const char *cache = g_getenv("XDG_CACHE_HOME");
+    if (cache && *cache) return g_build_filename(cache, "infynitae", "look", NULL);
+    return g_build_filename(g_get_home_dir(), ".cache", "infynitae", "look", NULL);
+}
+
 void portal_appearance_read(const char *config_path, PortalAppearance *out) {
     out->color_scheme = 1; /* COLOR_SCHEME's default: prefer-dark */
     parse_hex("#7aa2f7", out->accent);
     out->contrast = 0;
+    gboolean has_scheme = FALSE;
+    gboolean has_config_accent = FALSE;
+    gboolean non_yours_scheme = FALSE;
     gchar *text = NULL;
-    if (!config_path || !g_file_get_contents(config_path, &text, NULL, NULL)) return;
-    char v[128];
-    if (config_value(text, "COLOR_SCHEME", v, sizeof(v))) {
-        if (strcmp(v, "prefer-light") == 0 || strcmp(v, "light") == 0) out->color_scheme = 2;
-        else if (strcmp(v, "default") == 0 || strcmp(v, "none") == 0) out->color_scheme = 0;
-        else out->color_scheme = 1;
+    if (config_path && g_file_get_contents(config_path, &text, NULL, NULL)) {
+        char v[128];
+        if (config_value(text, "COLOR_SCHEME", v, sizeof(v))) {
+            has_scheme = TRUE;
+            if (strcmp(v, "prefer-light") == 0 || strcmp(v, "light") == 0) out->color_scheme = 2;
+            else if (strcmp(v, "default") == 0 || strcmp(v, "none") == 0) out->color_scheme = 0;
+            else out->color_scheme = 1;
+        }
+        if (config_value(text, "THEME_SCHEME", v, sizeof(v)) && *v && strcmp(v, "yours") != 0)
+            non_yours_scheme = TRUE;
+        double rgb[3];
+        if (config_value(text, "ACCENT", v, sizeof(v)) && parse_hex(v, rgb)) {
+            memcpy(out->accent, rgb, sizeof(rgb));
+            has_config_accent = TRUE;
+        }
+        g_free(text);
     }
-    double rgb[3];
-    if (config_value(text, "ACCENT", v, sizeof(v)) && parse_hex(v, rgb)) memcpy(out->accent, rgb, sizeof(rgb));
-    g_free(text);
+
+    /* When reading the session's own config, prefer the resolved LOOK_ACCENT from
+     * ~/.cache/infynitae/look when a built scheme/wallpaper accent is active or the look cache is
+     * at least as new as config (keeps standalone `--appearance FILE` fixtures isolated). */
+    gchar *user_cfg = g_build_filename(g_get_home_dir(), ".config", "infynitae", "config", NULL);
+    gboolean is_user_cfg = config_path && strcmp(config_path, user_cfg) == 0;
+    g_free(user_cfg);
+    if (!is_user_cfg) return;
+
+    gchar *look_path = resolve_look_path();
+    struct stat st_look, st_cfg;
+    gboolean have_look = (stat(look_path, &st_look) == 0);
+    gboolean look_current = have_look && (stat(config_path, &st_cfg) != 0 || st_look.st_mtime >= st_cfg.st_mtime);
+    if (have_look && (!has_config_accent || non_yours_scheme || look_current)) {
+        gchar *ltext = NULL;
+        if (g_file_get_contents(look_path, &ltext, NULL, NULL)) {
+            char v[128];
+            double rgb[3];
+            if (config_value(ltext, "LOOK_ACCENT", v, sizeof(v)) && parse_hex(v, rgb))
+                memcpy(out->accent, rgb, sizeof(rgb));
+            if (!has_scheme && config_value(ltext, "LOOK_CARD", v, sizeof(v)) && parse_hex(v, rgb)) {
+                double lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                out->color_scheme = (lum >= 0.5) ? 2 : 1;
+            }
+            g_free(ltext);
+        }
+    }
+    g_free(look_path);
 }
 
 static GVariant *appearance_value(const PortalAppearance *a, const char *key) {

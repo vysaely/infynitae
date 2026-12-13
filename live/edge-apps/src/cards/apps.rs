@@ -1279,16 +1279,13 @@ impl Card for SearchCard {
             Event::Press {
                 hit: H_SEARCH_FIELD,
                 button: Button::Right,
-                ..
+                at,
             } => {
-                if self.query.is_empty() {
-                    false
-                } else {
-                    // the panel's query too, or the next letter brings the old text back
-                    self.query.clear();
-                    out.push(Action::SetQuery(String::new()));
-                    true
-                }
+                out.push(Action::OpenTextMenu {
+                    at: (at.0.round() as i32, at.1.round() as i32),
+                    has_text: !self.query.is_empty(),
+                });
+                true
             }
             // Enter with nothing selected: the first result
             Event::Enter => {
@@ -1398,6 +1395,12 @@ fn is_safe_dbus_token(s: &str) -> bool {
 fn dbus_activate_cmd(bus: &str, path: &str) -> String {
     format!(
         "dbus-send --session --type=method_call --dest='{bus}' '{path}' org.kde.StatusNotifierItem.Activate int32:0 int32:0"
+    )
+}
+
+fn dbus_context_menu_cmd(bus: &str, path: &str) -> String {
+    format!(
+        "dbus-send --session --type=method_call --dest='{bus}' '{path}' org.kde.StatusNotifierItem.ContextMenu int32:0 int32:0"
     )
 }
 
@@ -1828,7 +1831,7 @@ impl Card for BackgroundCard {
 
     fn event(&mut self, ev: &Event, cx: &Cx, out: &mut Vec<Action>) -> bool {
         match ev {
-            // a right click: the app's own menu and its card, in the panel's place
+            // a right click: the app's own menu and its card, in the panel's place; or StatusNotifierItem.ContextMenu when no dbusmenu path is exposed
             Event::Press {
                 hit,
                 button: Button::Right,
@@ -1838,11 +1841,19 @@ impl Card for BackgroundCard {
                     return false;
                 };
                 let words = tray_words(item, cx.apps);
-                if words.is_empty() {
-                    return false;
+                if !words.is_empty() {
+                    out.push(Action::ShowCards(words));
+                    return true;
                 }
-                out.push(Action::ShowCards(words));
-                true
+                if item.can_activate() {
+                    out.push(Action::Run(dbus_context_menu_cmd(
+                        &item.bus_name,
+                        &item.obj_path,
+                    )));
+                    out.push(Action::ClosePanel);
+                    return true;
+                }
+                false
             }
             Event::Scroll { dy, .. } => {
                 let (total_h, cap_h) = self.bounds();
@@ -1860,7 +1871,25 @@ impl Card for BackgroundCard {
                 let Some(item) = d.items.get(idx) else {
                     return false;
                 };
-                if !self.is_item_visible(idx) || !item.can_activate() {
+                if !self.is_item_visible(idx) {
+                    return false;
+                }
+                if item.item_is_menu {
+                    let words = tray_words(item, cx.apps);
+                    if !words.is_empty() {
+                        out.push(Action::ShowCards(words));
+                        return true;
+                    }
+                    if item.can_activate() {
+                        out.push(Action::Run(dbus_context_menu_cmd(
+                            &item.bus_name,
+                            &item.obj_path,
+                        )));
+                        out.push(Action::ClosePanel);
+                        return true;
+                    }
+                }
+                if !item.can_activate() {
                     return false;
                 }
                 out.push(Action::Run(dbus_activate_cmd(
@@ -2468,9 +2497,9 @@ mod tests {
                 Action::ClosePanel,
             ]
         );
-        // Right click and scrolling when <= 6 items return false.
+        // Right click without a dbusmenu path falls back to StatusNotifierItem.ContextMenu.
         let mut out = Vec::new();
-        assert!(!card.event(
+        assert!(card.event(
             &Event::Press {
                 hit: 0,
                 button: Button::Right,
@@ -2479,6 +2508,41 @@ mod tests {
             &cx,
             &mut out
         ));
+        assert_eq!(
+            out,
+            vec![
+                Action::Run(
+                    "dbus-send --session --type=method_call --dest=':1.42' '/org/ayatana/NotificationItem/discord' org.kde.StatusNotifierItem.ContextMenu int32:0 int32:0".into()
+                ),
+                Action::ClosePanel,
+            ]
+        );
+        // ItemIsMenu left-click opens the tray menu (or ContextMenu when no dbusmenu path).
+        let mut menu_only = parsed.clone();
+        menu_only.items[0].item_is_menu = true;
+        assert!(card.apply("background", &menu_only as &dyn Any));
+        out.clear();
+        assert!(card.event(
+            &Event::Press {
+                hit: 0,
+                button: Button::Left,
+                at: (0.0, 0.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert_eq!(
+            out,
+            vec![
+                Action::Run(
+                    "dbus-send --session --type=method_call --dest=':1.42' '/org/ayatana/NotificationItem/discord' org.kde.StatusNotifierItem.ContextMenu int32:0 int32:0".into()
+                ),
+                Action::ClosePanel,
+            ]
+        );
+        // Restore original fixture before scroll check.
+        assert!(card.apply("background", &parsed as &dyn Any));
+        out.clear();
         assert!(!card.event(
             &Event::Scroll {
                 hit: None,

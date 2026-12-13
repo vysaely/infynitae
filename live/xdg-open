@@ -16,5 +16,8 @@ elif [ -x /usr/bin/xdg-open ]; then
     exec /usr/bin/xdg-open "$@"
 else
     echo "No suitable opener found (gio or /usr/bin/xdg-open)" >&2
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a Infynitae "Cannot open file or link" "Install glib2 (gio) or xdg-utils." 2>/dev/null || true
+    fi
     exit 1
 fi

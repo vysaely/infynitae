@@ -1123,6 +1123,70 @@ fn show_window_menu_emits_ipc_event_and_window_menu_commands_apply() {
     assert_eq!(r5.get("ok"), Some(&Value::Bool(true)));
 }
 
+#[test]
+fn desktop_menu_emits_immediately_even_during_refresh_batching() {
+    use infynitae_core::PhysicalEvent;
+    use infynitae_core::input::bindings::Modifiers;
+    let (mut core, mut input, shell, mut outputs) = Core::new(PersistedCameras::default());
+    let (o, _) = core
+        .output_connected(
+            &mut outputs,
+            OutputDescriptor {
+                key: OutputKey {
+                    device: "test".into(),
+                    connector: "HDMI-A-1".into(),
+                    make: "Test".into(),
+                    model: "Test".into(),
+                    serial: None,
+                },
+                mode: (1920, 1080),
+                transform: Transform::Normal,
+                scale_120: 120,
+                refresh_mhz: 60_000,
+            },
+        )
+        .unwrap();
+    let _ = core.render_list(o);
+    let mut server = ShellServer::new(shell, Arc::new(|| {}));
+    server.set_refresh_every(Duration::from_secs(60));
+    let mut sub = connect(&mut server);
+    let reply = sub.reply(&mut server, &mut core, r#"{"id":1,"cmd":"subscribe"}"#);
+    assert_eq!(reply.get("ok"), Some(&Value::Bool(true)));
+
+    // Move pointer onto empty canvas and right-click
+    core.physical_input_vec(
+        &mut input,
+        PhysicalEvent::PointerMotion {
+            delta: (10.0, 20.0),
+            delta_unaccel: (10.0, 20.0),
+            time_us: 1_000,
+        },
+    )
+    .unwrap();
+    core.physical_input_vec(
+        &mut input,
+        PhysicalEvent::PointerButton {
+            button: 0x111,
+            pressed: true,
+            modifiers: Modifiers::default(),
+            time_us: 2_000,
+        },
+    )
+    .unwrap();
+    assert!(core.desktop_menu().is_some());
+    let is_dm = |e: &Value| e.get("event").and_then(Value::as_str) == Some("desktop_menu");
+    let ev = sub
+        .read_until(&mut server, &mut core, |got| got.iter().any(is_dm))
+        .into_iter()
+        .find(is_dm)
+        .unwrap();
+    assert_eq!(ev.get("output").and_then(Value::as_str), Some("HDMI-A-1"));
+    assert_eq!(
+        ev.get("position").map(Value::to_json).as_deref(),
+        Some("[970,560]")
+    );
+}
+
 /// `arrange` (2026-11-21): a layout by name for the cluster of the window named; an unknown
 /// layout (spiral was removed on 2026-11-28, grid on 2026-11-29) is an invalid request and moves
 /// nothing.

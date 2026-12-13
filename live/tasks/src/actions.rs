@@ -84,6 +84,20 @@ pub fn copy(text: &str) -> Result<(), String> {
     start(c, "wl-copy")
 }
 
+/// Reads plain text from the clipboard through wl-paste. The window waits for it, so an app that
+/// never answers is given one second.
+pub fn paste() -> Result<String, String> {
+    let out = Command::new("timeout")
+        .args(["1", "wl-paste", "--no-newline", "--type", "text"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not read clipboard: {e}"))?;
+    if !out.status.success() {
+        return Err("Nothing to paste from clipboard".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// The folder of the program `pid` runs.
 pub fn program_folder(proc_dir: &Path, pid: u32) -> Result<PathBuf, String> {
     let exe = std::fs::read_link(proc_dir.join(pid.to_string()).join("exe")).map_err(|_| {

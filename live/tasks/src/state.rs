@@ -135,6 +135,42 @@ pub enum Signal {
     Kill,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextAction {
+    ToggleExpand,
+    OpenFolder,
+    CopyCommand,
+    End,
+    Kill,
+    TextCopy,
+    TextPaste,
+    TextClear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextTarget {
+    Search,
+    Setting(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContextItem {
+    pub label: &'static str,
+    pub action: ContextAction,
+    pub enabled: bool,
+    pub danger: bool,
+    pub separator_before: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextMenu {
+    pub pos: (f64, f64),
+    pub items: Vec<ContextItem>,
+    pub selected: Option<usize>,
+    pub hovered: Option<usize>,
+    pub text_target: Option<TextTarget>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// the signal, the app's name, and each process as (pid, start)
@@ -142,6 +178,12 @@ pub enum Effect {
     OpenFolder(u32),
     /// give the process (pid, start) this nice value
     Lower(u32, u64, i32),
+    /// copy plain text to the clipboard
+    Copy(String),
+    /// copy the chosen process's command line to the clipboard
+    CopyCommand,
+    /// paste plain text from the clipboard into the active search or setting text box
+    PasteText(TextTarget),
     /// read the list of the tab just opened
     Load(Page),
     /// read the config, for a Settings page or the search
@@ -219,6 +261,12 @@ pub enum Hit {
     /// give the shortcut in [`State::conflict`] its keys, and the other one this one's
     Swap,
     Run(Act),
+    /// the sidebar search box (for right-click text context menu)
+    Search,
+    /// context menu backdrop and card background (prevent click bleed-through)
+    MenuBackdrop,
+    MenuBg,
+    MenuItem(usize, ContextAction),
     /// an index into [`State::screens`], the field, and an index into its choices
     Screen(usize, Field, usize),
 }
@@ -235,6 +283,10 @@ pub struct Conflict {
 pub enum Press {
     Up,
     Down,
+    Home,
+    End,
+    Tab { shift: bool },
+    Menu,
     PageUp,
     PageDown,
     Enter,
@@ -303,6 +355,10 @@ pub struct State {
     pub screens: Option<Vec<Screen>>,
     /// the unit the Services page scrolls to once its list is read
     pub wanted_unit: Option<String>,
+    /// right-click or Menu-key context menu (process row or text field)
+    pub menu: Option<ContextMenu>,
+    /// layout anchor for Menu / Shift+F10
+    pub menu_anchor: Option<(f64, f64)>,
 }
 
 fn by(column: Column, a: &Group, b: &Group) -> Ordering {
@@ -369,6 +425,8 @@ impl State {
             about: None,
             screens: None,
             wanted_unit: None,
+            menu: None,
+            menu_anchor: None,
         }
     }
 
@@ -382,10 +440,17 @@ impl State {
             self.lines.retain(|k, _| live.contains(k));
         }
         self.groups = groups;
+        let target = (self.selected.clone(), self.chosen);
         if !procs.iter().any(|p| Some((p.pid, p.start)) == self.chosen) {
             self.chosen = None;
         }
         self.arrange();
+        // A process menu acts on the selection, so it closes when what it was opened on ends.
+        if self.menu.as_ref().is_some_and(|m| m.text_target.is_none())
+            && target != (self.selected.clone(), self.chosen)
+        {
+            self.menu = None;
+        }
         self.sort_table(procs);
         if !self.search.is_empty() {
             self.find(procs);
@@ -882,8 +947,355 @@ impl State {
         }
     }
 
+    /// The control the Menu key opens a menu on.
+    pub fn menu_key_hit(&self, procs: &[Proc]) -> Option<Hit> {
+        let chosen = |i: usize| {
+            procs
+                .get(i)
+                .is_some_and(|p| Some((p.pid, p.start)) == self.chosen)
+        };
+        if let Some((key, _)) = self.typing {
+            Some(Hit::Type(key))
+        } else if !self.search.is_empty() {
+            Some(Hit::Search)
+        } else if self.table_on {
+            let at = self.table.iter().position(|&i| chosen(i))?;
+            Some(Hit::TableRow(at))
+        } else {
+            self.rows
+                .iter()
+                .position(|r| matches!(r, Row::Proc(i) if chosen(*i)))
+                .or_else(|| self.selected_row())
+                .map(Hit::Row)
+        }
+    }
+
+    /// Opens a context menu for a right-click at `pos` on `hit`.
+    pub fn right_click(&mut self, hit: Option<Hit>, pos: (f64, f64), procs: &[Proc]) {
+        self.message = None;
+        self.confirm = None;
+        match hit {
+            Some(Hit::Row(r)) => match self.rows.get(r).copied() {
+                Some(Row::Group(i)) => {
+                    let key = self.groups[i].key.clone();
+                    let multi = self.groups[i].procs.len() > 1;
+                    let own = self.groups[i].own;
+                    let can_end = Self::may_end(&self.groups[i]);
+                    let has_procs = !self.groups[i].procs.is_empty();
+                    let expanded = self.open.as_ref() == Some(&key);
+                    self.selected = Some(key);
+                    self.chosen = None;
+                    let mut items = Vec::new();
+                    if multi {
+                        items.push(ContextItem {
+                            label: if expanded {
+                                "Hide processes"
+                            } else {
+                                "Show processes"
+                            },
+                            action: ContextAction::ToggleExpand,
+                            enabled: true,
+                            danger: false,
+                            separator_before: false,
+                        });
+                    }
+                    items.push(ContextItem {
+                        label: "Open folder",
+                        action: ContextAction::OpenFolder,
+                        enabled: own && has_procs,
+                        danger: false,
+                        separator_before: false,
+                    });
+                    items.push(ContextItem {
+                        label: "End",
+                        action: ContextAction::End,
+                        enabled: can_end,
+                        danger: false,
+                        separator_before: true,
+                    });
+                    items.push(ContextItem {
+                        label: "Kill",
+                        action: ContextAction::Kill,
+                        enabled: can_end,
+                        danger: true,
+                        separator_before: false,
+                    });
+                    self.menu = Some(ContextMenu {
+                        pos,
+                        items,
+                        selected: None,
+                        hovered: None,
+                        text_target: None,
+                    });
+                }
+                Some(Row::Proc(i)) => {
+                    self.selected = self.open.clone();
+                    self.chosen = procs.get(i).map(|p| (p.pid, p.start));
+                    self.open_proc_menu(pos);
+                }
+                Some(Row::Head(_)) | None => self.menu = None,
+            },
+            Some(Hit::TableRow(r)) => {
+                if let Some(&at) = self.table.get(r) {
+                    self.choose(at, procs);
+                    self.open_proc_menu(pos);
+                } else {
+                    self.menu = None;
+                }
+            }
+            Some(Hit::Search) => self.open_text_menu(TextTarget::Search, pos),
+            Some(Hit::Type(key)) => {
+                if self.typing.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let now = self.config.as_ref().map(|c| c.value(key).to_string());
+                    self.typing = now.map(|v| (key, v));
+                }
+                if self.typing.is_some() {
+                    self.open_text_menu(TextTarget::Setting(key), pos);
+                }
+            }
+            _ => self.menu = None,
+        }
+    }
+
+    fn open_proc_menu(&mut self, pos: (f64, f64)) {
+        let own = self.selected_group().is_some_and(|g| g.own);
+        let can_end = self.selected_group().is_some_and(Self::may_end);
+        self.menu = Some(ContextMenu {
+            pos,
+            items: vec![
+                ContextItem {
+                    label: "Open folder",
+                    action: ContextAction::OpenFolder,
+                    enabled: own && (self.chosen.is_some() || self.selected_group().is_some()),
+                    danger: false,
+                    separator_before: false,
+                },
+                ContextItem {
+                    label: "Copy command",
+                    action: ContextAction::CopyCommand,
+                    enabled: self.chosen.is_some(),
+                    danger: false,
+                    separator_before: false,
+                },
+                ContextItem {
+                    label: "End",
+                    action: ContextAction::End,
+                    enabled: can_end,
+                    danger: false,
+                    separator_before: true,
+                },
+                ContextItem {
+                    label: "Kill",
+                    action: ContextAction::Kill,
+                    enabled: can_end,
+                    danger: true,
+                    separator_before: false,
+                },
+            ],
+            selected: None,
+            hovered: None,
+            text_target: None,
+        });
+    }
+
+    fn open_text_menu(&mut self, target: TextTarget, pos: (f64, f64)) {
+        let has_text = match target {
+            TextTarget::Search => !self.search.is_empty(),
+            TextTarget::Setting(key) => self
+                .typing
+                .as_ref()
+                .is_some_and(|(k, v)| *k == key && !v.is_empty()),
+        };
+        self.menu = Some(ContextMenu {
+            pos,
+            items: vec![
+                ContextItem {
+                    label: "Copy",
+                    action: ContextAction::TextCopy,
+                    enabled: has_text,
+                    danger: false,
+                    separator_before: false,
+                },
+                ContextItem {
+                    label: "Paste",
+                    action: ContextAction::TextPaste,
+                    enabled: true,
+                    danger: false,
+                    separator_before: false,
+                },
+                ContextItem {
+                    label: "Clear",
+                    action: ContextAction::TextClear,
+                    enabled: has_text,
+                    danger: false,
+                    separator_before: true,
+                },
+            ],
+            selected: None,
+            hovered: None,
+            text_target: Some(target),
+        });
+    }
+
+    pub fn apply_paste(&mut self, target: TextTarget, text: &str, procs: &[Proc]) -> Vec<Effect> {
+        let clean: String = text.chars().filter(|c| !c.is_control()).take(256).collect();
+        if clean.is_empty() {
+            return Vec::new();
+        }
+        match target {
+            TextTarget::Search => {
+                self.search.push_str(&clean);
+                self.searched(procs)
+            }
+            TextTarget::Setting(key) => {
+                if let Some((k, v)) = &mut self.typing {
+                    if *k == key {
+                        v.push_str(&clean);
+                    }
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn run_menu_action(&mut self, action: ContextAction, procs: &[Proc]) -> Vec<Effect> {
+        let target = self.menu.take().and_then(|m| m.text_target);
+        match action {
+            ContextAction::ToggleExpand => {
+                if let Some(key) = self.selected.clone() {
+                    self.open_or_close(key);
+                }
+                Vec::new()
+            }
+            ContextAction::OpenFolder => self
+                .chosen
+                .map(|(pid, _)| pid)
+                .or_else(|| {
+                    self.selected_group()
+                        .and_then(|g| g.procs.first())
+                        .map(|&i| procs[i].pid)
+                })
+                .map(Effect::OpenFolder)
+                .into_iter()
+                .collect(),
+            ContextAction::CopyCommand => vec![Effect::CopyCommand],
+            ContextAction::End => self
+                .selected
+                .as_ref()
+                .and_then(|k| self.signal(Signal::End, k, procs))
+                .into_iter()
+                .collect(),
+            ContextAction::Kill => {
+                self.ask_kill();
+                Vec::new()
+            }
+            ContextAction::TextCopy => match target {
+                Some(TextTarget::Search) if !self.search.is_empty() => {
+                    vec![Effect::Copy(self.search.clone())]
+                }
+                Some(TextTarget::Setting(key)) => self
+                    .typing
+                    .as_ref()
+                    .filter(|(k, v)| *k == key && !v.is_empty())
+                    .map(|(_, v)| Effect::Copy(v.clone()))
+                    .into_iter()
+                    .collect(),
+                _ => Vec::new(),
+            },
+            ContextAction::TextPaste => target.map(Effect::PasteText).into_iter().collect(),
+            ContextAction::TextClear => match target {
+                Some(TextTarget::Search) => {
+                    self.search.clear();
+                    self.searched(procs)
+                }
+                Some(TextTarget::Setting(key)) => {
+                    if let Some((k, v)) = &mut self.typing {
+                        if *k == key {
+                            v.clear();
+                        }
+                    }
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+        }
+    }
+
+    fn menu_key(&mut self, press: Press, procs: &[Proc]) -> Vec<Effect> {
+        let Some(menu) = self.menu.as_mut() else {
+            return Vec::new();
+        };
+        if press == Press::Escape {
+            self.menu = None;
+            return Vec::new();
+        }
+        let usable: Vec<usize> = (0..menu.items.len())
+            .filter(|&i| menu.items[i].enabled)
+            .collect();
+        let Some((&first, &last)) = usable.first().zip(usable.last()) else {
+            return Vec::new();
+        };
+        let at = menu
+            .selected
+            .and_then(|s| usable.iter().position(|&i| i == s));
+        match press {
+            Press::Home => menu.selected = Some(first),
+            Press::End => menu.selected = Some(last),
+            Press::Up | Press::Down | Press::Tab { .. } => {
+                let back = matches!(press, Press::Up | Press::Tab { shift: true });
+                menu.selected = Some(match (at, back) {
+                    (None, false) => first,
+                    (None, true) => last,
+                    (Some(k), false) => usable[(k + 1) % usable.len()],
+                    (Some(k), true) => usable[(k + usable.len() - 1) % usable.len()],
+                });
+            }
+            Press::Enter | Press::Char(' ') => {
+                if let Some(i) = menu.selected.or(menu.hovered) {
+                    if menu.items.get(i).is_some_and(|it| it.enabled) {
+                        let act = menu.items[i].action;
+                        return self.run_menu_action(act, procs);
+                    }
+                }
+            }
+            Press::Char(c) => {
+                let c = c.to_lowercase().next();
+                let n = usable.len();
+                let start = at.map_or(0, |k| k + 1);
+                if let Some(i) = (0..n).map(|k| usable[(start + k) % n]).find(|&i| {
+                    menu.items[i]
+                        .label
+                        .chars()
+                        .next()
+                        .and_then(|f| f.to_lowercase().next())
+                        == c
+                }) {
+                    menu.selected = Some(i);
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
     pub fn press(&mut self, press: Press, page: usize, procs: &[Proc]) -> Vec<Effect> {
         self.message = None;
+        if self.menu.is_some() {
+            return self.menu_key(press, procs);
+        }
+        if press == Press::Menu {
+            let anchor = self.menu_anchor.unwrap_or((300.0, 140.0));
+            if let Some((key, _)) = self.typing {
+                self.open_text_menu(TextTarget::Setting(key), anchor);
+            } else if !self.search.is_empty() {
+                self.open_text_menu(TextTarget::Search, anchor);
+            } else if self.tab == Page::Processes
+                && (self.chosen.is_some() || self.selected.is_some())
+            {
+                self.open_proc_menu(anchor);
+            }
+            return Vec::new();
+        }
         if let Some((key, text)) = &mut self.typing {
             let key = *key;
             match press {
@@ -966,13 +1378,30 @@ impl State {
                     return self.open_page(t);
                 }
             }
-            Press::Delete { .. } | Press::Backspace | Press::Escape | Press::Enter => {}
+            Press::Delete { .. }
+            | Press::Backspace
+            | Press::Escape
+            | Press::Enter
+            | Press::Home
+            | Press::End
+            | Press::Tab { .. }
+            | Press::Menu => {}
         }
         Vec::new()
     }
 
     pub fn click(&mut self, hit: Hit, procs: &[Proc]) -> Vec<Effect> {
         self.message = None;
+        if self.menu.is_some() {
+            return match hit {
+                Hit::MenuItem(_, act) => self.run_menu_action(act, procs),
+                Hit::MenuBg => Vec::new(),
+                _ => {
+                    self.menu = None;
+                    Vec::new()
+                }
+            };
+        }
         let confirm = self.confirm.take();
         let conflict = self.conflict.take();
         if !matches!(hit, Hit::Type(_)) {
@@ -1048,7 +1477,8 @@ impl State {
                 .zip(lower(nice))
                 .map(|((pid, start), to)| Effect::Lower(pid, start, to)),
             // the window takes these to `open_unit` and the clipboard
-            Hit::Unit | Hit::CopyCommand => None,
+            Hit::Unit | Hit::CopyCommand | Hit::Search | Hit::MenuBackdrop | Hit::MenuBg => None,
+            Hit::MenuItem(_, act) => return self.run_menu_action(act, procs),
             Hit::Run(act) => Some(Effect::Run(act)),
             Hit::Screen(i, field, c) => self.screen_change(i, field, c),
             Hit::OpenFolder => self
@@ -1680,5 +2110,132 @@ pub mod tests {
             s.columns,
             vec![Detail::Pid, Detail::Parent, Detail::Cpu, Detail::Memory]
         );
+    }
+
+    #[test]
+    fn process_and_text_context_menus_work_with_keys_and_clicks() {
+        let (mut s, procs) = sample();
+        let firefox = s
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if s.groups[*i].name.as_ref() == "Firefox"))
+            .unwrap();
+        s.right_click(Some(Hit::Row(firefox)), (320.0, 240.0), &procs);
+        assert!(s.menu.is_some());
+        // First-letter jump + Space activates "End"
+        let _ = s.press(Press::Char('e'), 10, &procs);
+        let fx = s.press(Press::Char(' '), 10, &procs);
+        assert!(s.menu.is_none());
+        assert!(
+            matches!(fx.as_slice(), [Effect::Signal(Signal::End, name, _)] if name == "Firefox")
+        );
+
+        // Clicking MenuBackdrop closes without activating anything underneath
+        s.right_click(Some(Hit::Row(firefox)), (320.0, 240.0), &procs);
+        assert!(s.click(Hit::MenuBackdrop, &procs).is_empty());
+        assert!(s.menu.is_none());
+
+        // Search box right-click menu: Copy, Paste, Clear
+        s.search = "kitty".into();
+        s.right_click(Some(Hit::Search), (80.0, 30.0), &procs);
+        let _ = s.press(Press::Char('c'), 10, &procs);
+        let fx = s.press(Press::Enter, 10, &procs);
+        assert_eq!(fx, vec![Effect::Copy("kitty".into())]);
+        s.right_click(Some(Hit::Search), (80.0, 30.0), &procs);
+        let _ = s.press(Press::End, 10, &procs); // Clear
+        let _ = s.press(Press::Enter, 10, &procs);
+        assert!(s.search.is_empty());
+        let _ = s.apply_paste(TextTarget::Search, "fire\n", &procs);
+        assert_eq!(s.search, "fire");
+    }
+
+    #[test]
+    fn a_process_menu_closes_when_its_app_ends() {
+        let (mut s, procs) = sample();
+        let firefox = s
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if s.groups[*i].name.as_ref() == "Firefox"))
+            .unwrap();
+        s.right_click(Some(Hit::Row(firefox)), (320.0, 240.0), &procs);
+        assert_eq!(s.menu_key_hit(&procs), Some(Hit::Row(firefox)));
+        let groups = s.groups.clone();
+        s.set_groups(groups.clone(), &procs);
+        assert!(s.menu.is_some(), "a new read with the app still there");
+        let without: Vec<Group> = groups
+            .into_iter()
+            .filter(|g| g.name.as_ref() != "Firefox")
+            .collect();
+        s.set_groups(without.clone(), &procs);
+        assert!(s.menu.is_none(), "End would reach another app");
+
+        s.search = "kitty".into();
+        s.right_click(Some(Hit::Search), (80.0, 30.0), &procs);
+        s.set_groups(without, &procs);
+        assert!(
+            s.menu.is_some(),
+            "a text menu does not follow the processes"
+        );
+        assert_eq!(s.menu_key_hit(&procs), Some(Hit::Search));
+    }
+
+    #[test]
+    fn protected_and_foreign_groups_disable_end_and_kill_in_menu() {
+        let (mut s, procs) = sample();
+        let firefox_row = s
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if s.groups[*i].name.as_ref() == "Firefox"))
+            .unwrap();
+        let Row::Group(gi) = s.rows[firefox_row] else {
+            unreachable!();
+        };
+        s.groups[gi].session = true;
+        s.right_click(Some(Hit::Row(firefox_row)), (320.0, 240.0), &procs);
+        let menu = s.menu.as_ref().expect("menu open");
+        let end = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::End)
+            .unwrap();
+        let kill = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::Kill)
+            .unwrap();
+        let folder = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::OpenFolder)
+            .unwrap();
+        assert!(!end.enabled, "session group must disable End");
+        assert!(!kill.enabled, "session group must disable Kill");
+        assert!(
+            folder.enabled,
+            "own session group keeps Open folder enabled"
+        );
+
+        s.groups[gi].session = false;
+        s.groups[gi].own = false;
+        s.right_click(Some(Hit::Row(firefox_row)), (320.0, 240.0), &procs);
+        let menu = s.menu.as_ref().expect("menu open");
+        let end = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::End)
+            .unwrap();
+        let kill = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::Kill)
+            .unwrap();
+        let folder = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::OpenFolder)
+            .unwrap();
+        assert!(!end.enabled, "foreign group must disable End");
+        assert!(!kill.enabled, "foreign group must disable Kill");
+        assert!(!folder.enabled, "foreign group must disable Open folder");
     }
 }

@@ -90,6 +90,11 @@ while :; do
     crashes=$((crashes + 1))
     if [ "$crashes" -ge "$MAX_CRASHES" ]; then
         log_note "$PROG_NAME crashed $crashes times in a row (last exit $rc); giving up"
+        if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+            notify-send -a Infynitae -u critical "$PROG_NAME stopped" \
+                "It crashed $crashes times in a row. Check ~/.local/state/infynitae/helpers.log or run infynitae-reload." \
+                2>/dev/null || true
+        fi
         exit 1
     fi
 

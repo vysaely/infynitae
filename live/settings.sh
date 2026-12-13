@@ -754,7 +754,25 @@ apply_settings() {
     self_stamp=$(cksum < "$self_file" 2>/dev/null || echo 0)
     stamp_now="$cfg_stamp $self_stamp"
 
-    if [ "$force_apply" != true ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file" 2>/dev/null)" = "$stamp_now" ]; then
+    # New Firefox profiles created after the last apply still need chrome/infynitae.css & user.js.
+    ff_missing=false
+    case "${THEME_SYNC:-true}" in
+        0|false|no|off|FALSE|False) ;;
+        *)
+            for ff_root in "$HOME/.config/mozilla/firefox" "$HOME/.mozilla/firefox"; do
+                [ -f "$ff_root/profiles.ini" ] || continue
+                for ff_path in $(sed -n 's/^Path=//p' "$ff_root/profiles.ini"); do
+                    case "$ff_path" in /*) ff_dir="$ff_path" ;; *) ff_dir="$ff_root/$ff_path" ;; esac
+                    if [ -d "$ff_dir" ] && [ ! -f "$ff_dir/chrome/infynitae.css" ]; then
+                        ff_missing=true
+                        break 2
+                    fi
+                done
+            done
+            ;;
+    esac
+
+    if [ "$force_apply" != true ] && [ "$ff_missing" != true ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file" 2>/dev/null)" = "$stamp_now" ]; then
         SETTINGS_SKIPPED=true
         return 0
     fi
@@ -790,22 +808,30 @@ EOF
     case "${THEME_SYNC:-true}" in
         0|false|no|off|FALSE|False) ;;
         *)
-            # Derive solid border fallback (for translucent LOOK_EDGE), scheme canvas, terminal
-            # selection blend (30% accent into surface), and all Qt palette colours in one awk call.
+            # Derive solid border fallback (for translucent LOOK_EDGE), luminance-aware GTK/Qt/KDE
+            # surfaces, terminal selection + 16-colour ANSI palette, and Xft.dpi in one awk call.
             IFS=' ' read -r edge_solid app_canvas sel_hex \
+                gtk_hdr gtk_side gtk_pop gtk_dlg \
                 q_win q_base q_alt q_btn q_light q_mid_light q_mid q_dark q_shadow \
-                q_text q_dim q_off q_acc q_acc_off q_on_acc q_link q_visited << EOF
+                q_text q_dim q_off q_acc q_acc_off q_on_acc q_link q_visited q_bright \
+                k_win k_base k_alt k_btn k_text k_muted k_acc k_on_acc \
+                a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 \
+                xft_dpi << EOF
 $(LC_ALL=C awk \
     -v card="${LOOK_CARD#\#}" \
     -v text="${LOOK_TEXT#\#}" \
+    -v muted="${LOOK_MUTED#\#}" \
     -v acc="${LOOK_ACCENT#\#}" \
+    -v acc_t="${LOOK_ACCENT_TEXT#\#}" \
     -v on_acc="${LOOK_ON_ACCENT#\#}" \
     -v edge="${LOOK_EDGE#\#}" \
     -v edge_aa="${LOOK_EDGE_AA:-e6}" \
     -v canvas="${CANVAS_COLOR#\#}" \
-    -v scheme="${THEME_SCHEME:-yours}" '
+    -v scheme="${THEME_SCHEME:-yours}" \
+    -v scale="${OUTPUT_SCALE:-1.0}" '
     function h(s, i) { return index("0123456789abcdef", tolower(substr(s, i, 1))) - 1 }
     function c(s, i) { return h(s, i) * 16 + h(s, i + 1) }
+    function rgb_csv(s) { return c(s, 1) "," c(s, 3) "," c(s, 5) }
     function mix(a, b, t) {
         return sprintf("%02x%02x%02x",
             int(c(a, 1) * (100 - t) / 100 + c(b, 1) * t / 100 + 0.5),
@@ -815,15 +841,65 @@ $(LC_ALL=C awk \
     BEGIN {
         ea = h(edge_aa, 1) * 16 + h(edge_aa, 2)
         edge_sol = (ea < 128) ? mix(card, edge, ea * 100 / 255) : tolower(edge)
-        app_canv = (scheme == "" || scheme == "yours") ? tolower(canvas) : mix(card, "000000", 38)
+        lum = 0.2126 * c(card, 1) + 0.7152 * c(card, 3) + 0.0722 * c(card, 5)
+        is_light = (lum >= 128)
+        if (scheme == "" || scheme == "yours") {
+            app_canv = tolower(canvas)
+            if (is_light && (0.2126 * c(app_canv, 1) + 0.7152 * c(app_canv, 3) + 0.0722 * c(app_canv, 5)) < 128)
+                app_canv = mix(card, "ffffff", 40)
+        } else {
+            app_canv = is_light ? mix(card, "ffffff", 38) : mix(card, "000000", 38)
+        }
         sel = mix(card, acc, 30)
-        printf "#%s #%s %s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s\n",
+        if (is_light) {
+            ghdr = mix(card, "000000", 4)
+            gside = mix(card, "000000", 3)
+            gpop = mix(card, "ffffff", 55)
+            gdlg = mix(card, "ffffff", 35)
+            qb = mix(card, "ffffff", 60)
+            qalt = mix(card, "000000", 4)
+            qbt = mix(card, "000000", 5)
+            ql = mix(card, "ffffff", 45)
+            qml = mix(card, "ffffff", 20)
+            qd = mix(card, "000000", 20)
+            qsh = mix(card, "000000", 35)
+            qbr = "000000"
+            qlk = mix(acc_t, "000000", 12)
+            qvs = mix(acc_t, "000000", 30)
+            t0="1e222a"; t1="c43b4e"; t2="337a3b"; t3="996814"; t4=tolower(acc_t); t5="7b48b8"; t6="187996"; t7="4a5160"
+            t8="5a6273"; t9="d9465b"; t10="3f8f47"; t11="b07918"; t12=tolower(acc); t13="925cd1"; t14="1d92b5"; t15="11141a"
+        } else {
+            ghdr = mix(card, text, 5)
+            gside = mix(card, text, 3)
+            gpop = mix(card, text, 7)
+            gdlg = mix(card, text, 5)
+            qb = mix(card, app_canv, 50)
+            qalt = mix(card, text, 4)
+            qbt = mix(card, text, 8)
+            ql = mix(card, text, 22)
+            qml = mix(card, text, 14)
+            qd = mix(card, "000000", 45)
+            qsh = mix(card, "000000", 75)
+            qbr = "ffffff"
+            qlk = mix(acc, text, 25)
+            qvs = mix(acc, text, 55)
+            t0="151820"; t1="f7768e"; t2="9ece6a"; t3="e0af68"; t4=tolower(acc); t5="bb9af7"; t6="7dcfff"; t7="c0caf5"
+            t8="565f89"; t9="ff899d"; t10="b9f27c"; t11="ff9e64"; t12=tolower(acc_t); t13="caa9fa"; t14="b4f9f8"; t15="eef2f8"
+        }
+        sc = scale + 0
+        if (sc <= 0) sc = 1
+        dpi = int(96 * sc + 0.5)
+        printf "#%s #%s %s #%s #%s #%s #%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s #ff%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %d\n",
             edge_sol, app_canv, sel,
-            tolower(card), mix(card, app_canv, 50), mix(card, text, 4), mix(card, text, 8),
-            mix(card, text, 22), mix(card, text, 14), edge_sol, mix(card, "000000", 45),
-            mix(card, "000000", 75), tolower(text), mix(text, card, 45), mix(text, card, 60),
-            tolower(acc), mix(acc, card, 55), tolower(on_acc), mix(acc, text, 25),
-            mix(acc, text, 55)
+            ghdr, gside, gpop, gdlg,
+            tolower(card), qb, qalt, qbt,
+            ql, qml, edge_sol, qd,
+            qsh, tolower(text), mix(text, card, 45), mix(text, card, 60),
+            tolower(acc), mix(acc, card, 55), tolower(on_acc), qlk, qvs, qbr,
+            rgb_csv(card), rgb_csv(qb), rgb_csv(qalt), rgb_csv(qbt),
+            rgb_csv(text), rgb_csv(muted), rgb_csv(acc), rgb_csv(on_acc),
+            t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15,
+            dpi
     }')
 EOF
             ;;
@@ -860,16 +936,16 @@ EOF
 @define-color window_fg_color $LOOK_TEXT;
 @define-color view_bg_color mix($LOOK_CARD, $app_canvas, 0.5);
 @define-color view_fg_color $LOOK_TEXT;
-@define-color headerbar_bg_color shade($LOOK_CARD, 1.15);
+@define-color headerbar_bg_color $gtk_hdr;
 @define-color headerbar_fg_color $LOOK_TEXT;
 @define-color headerbar_backdrop_color $LOOK_CARD;
-@define-color sidebar_bg_color shade($LOOK_CARD, 1.1);
+@define-color sidebar_bg_color $gtk_side;
 @define-color sidebar_fg_color $LOOK_TEXT;
 @define-color card_bg_color mix($LOOK_CARD, $LOOK_TEXT, 0.05);
 @define-color card_fg_color $LOOK_TEXT;
-@define-color popover_bg_color shade($LOOK_CARD, 1.2);
+@define-color popover_bg_color $gtk_pop;
 @define-color popover_fg_color $LOOK_TEXT;
-@define-color dialog_bg_color shade($LOOK_CARD, 1.15);
+@define-color dialog_bg_color $gtk_dlg;
 @define-color dialog_fg_color $LOOK_TEXT;
 @define-color accent_bg_color $LOOK_ACCENT;
 @define-color accent_color $LOOK_ACCENT_TEXT;
@@ -906,7 +982,10 @@ entry:focus, spinbutton:focus { border-color: @accent_bg_color; }
 scrollbar { background: transparent; border: none; }
 scrollbar slider { background: mix(@theme_bg_color, @theme_fg_color, 0.3); border: none; }
 separator { background: @borders; }
-tooltip { background: @popover_bg_color; color: @theme_fg_color; border: 1px solid @borders; }
+tooltip {
+    background: @popover_bg_color; color: @theme_fg_color;
+    border: 1px solid @borders; border-radius: ${LOOK_SMALL_RADIUS}px; padding: 6px 10px;
+}
 EOF
         } | put_file "$gtk_css"
     done
@@ -919,7 +998,8 @@ EOF
     radius=$LOOK_CORNERS
     lc_hex="${LOOK_CARD#\#}"
     card_hex="${lc_hex}${LOOK_CARD_AA}" edge_hex="${LOOK_EDGE#\#}${LOOK_EDGE_AA}"
-    lt_hex="${LOOK_TEXT#\#}" la_hex="${LOOK_ACCENT#\#}"
+    lt_hex="${LOOK_TEXT#\#}" la_hex="${LOOK_ACCENT#\#}" lat_hex="${LOOK_ACCENT_TEXT#\#}"
+    alert_hex="${LOOK_ALERT#\#}${LOOK_ALERT_AA:-ff}"
     on_acc_hex="${LOOK_ON_ACCENT#\#}"
 
     if command -v mako >/dev/null 2>&1 || [ -d "$HOME/.config/mako" ]; then
@@ -936,17 +1016,20 @@ text-color=#${lt_hex}
 border-color=#${edge_hex}
 border-size=1
 border-radius=${radius}
-width=360
+width=340
 height=110
 margin=24
 padding=16,18
 default-timeout=5000
-ignore-timeout=1
 max-history=20
 max-visible=4
 sort=-time
-layer=overlay
+layer=top
 anchor=top-right
+
+[urgency=high]
+border-color=#${alert_hex}
+default-timeout=0
 
 [mode=do-not-disturb]
 invisible=1
@@ -969,17 +1052,17 @@ prompt="› "
 terminal=$HOME/.local/bin/xdg-terminal-exec
 layer=overlay
 width=44
-horizontal-pad=12
-vertical-pad=8
-inner-pad=4
+horizontal-pad=20
+vertical-pad=16
+inner-pad=6
 
 [colors]
 background=${card_hex}
 text=${lt_hex}ff
-match=${la_hex}ff
+match=${lat_hex}ff
 selection=${la_hex}29
 selection-text=${lt_hex}ff
-selection-match=${la_hex}ff
+selection-match=${lat_hex}ff
 border=${edge_hex}
 
 [border]
@@ -1003,14 +1086,22 @@ pad=8x8
 alpha=0.97
 background=${lc_hex}
 foreground=${lt_hex}
-regular0=151820
-regular1=f7768e
-regular2=9ece6a
-regular3=e0af68
-regular4=${la_hex}
-regular5=bb9af7
-regular6=7dcfff
-regular7=c0caf5
+regular0=${a0}
+regular1=${a1}
+regular2=${a2}
+regular3=${a3}
+regular4=${a4}
+regular5=${a5}
+regular6=${a6}
+regular7=${a7}
+bright0=${a8}
+bright1=${a9}
+bright2=${a10}
+bright3=${a11}
+bright4=${a12}
+bright5=${a13}
+bright6=${a14}
+bright7=${a15}
 EOF
         fi
     fi
@@ -1028,6 +1119,22 @@ cursor           #$la_hex
 selection_background #$sel_hex
 selection_foreground #$lt_hex
 window_padding_width 8
+color0  #$a0
+color1  #$a1
+color2  #$a2
+color3  #$a3
+color4  #$a4
+color5  #$a5
+color6  #$a6
+color7  #$a7
+color8  #$a8
+color9  #$a9
+color10 #$a10
+color11 #$a11
+color12 #$a12
+color13 #$a13
+color14 #$a14
+color15 #$a15
 EOF
         kitty_cfg="$HOME/.config/kitty/kitty.conf"
         if [ ! -f "$kitty_cfg" ] || grep -q 'managed by infynitae' "$kitty_cfg" 2>/dev/null; then
@@ -1058,6 +1165,26 @@ foreground = "#$lt_hex"
 [colors.cursor]
 text = "#$on_acc_hex"
 cursor = "#$la_hex"
+
+[colors.normal]
+black = "#$a0"
+red = "#$a1"
+green = "#$a2"
+yellow = "#$a3"
+blue = "#$a4"
+magenta = "#$a5"
+cyan = "#$a6"
+white = "#$a7"
+
+[colors.bright]
+black = "#$a8"
+red = "#$a9"
+green = "#$a10"
+yellow = "#$a11"
+blue = "#$a12"
+magenta = "#$a13"
+cyan = "#$a14"
+white = "#$a15"
 
 [colors.selection]
 text = "#$lt_hex"
@@ -1138,17 +1265,59 @@ EOF
             ff_js="$ff_dir/user.js"
             grep -q 'toolkit.legacyUserProfileCustomizations.stylesheets' "$ff_js" 2>/dev/null \
                 || printf 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true); // infynitae: chrome/infynitae.css\n' >> "$ff_js"
+            case "${FILE_PICKER:-infynitae}" in
+                gtk) ;;
+                *)
+                    grep -q 'widget.use-xdg-desktop-portal.file-picker' "$ff_js" 2>/dev/null \
+                        || printf 'user_pref("widget.use-xdg-desktop-portal.file-picker", 1); // infynitae\n' >> "$ff_js"
+                    ;;
+            esac
+            grep -q 'widget.use-xdg-desktop-portal.mime-handler' "$ff_js" 2>/dev/null \
+                || printf 'user_pref("widget.use-xdg-desktop-portal.mime-handler", 1); // infynitae\n' >> "$ff_js"
+            grep -q 'widget.use-xdg-desktop-portal.settings' "$ff_js" 2>/dev/null \
+                || printf 'user_pref("widget.use-xdg-desktop-portal.settings", 1); // infynitae\n' >> "$ff_js"
         done
     done
         ;;
     esac
 
-    # 4. Synchronize Qt platform settings (~/.config/kdeglobals) without clobbering existing KDE configs
+    # 3d. Chromium / Brave / Chrome / Vivaldi / Electron / Code Wayland flags (only when installed or configured)
+    for app_spec in \
+        "chromium:chromium-flags.conf:chromium" \
+        "brave-browser:brave-flags.conf:BraveSoftware" \
+        "brave:brave-flags.conf:BraveSoftware" \
+        "google-chrome-stable:chrome-flags.conf:google-chrome" \
+        "google-chrome:chrome-flags.conf:google-chrome" \
+        "vivaldi-stable:vivaldi-stable.conf:vivaldi" \
+        "vivaldi:vivaldi-stable.conf:vivaldi" \
+        "code:code-flags.conf:Code" \
+        "electron:electron-flags.conf:electron"; do
+        IFS=':' read -r app_bin flags_name cfg_dir << EOF
+$app_spec
+EOF
+        if command -v "$app_bin" >/dev/null 2>&1 || [ -d "$HOME/.config/$cfg_dir" ]; then
+            flags_file="$HOME/.config/$flags_name"
+            if [ ! -f "$flags_file" ] || grep -q 'managed by infynitae' "$flags_file" 2>/dev/null; then
+                mkdir -p "$HOME/.config"
+                put_file "$flags_file" << 'EOF'
+# managed by infynitae — delete this line to keep custom flags
+--ozone-platform-hint=auto
+EOF
+            fi
+        fi
+    done
+
+    # 4. Synchronize Qt/KDE platform settings (~/.config/kdeglobals) without clobbering existing KDE configs
     mkdir -p "$HOME/.config"
-    if [ ! -f "$HOME/.config/kdeglobals" ]; then
-        cat << EOF > "$HOME/.config/kdeglobals"
+    kde_cfg="$HOME/.config/kdeglobals"
+    if [ ! -f "$kde_cfg" ] || grep -q 'managed by infynitae' "$kde_cfg" 2>/dev/null; then
+        {
+            cat << EOF
+# managed by infynitae — delete this line to keep custom KDE settings
 [General]
 TerminalApplication=$HOME/.local/bin/xdg-terminal-exec
+font=$LOOK_FONT,$FONT_SIZE,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+fixed=$TERMINAL_FONT,$FONT_SIZE,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 
 [Icons]
 Theme=$ICON_THEME
@@ -1157,6 +1326,45 @@ Theme=$ICON_THEME
 cursorTheme=$CURSOR_THEME
 cursorSize=$CURSOR_SIZE
 EOF
+            case "${THEME_SYNC:-true}" in
+                0|false|no|off|FALSE|False) ;;
+                *) cat << EOF
+
+[Colors:Window]
+BackgroundNormal=$k_win
+BackgroundAlternate=$k_alt
+ForegroundNormal=$k_text
+ForegroundInactive=$k_muted
+DecorationFocus=$k_acc
+DecorationHover=$k_acc
+
+[Colors:View]
+BackgroundNormal=$k_base
+BackgroundAlternate=$k_alt
+ForegroundNormal=$k_text
+ForegroundInactive=$k_muted
+DecorationFocus=$k_acc
+DecorationHover=$k_acc
+
+[Colors:Button]
+BackgroundNormal=$k_btn
+BackgroundAlternate=$k_alt
+ForegroundNormal=$k_text
+ForegroundInactive=$k_muted
+DecorationFocus=$k_acc
+DecorationHover=$k_acc
+
+[Colors:Selection]
+BackgroundNormal=$k_acc
+ForegroundNormal=$k_on_acc
+
+[Colors:Tooltip]
+BackgroundNormal=$k_btn
+ForegroundNormal=$k_text
+EOF
+                ;;
+            esac
+        } | put_file "$kde_cfg"
     fi
 
     # 4a. Qt apps in the system's colours (owner, 2026-11-06: "i want all the apps to take the theme
@@ -1171,7 +1379,7 @@ EOF
     # Base Window Shadow Highlight HighlightedText Link LinkVisited AlternateBase NoRole ToolTipBase
     # ToolTipText PlaceholderText Accent
     qt_row() {  # $1 text, $2 highlight
-        echo "$1, $q_btn, $q_light, $q_mid_light, $q_dark, $q_mid, $1, #ffffffff, $1, $q_base, $q_win, $q_shadow, $2, $q_on_acc, $q_link, $q_visited, $q_alt, $q_win, $q_btn, $q_text, $q_dim, $2"
+        echo "$1, $q_btn, $q_light, $q_mid_light, $q_dark, $q_mid, $1, $q_bright, $1, $q_base, $q_win, $q_shadow, $2, $q_on_acc, $q_link, $q_visited, $q_alt, $q_win, $q_btn, $q_text, $q_dim, $2"
     }
     # Open and Save dialogs from the FileChooser portal unless FILE_PICKER="gtk" (env.sh)
     case "${FILE_PICKER:-infynitae}" in gtk) qt_dialogs=default ;; *) qt_dialogs=xdgdesktopportal ;; esac
@@ -1250,6 +1458,24 @@ EOF
 </Menu>
 EOF
     fi
+
+    # 4d. XWayland / legacy X11 cursor & DPI (~/.Xresources)
+    xres="$HOME/.Xresources"
+    if [ ! -f "$xres" ] || grep -q 'managed by infynitae' "$xres" 2>/dev/null; then
+        put_file "$xres" << EOF
+! managed by infynitae — delete this line to keep custom Xresources
+Xcursor.theme: $CURSOR_THEME
+Xcursor.size: $CURSOR_SIZE
+Xft.dpi: ${xft_dpi:-96}
+EOF
+        if [ "$PUT_CHANGED" = true ] && [ -n "${DISPLAY:-}" ] && command -v xrdb >/dev/null 2>&1; then
+            xrdb -merge "$xres" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # 4e. First-login default apps: register installed handlers for unset MIME types without
+    # overwriting any choice the user already recorded in ~/.config/mimeapps.list.
+    sync_default_apps
 
     # 5. Synchronize GSettings / D-Bus if present (optional)
     if command -v gsettings >/dev/null 2>&1; then
@@ -1395,6 +1621,59 @@ sync_browser_mime() {
     if [ -n "$_desktop" ]; then
         set_mime_default "$_desktop" x-scheme-handler/http x-scheme-handler/https text/html
     fi
+}
+
+# Registers installed default apps for common MIME types on first login / apply without
+# overwriting any existing user choice in ~/.config/mimeapps.list. Uses gio mime first (C binary,
+# always present with glib2) and falls back to xdg-mime.
+sync_default_apps() {
+    _use_gio=false
+    if command -v gio >/dev/null 2>&1; then
+        _use_gio=true
+    elif ! command -v xdg-mime >/dev/null 2>&1; then
+        return 0
+    fi
+    _list="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+    _ensure_mime() {
+        _desk="$1"
+        shift
+        [ -n "$_desk" ] || return 0
+        for _m in "$@"; do
+            if [ -f "$_list" ] && grep -q "^${_m}=" "$_list" 2>/dev/null; then
+                continue
+            fi
+            if [ "$_use_gio" = true ]; then
+                gio mime "$_m" "$_desk" >/dev/null 2>&1 || true
+            else
+                xdg-mime default "$_desk" "$_m" >/dev/null 2>&1 || true
+            fi
+        done
+    }
+
+    _fm_d=$(find_desktop_id "infynitae-files.desktop thunar.desktop nemo.desktop org.kde.dolphin.desktop pcmanfm-qt.desktop" || true)
+    _ensure_mime "$_fm_d" inode/directory
+
+    _arc_d=$(find_desktop_id "xarchiver.desktop org.gnome.FileRoller.desktop org.kde.ark.desktop" || true)
+    _ensure_mime "$_arc_d" application/zip application/x-tar application/gzip application/x-7z-compressed application/x-xz
+
+    _br_d=$(find_desktop_id "firefox.desktop org.mozilla.firefox.desktop chromium.desktop org.chromium.Chromium.desktop brave-browser.desktop brave.desktop com.brave.Browser.desktop google-chrome.desktop com.google.Chrome.desktop vivaldi-stable.desktop librewolf.desktop zen.desktop" || true)
+    _ensure_mime "$_br_d" x-scheme-handler/http x-scheme-handler/https text/html
+
+    _pdf_d=$(find_desktop_id "org.gnome.Evince.desktop org.gnome.Papers.desktop okularApplication_pdf.desktop org.pwmt.zathura.desktop mupdf.desktop" || true)
+    [ -n "$_pdf_d" ] || _pdf_d="$_br_d"
+    _ensure_mime "$_pdf_d" application/pdf
+
+    _img_d=$(find_desktop_id "org.xfce.ristretto.desktop org.gnome.Loupe.desktop imv.desktop" || true)
+    _ensure_mime "$_img_d" image/png image/jpeg image/webp image/gif
+
+    _vid_d=$(find_desktop_id "io.github.celluloid_player.Celluloid.desktop mpv.desktop vlc.desktop" || true)
+    _ensure_mime "$_vid_d" video/mp4 video/x-matroska video/webm audio/mpeg audio/flac
+
+    _txt_d=$(find_desktop_id "org.xfce.mousepad.desktop org.gnome.TextEditor.desktop" || true)
+    _ensure_mime "$_txt_d" text/plain
+
+    _mail_d=$(find_desktop_id "thunderbird.desktop org.mozilla.Thunderbird.desktop org.gnome.Geary.desktop betterbird.desktop claws-mail.desktop" || true)
+    _ensure_mime "$_mail_d" x-scheme-handler/mailto
 }
 
 cmd_set() {

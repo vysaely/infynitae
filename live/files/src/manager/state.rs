@@ -166,6 +166,10 @@ pub enum ContextMenuAction {
     OpenTerminalHere,
     AddToApps,
     RemoveFromApps,
+    TextCut,
+    TextCopy,
+    TextPaste,
+    TextSelectAll,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +178,28 @@ pub struct ContextMenuItem {
     pub action: ContextMenuAction,
     pub danger: bool,
     pub enabled: bool,
+    /// Draws a 9 px group separator row immediately above this item.
+    pub separator_before: bool,
+}
+
+impl ContextMenuItem {
+    fn new(label: impl Into<String>, action: ContextMenuAction, enabled: bool) -> Self {
+        Self {
+            label: label.into(),
+            action,
+            danger: false,
+            enabled,
+            separator_before: false,
+        }
+    }
+    fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+    fn sep(mut self) -> Self {
+        self.separator_before = true;
+        self
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -181,9 +207,12 @@ pub struct ContextMenuState {
     pub pos: (f64, f64),
     pub target_paths: Vec<PathBuf>,
     pub target_drive: Option<DrivePlace>,
+    pub target_text: Option<ManagerFocus>,
     pub items: Vec<ContextMenuItem>,
     /// the item an arrow key or a typed letter chose; pointer motion clears it
     pub selected: Option<usize>,
+    /// the item currently under the pointer (used when pressing Enter/Space after hovering)
+    pub hovered: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -229,6 +258,7 @@ pub enum ManagerEffect {
     LoadPreview(PathBuf),
     ClearPreview,
     SetTextClipboard(String),
+    RequestTextPaste,
     SetFileClipboard {
         mode: ClipboardMode,
         paths: Vec<PathBuf>,
@@ -627,6 +657,8 @@ pub struct ManagerState {
     pub undo: UndoStack,
     pub inline_bar: Option<InlineBar>,
     pub context_menu: Option<ContextMenuState>,
+    /// Anchor position for Menu / Shift+F10 (updated from rendered layout by the window runner).
+    pub menu_anchor: Option<(f64, f64)>,
     pub properties: Option<PropertiesInfo>,
     pub active_job: Option<ActiveJobState>,
     pub notice: Option<StatusNotice>,
@@ -693,6 +725,7 @@ impl ManagerState {
             undo: UndoStack::new(),
             inline_bar: None,
             context_menu: None,
+            menu_anchor: None,
             properties: None,
             active_job: None,
             notice: None,
@@ -2579,170 +2612,146 @@ impl ManagerState {
 
         if in_trash {
             if row.is_some() && !pane.selected_trash_entries().is_empty() {
-                items.push(ContextMenuItem {
-                    label: "Restore".to_string(),
-                    action: ContextMenuAction::RestoreFromTrash,
-                    danger: false,
-                    enabled: true,
-                });
-                items.push(ContextMenuItem {
-                    label: "Delete permanently".to_string(),
-                    action: ContextMenuAction::DeletePermanently,
-                    danger: true,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(
+                    "Restore",
+                    ContextMenuAction::RestoreFromTrash,
+                    true,
+                ));
+                items.push(
+                    ContextMenuItem::new(
+                        "Delete permanently",
+                        ContextMenuAction::DeletePermanently,
+                        true,
+                    )
+                    .danger()
+                    .sep(),
+                );
             }
-            items.push(ContextMenuItem {
-                label: "Empty trash".to_string(),
-                action: ContextMenuAction::EmptyTrash,
-                danger: true,
-                enabled: !pane.trash_entries.is_empty(),
-            });
+            let empty_item = ContextMenuItem::new(
+                "Empty trash",
+                ContextMenuAction::EmptyTrash,
+                !pane.trash_entries.is_empty(),
+            )
+            .danger();
+            items.push(empty_item);
         } else if row.is_some() {
             let selected = pane.selected_entries();
             target_paths = selected.iter().map(|e| e.path.clone()).collect();
             let single = selected.len() == 1;
             let single_is_dir = single && selected[0].is_dir;
 
-            items.push(ContextMenuItem {
-                label: "Open".to_string(),
-                action: ContextMenuAction::Open,
-                danger: false,
-                enabled: !selected.is_empty(),
-            });
+            items.push(ContextMenuItem::new(
+                "Open",
+                ContextMenuAction::Open,
+                !selected.is_empty(),
+            ));
             if single && !single_is_dir {
-                items.push(ContextMenuItem {
-                    label: "Open with".to_string(),
-                    action: ContextMenuAction::OpenWith,
-                    danger: false,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(
+                    "Open with",
+                    ContextMenuAction::OpenWith,
+                    true,
+                ));
             }
             if single_is_dir {
-                items.push(ContextMenuItem {
-                    label: "Open in new tab".to_string(),
-                    action: ContextMenuAction::OpenInNewTab,
-                    danger: false,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(
+                    "Open in new tab",
+                    ContextMenuAction::OpenInNewTab,
+                    true,
+                ));
                 if self.is_bookmarked(&selected[0].path) {
-                    items.push(ContextMenuItem {
-                        label: "Remove bookmark".to_string(),
-                        action: ContextMenuAction::RemoveBookmark,
-                        danger: false,
-                        enabled: true,
-                    });
+                    items.push(ContextMenuItem::new(
+                        "Remove bookmark",
+                        ContextMenuAction::RemoveBookmark,
+                        true,
+                    ));
                 } else if !self.is_builtin_place(&selected[0].path) {
-                    items.push(ContextMenuItem {
-                        label: "Bookmark folder".to_string(),
-                        action: ContextMenuAction::AddBookmark,
-                        danger: false,
-                        enabled: true,
-                    });
+                    items.push(ContextMenuItem::new(
+                        "Bookmark folder",
+                        ContextMenuAction::AddBookmark,
+                        true,
+                    ));
                 }
             }
-            items.push(ContextMenuItem {
-                label: "Copy".to_string(),
-                action: ContextMenuAction::Copy,
-                danger: false,
-                enabled: !selected.is_empty(),
-            });
-            items.push(ContextMenuItem {
-                label: "Cut".to_string(),
-                action: ContextMenuAction::Cut,
-                danger: false,
-                enabled: !selected.is_empty(),
-            });
+            items.push(
+                ContextMenuItem::new("Copy", ContextMenuAction::Copy, !selected.is_empty()).sep(),
+            );
+            items.push(ContextMenuItem::new(
+                "Cut",
+                ContextMenuAction::Cut,
+                !selected.is_empty(),
+            ));
             if in_dir {
-                items.push(ContextMenuItem {
-                    label: "Paste".to_string(),
-                    action: ContextMenuAction::Paste,
-                    danger: false,
-                    enabled: has_paste,
-                });
+                items.push(ContextMenuItem::new(
+                    "Paste",
+                    ContextMenuAction::Paste,
+                    has_paste,
+                ));
             }
+            let mut edit_sep = true;
             if let Some((label, action)) = self.apps_menu_row(&target_paths) {
-                items.push(ContextMenuItem {
-                    label: label.to_string(),
-                    action,
-                    danger: false,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(label, action, true).sep());
+                edit_sep = false;
             }
             if single {
-                items.push(ContextMenuItem {
-                    label: "Rename".to_string(),
-                    action: ContextMenuAction::Rename,
-                    danger: false,
-                    enabled: true,
-                });
+                let mut it = ContextMenuItem::new("Rename", ContextMenuAction::Rename, true);
+                if edit_sep {
+                    it = it.sep();
+                    edit_sep = false;
+                }
+                items.push(it);
             }
-            items.push(ContextMenuItem {
-                label: "Move to trash".to_string(),
-                action: ContextMenuAction::MoveToTrash,
-                danger: false,
-                enabled: !selected.is_empty(),
-            });
-            items.push(ContextMenuItem {
-                label: "Properties".to_string(),
-                action: ContextMenuAction::Properties,
-                danger: false,
-                enabled: single,
-            });
+            let mut trash_it = ContextMenuItem::new(
+                "Move to trash",
+                ContextMenuAction::MoveToTrash,
+                !selected.is_empty(),
+            );
+            if edit_sep {
+                trash_it = trash_it.sep();
+            }
+            items.push(trash_it);
+            items.push(
+                ContextMenuItem::new("Properties", ContextMenuAction::Properties, single).sep(),
+            );
             if in_dir {
-                items.push(ContextMenuItem {
-                    label: "Open terminal here".to_string(),
-                    action: ContextMenuAction::OpenTerminalHere,
-                    danger: false,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(
+                    "Open terminal here",
+                    ContextMenuAction::OpenTerminalHere,
+                    true,
+                ));
             }
         } else if in_dir {
-            items.push(ContextMenuItem {
-                label: "New folder".to_string(),
-                action: ContextMenuAction::NewFolder,
-                danger: false,
-                enabled: true,
-            });
-            items.push(ContextMenuItem {
-                label: "New file".to_string(),
-                action: ContextMenuAction::NewFile,
-                danger: false,
-                enabled: true,
-            });
-            items.push(ContextMenuItem {
-                label: "Paste".to_string(),
-                action: ContextMenuAction::Paste,
-                danger: false,
-                enabled: has_paste,
-            });
-            items.push(ContextMenuItem {
-                label: "Properties".to_string(),
-                action: ContextMenuAction::Properties,
-                danger: false,
-                enabled: true,
-            });
+            items.push(ContextMenuItem::new(
+                "New folder",
+                ContextMenuAction::NewFolder,
+                true,
+            ));
+            items.push(ContextMenuItem::new(
+                "New file",
+                ContextMenuAction::NewFile,
+                true,
+            ));
+            items.push(ContextMenuItem::new("Paste", ContextMenuAction::Paste, has_paste).sep());
+            items.push(
+                ContextMenuItem::new("Properties", ContextMenuAction::Properties, true).sep(),
+            );
             if self.is_bookmarked(&pane.current_dir) {
-                items.push(ContextMenuItem {
-                    label: "Remove bookmark".to_string(),
-                    action: ContextMenuAction::RemoveBookmark,
-                    danger: false,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(
+                    "Remove bookmark",
+                    ContextMenuAction::RemoveBookmark,
+                    true,
+                ));
             } else if !self.is_builtin_place(&pane.current_dir) {
-                items.push(ContextMenuItem {
-                    label: "Bookmark folder".to_string(),
-                    action: ContextMenuAction::AddBookmark,
-                    danger: false,
-                    enabled: true,
-                });
+                items.push(ContextMenuItem::new(
+                    "Bookmark folder",
+                    ContextMenuAction::AddBookmark,
+                    true,
+                ));
             }
-            items.push(ContextMenuItem {
-                label: "Open terminal here".to_string(),
-                action: ContextMenuAction::OpenTerminalHere,
-                danger: false,
-                enabled: true,
-            });
+            items.push(ContextMenuItem::new(
+                "Open terminal here",
+                ContextMenuAction::OpenTerminalHere,
+                true,
+            ));
         }
 
         if !items.is_empty() {
@@ -2750,8 +2759,10 @@ impl ManagerState {
                 pos,
                 target_paths,
                 target_drive: None,
+                target_text: None,
                 items,
                 selected: None,
+                hovered: None,
             });
         }
         fx
@@ -2768,50 +2779,53 @@ impl ManagerState {
             ManagerPlaceTarget::Drive(di) => {
                 if let Some(drive) = self.places.drives.get(di).cloned() {
                     if !drive.mounted {
-                        items.push(ContextMenuItem {
-                            label: "Mount".to_string(),
-                            action: ContextMenuAction::MountDrive,
-                            danger: false,
-                            enabled: true,
-                        });
+                        items.push(ContextMenuItem::new(
+                            "Mount",
+                            ContextMenuAction::MountDrive,
+                            true,
+                        ));
                         if drive.removable {
-                            items.push(ContextMenuItem {
-                                label: "Format".to_string(),
-                                action: ContextMenuAction::FormatDrive,
-                                danger: true,
-                                enabled: true,
-                            });
+                            items.push(
+                                ContextMenuItem::new(
+                                    "Format",
+                                    ContextMenuAction::FormatDrive,
+                                    true,
+                                )
+                                .danger()
+                                .sep(),
+                            );
                         }
                     } else {
                         let is_root = drive.mount_point == Path::new("/");
                         target_paths.push(drive.mount_point.clone());
-                        items.push(ContextMenuItem {
-                            label: "Open".to_string(),
-                            action: ContextMenuAction::OpenPlace,
-                            danger: false,
-                            enabled: true,
-                        });
-                        items.push(ContextMenuItem {
-                            label: "Open in new tab".to_string(),
-                            action: ContextMenuAction::OpenInNewTab,
-                            danger: false,
-                            enabled: true,
-                        });
+                        items.push(ContextMenuItem::new(
+                            "Open",
+                            ContextMenuAction::OpenPlace,
+                            true,
+                        ));
+                        items.push(ContextMenuItem::new(
+                            "Open in new tab",
+                            ContextMenuAction::OpenInNewTab,
+                            true,
+                        ));
                         if !is_root {
-                            items.push(ContextMenuItem {
-                                label: if drive.removable { "Eject" } else { "Unmount" }
-                                    .to_string(),
-                                action: ContextMenuAction::EjectDrive,
-                                danger: false,
-                                enabled: true,
-                            });
+                            items.push(
+                                ContextMenuItem::new(
+                                    if drive.removable { "Eject" } else { "Unmount" },
+                                    ContextMenuAction::EjectDrive,
+                                    true,
+                                )
+                                .sep(),
+                            );
                             if drive.removable {
-                                items.push(ContextMenuItem {
-                                    label: "Format".to_string(),
-                                    action: ContextMenuAction::FormatDrive,
-                                    danger: true,
-                                    enabled: true,
-                                });
+                                items.push(
+                                    ContextMenuItem::new(
+                                        "Format",
+                                        ContextMenuAction::FormatDrive,
+                                        true,
+                                    )
+                                    .danger(),
+                                );
                             }
                         }
                     }
@@ -2821,35 +2835,37 @@ impl ManagerState {
             ManagerPlaceTarget::Folder(fi) => {
                 if let Some(folder) = self.places.folders.get(fi) {
                     target_paths.push(folder.path.clone());
-                    items.push(ContextMenuItem {
-                        label: "Open".to_string(),
-                        action: ContextMenuAction::OpenPlace,
-                        danger: false,
-                        enabled: true,
-                    });
-                    items.push(ContextMenuItem {
-                        label: "Open in new tab".to_string(),
-                        action: ContextMenuAction::OpenInNewTab,
-                        danger: false,
-                        enabled: true,
-                    });
+                    items.push(ContextMenuItem::new(
+                        "Open",
+                        ContextMenuAction::OpenPlace,
+                        true,
+                    ));
+                    items.push(ContextMenuItem::new(
+                        "Open in new tab",
+                        ContextMenuAction::OpenInNewTab,
+                        true,
+                    ));
                     if folder.is_bookmark {
-                        items.push(ContextMenuItem {
-                            label: "Remove bookmark".to_string(),
-                            action: ContextMenuAction::RemoveBookmark,
-                            danger: false,
-                            enabled: true,
-                        });
+                        items.push(
+                            ContextMenuItem::new(
+                                "Remove bookmark",
+                                ContextMenuAction::RemoveBookmark,
+                                true,
+                            )
+                            .sep(),
+                        );
                     }
                 }
             }
             ManagerPlaceTarget::Trash => {
-                items.push(ContextMenuItem {
-                    label: "Empty trash".to_string(),
-                    action: ContextMenuAction::EmptyTrash,
-                    danger: true,
-                    enabled: !list_trash(self.data_home_override.as_deref()).is_empty(),
-                });
+                items.push(
+                    ContextMenuItem::new(
+                        "Empty trash",
+                        ContextMenuAction::EmptyTrash,
+                        !list_trash(self.data_home_override.as_deref()).is_empty(),
+                    )
+                    .danger(),
+                );
             }
             ManagerPlaceTarget::Recent => {}
         }
@@ -2859,12 +2875,54 @@ impl ManagerState {
                 pos,
                 target_paths,
                 target_drive,
+                target_text: None,
                 items,
                 selected: None,
+                hovered: None,
             });
         } else {
             self.context_menu = None;
         }
+    }
+
+    /// Opens a right-click context menu for one of the manager's custom text fields.
+    pub fn open_text_context_menu(&mut self, focus: ManagerFocus, pos: (f64, f64)) {
+        self.properties = None;
+        self.focus = focus;
+        let (has_sel, has_text) = match focus {
+            ManagerFocus::PathEdit => {
+                let ti = &self.active_pane().path_input;
+                (ti.selection().is_some(), !ti.is_empty())
+            }
+            ManagerFocus::Search => {
+                let ti = &self.active_pane().search_input;
+                (ti.selection().is_some(), !ti.is_empty())
+            }
+            ManagerFocus::InlineInput => match self.inline_bar.as_ref() {
+                Some(
+                    InlineBar::NewFolder(ti)
+                    | InlineBar::NewFile(ti)
+                    | InlineBar::Rename { input: ti, .. },
+                ) => (ti.selection().is_some(), !ti.is_empty()),
+                _ => return,
+            },
+            _ => return,
+        };
+        self.context_menu = Some(ContextMenuState {
+            pos,
+            target_paths: Vec::new(),
+            target_drive: None,
+            target_text: Some(focus),
+            items: vec![
+                ContextMenuItem::new("Cut", ContextMenuAction::TextCut, has_sel),
+                ContextMenuItem::new("Copy", ContextMenuAction::TextCopy, has_sel),
+                ContextMenuItem::new("Paste", ContextMenuAction::TextPaste, true),
+                ContextMenuItem::new("Select all", ContextMenuAction::TextSelectAll, has_text)
+                    .sep(),
+            ],
+            selected: None,
+            hovered: None,
+        });
     }
 
     /// Replaces the Places drive list after `/proc/self/mountinfo` changes. If an active pane was
@@ -2928,7 +2986,26 @@ impl ManagerState {
         let menu = self.context_menu.take();
         match action {
             ContextMenuAction::Open => {
-                if let Some(vi) = self.active_pane().cursor {
+                let paths = menu.map(|m| m.target_paths).unwrap_or_default();
+                if paths.len() > 1 {
+                    let mut fx = Vec::new();
+                    let mut first_dir = None;
+                    for p in paths {
+                        if p.is_dir() {
+                            if first_dir.is_none() {
+                                first_dir = Some(p);
+                            }
+                        } else {
+                            fx.extend(self.open_file(p));
+                        }
+                    }
+                    if fx.is_empty() {
+                        if let Some(dir) = first_dir {
+                            fx.extend(self.navigate_to(dir));
+                        }
+                    }
+                    fx
+                } else if let Some(vi) = self.active_pane().cursor {
                     self.activate_row(self.current_tab().active_pane, vi)
                 } else {
                     Vec::new()
@@ -3065,6 +3142,72 @@ impl ManagerState {
                     .unwrap_or_else(|| self.active_pane().current_dir.clone());
                 vec![ManagerEffect::OpenTerminal(dir)]
             }
+            ContextMenuAction::TextCut => {
+                let focus = menu.and_then(|m| m.target_text).unwrap_or(self.focus);
+                let cut = match focus {
+                    ManagerFocus::PathEdit => self.active_pane_mut().path_input.cut(),
+                    ManagerFocus::Search => self.active_pane_mut().search_input.cut(),
+                    ManagerFocus::InlineInput => self.inline_input_mut().and_then(TextInput::cut),
+                    _ => None,
+                };
+                let mut fx = Vec::new();
+                if let Some(s) = cut {
+                    fx.push(ManagerEffect::SetTextClipboard(s));
+                    if focus == ManagerFocus::Search {
+                        fx.extend(self.on_search_query_changed());
+                    }
+                }
+                fx
+            }
+            ContextMenuAction::TextCopy => {
+                let focus = menu.and_then(|m| m.target_text).unwrap_or(self.focus);
+                let copied = match focus {
+                    ManagerFocus::PathEdit => self
+                        .active_pane()
+                        .path_input
+                        .selected_text()
+                        .map(str::to_string),
+                    ManagerFocus::Search => self
+                        .active_pane()
+                        .search_input
+                        .selected_text()
+                        .map(str::to_string),
+                    ManagerFocus::InlineInput => self
+                        .inline_bar
+                        .as_ref()
+                        .and_then(|b| match b {
+                            InlineBar::NewFolder(ti)
+                            | InlineBar::NewFile(ti)
+                            | InlineBar::Rename { input: ti, .. } => ti.selected_text(),
+                            _ => None,
+                        })
+                        .map(str::to_string),
+                    _ => None,
+                };
+                copied
+                    .map(|s| vec![ManagerEffect::SetTextClipboard(s)])
+                    .unwrap_or_default()
+            }
+            ContextMenuAction::TextPaste => {
+                if let Some(focus) = menu.and_then(|m| m.target_text) {
+                    self.focus = focus;
+                }
+                vec![ManagerEffect::RequestTextPaste]
+            }
+            ContextMenuAction::TextSelectAll => {
+                let focus = menu.and_then(|m| m.target_text).unwrap_or(self.focus);
+                match focus {
+                    ManagerFocus::PathEdit => self.active_pane_mut().path_input.select_all(),
+                    ManagerFocus::Search => self.active_pane_mut().search_input.select_all(),
+                    ManagerFocus::InlineInput => {
+                        if let Some(ti) = self.inline_input_mut() {
+                            ti.select_all();
+                        }
+                    }
+                    _ => {}
+                }
+                Vec::new()
+            }
         }
     }
 
@@ -3109,12 +3252,12 @@ impl ManagerState {
                 found.or(menu.selected)
             }
             ManagerKey::Enter | ManagerKey::Space => {
-                return match menu.selected {
-                    Some(i) => {
+                return match menu.selected.or(menu.hovered) {
+                    Some(i) if menu.items.get(i).is_some_and(|it| it.enabled) => {
                         let action = menu.items[i].action;
                         self.trigger_context_action(action)
                     }
-                    None => Vec::new(),
+                    _ => Vec::new(),
                 };
             }
             _ => menu.selected,
@@ -3300,12 +3443,28 @@ impl ManagerState {
                 return Vec::new();
             }
             ManagerKey::F10 if mods.shift => {
+                let anchor = self.menu_anchor.unwrap_or((260.0, 140.0));
+                if matches!(
+                    self.focus,
+                    ManagerFocus::PathEdit | ManagerFocus::Search | ManagerFocus::InlineInput
+                ) {
+                    self.open_text_context_menu(self.focus, anchor);
+                    return Vec::new();
+                }
                 let cur = self.active_pane().cursor;
-                return self.open_context_menu(self.current_tab().active_pane, cur, (260.0, 140.0));
+                return self.open_context_menu(self.current_tab().active_pane, cur, anchor);
             }
             ManagerKey::Menu => {
+                let anchor = self.menu_anchor.unwrap_or((260.0, 140.0));
+                if matches!(
+                    self.focus,
+                    ManagerFocus::PathEdit | ManagerFocus::Search | ManagerFocus::InlineInput
+                ) {
+                    self.open_text_context_menu(self.focus, anchor);
+                    return Vec::new();
+                }
                 let cur = self.active_pane().cursor;
-                return self.open_context_menu(self.current_tab().active_pane, cur, (260.0, 140.0));
+                return self.open_context_menu(self.current_tab().active_pane, cur, anchor);
             }
             _ => {}
         }
@@ -4704,5 +4863,86 @@ mod tests {
         let fx2 = st.start_drop_transfer(vec![file], dst_dir, false);
         assert!(fx2.is_empty());
         assert!(st.notice.as_ref().is_some_and(|n| n.is_error));
+    }
+
+    #[test]
+    fn multiselect_open_hover_enter_menu_anchor_and_text_context_menu() {
+        let env = TestEnv::new("ctx-polish");
+        fs::write(env.home.join("a.txt"), b"a").unwrap();
+        fs::write(env.home.join("b.txt"), b"b").unwrap();
+
+        let mut st = env.make_state();
+        let entries = crate::fs_list::list_directory_sync(&env.home, &st.mime_db);
+        let _ = st.apply_dir_loaded(0, PaneId::Left, env.home.clone(), entries);
+
+        // Select two files (skipping Documents dir at row 0), open context menu, hover Open (index 0) and press Enter: opens both!
+        let idx_a = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].name == "a.txt")
+            .expect("a.txt row");
+        let idx_b = st
+            .active_pane()
+            .visible
+            .iter()
+            .position(|&ri| st.active_pane().raw_entries[ri].name == "b.txt")
+            .expect("b.txt row");
+        let _ = st.click_row(PaneId::Left, idx_a, KeyMods::default());
+        let _ = st.click_row(
+            PaneId::Left,
+            idx_b,
+            KeyMods {
+                ctrl: true,
+                ..KeyMods::default()
+            },
+        );
+        let _ = st.open_context_menu(PaneId::Left, Some(idx_b), (300.0, 200.0));
+        st.context_menu.as_mut().unwrap().hovered = Some(0);
+        let fx = st.handle_key(ManagerKey::Enter, KeyMods::default());
+        let opened: Vec<&PathBuf> = fx
+            .iter()
+            .filter_map(|e| match e {
+                ManagerEffect::OpenFile(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            opened.len(),
+            2,
+            "multi-select Open must open every selected file"
+        );
+
+        // Menu key uses menu_anchor rather than a fixed coordinate.
+        st.menu_anchor = Some((412.0, 288.0));
+        let _ = st.handle_key(ManagerKey::Menu, KeyMods::default());
+        assert_eq!(st.context_menu.as_ref().unwrap().pos, (412.0, 288.0));
+        let _ = st.handle_key(ManagerKey::Escape, KeyMods::default());
+        assert!(st.context_menu.is_none());
+
+        // Text-field context menu on search box: Select all, Copy, Cut, Paste.
+        st.active_pane_mut().search_input.set_text("notes");
+        st.open_text_context_menu(ManagerFocus::Search, (500.0, 80.0));
+        assert!(st.context_menu.is_some());
+        let _ = st.trigger_context_action(ContextMenuAction::TextSelectAll);
+        assert_eq!(st.active_pane().search_input.selected_text(), Some("notes"));
+        st.open_text_context_menu(ManagerFocus::Search, (500.0, 80.0));
+        let fx_copy = st.trigger_context_action(ContextMenuAction::TextCopy);
+        assert!(matches!(
+            fx_copy.as_slice(),
+            [ManagerEffect::SetTextClipboard(s)] if s == "notes"
+        ));
+        st.open_text_context_menu(ManagerFocus::Search, (500.0, 80.0));
+        let fx_cut = st.trigger_context_action(ContextMenuAction::TextCut);
+        assert!(fx_cut
+            .iter()
+            .any(|e| matches!(e, ManagerEffect::SetTextClipboard(s) if s == "notes")));
+        assert!(st.active_pane().search_input.is_empty());
+        st.open_text_context_menu(ManagerFocus::Search, (500.0, 80.0));
+        let fx_paste = st.trigger_context_action(ContextMenuAction::TextPaste);
+        assert!(matches!(
+            fx_paste.as_slice(),
+            [ManagerEffect::RequestTextPaste]
+        ));
     }
 }

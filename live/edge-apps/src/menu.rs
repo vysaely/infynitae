@@ -1,5 +1,6 @@
-//! The small menus the edge draws by the pointer (the window menu, "Edit panel"): one look and one
-//! set of keys, the same rows as a tray app's menu card (`ui::LIST_ROW_H`, `ui::list_row`).
+//! The small menus the edge draws by the pointer (window menu, desktop menu, text-field menu):
+//! one look and one set of keys, sharing row styling with tray menus (`ui::LIST_ROW_H`,
+//! `ui::list_row`).
 
 use crate::card::{Cx, Hits, Rect};
 use crate::ui::LIST_ROW_H;
@@ -7,12 +8,46 @@ use crate::ui::LIST_ROW_H;
 /// Space between the menu's edge and its rows.
 pub const PAD: f64 = 6.0;
 pub const WIDTH: f64 = 180.0;
+pub const MAX_WIDTH: f64 = 280.0;
+pub const SEP_H: f64 = 9.0;
 /// How far a menu stays from the screen's edges.
 const MARGIN: f64 = 4.0;
 
-/// The height of a menu of `rows` rows.
-pub fn height(rows: usize) -> f64 {
-    rows as f64 * LIST_ROW_H + 2.0 * PAD
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuItem<'a> {
+    Action {
+        label: &'a str,
+        checked: bool,
+        enabled: bool,
+        danger: bool,
+    },
+    Separator,
+}
+
+/// The height of a menu containing both action rows and `SEP_H` separators.
+pub fn height_items(items: &[MenuItem<'_>]) -> f64 {
+    let body: f64 = items
+        .iter()
+        .map(|it| match it {
+            MenuItem::Action { .. } => LIST_ROW_H,
+            MenuItem::Separator => SEP_H,
+        })
+        .sum();
+    body + 2.0 * PAD
+}
+
+/// Width for `items`, growing past `WIDTH` up to `MAX_WIDTH` for longer labels.
+pub fn width_items(items: &[MenuItem<'_>]) -> f64 {
+    let max_chars = items
+        .iter()
+        .filter_map(|it| match it {
+            MenuItem::Action { label, .. } => Some(label.chars().count()),
+            MenuItem::Separator => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let est = (max_chars as f64 * 8.0 + 44.0).round();
+    est.clamp(WIDTH, MAX_WIDTH)
 }
 
 /// Where a `size` menu opens for a click at `at` on a `screen`: right of and below the point,
@@ -35,27 +70,39 @@ pub fn place(at: (f64, f64), size: (f64, f64), screen: (f64, f64)) -> Rect {
     )
 }
 
-/// The rectangle of row `i` of a menu at `r`.
-pub fn row(r: Rect, i: usize) -> Rect {
-    (
-        r.0 + PAD,
-        r.1 + PAD + i as f64 * LIST_ROW_H,
-        r.2 - 2.0 * PAD,
-        LIST_ROW_H,
-    )
-}
-
-/// Draws a menu at `r` with `rows` (`(label, checked)`); row `i` is hit `i`.
-pub fn draw(cr: &cairo::Context, cx: &Cx, hits: &mut Hits, r: Rect, rows: &[(&str, bool)]) {
+/// Draws a structured menu containing action rows and `SEP_H` separators.
+/// Hit IDs are sequential across `MenuItem::Action` items (`0..action_count`).
+pub fn draw_items(cr: &cairo::Context, cx: &Cx, hits: &mut Hits, r: Rect, items: &[MenuItem<'_>]) {
     crate::draw::card(cr, cx.theme, r.0, r.1, r.2, r.3);
-    for (i, (label, checked)) in rows.iter().enumerate() {
-        let rr = row(r, i);
-        if i > 0 && *label == "Close" {
-            crate::draw::set(cr, cx.theme.edge);
-            cr.rectangle(rr.0 + 4.0, rr.1, rr.2 - 8.0, 1.0);
-            let _ = cr.fill();
+    let mut y = r.1 + PAD;
+    let mut action_idx = 0u32;
+    for item in items {
+        match item {
+            MenuItem::Separator => {
+                crate::draw::set(cr, cx.theme.edge);
+                cr.rectangle(
+                    r.0 + PAD + 4.0,
+                    (y + SEP_H / 2.0).floor(),
+                    r.2 - 2.0 * PAD - 8.0,
+                    1.0,
+                );
+                let _ = cr.fill();
+                y += SEP_H;
+            }
+            MenuItem::Action {
+                label,
+                checked,
+                enabled,
+                danger,
+            } => {
+                let rr = (r.0 + PAD, y, r.2 - 2.0 * PAD, LIST_ROW_H);
+                crate::cards::tray_menu::draw_menu_row_styled(
+                    cr, cx, hits, action_idx, rr, label, *enabled, *checked, *danger,
+                );
+                action_idx += 1;
+                y += LIST_ROW_H;
+            }
         }
-        crate::cards::tray_menu::draw_menu_row(cr, cx, hits, i as u32, rr, label, true, *checked);
     }
 }
 

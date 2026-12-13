@@ -170,6 +170,7 @@ pub struct Editor {
     ui: f64,
     /// how many rows the toolbar took at the last frame
     bar_rows: usize,
+    hovered: Option<Hit>,
     hits: Vec<(RectF, Hit)>,
 }
 
@@ -191,6 +192,7 @@ impl Editor {
             buf_h: 1.0,
             ui: 1.0,
             bar_rows: 1,
+            hovered: None,
             hits: Vec::new(),
         })
     }
@@ -275,6 +277,15 @@ impl Editor {
     pub fn motion(&mut self, x: f64, y: f64) -> Step {
         let at = self.to_image(x, y);
         let Some(stroke) = &mut self.stroke else {
+            let next = self
+                .hits
+                .iter()
+                .find(|(r, _)| contains(*r, x, y))
+                .map(|(_, h)| *h);
+            if next != self.hovered {
+                self.hovered = next;
+                return Step::Redraw;
+            }
             return Step::Nothing;
         };
         // a pen keeps every point, the other tools their start and the pointer
@@ -623,22 +634,48 @@ impl Editor {
             let bx = ((self.buf_w - total) / 2.0).max(0.0);
             let by = self.buf_h - m - bar_h - below * (bar_h + m / 2.0);
 
+            let r = look.corners as f64 * ui;
+            let sr = look.small_corners as f64 * ui;
             look.card.set_source_with_alpha(cr, 1.0);
-            rounded_rect(cr, bx, by, total, bar_h, look.small_corners as f64 * ui);
+            rounded_rect(cr, bx, by, total, bar_h, r);
             cr.fill().map_err(|e| format!("cairo fill failed: {e}"))?;
+            cr.set_line_width(1.0);
+            look.edge.set_source_with_alpha(cr, 1.0);
+            rounded_rect(cr, bx + 0.5, by + 0.5, total - 1.0, bar_h - 1.0, r);
+            cr.stroke()
+                .map_err(|e| format!("cairo stroke failed: {e}"))?;
 
             let mut x = bx + gap;
             for item in row {
+                let hit_rect = RectF::new(x - gap / 2.0, by, item.w + gap, bar_h);
+                let is_hovered = self.hovered == Some(item.hit);
                 match (&item.text, item.hit) {
                     (Some((label, key)), hit) => {
                         let active = hit == Hit::Tool(self.tool);
+                        if active || is_hovered {
+                            let pad = 4.0 * ui;
+                            rounded_rect(
+                                cr,
+                                hit_rect.x + 2.0 * ui,
+                                by + pad,
+                                (hit_rect.w - 4.0 * ui).max(0.0),
+                                (bar_h - 2.0 * pad).max(0.0),
+                                sr,
+                            );
+                            if active {
+                                look.accent.set_source_with_alpha(cr, 0.16);
+                            } else {
+                                look.text.set_source_with_alpha(cr, 0.08);
+                            }
+                            cr.fill().map_err(|e| format!("cairo fill failed: {e}"))?;
+                        }
                         let th = label.pixel_size().1 as f64;
                         let ty = by + (bar_h - th) / 2.0;
-                        let color = if active { look.accent } else { look.text };
+                        let color = if active { look.accent_text } else { look.text };
                         color.set_source_with_alpha(cr, 1.0);
                         cr.move_to(x, ty);
                         pangocairo::functions::show_layout(cr, label);
-                        look.text.set_source_with_alpha(cr, 0.6);
+                        look.muted.set_source_with_alpha(cr, 1.0);
                         cr.move_to(x + label.pixel_size().0 as f64 + 6.0 * ui, ty);
                         pangocairo::functions::show_layout(cr, key);
                     }
@@ -650,7 +687,7 @@ impl Editor {
                         cr.fill().map_err(|e| format!("cairo fill failed: {e}"))?;
                         // the colour in use is outlined; the others have the edge colour around
                         // them so that a swatch of the card's own colour is seen
-                        let (ring, lw) = if i == self.color {
+                        let (ring, lw) = if i == self.color || is_hovered {
                             (look.text, 2.0 * ui)
                         } else {
                             (look.edge, 1.0)
@@ -663,7 +700,7 @@ impl Editor {
                     }
                     (None, _) => {}
                 }
-                hits.push((RectF::new(x - gap / 2.0, by, item.w + gap, bar_h), item.hit));
+                hits.push((hit_rect, item.hit));
                 x += item.w + gap;
             }
         }
