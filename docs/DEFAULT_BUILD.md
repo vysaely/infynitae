@@ -15,7 +15,9 @@ and keep it working. Everything else is an extra, installed only when chosen (ow
   - `--replay-buffer` adds `recorder` and turns the replay buffer on;
   - `--with-foreign-apps` also turns `--gaming` on (Wine needs the 32-bit drivers).
 
-Nothing is ever removed: an update installs the extras chosen now and leaves the rest as it is.
+- Removing later: `infynitae-update --without-<extra>` (or `--without-all`) stops the extra's
+  running services, removes its scripts, binaries, desktop handlers and unshared packages, cleans
+  its stale defaults from `~/.config/mimeapps.list`, and rebuilds the edge without its cards.
 
 ## An install made before the extras
 

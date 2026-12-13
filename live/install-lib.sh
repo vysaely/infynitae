@@ -138,6 +138,209 @@ expand_extras() {
     done
     WITH=$(printf '%s\n' $out | awk 'NF && !seen[$0]++' | paste -sd ' ')
 }
+# REMOVE as the --without-<group> options of infynitae-update give it: "all" is every extra;
+# removes those groups from WITH (and turns FOREIGN_APPS off when foreign-apps is removed).
+expand_without_extras() {
+    local group out="" kept=""
+    for group in ${REMOVE:-}; do
+        if [ "$group" = all ]; then
+            out="$out $(extra_groups)"
+        elif extra_groups | grep -qx -- "$group"; then
+            out="$out $group"
+        else
+            echo "==> --without-$group: there is no such extra. The extras: $(extra_groups | paste -sd ' ')" >&2
+            return 1
+        fi
+    done
+    REMOVE=$(printf '%s\n' $out | awk 'NF && !seen[$0]++' | paste -sd ' ')
+    [ -n "$REMOVE" ] || return 0
+    for group in ${WITH:-}; do
+        case " $REMOVE " in
+            *" $group "*) ;;
+            *) kept="$kept $group" ;;
+        esac
+    done
+    WITH="${kept# }"
+    case " $REMOVE " in
+        *" foreign-apps "*) FOREIGN_APPS=false ;;
+    esac
+}
+
+# Packages belonging to one extra group, one per line.
+extra_group_pkgs() {
+    case "$1" in
+        foreign-apps) printf '%s\n' bubblewrap waydroid flatpak umu-launcher ;;
+        *) group_pkgs "$1" ;;
+    esac
+}
+
+# Packages of the extras in REMOVE that are installed, not wanted by the system or any still-chosen
+# extra, and not required by any installed package outside this removal set.
+removable_extra_pkgs() {
+    local group p keep_pkgs="" raw_cands="" cands="" next="" reqs r blocked changed=1
+    [ -n "${REMOVE:-}" ] || return 0
+    keep_pkgs="$(cat "$INFY_LIVE/packages.txt" 2>/dev/null)"
+    for group in $(optional_groups); do
+        is_skipped "$group" && continue
+        keep_pkgs="$keep_pkgs $(group_pkgs "$group")"
+    done
+    for group in $(extra_groups); do
+        is_chosen "$group" || continue
+        keep_pkgs="$keep_pkgs $(extra_group_pkgs "$group")"
+    done
+    for group in $REMOVE; do
+        raw_cands="$raw_cands $(extra_group_pkgs "$group")"
+    done
+    for p in $(printf '%s\n' $raw_cands | awk 'NF && !seen[$0]++'); do
+        case " $keep_pkgs " in *" $p "*) continue ;; esac
+        pacman -Qi "$p" >/dev/null 2>&1 || continue
+        cands="$cands $p"
+    done
+    cands="${cands# }"
+    [ -n "$cands" ] || return 0
+    # Drop any candidate required by an installed package outside the candidate set (fixed point).
+    while [ "$changed" -eq 1 ] && [ -n "$cands" ]; do
+        changed=0
+        next=""
+        for p in $cands; do
+            reqs=$(LC_ALL=C pacman -Qi "$p" 2>/dev/null | awk -F ': ' '$1 ~ /^Required By/ { print $2; exit }')
+            blocked=""
+            for r in $reqs; do
+                [ "$r" = "None" ] && continue
+                case " $cands " in
+                    *" $r "*) ;;
+                    *) blocked="$blocked $r" ;;
+                esac
+            done
+            if [ -n "$blocked" ]; then
+                echo "==> Keeping $p (needed by:${blocked})" >&2
+                changed=1
+            else
+                next="$next $p"
+            fi
+        done
+        cands="${next# }"
+    done
+    [ -n "$cands" ] && printf '%s\n' $cands
+    return 0
+}
+
+remove_extra_pkgs() {
+    local -a rem=()
+    mapfile -t rem < <(removable_extra_pkgs)
+    if [ ${#rem[@]} -gt 0 ]; then
+        echo "==> Removing extra packages: ${rem[*]}"
+        pacman_run -Rs "${rem[@]}" || warn "Could not remove some extra packages: ${rem[*]}"
+    fi
+}
+
+# Remove references to any desktop entry ID in "$@" from ~/.config/mimeapps.list.
+prune_mimeapps_for() {
+    local list="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" ids="" id
+    [ -f "$list" ] || return 0
+    for id in "$@"; do
+        ids="$ids $id"
+    done
+    awk -v ids="$ids" '
+        BEGIN {
+            n = split(ids, arr, " ")
+            for (i = 1; i <= n; i++) if (arr[i] != "") drop[arr[i]] = 1
+        }
+        /^\[/ || !/=/ { print; next }
+        {
+            idx = index($0, "=")
+            key = substr($0, 1, idx - 1)
+            val = substr($0, idx + 1)
+            m = split(val, parts, ";")
+            kept = ""
+            for (i = 1; i <= m; i++) {
+                if (parts[i] == "" || (parts[i] in drop)) continue
+                kept = (kept == "" ? parts[i] : kept ";" parts[i])
+            }
+            if (kept != "") {
+                if (substr(val, length(val)) == ";") kept = kept ";"
+                print key "=" kept
+            }
+        }
+    ' "$list" > "$list.tmp.$$" && mv -f "$list.tmp.$$" "$list" || rm -f "$list.tmp.$$"
+}
+
+# Stop running services/helpers of the extras in REMOVE before removing their files and packages.
+stop_removed_extras() {
+    local group rt sup rpid rec_pid cache_dir
+    rt="${XDG_RUNTIME_DIR:-/tmp/infynitae-runtime-$(id -u)}"
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+    for group in ${REMOVE:-}; do
+        case "$group" in
+            recorder)
+                if [ -f "$rt/infynitae-recorder-supervisor.pid" ]; then
+                    sup=$(cat "$rt/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
+                    case "$sup" in ''|*[!0-9]*) ;; *) kill -TERM "$sup" 2>/dev/null || true ;; esac
+                fi
+                if [ -f "$rt/infynitae-replay.pid" ]; then
+                    rpid=$(cat "$rt/infynitae-replay.pid" 2>/dev/null || true)
+                    case "$rpid" in ''|0|1|*[!0-9]*) ;; *) kill -TERM -"$rpid" "$rpid" 2>/dev/null || true ;; esac
+                fi
+                if [ -f "$rt/infynitae-recording.pid" ]; then
+                    rec_pid=$(cat "$rt/infynitae-recording.pid" 2>/dev/null || true)
+                    case "$rec_pid" in ''|0|1|*[!0-9]*) ;; *) kill -INT -"$rec_pid" 2>/dev/null || true ;; esac
+                fi
+                pkill -u "$(id -u)" -f 'infynitae-recorder supervisor' 2>/dev/null || true
+                pkill -u "$(id -u)" -x infynitae-record-stream 2>/dev/null || true
+                pkill -u "$(id -u)" -x gpu-screen-reco 2>/dev/null || true
+                pkill -u "$(id -u)" -f "^ffmpeg .*${rt}/infynitae-replay/chunk" 2>/dev/null || true
+                pkill -u "$(id -u)" -f "^ffmpeg .*/dev/shm/infynitae-replay/chunk" 2>/dev/null || true
+                pkill -u "$(id -u)" -f "^ffmpeg .*${cache_dir}/infynitae-replay/chunk" 2>/dev/null || true
+                sleep 0.5
+                pkill -KILL -u "$(id -u)" -f 'infynitae-recorder supervisor' 2>/dev/null || true
+                pkill -KILL -u "$(id -u)" -x infynitae-record-stream 2>/dev/null || true
+                rm -f "$rt/infynitae-recorder-supervisor.pid" "$rt/infynitae-replay.pid" \
+                    "$rt/infynitae-recording.pid" "$rt/infynitae-replay-engine" "$rt/infynitae-gsr-failed"
+                ;;
+            foreign-apps)
+                pkill -u "$(id -u)" -f 'infynitae-winapp watch' 2>/dev/null || true
+                if command -v waydroid >/dev/null 2>&1; then
+                    waydroid session stop >/dev/null 2>&1 || true
+                fi
+                ;;
+            gamemode)
+                systemctl --user stop gamemoded.service 2>/dev/null || true
+                pkill -u "$(id -u)" -x gamemoded 2>/dev/null || true
+                ;;
+        esac
+    done
+}
+
+# Remove installed scripts, binaries, desktop handlers and stale MIME defaults for extras in REMOVE.
+remove_extra_files() {
+    local group bin="${1:-$HOME/.local/bin}" apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    local touched_apps=false
+    for group in ${REMOVE:-}; do
+        case "$group" in
+            recorder)
+                rm -f "$bin/infynitae-recorder" "$bin/infynitae-record-stream" "$bin/infynitae-record-stream.previous"
+                ;;
+            foreign-apps)
+                rm -f "$bin/infynitae-windows-run" "$bin/infynitae-android-run" \
+                    "$bin/infynitae-sandbox-socket" "$bin/infynitae-sandbox-socket.previous" \
+                    "$bin/infynitae-winapp" "$bin/infynitae-winapp.previous" \
+                    "$apps/infynitae-windows-run.desktop" "$apps/infynitae-android-run.desktop" \
+                    "$apps/infynitae-winapp.desktop" "$INFY_STATE/winapp-default"
+                prune_mimeapps_for infynitae-windows-run.desktop infynitae-android-run.desktop infynitae-winapp.desktop
+                touched_apps=true
+                ;;
+            files)
+                prune_mimeapps_for thunar.desktop xarchiver.desktop
+                ;;
+            viewers)
+                prune_mimeapps_for io.github.celluloid_player.Celluloid.desktop org.xfce.ristretto.desktop org.xfce.mousepad.desktop
+                ;;
+        esac
+    done
+    if [ "$touched_apps" = true ] && [ -d "$apps" ] && command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q "$apps" 2>/dev/null || true
+    fi
+}
 load_install_choices() {
     # an install from before these were saved: nothing added that it may have left out
     SKIP="" BLUETOOTH=false POWER_PROFILES=false TERMINAL_PKG=false FOREIGN_APPS=false DISK_GUARD=true SNAP_PAC=false
