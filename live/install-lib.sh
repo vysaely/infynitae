@@ -4,6 +4,9 @@
 INFY_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
 # the optional parts left out at install (`SKIP="keyring fonts"`); infynitae-update keeps them out
 INSTALL_CHOICES="$INFY_STATE/install-choices"
+# the packages install.sh and infynitae-update installed, one per line: only these are removed
+# again with an extra; what the user had before stays
+INSTALLED_PKGS="$INFY_STATE/installed-packages"
 INFY_LIVE="$(cd "$(dirname "${BASH_SOURCE:-$0}")" 2>/dev/null && pwd -P)"
 [ -f "$INFY_LIVE/packages.txt" ] || INFY_LIVE="${INFYNITAE_DIR:-$HOME/infynitae}/live"
 
@@ -42,6 +45,17 @@ missing_pkgs() {
     for p in "$@"; do
         pacman -Qi "$p" >/dev/null 2>&1 || printf '%s\n' "$p"
     done
+}
+
+record_installed_pkgs() {
+    mkdir -p "$INFY_STATE"
+    { cat "$INSTALLED_PKGS" 2>/dev/null; printf '%s\n' "$@"; } | awk 'NF && !seen[$0]++' > "$INSTALLED_PKGS.tmp" \
+        && mv -f "$INSTALLED_PKGS.tmp" "$INSTALLED_PKGS"
+}
+forget_installed_pkgs() {
+    [ -f "$INSTALLED_PKGS" ] || return 0
+    awk -v gone="$*" 'BEGIN { n = split(gone, g, " "); for (i = 1; i <= n; i++) drop[g[i]] = 1 } !($0 in drop)' \
+        "$INSTALLED_PKGS" > "$INSTALLED_PKGS.tmp" && mv -f "$INSTALLED_PKGS.tmp" "$INSTALLED_PKGS"
 }
 
 # the optional parts: "group package…" lines of packages-optional.txt (in unless left out) and
@@ -174,12 +188,12 @@ extra_group_pkgs() {
     esac
 }
 
-# Packages of the extras in REMOVE that are installed, not wanted by the system or any still-chosen
-# extra, and not required by any installed package outside this removal set.
+# Packages of the extras in REMOVE that Infynitae installed, not wanted by the system or any
+# still-chosen extra, and not required by any installed package outside this removal set.
 removable_extra_pkgs() {
-    local group p keep_pkgs="" raw_cands="" cands="" next="" reqs r blocked changed=1
+    local group p theirs="" keep_pkgs="" raw_cands="" cands="" next="" reqs r blocked changed=1
     [ -n "${REMOVE:-}" ] || return 0
-    keep_pkgs="$(cat "$INFY_LIVE/packages.txt" 2>/dev/null)"
+    keep_pkgs="$(grep -v '^[[:space:]]*#' "$INFY_LIVE/packages.txt" 2>/dev/null)"
     for group in $(optional_groups); do
         is_skipped "$group" && continue
         keep_pkgs="$keep_pkgs $(group_pkgs "$group")"
@@ -191,11 +205,18 @@ removable_extra_pkgs() {
     for group in $REMOVE; do
         raw_cands="$raw_cands $(extra_group_pkgs "$group")"
     done
+    # one line, so that the words match between spaces
+    keep_pkgs=$(printf '%s ' $keep_pkgs)
     for p in $(printf '%s\n' $raw_cands | awk 'NF && !seen[$0]++'); do
         case " $keep_pkgs " in *" $p "*) continue ;; esac
         pacman -Qi "$p" >/dev/null 2>&1 || continue
-        cands="$cands $p"
+        if grep -qxF -- "$p" "$INSTALLED_PKGS" 2>/dev/null; then
+            cands="$cands $p"
+        else
+            theirs="$theirs $p"
+        fi
     done
+    [ -z "$theirs" ] || echo "==> Keeping$theirs: not installed by Infynitae, as far as its record goes (sudo pacman -Rs$theirs removes them)" >&2
     cands="${cands# }"
     [ -n "$cands" ] || return 0
     # Drop any candidate required by an installed package outside the candidate set (fixed point).
@@ -230,7 +251,11 @@ remove_extra_pkgs() {
     mapfile -t rem < <(removable_extra_pkgs)
     if [ ${#rem[@]} -gt 0 ]; then
         echo "==> Removing extra packages: ${rem[*]}"
-        pacman_run -Rs "${rem[@]}" || warn "Could not remove some extra packages: ${rem[*]}"
+        if pacman_run -Rs "${rem[@]}"; then
+            forget_installed_pkgs "${rem[@]}"
+        else
+            warn "Could not remove some extra packages: ${rem[*]}"
+        fi
     fi
 }
 
@@ -265,6 +290,12 @@ prune_mimeapps_for() {
     ' "$list" > "$list.tmp.$$" && mv -f "$list.tmp.$$" "$list" || rm -f "$list.tmp.$$"
 }
 
+# a PID from the recorder's PID files that still belongs to it
+recorder_pid() {
+    case "$1" in '' | 0 | 1 | *[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'infynitae-record|gpu-screen-recorder|ffmpeg'
+}
+
 # Stop running services/helpers of the extras in REMOVE before removing their files and packages.
 stop_removed_extras() {
     local group rt sup rpid rec_pid cache_dir
@@ -273,27 +304,28 @@ stop_removed_extras() {
     for group in ${REMOVE:-}; do
         case "$group" in
             recorder)
-                if [ -f "$rt/infynitae-recorder-supervisor.pid" ]; then
-                    sup=$(cat "$rt/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
-                    case "$sup" in ''|*[!0-9]*) ;; *) kill -TERM "$sup" 2>/dev/null || true ;; esac
-                fi
-                if [ -f "$rt/infynitae-replay.pid" ]; then
-                    rpid=$(cat "$rt/infynitae-replay.pid" 2>/dev/null || true)
-                    case "$rpid" in ''|0|1|*[!0-9]*) ;; *) kill -TERM -"$rpid" "$rpid" 2>/dev/null || true ;; esac
-                fi
-                if [ -f "$rt/infynitae-recording.pid" ]; then
-                    rec_pid=$(cat "$rt/infynitae-recording.pid" 2>/dev/null || true)
-                    case "$rec_pid" in ''|0|1|*[!0-9]*) ;; *) kill -INT -"$rec_pid" 2>/dev/null || true ;; esac
+                # a PID file can outlive its program: a PID is used only while it is a recorder's
+                sup=$(cat "$rt/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
+                recorder_pid "$sup" && { kill -TERM "$sup" 2>/dev/null || true; }
+                rpid=$(cat "$rt/infynitae-replay.pid" 2>/dev/null || true)
+                recorder_pid "$rpid" && { kill -TERM -"$rpid" "$rpid" 2>/dev/null || true; }
+                # a running recording gets the time to finish its file
+                rec_pid=$(cat "$rt/infynitae-recording.pid" 2>/dev/null || true)
+                if recorder_pid "$rec_pid"; then
+                    kill -INT -"$rec_pid" 2>/dev/null || true
+                    for _ in $(seq 50); do
+                        kill -0 -"$rec_pid" 2>/dev/null || break
+                        sleep 0.1
+                    done
                 fi
                 pkill -u "$(id -u)" -f 'infynitae-recorder supervisor' 2>/dev/null || true
-                pkill -u "$(id -u)" -x infynitae-record-stream 2>/dev/null || true
-                pkill -u "$(id -u)" -x gpu-screen-reco 2>/dev/null || true
+                pkill -u "$(id -u)" -f '^([^ ]*/)?infynitae-record-stream( |$)' 2>/dev/null || true
                 pkill -u "$(id -u)" -f "^ffmpeg .*${rt}/infynitae-replay/chunk" 2>/dev/null || true
                 pkill -u "$(id -u)" -f "^ffmpeg .*/dev/shm/infynitae-replay/chunk" 2>/dev/null || true
                 pkill -u "$(id -u)" -f "^ffmpeg .*${cache_dir}/infynitae-replay/chunk" 2>/dev/null || true
                 sleep 0.5
                 pkill -KILL -u "$(id -u)" -f 'infynitae-recorder supervisor' 2>/dev/null || true
-                pkill -KILL -u "$(id -u)" -x infynitae-record-stream 2>/dev/null || true
+                pkill -KILL -u "$(id -u)" -f '^([^ ]*/)?infynitae-record-stream( |$)' 2>/dev/null || true
                 rm -f "$rt/infynitae-recorder-supervisor.pid" "$rt/infynitae-replay.pid" \
                     "$rt/infynitae-recording.pid" "$rt/infynitae-replay-engine" "$rt/infynitae-gsr-failed"
                 ;;

@@ -229,7 +229,8 @@ if command -v pacman >/dev/null 2>&1; then
                 bash "$REPO_DIR/live/setup-drivers.sh" --gaming
                 ;;
             *)
-                if ! grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null; then
+                if ! grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null \
+                    && [ -n "$(missing_pkgs umu-launcher)" ]; then
                     bash "$REPO_DIR/live/setup-drivers.sh" --gaming
                 fi
                 ;;
@@ -242,6 +243,7 @@ if command -v pacman >/dev/null 2>&1; then
             echo "==> Could not install ${NEW_PKGS[*]}: run sudo pacman -Syu, then infynitae-update again." >&2
             exit 1
         }
+        record_installed_pkgs "${NEW_PKGS[@]}"
     fi
     enable_hw_services
     rustup toolchain install || rustup show >/dev/null || { echo "==> The Rust toolchain could not be installed (see the error above; a folder from a run with sudo: sudo chown -R $USER: ~/.rustup ~/.cargo)" >&2; exit 1; }

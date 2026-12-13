@@ -1152,11 +1152,66 @@ fi
 exit 1
 EOF
 chmod +x "$rp_bin/pacman"
+rp_state="$TMP/rp-state"
+mkdir -p "$rp_state/infynitae"
+printf '%s\n' ffmpeg gpu-screen-recorder thunar thunar-archive-plugin > "$rp_state/infynitae/installed-packages"
 check "removable_extra_pkgs keeps ffmpeg when required by mpv, removes gpu-screen-recorder" \
-    "$(PATH="$rp_bin:$PATH" WITH="viewers" REMOVE="recorder" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | tr '\n' ' ')" \
+    "$(PATH="$rp_bin:$PATH" XDG_STATE_HOME="$rp_state" WITH="viewers" REMOVE="recorder" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | tr '\n' ' ')" \
     "gpu-screen-recorder "
 check "removable_extra_pkgs removes thunar and thunar-archive-plugin together" \
-    "$(PATH="$rp_bin:$PATH" WITH="" REMOVE="files" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' ')" \
+    "$(PATH="$rp_bin:$PATH" XDG_STATE_HOME="$rp_state" WITH="" REMOVE="files" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' ')" \
     "thunar thunar-archive-plugin "
+
+# stop_removed_extras with PID files that now name other programs: those keep running, the recorder's own stop
+st_run="$TMP/st-run"
+mkdir -p "$st_run"
+cp "$(command -v sleep)" "$TMP/someone-elses-program"
+cp "$(command -v sleep)" "$TMP/infynitae-record-stream"
+"$TMP/someone-elses-program" 60 & st_other=$!
+"$TMP/infynitae-record-stream" 60 & st_stream=$!
+echo "$st_other" > "$st_run/infynitae-recorder-supervisor.pid"
+echo "$st_other" > "$st_run/infynitae-replay.pid"
+echo "$st_other" > "$st_run/infynitae-recording.pid"
+XDG_RUNTIME_DIR="$st_run" REMOVE=recorder bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; stop_removed_extras' >/dev/null 2>&1
+check "stop_removed_extras leaves a program that took over a PID of the recorder" \
+    "$(kill -0 "$st_other" 2>/dev/null && echo runs)" "runs"
+st_rc=0
+wait "$st_stream" 2>/dev/null || st_rc=$?
+check "stop_removed_extras stops infynitae-record-stream" "$st_rc" "143"
+kill "$st_other" 2>/dev/null || true
+
+# one fake pacman where every package is installed and nothing needs it: only the keep list and the record decide
+rp_all="$TMP/rp-all"
+mkdir -p "$rp_all"
+cat > "$rp_all/pacman" <<'EOF'
+#!/bin/sh
+[ "$1" = "-Qi" ] || exit 1
+printf 'Name            : %s\nRequired By     : None\n' "$2"
+EOF
+chmod +x "$rp_all/pacman"
+removable_all() { # with, remove, state home
+    PATH="$rp_all:$PATH" XDG_STATE_HOME="$3" WITH="$1" REMOVE="$2" \
+        bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' '
+}
+rp_live="$TMP/rp-live"
+mkdir -p "$rp_live/live" "$TMP/rp-live-state/infynitae"
+cp "$REPO_DIR/live/install-lib.sh" "$rp_live/live/"
+printf '# a comment naming alone\nneeded\nalso-needed\n' > "$rp_live/live/packages.txt"
+printf 'opt shared-a shared-b\n' > "$rp_live/live/packages-optional.txt"
+printf 'one needed shared-a shared-b other alone\ntwo other\n' > "$rp_live/live/packages-extra.txt"
+printf '%s\n' needed shared-a shared-b other alone > "$TMP/rp-live-state/infynitae/installed-packages"
+check "removable_extra_pkgs keeps what the system, an optional part or another extra lists" \
+    "$(PATH="$rp_all:$PATH" XDG_STATE_HOME="$TMP/rp-live-state" WITH="two" REMOVE="one" \
+        bash -c '. "'"$rp_live"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' ')" "alone "
+mkdir -p "$TMP/rp-none" "$TMP/rp-some/infynitae"
+echo waydroid > "$TMP/rp-some/infynitae/installed-packages"
+check "removable_extra_pkgs keeps every package when there is no record of who installed it" \
+    "$(removable_all "" foreign-apps "$TMP/rp-none")" ""
+check "removable_extra_pkgs gives only the packages Infynitae installed" \
+    "$(removable_all "" foreign-apps "$TMP/rp-some")" "waydroid "
+check "record_installed_pkgs keeps each package once, forget_installed_pkgs drops them" \
+    "$(XDG_STATE_HOME="$TMP/rp-rec" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"
+        record_installed_pkgs a b; record_installed_pkgs b c; tr "\n" " " < "$INSTALLED_PKGS"
+        forget_installed_pkgs a c; tr "\n" " " < "$INSTALLED_PKGS"' 2>/dev/null)" "a b c b "
 
 exit $fail
