@@ -332,5 +332,42 @@ check "detect_audio_args separate maps two unmixed audio streams" \
 check "detect_audio_args tracks maps two unmixed audio streams on ffmpeg fallback" \
     "$(printf '%s' "$ff_tracks" | grep -q -- '-map 0:v -map 1:a -map 2:a' && echo yes || echo no)" "yes"
 
-kill -9 "$sup_bg" 2>/dev/null || true
+# ---- Supervisor lifecycle: stale WAYLAND_DISPLAY, single supervisor replacement, isolated PGID ----
+mkdir -p "$TMP/wlrun"
+python3 -c "import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TMP/wlrun/wayland-7"
+resolved=$(env -i HOME="$TMP/home" XDG_RUNTIME_DIR="$TMP/wlrun" WAYLAND_DISPLAY="wayland-stale" \
+    INFYNITAE_RECORDER_FUNCTIONS=1 sh -c '. "$1"; resolve_wayland_display; echo "$WAYLAND_DISPLAY"' _ "$REPO_DIR/live/record/infynitae-recorder")
+check "resolve_wayland_display replaces a stale socket name" "$resolved" "wayland-7"
+
+# Stopping the replay supervisor must stop its replay engine without killing an active continuous recording,
+# and starting a second supervisor must replace the first so only one supervisor runs.
+kill -TERM "$sup_bg" 2>/dev/null || true
+wait "$sup_bg" 2>/dev/null || true
+rm -f "$TMP/stub/stream.pids" "$TMP/stub/ffmpeg.pids" "$TMP/run/infynitae-recorder-supervisor.pid" "$TMP/run/infynitae-replay.pid"
+rec supervisor &
+sup1=$!
+wait_for_pids 1 1 || true
+sup1_file_pid=$(cat "$TMP/run/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
+rec record-start
+wait_for_pids 2 2 || true
+active_rec_stream=$(sed -n '2p' "$TMP/stub/stream.pids" 2>/dev/null || true)
+active_rec_ffmpeg=$(sed -n '2p' "$TMP/stub/ffmpeg.pids" 2>/dev/null || true)
+
+# Start a second supervisor (as on compositor restart): first supervisor must exit and recording must survive
+rec supervisor &
+sup2=$!
+i=0
+while [ "$i" -lt 40 ] && kill -0 "$sup1_file_pid" 2>/dev/null; do
+    sleep 0.1
+    i=$((i + 1))
+done
+sup1_dead=$(! kill -0 "$sup1_file_pid" 2>/dev/null && echo yes || echo no)
+rec_survived_sup_replace=$(kill -0 "$active_rec_stream" 2>/dev/null && kill -0 "$active_rec_ffmpeg" 2>/dev/null && echo yes || echo no)
+check "second supervisor stops the first supervisor cleanly" "$sup1_dead" "yes"
+check "stopping/replacing replay supervisor leaves active continuous recording alive" "$rec_survived_sup_replace" "yes"
+
+rec record-stop || true
+kill -TERM "$sup2" 2>/dev/null || true
+wait "$sup2" 2>/dev/null || true
+kill -9 "$sup1" "$sup2" 2>/dev/null || true
 exit $fail
