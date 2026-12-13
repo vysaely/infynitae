@@ -297,6 +297,7 @@ esac
 EOF
 chmod +x "$TMP/bin/pactl"
 
+mv "$TMP/bin/ffmpeg" "$TMP/ffmpeg-recording-stub"
 cat > "$TMP/bin/ffmpeg" <<'EOF'
 #!/bin/sh
 exit 0
@@ -341,7 +342,9 @@ check "resolve_wayland_display replaces a stale socket name" "$resolved" "waylan
 
 # Stopping the replay supervisor must stop its replay engine without killing an active continuous recording,
 # and starting a second supervisor must replace the first so only one supervisor runs.
-kill -TERM "$sup_bg" 2>/dev/null || true
+mv -f "$TMP/ffmpeg-recording-stub" "$TMP/bin/ffmpeg"
+# the supervisor itself ($sup_bg is the shell around it)
+kill -TERM "$(cat "$TMP/run/infynitae-recorder-supervisor.pid")" 2>/dev/null || true
 wait "$sup_bg" 2>/dev/null || true
 rm -f "$TMP/stub/stream.pids" "$TMP/stub/ffmpeg.pids" "$TMP/run/infynitae-recorder-supervisor.pid" "$TMP/run/infynitae-replay.pid"
 rec supervisor &

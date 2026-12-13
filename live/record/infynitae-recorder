@@ -452,6 +452,11 @@ stop_replay_pgid() {
     fi
 }
 
+# a supervisor's PID file can outlive it: the PID counts only while it is still a recorder
+is_recorder_pid() {
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q infynitae-recorder
+}
+
 supervisor_loop() {
     # Replace any previous supervisor (e.g. after a compositor restart) so only one runs
     if [ -f "$SUPERVISOR_PID_FILE" ]; then
@@ -459,14 +464,14 @@ supervisor_loop() {
         case "$old_sup" in
             ''|0|1|*[!0-9]*) ;;
             *)
-                if [ "$old_sup" != "$$" ] && kill -0 "$old_sup" 2>/dev/null; then
+                if [ "$old_sup" != "$$" ] && is_recorder_pid "$old_sup"; then
                     kill -TERM "$old_sup" 2>/dev/null || true
                     _w=0
-                    while [ "$_w" -lt 30 ] && kill -0 "$old_sup" 2>/dev/null; do
+                    while [ "$_w" -lt 30 ] && is_recorder_pid "$old_sup"; do
                         sleep 0.1
                         _w=$((_w + 1))
                     done
-                    kill -KILL "$old_sup" 2>/dev/null || true
+                    ! is_recorder_pid "$old_sup" || kill -KILL "$old_sup" 2>/dev/null || true
                 fi
                 ;;
         esac

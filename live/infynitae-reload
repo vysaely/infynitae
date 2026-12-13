@@ -233,6 +233,12 @@ reload_wallpaper() {
     echo "wallpaper: restarted"
 }
 
+# a PID from the recorder's PID files, which can outlive it, that still belongs to it
+recorder_pid() {
+    case "$1" in '' | 0 | 1 | *[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'infynitae-record|gpu-screen-recorder|ffmpeg'
+}
+
 reload_recorder() {
     # Only start when the recorder extra is installed in ~/.local/bin (never fall back to checkout)
     r=$(first "$BIN_DIR/infynitae-recorder")
@@ -242,28 +248,24 @@ reload_recorder() {
     rpid_file="$RUNTIME_DIR/infynitae-replay.pid"
     if [ -f "$sup" ]; then
         sup_pid=$(cat "$sup" 2>/dev/null || true)
-        case "$sup_pid" in
-            ''|0|1|*[!0-9]*) ;;
-            *)
-                # the supervisor's TERM trap stops its replay process group cleanly
-                kill -TERM "$sup_pid" 2>/dev/null || true
-                _i=0
-                while [ "$_i" -lt 25 ] && kill -0 "$sup_pid" 2>/dev/null; do
-                    sleep 0.1
-                    _i=$((_i + 1))
-                done
-                kill -KILL "$sup_pid" 2>/dev/null || true
-                ;;
-        esac
+        if recorder_pid "$sup_pid"; then
+            # the supervisor's TERM trap stops its replay process group cleanly
+            kill -TERM "$sup_pid" 2>/dev/null || true
+            _i=0
+            while [ "$_i" -lt 25 ] && recorder_pid "$sup_pid"; do
+                sleep 0.1
+                _i=$((_i + 1))
+            done
+            ! recorder_pid "$sup_pid" || kill -KILL "$sup_pid" 2>/dev/null || true
+        fi
     fi
     stop_matching infynitae-recorder supervisor
     stop_matching infynitae-recorder replay-start
     if [ -f "$rpid_file" ]; then
         rpid=$(cat "$rpid_file" 2>/dev/null || true)
-        case "$rpid" in
-            ''|0|1|*[!0-9]*) ;;
-            *) kill -TERM -"$rpid" "$rpid" 2>/dev/null || true ;;
-        esac
+        if recorder_pid "$rpid"; then
+            kill -TERM -"$rpid" "$rpid" 2>/dev/null || true
+        fi
     fi
     # Only stop infynitae-record-stream globally when no continuous recording is running
     if [ ! -f "$RUNTIME_DIR/infynitae-recording.pid" ]; then

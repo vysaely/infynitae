@@ -424,11 +424,14 @@ int main(int argc, char **argv) {
             break;
         }
 
-        while (wl_display_prepare_read(state.display) != 0) {
+        bool reading;
+        while (!(reading = wl_display_prepare_read(state.display) == 0)) {
             if (wl_display_dispatch_pending(state.display) == -1) {
-                state.running = false;
                 break;
             }
+        }
+        if (!reading) {
+            break;
         }
         if (!state.running) {
             wl_display_cancel_read(state.display);
