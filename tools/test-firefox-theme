@@ -89,4 +89,14 @@ css="$FF/scheme.default/chrome/infynitae.css"
 check "scheme Firefox sidebar uses LOOK_CARD" "$(grep -c '#1b1824' "$css" | sed 's/^[1-9][0-9]*$/yes/')" "yes"
 check "scheme Firefox accent uses LOOK_ACCENT" "$(grep -c '#c49ef7' "$css" | sed 's/^[1-9][0-9]*$/yes/')" "yes"
 check "scheme Firefox border uses blended LOOK_EDGE" "$(grep -c '#302d39' "$css" | sed 's/^[1-9][0-9]*$/yes/')" "yes"
+check "Firefox user.js enables XDG desktop portals" \
+    "$(grep -c 'widget.use-xdg-desktop-portal.file-picker", 1' "$FF/scheme.default/user.js")|$(grep -c 'widget.use-xdg-desktop-portal.settings", 1' "$FF/scheme.default/user.js")" \
+    "1|1"
+
+# A newly created Firefox profile gets themed even when config has not changed since last apply
+mkdir -p "$FF/fresh.default"
+printf '\n[Profile1]\nPath=fresh.default\n' >> "$FF/profiles.ini"
+apply "$H"
+check "new Firefox profile created after apply is still synced" \
+    "$([ -f "$FF/fresh.default/chrome/infynitae.css" ] && grep -c 'widget.use-xdg-desktop-portal.file-picker", 1' "$FF/fresh.default/user.js" || echo 0)" "1"
 exit $fail

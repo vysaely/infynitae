@@ -170,7 +170,9 @@ gtk3_css="$H3/.config/gtk-3.0/gtk.css"
 check "GTK animations enabled" "$(grep '^gtk-enable-animations=' "$gtk3_ini")" "gtk-enable-animations=true"
 check "GTK accent_color uses LOOK_ACCENT_TEXT" "$(grep '^@define-color accent_color ' "$gtk3_css")" "@define-color accent_color #d0b2fa;"
 check "GTK borders blends translucent LOOK_EDGE onto LOOK_CARD" "$(grep '^@define-color borders ' "$gtk3_css")" "@define-color borders #302d39;"
-check "GTK button radius is LOOK_SMALL_RADIUS" "$(grep -c 'border-radius: 7px;' "$gtk3_css")" "2"
+check "GTK button, entry and tooltip radius is LOOK_SMALL_RADIUS" "$(grep -c 'border-radius: 7px;' "$gtk3_css")" "3"
+check "GTK tooltip has rounded corners and padding" "$(grep -A2 '^tooltip {' "$gtk3_css" | grep -c 'border-radius: 7px; padding: 6px 10px;')" "1"
+check "GTK CSS avoids deprecated shade() for light/dark compatibility" "$(grep -c 'shade(' "$gtk3_css")" "0"
 check "GTK button:hover uses 8%" "$(grep '^button:hover ' "$gtk3_css")" "button:hover { background: mix(@theme_bg_color, @theme_fg_color, 0.08); }"
 check "GTK rows use 16% accent with normal text while selection stays solid" \
     "$(grep -A1 '^\.view:selected' "$gtk3_css" | tr '\n' ' ')" \
@@ -180,10 +182,16 @@ mako_cfg="$H3/.config/mako/config"
 check "mako font uses LOOK_FONT 13px" "$(grep '^font=' "$mako_cfg")" "font=Cantarell 13px"
 check "mako margin is 24" "$(grep '^margin=' "$mako_cfg")" "margin=24"
 check "mako padding is 16,18" "$(grep '^padding=' "$mako_cfg")" "padding=16,18"
+check "mako width is 340 and layer is top without ignore-timeout" \
+    "$(grep '^width=' "$mako_cfg")|$(grep '^layer=' "$mako_cfg")|$(grep -c '^ignore-timeout=' "$mako_cfg" || true)" \
+    "width=340|layer=top|0"
+check "mako urgency=high uses LOOK_ALERT border" "$(grep -A1 '^\[urgency=high\]' "$mako_cfg" | tail -1)" "border-color=#ed6a6fff"
 
 fuzzel_cfg="$H3/.config/fuzzel/fuzzel.ini"
 check "fuzzel font uses LOOK_FONT:pixelsize=13" "$(grep '^font=' "$fuzzel_cfg")" "font=Cantarell:pixelsize=13"
 check "fuzzel selection uses 16% alpha (29)" "$(grep '^selection=' "$fuzzel_cfg")" "selection=c49ef729"
+check "fuzzel match uses LOOK_ACCENT_TEXT" "$(grep '^match=' "$fuzzel_cfg")" "match=d0b2faff"
+check "fuzzel padding is 20/16" "$(grep '^horizontal-pad=' "$fuzzel_cfg")|$(grep '^vertical-pad=' "$fuzzel_cfg")" "horizontal-pad=20|vertical-pad=16"
 
 check "foot background uses LOOK_CARD" "$(grep '^background=' "$H3/.config/foot/foot.ini")" "background=1b1824"
 check "kitty padding is 8" "$(grep '^window_padding_width ' "$H3/.config/kitty/infynitae-theme.conf")" "window_padding_width 8"
@@ -215,5 +223,20 @@ check "ACCENT wins when both ACCENT and BORDER_ACTIVE are set" "$(grep '^LOOK_AC
 printf 'SURFACE_COLOR="#171013"\nACCENT=""\nBORDER_ACTIVE="#cc70a9"\n' > "$H_both/.config/infynitae/config"
 apply "$H_both" --force
 check "empty ACCENT falls back to BORDER_ACTIVE" "$(grep '^LOOK_ACCENT=' "$H_both/.cache/infynitae/look")" 'LOOK_ACCENT="#cc70a9"'
+
+# 8. Light-mode polarity, Chromium flags, kdeglobals colors, and ~/.Xresources DPI
+H_light="$TMP/h_light"
+mkdir -p "$H_light/.config/infynitae" "$H_light/.config/foot" "$H_light/.config/chromium"
+printf 'SURFACE_COLOR="#f4f5f7"\nTEXT_COLOR="#1a1d24"\nACCENT="#2a62c8"\nCOLOR_SCHEME="prefer-light"\nOUTPUT_SCALE="1.5"\n' > "$H_light/.config/infynitae/config"
+apply "$H_light"
+check "light mode foot uses light-background ANSI ink (regular0=1e222a, regular7=4a5160)" \
+    "$(grep '^regular0=' "$H_light/.config/foot/foot.ini")|$(grep '^regular7=' "$H_light/.config/foot/foot.ini")" \
+    "regular0=1e222a|regular7=4a5160"
+check "chromium-flags.conf gets --ozone-platform-hint=auto when ~/.config/chromium exists" \
+    "$(grep -cx -- '--ozone-platform-hint=auto' "$H_light/.config/chromium-flags.conf" 2>/dev/null || echo 0)" "1"
+check "kdeglobals writes [Colors:Window] when managed" \
+    "$(grep -c '^\[Colors:Window\]' "$H_light/.config/kdeglobals" 2>/dev/null || echo 0)" "1"
+check "Xresources writes Xft.dpi scaled from OUTPUT_SCALE=1.5" \
+    "$(grep '^Xft.dpi:' "$H_light/.Xresources" 2>/dev/null || echo missing)" "Xft.dpi: 144"
 
 exit $fail

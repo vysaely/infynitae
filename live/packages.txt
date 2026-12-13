@@ -15,6 +15,7 @@ xdg-desktop-portal-gtk
 pipewire
 wireplumber
 pipewire-pulse
+pipewire-alsa
 fuzzel
 ttf-dejavu
 grim

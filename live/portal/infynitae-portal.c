@@ -1026,6 +1026,15 @@ static void on_config_changed(GFileMonitor *monitor, GFile *file, GFile *other,
     fflush(stdout);
 }
 
+static void on_look_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                            GFileMonitorEvent event, gpointer user_data) {
+    (void)monitor; (void)file; (void)other; (void)user_data;
+    if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_CREATED
+        && event != G_FILE_MONITOR_EVENT_MOVED_IN)
+        return;
+    portal_settings_config_changed();
+}
+
 static void watch_config(void) {
     gchar *path = g_build_filename(g_get_home_dir(), ".config", "infynitae", "config", NULL);
     GFile *file = g_file_new_for_path(path);
@@ -1034,6 +1043,16 @@ static void watch_config(void) {
     /* the monitor lives as long as the portal */
     g_object_unref(file);
     g_free(path);
+
+    const char *cache = g_getenv("XDG_CACHE_HOME");
+    gchar *look = (cache && *cache)
+        ? g_build_filename(cache, "infynitae", "look", NULL)
+        : g_build_filename(g_get_home_dir(), ".cache", "infynitae", "look", NULL);
+    GFile *lfile = g_file_new_for_path(look);
+    GFileMonitor *lmon = g_file_monitor_file(lfile, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (lmon) g_signal_connect(lmon, "changed", G_CALLBACK(on_look_changed), NULL);
+    g_object_unref(lfile);
+    g_free(look);
 }
 
 int main(int argc, char *argv[]) {

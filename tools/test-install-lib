@@ -953,10 +953,30 @@ check "install_default_apps keeps existing user inode/directory default" \
     "$(grep '^inode/directory=' "$DA_H/.config/mimeapps.list" 2>/dev/null || echo missing)" \
     "inode/directory=dolphin.desktop"
 
-# 16. Default build includes pacman-contrib so infynitae-update-check counts Arch updates out of the box
+# 16. Default build includes pacman-contrib and pipewire-alsa
 check "default build wants pacman-contrib for checkupdates" \
     "$(PATH="$TMP/nopacman:$PATH" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null | grep -x pacman-contrib || echo missing)" \
     "pacman-contrib"
+check "default build wants pipewire-alsa for ALSA audio" \
+    "$(PATH="$TMP/nopacman:$PATH" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null | grep -x pipewire-alsa || echo missing)" \
+    "pipewire-alsa"
+
+# 17. install_default_apps registers xarchiver, browser and mail handlers when installed without clobbering user choices
+DA2="$TMP/da-home2"
+mkdir -p "$DA2/.local/share/applications" "$DA2/.config"
+printf '[Desktop Entry]\nName=Xarchiver\nMimeType=application/zip;application/x-tar;\n' > "$DA2/.local/share/applications/xarchiver.desktop"
+printf '[Desktop Entry]\nName=Firefox\nMimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;\n' > "$DA2/.local/share/applications/firefox.desktop"
+printf '[Desktop Entry]\nName=Thunderbird\nMimeType=x-scheme-handler/mailto;\n' > "$DA2/.local/share/applications/thunderbird.desktop"
+HOME="$DA2" XDG_DATA_HOME="$DA2/.local/share" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_default_apps' >/dev/null 2>&1
+check "install_default_apps sets archive default to xarchiver.desktop" \
+    "$(grep '^application/zip=' "$DA2/.config/mimeapps.list" 2>/dev/null || echo missing)" \
+    "application/zip=xarchiver.desktop"
+check "install_default_apps sets https default to firefox.desktop" \
+    "$(grep '^x-scheme-handler/https=' "$DA2/.config/mimeapps.list" 2>/dev/null || echo missing)" \
+    "x-scheme-handler/https=firefox.desktop"
+check "install_default_apps sets mailto default to thunderbird.desktop" \
+    "$(grep '^x-scheme-handler/mailto=' "$DA2/.config/mimeapps.list" 2>/dev/null || echo missing)" \
+    "x-scheme-handler/mailto=thunderbird.desktop"
 
 check "no unstubbed systemctl call escaped to default PATH" \
     "$([ -s "$TMP/guard-systemctl.calls" ] && echo yes || echo no)" "no"

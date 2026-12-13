@@ -32,6 +32,13 @@ printf 'BORDER_ACTIVE="#ff0000"\n' > "$TMP/e"
 check "BORDER_ACTIVE, converted at update, is not read" "$(look "$TMP/e")" "color-scheme 1|accent-color 0.478 0.635 0.969|contrast 0|"
 check "no config: the defaults" "$(look "$TMP/none")" "color-scheme 1|accent-color 0.478 0.635 0.969|contrast 0|"
 
+# When reading the user's own config, LOOK_ACCENT in ~/.cache/infynitae/look overrides ACCENT="auto" / built schemes
+mkdir -p "$TMP/lookhome/.config/infynitae" "$TMP/lookhome/.cache/infynitae"
+printf 'ACCENT="auto"\nTHEME_SCHEME="tonal"\n' > "$TMP/lookhome/.config/infynitae/config"
+printf 'LOOK_CARD="#f5f5f5"\nLOOK_ACCENT="#00ff00"\n' > "$TMP/lookhome/.cache/infynitae/look"
+got_look=$(HOME="$TMP/lookhome" XDG_CACHE_HOME="$TMP/lookhome/.cache" "$TMP/portal" --appearance "$TMP/lookhome/.config/infynitae/config" | tr '\n' '|')
+check "user config reads LOOK_ACCENT and light scheme from look cache" "$got_look" "color-scheme 2|accent-color 0.000 1.000 0.000|contrast 0|"
+
 if command -v dbus-run-session >/dev/null 2>&1 && command -v gdbus >/dev/null 2>&1; then
     mkdir -p "$TMP/home/.config/infynitae"
     printf 'COLOR_SCHEME="prefer-dark"\nACCENT="#ff0000"\n' > "$TMP/home/.config/infynitae/config"

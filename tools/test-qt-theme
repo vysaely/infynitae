@@ -126,4 +126,11 @@ check "scheme Qt mid uses blended LOOK_EDGE" "$(role "$p" 6)" "#ff302d39"
 check "scheme qt6ct.conf general font uses LOOK_FONT" "$(sed -n 's/^general="\([^,]*\),.*/\1/p' "$H/.config/qt6ct/qt6ct.conf")" "Cantarell"
 check "scheme GTK 4 window_bg_color uses LOOK_CARD" "$(sed -n 's/^@define-color window_bg_color \(.*\);$/\1/p' "$H/.config/gtk-4.0/gtk.css")" "#1b1824"
 check "scheme GTK 4 accent_fg_color uses LOOK_ON_ACCENT" "$(sed -n 's/^@define-color accent_fg_color \(.*\);$/\1/p' "$H/.config/gtk-4.0/gtk.css")" "#111015"
+
+# Light polarity Qt palette uses dark BrightText (#ff000000) and light Base instead of dark mixes
+H_light="$TMP/light"; mkdir -p "$H_light/.config/infynitae"
+printf 'SURFACE_COLOR="#f5f5f5"\nTEXT_COLOR="#1a1a1a"\nACCENT="#2a62c8"\nCOLOR_SCHEME="prefer-light"\n' > "$H_light/.config/infynitae/config"
+apply "$H_light"
+check "light Qt palette uses dark BrightText (role 8)" "$(role "$H_light/.config/qt6ct/colors/infynitae.conf" 8)" "#ff000000"
+check "light Qt palette Base (role 10) is lighter than card" "$(role "$H_light/.config/qt6ct/colors/infynitae.conf" 10)" "#fffbfbfb"
 exit $fail
