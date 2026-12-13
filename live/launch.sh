@@ -219,7 +219,8 @@ GM_ARGS
                 exec dolphin --new-window
                 ;;
             *)
-                fm_cmd=$(eval "set -- $FM; printf '%s' \"\$1\"" 2>/dev/null || true)
+                # the command itself, after any VAR=value words
+                fm_cmd=$(eval "set -- $FM; while :; do case \"\$1\" in [A-Za-z_]*=*) shift ;; *) break ;; esac; done; printf '%s' \"\$1\"" 2>/dev/null || true)
                 if [ -n "$fm_cmd" ] && command -v "$fm_cmd" >/dev/null 2>&1; then
                     exec sh -c "$FM"
                 elif command -v infynitae-files >/dev/null 2>&1; then

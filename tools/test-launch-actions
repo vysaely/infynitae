@@ -485,7 +485,12 @@ chmod +x "$BIN/infynitae-files"
 run_action file-manager "" FILE_MANAGER=removed-fm-xyz
 check "file-manager falls back to infynitae-files when configured manager is missing" \
     "$(cat "$LOG")" "infynitae-files"
-rm -f "$BIN/infynitae-files" "$BIN/notify-send"
+: > "$LOG"
+printf '#!/bin/sh\necho "my-own-fm $FM_MODE" >> "$CALL_LOG"\n' > "$BIN/my-own-fm"
+chmod +x "$BIN/my-own-fm"
+run_action file-manager "" FILE_MANAGER="FM_MODE=wide my-own-fm"
+check "FILE_MANAGER with a VAR=value in front runs that file manager" "$(cat "$LOG")" "my-own-fm wide"
+rm -f "$BIN/infynitae-files" "$BIN/notify-send" "$BIN/my-own-fm"
 
 # live/xdg-open must not block callers capturing stdout/stderr when gio spawns a long-lived GUI app
 XO_BIN="$TMP/xo-bin"
