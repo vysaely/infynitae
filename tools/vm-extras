@@ -292,7 +292,7 @@ GUEST_ARGS="--only $ONLY"
 [ "$SKIP_CORE" = 1 ] && GUEST_ARGS="$GUEST_ARGS --skip-core"
 
 set +e
-timeout 3600 ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 \
+timeout 10800 ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 \
     "sudo -E python3 /home/tester/vm-extras-checks.py $GUEST_ARGS" > "$OUT/guest-checks.txt" 2>&1
 GUEST_RC=$?
 set -e

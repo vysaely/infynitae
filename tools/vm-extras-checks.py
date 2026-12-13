@@ -28,6 +28,7 @@ RUN = "/run/user/1000"
 
 OFFICIAL_7ZIP_MSI = "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi"
 OFFICIAL_NPP_PORTABLE_ZIP = "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip"
+OFFICIAL_PYTHON_EMBED_ZIP = "https://www.python.org/ftp/python/3.13.1/python-3.13.1-embed-amd64.zip"
 OFFICIAL_MARKOR_APK = "https://github.com/gsantner/markor/releases/download/v2026.10.0/net.gsantner.markor-v164-2026.10.0-flavorDefault-release.apk"
 
 KEYS = {
@@ -843,13 +844,17 @@ def check_foreign_apps(ui):
         io_ok = rc_io == 0 and os.path.exists(f"{HOME}/Windows/extracted/in.txt") and open(f"{HOME}/Windows/extracted/in.txt").read().strip() == "shared-winapp-data"
         check(g, "winapp: file open/save in shared folder ~/Windows works", io_ok, f"rc={rc_io} tail={out_io[-140:]}")
 
-        # Sound output check inside Wine/Proton
+        # Sound output check inside Wine/Proton: Proton ships no media player, so a Windows Python
+        # plays the file through winmm.
         make_test_wav(f"{HOME}/Windows/beep.wav", secs=5.0)
-        run_bg("infynitae-winapp run ~/Games/Windows/drive_c/windows/system32/mplay32.exe /play /close 'Z:\\home\\tester\\Windows\\beep.wav'")
-        snd_seen = until(lambda: "Sink Input" in sh_out("pactl list sink-inputs 2>&1") or "wine" in sh_out("pactl list sink-inputs 2>&1").lower(), 15, 0.25)
+        rc_py, out_py = sh(f"curl -fsSL -o ~/Downloads/winpython.zip '{OFFICIAL_PYTHON_EMBED_ZIP}' 2>&1 && unzip -qo ~/Downloads/winpython.zip -d ~/Apps/WinPython 2>&1", timeout=120)
+        with open(f"{HOME}/Windows/beep.py", "w") as f:
+            f.write("import winsound\nwinsound.PlaySound(r'Z:\\home\\tester\\Windows\\beep.wav', winsound.SND_FILENAME)\n")
+        run_bg("infynitae-winapp run ~/Apps/WinPython/python.exe 'Z:\\home\\tester\\Windows\\beep.py' >/tmp/vm-winsound.log 2>&1")
+        snd_seen = until(lambda: "Sink Input" in sh_out("pactl list sink-inputs 2>&1"), 40, 0.25)
         check(g, "winapp: sound plays through PipeWire/PulseAudio", bool(snd_seen),
-              sh_out("pactl list short sink-inputs 2>&1") + f" mplay32={os.path.exists(f'{HOME}/Games/Windows/drive_c/windows/system32/mplay32.exe')}")
-        until(lambda: not find_user_procs(lambda comm, cmd: "mplay32" in cmd or "umu-run" in cmd), 15, 0.5)
+              sh_out("pactl list short sink-inputs 2>&1") + f" python={rc_py} {out_py[-60:]} log=" + sh_out("tail -n 3 /tmp/vm-winsound.log 2>&1")[-140:])
+        until(lambda: not find_user_procs(lambda comm, cmd: "beep.py" in cmd or "umu-run" in cmd), 20, 0.5)
         close_all()
 
         # Uninstall 7-Zip MSI -> removes .desktop, icon, and installed Program Files
@@ -944,7 +949,7 @@ def check_foreign_apps(ui):
                 "&& (grep -q '^ro.hardware.gralloc=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.gralloc=default' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
                 "&& (grep -q '^ro.hardware.egl=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.egl=swiftshader' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
                 "&& sudo systemctl enable --now waydroid-container 2>&1",
-                timeout=600,
+                timeout=3600,  # about 1 GB of images from a slow mirror
             )
             check(g, "android (waydroid): waydroid init and container start",
                   rc_wi == 0 and os.path.isdir("/var/lib/waydroid/rootfs"), out_wi[-200:])
