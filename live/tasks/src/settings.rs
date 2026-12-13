@@ -67,6 +67,22 @@ pub fn shown(page: Page, cfg: &ConfigData, home: &Path) -> Vec<Row> {
         .collect()
 }
 
+/// Whether a config key with no Settings row on this machine should appear as a file-only search
+/// entry: never a table row hidden because its program is absent, and never a recorder-only key
+/// when the recorder extra is not installed.
+pub fn shown_file_key(key: &str, cfg: &ConfigData) -> bool {
+    if pages::rows().any(|r| r.key == key) {
+        return false;
+    }
+    if matches!(
+        key,
+        "ENABLE_REPLAY_BUFFER" | "REPLAY_DIR" | "REPLAY_DISK_DIR" | "CLIPS_DIR" | "RECORDINGS_DIR"
+    ) {
+        return cfg.has("infynitae-recorder");
+    }
+    true
+}
+
 fn part_is_there(hide: HideRule, cfg: &ConfigData, home: &Path, wallpaper_bin: bool) -> bool {
     match hide {
         HideRule::None => true,
@@ -296,6 +312,49 @@ mod tests {
         assert!(!shown(r.page, &cfg(&[]), home)
             .iter()
             .any(|s| s.key == r.key));
+    }
+
+    #[test]
+    fn recording_rows_and_shortcuts_wait_for_infynitae_recorder() {
+        let home = Path::new("/nonexistent");
+        let empty = cfg(&[]);
+        let rec_keys: Vec<&str> = shown(Page::Recording, &empty, home)
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+        assert_eq!(rec_keys, ["FREEZE_SCREENSHOT"]);
+        let key_keys: Vec<&str> = shown(Page::Shortcuts, &empty, home)
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+        assert!(!key_keys.contains(&"BIND_SAVE_REPLAY"));
+        assert!(!key_keys.contains(&"BIND_RECORD"));
+
+        let mut with_rec = cfg(&[]);
+        with_rec.programs.insert("infynitae-recorder".into());
+        let rec_keys: Vec<&str> = shown(Page::Recording, &with_rec, home)
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+        assert!(rec_keys.contains(&"REPLAY_BUFFER_MINUTES"));
+        assert!(rec_keys.contains(&"RECORD_FPS"));
+        assert!(!rec_keys.contains(&"REPLAY_STORAGE"));
+
+        let mut with_gsr = with_rec.clone();
+        with_gsr.programs.insert("gpu-screen-recorder".into());
+        let gsr_keys: Vec<&str> = shown(Page::Recording, &with_gsr, home)
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+        assert!(gsr_keys.contains(&"REPLAY_STORAGE"));
+
+        // Hidden table rows and recorder-only config keys never leak into file-only search entries
+        assert!(!shown_file_key("GAME_MODE", &empty));
+        assert!(!shown_file_key("REPLAY_BUFFER_MINUTES", &empty));
+        assert!(!shown_file_key("ENABLE_REPLAY_BUFFER", &empty));
+        assert!(!shown_file_key("CLIPS_DIR", &empty));
+        assert!(shown_file_key("ENABLE_REPLAY_BUFFER", &with_rec));
+        assert!(shown_file_key("CLIPS_DIR", &with_rec));
     }
 
     /// Some change of the row away from its default, made the way a click or typed answer makes it.

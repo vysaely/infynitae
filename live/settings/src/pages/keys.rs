@@ -9,6 +9,15 @@ const MOD_ORDER: [&str; 4] = ["SUPER", "CTRL", "ALT", "SHIFT"];
 
 /// A shortcut row: the `BIND_*` key, its name, the chords the compositor binds when the key is unset.
 const fn bind(key: &'static str, name: &'static str, defaults: &'static [&'static str]) -> Setting {
+    bind_needs(key, name, defaults, &[])
+}
+
+const fn bind_needs(
+    key: &'static str,
+    name: &'static str,
+    defaults: &'static [&'static str],
+    needs: &'static [&'static str],
+) -> Setting {
     Setting {
         key,
         name,
@@ -16,7 +25,7 @@ const fn bind(key: &'static str, name: &'static str, defaults: &'static [&'stati
         control: Control::Chord(defaults),
         after: After::Save,
         more: false,
-        needs: &[],
+        needs,
         also: &[],
     }
 }
@@ -102,11 +111,17 @@ const SCREENSHOTS: &[Setting] = &[
         &["SUPER+S", "SUPER+SHIFT+R"],
     ),
     bind("BIND_PRIVACY", "Toggle privacy mode", &["SUPER+SHIFT+P"]),
-    bind("BIND_SAVE_REPLAY", "Save the replay", &["SUPER+ALT+C"]),
-    bind(
+    bind_needs(
+        "BIND_SAVE_REPLAY",
+        "Save the replay",
+        &["SUPER+ALT+C"],
+        &["infynitae-recorder"],
+    ),
+    bind_needs(
         "BIND_RECORD",
         "Toggle screen recording",
         &["SUPER+ALT+P", "SUPER+ALT+R"],
+        &["infynitae-recorder"],
     ),
 ];
 
