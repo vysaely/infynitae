@@ -461,6 +461,67 @@ fn msi_shortcuts_get_the_icon_of_their_program_and_remove_takes_it() {
 }
 
 #[test]
+fn remove_cleans_dedicated_windows_prefix_but_keeps_shared_drives() {
+    let s = Sandbox::new("win-prefix-cleanup");
+    s.windows("");
+
+    // 1. Portable .exe with its own infynitae-added-* drive: remove deletes the prefix data
+    let exe = s.file("Portable.exe", b"MZ");
+    add(&s.env, &exe, false).unwrap();
+    let own_pfx = s.env.windows_prefixes().join("infynitae-added-portable");
+    fs::create_dir_all(own_pfx.join("drive_c/users/steamuser")).unwrap();
+    fs::write(own_pfx.join("drive_c/users/steamuser/prefs.ini"), "x=1").unwrap();
+    remove(&s.env, &exe).unwrap();
+    assert!(!own_pfx.exists(), "dedicated prefix should be removed");
+    assert!(exe.exists(), "original exe file stays");
+
+    // 2. MSI with its own infynitae-added-* drive: remove deletes shortcuts, icon and prefix
+    let msi = s.file("Setup.msi", b"msi");
+    let shortcuts = s.env.windows_shortcuts();
+    let msi_pfx = s.env.windows_prefixes().join("infynitae-added-setup");
+    fs::create_dir_all(msi_pfx.join("drive_c/Program Files/Setup")).unwrap();
+    s.windows(&format!(
+        "mkdir -p '{0}' && touch '{0}/infynitae-windows-'\"$2\"'_1.desktop'",
+        shortcuts.display()
+    ));
+    add(&s.env, &msi, false).unwrap();
+    remove(&s.env, &msi).unwrap();
+    assert!(!msi_pfx.exists(), "MSI prefix should be removed");
+    assert!(msi.exists(), "original msi file stays");
+
+    // 3. Shortcut inside a user's own drive ("Game"): remove never touches that drive
+    let game_dir = s.env.windows_prefixes().join("Game/drive_c/users");
+    fs::create_dir_all(&game_dir).unwrap();
+    let lnk = game_dir.join("Play.lnk");
+    fs::write(&lnk, "L").unwrap();
+    add(&s.env, &lnk, false).unwrap();
+    remove(&s.env, &lnk).unwrap();
+    assert!(
+        s.env.windows_prefixes().join("Game").exists(),
+        "shared Game drive must not be deleted"
+    );
+
+    // 4. Another added record referencing the same infynitae-added-* prefix keeps it alive
+    let msi2 = s.file("Suite.msi", b"msi");
+    let suite_pfx = s.env.windows_prefixes().join("infynitae-added-suite");
+    let suite_lnk = suite_pfx.join("drive_c/Extra.lnk");
+    fs::create_dir_all(suite_lnk.parent().unwrap()).unwrap();
+    fs::write(&suite_lnk, "L").unwrap();
+    add(&s.env, &msi2, false).unwrap();
+    add(&s.env, &suite_lnk, false).unwrap();
+    remove(&s.env, &suite_lnk).unwrap();
+    assert!(
+        suite_pfx.exists(),
+        "prefix referenced by another entry (and containing the file) must stay"
+    );
+    remove(&s.env, &msi2).unwrap();
+    assert!(
+        !suite_pfx.exists(),
+        "prefix is deleted once the last entry referencing it is removed"
+    );
+}
+
+#[test]
 fn a_failing_runner_says_why_and_leaves_no_entry() {
     let s = Sandbox::new("fail");
     s.windows("echo 'first' >&2; echo 'no Proton found' >&2; exit 1");

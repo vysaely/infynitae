@@ -767,13 +767,27 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
             &work,
         )?;
     }
-    // only an installer's shortcuts: a portable program's own drive may be shared with others
-    if kind_of(file) == Some(Kind::Msi) {
-        if let Some(prefix) = field(&text, PREFIX_KEY).and_then(id) {
+    if let Some(prefix) = field(&text, PREFIX_KEY).and_then(id) {
+        let pfx_dir = env.windows_prefixes().join(&prefix);
+        let shared = env
+            .records()
+            .into_iter()
+            .any(|(p, t)| p != entry && field(&t, PREFIX_KEY) == Some(prefix.as_str()));
+        // Remove a dedicated sandbox drive (infynitae-added-*) only when the file itself is not
+        // inside it and no other added entry still shares that prefix.
+        let own_prefix = prefix.starts_with(PREFIX) && !file.starts_with(&pfx_dir) && !shared;
+        if kind_of(file) == Some(Kind::Msi) || own_prefix {
             let entries = windows_shortcut_files(&env.windows_shortcuts(), &prefix, ".desktop");
             let icons = windows_shortcut_files(&env.icons(), &prefix, ".png");
             for path in entries.iter().chain(&icons) {
                 delete(path)?;
+            }
+        }
+        if own_prefix {
+            if let Err(e) = fs::remove_dir_all(&pfx_dir) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("Cannot remove {}: {e}", pfx_dir.display()));
+                }
             }
         }
     }
