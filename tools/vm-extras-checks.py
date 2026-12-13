@@ -243,12 +243,16 @@ def restart_compositor(ui, group, label="compositor restart"):
     return ok
 
 
-def edge_boxes(ui, chord, typed_text=None):
+def edge_boxes(ui, chord, typed_text=None, before_open=None):
+    """The layout dump of a fresh Edge with the panel of `chord` open. `before_open` runs once that
+    Edge is up: a notification sent earlier went to the Edge this one replaces."""
     box = "/tmp/vm-extras-boxes"
     sh(f"rm -f {box}; pkill -u tester -f 'infynitae-supervise.*infynitae-edge'; pkill -u tester -f infynitae-edge; true")
     time.sleep(0.7)
     run_bg(f"INFYNITAE_EDGE_BOXES={box} infynitae-edge")
     time.sleep(1.8)
+    if before_open:
+        before_open()
     ui.chord(chord)
     until(lambda: os.path.exists(box) and "card " in open(box).read(), 6, 0.2)
     if typed_text:
@@ -639,7 +643,8 @@ def check_gamemode(ui):
           f"rc={rc_rm} daemons={gm_left} search={sr_rm[:100]} out={out_rm[-140:]}")
 
 
-def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, verify_fn, cleanup_fn):
+def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, data_hit, cleanup_fn, before_open=None):
+    """`data_hit` is the id of a hit the card draws only when it has something to show."""
     g = extra
     cfg_orig = open(CFG).read()
     try:
@@ -655,9 +660,9 @@ def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, verify_fn, 
         check(g, f"infynitae-update --with-{extra} rebuilds Edge and succeeds", rc == 0, out[-200:])
 
         setup_fn()
-        b_on = edge_boxes(ui, "super+a")
+        b_on = edge_boxes(ui, "super+a", before_open=before_open)
         check(g, f"installed: {card_id} card renders with data",
-              f"card {card_id} " in b_on and verify_fn(b_on),
+              f"card {card_id} " in b_on and f"hit {card_id} {data_hit} " in b_on,
               [l for l in b_on.splitlines() if card_id in l or l.startswith("card ")][:8])
 
         sh("infynitae-reload all >/dev/null 2>&1")
@@ -688,11 +693,9 @@ def check_games(ui):
         with open(f"{steam}/appmanifest_440.acf", "w") as f:
             f.write('"AppState"\n{\n\t"appid"\t\t"440"\n\t"name"\t\t"Team Fortress 2"\n\t"StateFlags"\t\t"4"\n\t"LastPlayed"\t\t"1733000000"\n}\n')
         sh(f"chown -R tester:tester {HOME}/.local/share/Steam")
-    def verify(boxes):
-        return "Team Fortress 2" in boxes or "card steam/games" in boxes
     def cleanup():
         sh("rm -rf ~/.local/share/Steam")
-    check_edge_card_extra(ui, "games", "steam/games", "steam/games", setup, verify, cleanup)
+    check_edge_card_extra(ui, "games", "steam/games", "steam/games", setup, 0, cleanup)
 
 
 def check_music(ui):
@@ -745,11 +748,9 @@ GLib.MainLoop().run()
         open("/tmp/vm-mpris.py", "w").write(script)
         run_bg("python3 /tmp/vm-mpris.py")
         until(lambda: "vmplayer" in sh_out("gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ListNames 2>&1"), 8)
-    def verify(boxes):
-        return "Test Sonata" in boxes or "card music/playing" in boxes
     def cleanup():
         sh("pkill -u tester -f vm-mpris.py || true; rm -f /tmp/vm-mpris.py")
-    check_edge_card_extra(ui, "music", "media", "music/playing", setup, verify, cleanup)
+    check_edge_card_extra(ui, "music", "media", "music/playing", setup, 5, cleanup)
 
 
 def check_chat(ui):
@@ -761,13 +762,12 @@ def check_chat(ui):
         os.chown(f"{apps}/discord.desktop", 1000, 1000)
         sh("infynitae-reload edge >/dev/null 2>&1")
         time.sleep(1.5)
+    def notify():
         sh('notify-send -a Discord "Alice" "Hello from chat extra"')
         time.sleep(0.5)
-    def verify(boxes):
-        return "card discord/messages" in boxes
     def cleanup():
         sh("rm -f ~/.local/share/applications/discord.desktop")
-    check_edge_card_extra(ui, "chat", "discord/messages", "discord/messages", setup, verify, cleanup)
+    check_edge_card_extra(ui, "chat", "discord/messages", "discord/messages", setup, 10, cleanup, before_open=notify)
 
 
 def check_foreign_apps(ui):
