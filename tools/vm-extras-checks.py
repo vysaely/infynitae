@@ -190,9 +190,23 @@ def until(pred, timeout=15.0, step=0.25):
     return pred()
 
 
+def focus_el(e):
+    eid = e.get("id")
+    if isinstance(eid, list) and len(eid) == 2:
+        sh(f"infynitae msg focus {eid[0]} {eid[1]}")
+
+
 def close_all():
     for e in els():
-        sh(f"infynitae msg close {e['id']}")
+        eid = e.get("id")
+        if isinstance(eid, list) and len(eid) == 2:
+            sh(f"infynitae msg close {eid[0]} {eid[1]}")
+    if not until(lambda: not els(), 6.0, 0.25):
+        for e in els():
+            eid = e.get("id")
+            if isinstance(eid, list) and len(eid) == 2:
+                sh(f"infynitae msg force-close {eid[0]} {eid[1]}")
+        until(lambda: not els(), 4.0, 0.25)
     time.sleep(0.3)
 
 
@@ -376,8 +390,8 @@ def search_result_labels(boxes):
 
 
 def launcher_labels(boxes):
-    """Only `label apps/...` lines (never the `query ...` echo line)."""
-    return "\n".join(l for l in boxes.splitlines() if l.startswith("label apps/"))
+    """Only `label apps/list ...` lines (installed app entries, never open windows or query echo)."""
+    return "\n".join(l for l in boxes.splitlines() if l.startswith("label apps/list "))
 
 
 def update_cmd(args, timeout=600):
@@ -816,45 +830,53 @@ def check_foreign_apps(ui):
         check(g, "winapp: 7-Zip File Manager opens window on canvas", bool(z_win),
               [(e.get("app_id"), e.get("title")) for e in els()])
         close_all()
+        # Wait for 7zFM / umu-run in ~/Games/Windows to finish exiting before running the next command
+        until(lambda: not find_user_procs(lambda comm, cmd: "7zFM" in cmd or "umu-run" in cmd), 15, 0.5)
 
         # Shared folder open/save via installed 7z.exe in ~/Games/Windows
-        sh("printf 'shared-winapp-data\\n' > ~/Windows/in.txt && rm -f ~/Windows/out.zip ~/Windows/extracted/in.txt")
+        sh("printf 'shared-winapp-data\\n' > ~/Windows/in.txt && rm -rf ~/Windows/out.zip ~/Windows/extracted")
         rc_io, out_io = sh(
             "infynitae-winapp run ~/Games/Windows/drive_c/Program\\ Files/7-Zip/7z.exe a 'Z:\\home\\tester\\Windows\\out.zip' 'Z:\\home\\tester\\Windows\\in.txt' 2>&1 "
             "&& infynitae-winapp run ~/Games/Windows/drive_c/Program\\ Files/7-Zip/7z.exe x -y '-oZ:\\home\\tester\\Windows\\extracted' 'Z:\\home\\tester\\Windows\\out.zip' 2>&1",
             timeout=120,
         )
         io_ok = rc_io == 0 and os.path.exists(f"{HOME}/Windows/extracted/in.txt") and open(f"{HOME}/Windows/extracted/in.txt").read().strip() == "shared-winapp-data"
-        check(g, "winapp: file open/save in shared folder ~/Windows works", io_ok, f"rc={rc_io} tail={out_io[-120:]}")
+        check(g, "winapp: file open/save in shared folder ~/Windows works", io_ok, f"rc={rc_io} tail={out_io[-140:]}")
 
         # Sound output check inside Wine/Proton
-        make_test_wav(f"{HOME}/Windows/beep.wav", secs=2.5)
+        make_test_wav(f"{HOME}/Windows/beep.wav", secs=5.0)
         run_bg("infynitae-winapp run ~/Games/Windows/drive_c/windows/system32/mplay32.exe /play /close 'Z:\\home\\tester\\Windows\\beep.wav'")
-        snd_seen = until(lambda: "Sink Input" in sh_out("pactl list sink-inputs 2>&1") or "wine" in sh_out("pactl list sink-inputs 2>&1").lower(), 12, 0.3)
+        snd_seen = until(lambda: "Sink Input" in sh_out("pactl list sink-inputs 2>&1") or "wine" in sh_out("pactl list sink-inputs 2>&1").lower(), 15, 0.25)
         check(g, "winapp: sound plays through PipeWire/PulseAudio", bool(snd_seen),
-              sh_out("pactl list short sink-inputs 2>&1"))
-        time.sleep(2.0)
+              sh_out("pactl list short sink-inputs 2>&1") + f" mplay32={os.path.exists(f'{HOME}/Games/Windows/drive_c/windows/system32/mplay32.exe')}")
+        until(lambda: not find_user_procs(lambda comm, cmd: "mplay32" in cmd or "umu-run" in cmd), 15, 0.5)
+        close_all()
 
         # Uninstall 7-Zip MSI -> removes .desktop, icon, and installed Program Files
-        rc_un, out_un = sh("infynitae-winapp run ~/Downloads/7z2606-x64.msi /x /qn 2>&1", timeout=180)
+        rc_un, out_un = sh(
+            "infynitae-winapp run ~/Games/Windows/drive_c/windows/system32/msiexec.exe /x 'Z:\\home\\tester\\Downloads\\7z2606-x64.msi' /qn 2>&1",
+            timeout=180,
+        )
         gone_entry = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infynitae-winapp-*7-zip*.desktop"), 15, 0.5)
         gone_icon = not (icon_m and os.path.exists(icon_m.group(1)))
         gone_data = not os.path.exists(f"{HOME}/Games/Windows/drive_c/Program Files/7-Zip/7zFM.exe")
         check(g, "winapp: uninstall removes launcher entry, icon and installed data",
               rc_un == 0 and bool(gone_entry) and gone_icon and gone_data,
-              f"rc={rc_un} entry_gone={gone_entry} icon_gone={gone_icon} data_gone={gone_data}")
+              f"rc={rc_un} entry_gone={gone_entry} icon_gone={gone_icon} data_gone={gone_data} tail={out_un[-100:]}")
 
     # --- 2. Portable .exe via Files "Add to apps" + infynitae-windows-run (sandboxed) ---
     if rc_dl2 == 0 and pkgs_ok:
         close_all()
         run_bg("infynitae-files --select ~/Apps/NotepadPP/notepad++.exe")
-        f_win = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 10)
-        time.sleep(1.0)
-        # Open context menu via Shift+F10, press 'a' for "Add to apps" and Enter
-        ui.chord("shift+f10")
+        f_el = until(lambda: next((e for e in els() if e.get("app_id") == "infynitae-files"), None), 10)
+        if f_el:
+            focus_el(f_el)
+        time.sleep(1.2)
+        # Open context menu via Menu key (works without modifier timing), press 'a' for "Add to apps" and Enter
+        ui.chord("menu")
         time.sleep(0.5)
         ui.text("a", gap=0.05)
-        time.sleep(0.25)
+        time.sleep(0.3)
         ui.chord("enter")
         added_npp = until(lambda: glob.glob(f"{HOME}/.local/share/applications/infynitae-added-notepad*.desktop"), 12, 0.3)
         npp_txt = open(added_npp[0]).read() if added_npp else ""
@@ -862,8 +884,8 @@ def check_foreign_apps(ui):
         npp_icon_ok = bool(npp_icon_m and os.path.exists(npp_icon_m.group(1)) and open(npp_icon_m.group(1), "rb").read(8) == b"\x89PNG\r\n\x1a\n")
         npp_pfx_m = re.search(r"^X-Infynitae-Prefix=(.+)$", npp_txt, re.M)
         check(g, "Add to apps (portable .exe): creates .desktop with PE name and PNG icon",
-              bool(f_win) and bool(added_npp) and "Notepad++" in npp_txt and npp_icon_ok,
-              f"desktop={added_npp} icon_ok={npp_icon_ok}")
+              bool(f_el) and bool(added_npp) and "Notepad++" in npp_txt and npp_icon_ok,
+              f"desktop={added_npp} icon_ok={npp_icon_ok} all_added={glob.glob(f'{HOME}/.local/share/applications/infynitae-added-*.desktop')}")
         close_all()
 
         # Verify in launcher
@@ -885,24 +907,26 @@ def check_foreign_apps(ui):
               bool(npp_win), [(e.get("app_id"), e.get("title")) for e in els()])
         close_all()
         sh("pkill -u tester -f 'notepad\\+\\+\\.exe' || true")
-        time.sleep(1.0)
+        until(lambda: not find_user_procs(lambda comm, cmd: "notepad++" in cmd or "umu-run" in cmd), 15, 0.5)
 
-        # Remove from apps via Files GUI context menu ('r' -> Remove from apps -> Enter)
+        # Remove from apps via Files GUI context menu (Menu -> 'r' -> Remove from apps -> Enter)
         run_bg("infynitae-files --select ~/Apps/NotepadPP/notepad++.exe")
-        until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 10)
-        time.sleep(1.0)
-        ui.chord("shift+f10")
+        f_el2 = until(lambda: next((e for e in els() if e.get("app_id") == "infynitae-files"), None), 10)
+        if f_el2:
+            focus_el(f_el2)
+        time.sleep(1.2)
+        ui.chord("menu")
         time.sleep(0.5)
         ui.text("r", gap=0.05)
-        time.sleep(0.25)
+        time.sleep(0.3)
         ui.chord("enter")
         removed_npp = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infynitae-added-notepad*.desktop"), 15, 0.5)
         pfx_path = f"{HOME}/.local/share/infynitae/windows/{npp_pfx_m.group(1)}" if npp_pfx_m else ""
-        pfx_gone = (not pfx_path) or (not os.path.exists(pfx_path))
-        icon_gone = not (npp_icon_m and os.path.exists(npp_icon_m.group(1)))
+        pfx_gone = bool(npp_pfx_m) and (not os.path.exists(pfx_path))
+        icon_gone = bool(npp_icon_m) and (not os.path.exists(npp_icon_m.group(1)))
         check(g, "Remove from apps (portable .exe): removes entry, icon and prefix data",
-              bool(removed_npp) and icon_gone and pfx_gone,
-              f"entry_gone={removed_npp} icon_gone={icon_gone} pfx_gone={pfx_gone} pfx={pfx_path}")
+              bool(added_npp) and bool(removed_npp) and icon_gone and pfx_gone,
+              f"had_entry={bool(added_npp)} entry_gone={removed_npp} icon_gone={icon_gone} pfx_gone={pfx_gone} pfx={pfx_path}")
         close_all()
 
     # --- 3. Android .apk via Waydroid + infynitae-android-run + Add to apps ---
@@ -911,16 +935,27 @@ def check_foreign_apps(ui):
         if not binder_ok:
             check(g, "android (waydroid): kernel binder support available", False, "no binderfs / binder_linux in guest kernel")
         else:
-            rc_wi, out_wi = sh("sudo waydroid init -s VANILLA 2>&1 && sudo systemctl enable --now waydroid-container 2>&1", timeout=600)
+            # In a software-rendered QEMU VM (virtio-vga without 3D virgl), Waydroid's default
+            # gbm/mesa EGL fails to boot SurfaceFlinger; set software swiftshader in base props.
+            rc_wi, out_wi = sh(
+                "sudo waydroid init -s VANILLA 2>&1 "
+                "&& sudo sed -i -e 's/^ro.hardware.gralloc=.*/ro.hardware.gralloc=default/' "
+                "-e 's/^ro.hardware.egl=.*/ro.hardware.egl=swiftshader/' /var/lib/waydroid/waydroid_base.prop "
+                "&& (grep -q '^ro.hardware.gralloc=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.gralloc=default' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
+                "&& (grep -q '^ro.hardware.egl=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.egl=swiftshader' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
+                "&& sudo systemctl enable --now waydroid-container 2>&1",
+                timeout=600,
+            )
             check(g, "android (waydroid): waydroid init and container start",
                   rc_wi == 0 and os.path.isdir("/var/lib/waydroid/rootfs"), out_wi[-200:])
             if rc_wi == 0:
                 rc_apk, out_apk = sh("infynitae-android-run --record /tmp/vm-apk-pkg ~/Downloads/markor.apk 2>&1", timeout=300)
                 pkg = open("/tmp/vm-apk-pkg").read().strip() if os.path.exists("/tmp/vm-apk-pkg") else ""
                 wd_desktop = until(lambda: glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 20, 0.5)
+                wd_diag = "" if rc_apk == 0 else " log=" + sh_out("tail -n 8 /var/lib/waydroid/waydroid.log 2>&1 || true")[-140:]
                 check(g, "android-run: Markor APK installs, records package and creates launcher entry",
                       rc_apk == 0 and pkg == "net.gsantner.markor" and bool(wd_desktop),
-                      f"rc={rc_apk} pkg={pkg!r} desktop={wd_desktop} tail={out_apk[-140:]}")
+                      f"rc={rc_apk} pkg={pkg!r} desktop={wd_desktop} tail={out_apk[-120:]}{wd_diag}")
                 m_win = until(lambda: any("markor" in str(e.get("app_id", "")).lower() or "markor" in str(e.get("title", "")).lower() or "waydroid" in str(e.get("app_id", "")).lower() for e in els()), 25, 0.5)
                 check(g, "android-run: Markor opens window on canvas", bool(m_win),
                       [(e.get("app_id"), e.get("title")) for e in els()])
