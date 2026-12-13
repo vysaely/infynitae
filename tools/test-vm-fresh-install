@@ -1,0 +1,40 @@
+#!/bin/sh
+# tools/test-vm-fresh-install: headless CI test for tools/vm-fresh-install and
+# tools/vm-fresh-install-checks.py without starting a VM.
+set -u
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+RUN="$REPO_DIR/tools/vm-fresh-install"
+PY="$REPO_DIR/tools/vm-fresh-install-checks.py"
+TMP=$(mktemp -d "/tmp/infynitae-test-vm-fresh.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+fail=0
+check() {
+    if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; fail=1; fi
+}
+has() {
+    if printf '%s\n' "$2" | grep -qE -- "$3"; then echo "ok   $1"; else echo "FAIL $1: missing '$3'"; fail=1; fi
+}
+
+check "vm-fresh-install parses (sh -n)" "$(sh -n "$RUN" 2>&1; echo $?)" 0
+check "vm-fresh-install-checks.py compiles" "$(python3 -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$PY" 2>&1; echo $?)" 0
+
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\ntouch "%s/qemu-ran"\n' "$TMP" > "$TMP/bin/qemu-system-x86_64"
+cp "$TMP/bin/qemu-system-x86_64" "$TMP/bin/qemu-img"
+chmod +x "$TMP/bin"/*
+
+out=$(PATH="$TMP/bin:$PATH" sh "$RUN" --dry-run --base "$TMP/base.qcow2" --out "$TMP/out")
+check "dry-run exits 0" "$?" 0
+has "dry-run uses nice -n 19 qemu" "$out" "^nice -n 19 qemu-system-x86_64 "
+has "dry-run uses 40G overlay over base" "$out" "^qemu-img create -f qcow2 -b $TMP/base\.qcow2 -F qcow2 $TMP/out/work/disk\.qcow2 40G$"
+has "dry-run runs install.sh --defaults" "$out" "install\.sh --defaults$"
+check "dry-run uses software rendering only" "$(printf '%s\n' "$out" | grep -c 'virtio-vga-gl\|renderD' || true)" 0
+check "dry-run creates nothing" "$([ -e "$TMP/out" ] && echo yes || echo no)" no
+check "dry-run never starts qemu" "$([ -e "$TMP/qemu-ran" ] && echo yes || echo no)" no
+
+check "unknown option refused" "$(sh "$RUN" --nope >/dev/null 2>&1; echo $?)" 2
+check "space in --out refused" "$(sh "$RUN" --dry-run --out "$TMP/a b" >/dev/null 2>&1; echo $?)" 2
+
+exit "$fail"

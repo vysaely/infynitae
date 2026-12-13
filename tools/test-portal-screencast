@@ -50,6 +50,7 @@ static int roundtrip_calls = 0;
 static int wl_disconnect_calls = 0;
 static int wl_connect_calls = 0;
 static int wl_reconnect_populate = 0;
+static int wl_hotplug_connector_delay = 0;
 
 typedef struct {
     struct pw_stream *stream;
@@ -142,6 +143,24 @@ int __wrap_wl_display_roundtrip(struct wl_display *d) {
         s->connector = g_strdup("DP-2");
         s->x = 0; s->y = 0; s->w = 2560; s->h = 1440;
         screens = g_list_append(screens, s);
+    }
+    if (wl_hotplug_connector_delay == 1) {
+        /* First roundtrip learns wl_output global (connector still NULL until xdg_output.name). */
+        Screen *s = g_new0(Screen, 1);
+        s->name = 101;
+        s->output = (struct wl_output *)(uintptr_t)0x3300;
+        s->connector = NULL;
+        s->x = 0; s->y = 0; s->w = 1920; s->h = 1080;
+        screens = g_list_append(screens, s);
+        wl_hotplug_connector_delay = 2;
+    } else if (wl_hotplug_connector_delay == 2) {
+        /* Second roundtrip delivers zxdg_output_v1.name for the hotplugged output. */
+        for (GList *l = screens; l; l = l->next) {
+            Screen *s = l->data;
+            if (!s->connector)
+                s->connector = g_strdup("HDMI-A-1");
+        }
+        wl_hotplug_connector_delay = 0;
     }
     return 0;
 }
@@ -653,6 +672,42 @@ int main(int argc, char **argv) {
         }
         g_free(offered_file);
         wl_teardown();
+
+        /* 3f. ready() tears down wl when capture globals are absent so a later retry reconnects. */
+        wl_disconnect_calls = 0;
+        wl_connect_calls = 0;
+        wl_reconnect_populate = 0;
+        check_ok("ready() returns FALSE and tears down wl when capture globals are missing",
+                 !ready() && wl == NULL && wl_disconnect_calls == 1);
+
+        /* 3g. Hotplugged output whose connector name arrives on the second roundtrip is offered. */
+        wl_teardown();
+        wl_reconnect_populate = 1;
+        Cast *c3 = cast_new();
+        clear_fake_screens();
+        wl_hotplug_connector_delay = 1;
+        char *hp_offered_file = g_build_filename(home_dir, "hp-offered.txt", NULL);
+        char *hp_chooser = g_strdup_printf("#!/bin/sh\ncat > '%s'\ncat '%s'\n", hp_offered_file, hp_offered_file);
+        g_file_set_contents(chooser_path, hp_chooser, -1, NULL);
+        chmod(chooser_path, 0755);
+        g_free(hp_chooser);
+        if (c3) {
+            CastObs obs3 = { 0 };
+            cast_start(c3, obs_started, obs_ended, &obs3);
+            pump_until(choose_done, c3, 2000);
+            char *offered = NULL;
+            g_file_get_contents(hp_offered_file, &offered, NULL, NULL);
+            check_ok("cast_start runs second roundtrip when a hotplugged output has no connector yet",
+                     offered != NULL && strstr(offered, "Monitor: HDMI-A-1") != NULL &&
+                     c3->streams->len == 1);
+            g_free(offered);
+            cast_free(c3);
+        } else {
+            check_ok("cast_start runs second roundtrip when a hotplugged output has no connector yet", FALSE);
+        }
+        g_free(hp_offered_file);
+        wl_hotplug_connector_delay = 0;
+        wl_teardown();
         pw_ctx = NULL;
         pw_core = NULL;
     }
@@ -719,4 +774,77 @@ check "ScreenCast is version 3 (no restore tokens)" "$(val version)" "(<uint32 3
 check "Screenshot is there" "$(val ssversion)" "(<uint32 1>,)"
 check "a Screenshot from another caller is refused" "$(val ss)" "AccessDenied"
 check "a ScreenCast session from another caller is refused" "$(val sc)" "AccessDenied"
+
+# Screenshot portal learns WAYLAND_DISPLAY from org.freedesktop.systemd1 when started unset
+cat > "$TMP/ss_driver.c" <<'EOF'
+#include <gio/gio.h>
+#include <stdio.h>
+#include <stdlib.h>
+static const gchar sd_xml[] =
+  "<node><interface name='org.freedesktop.systemd1.Manager'>"
+  "  <property name='Environment' type='as' access='read'/>"
+  "</interface></node>";
+static GVariant *sd_get(GDBusConnection *c, const gchar *s, const gchar *p,
+                        const gchar *i, const gchar *prop, GError **e, gpointer d) {
+    (void)c;(void)s;(void)p;(void)i;(void)e;(void)d;
+    if (g_strcmp0(prop, "Environment") == 0) {
+        const gchar *arr[] = { "WAYLAND_DISPLAY=wayland-9", NULL };
+        return g_variant_new_strv(arr, -1);
+    }
+    return NULL;
+}
+static const GDBusInterfaceVTable sd_vt = { NULL, sd_get, NULL, { 0 } };
+typedef struct { GMainLoop *loop; GVariant *reply; } Call;
+static void done(GObject *s, GAsyncResult *r, gpointer d) {
+    Call *c = d;
+    c->reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(s), r, NULL);
+    g_main_loop_quit(c->loop);
+}
+int main(void) {
+    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    GDBusNodeInfo *ni = g_dbus_node_info_new_for_xml(sd_xml, NULL);
+    g_dbus_connection_register_object(c, "/org/freedesktop/systemd1", ni->interfaces[0], &sd_vt, NULL, NULL, NULL);
+    g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.systemd1", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+    g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "RequestName", g_variant_new("(su)", "org.freedesktop.portal.Desktop", 0u),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+    GVariantBuilder opts;
+    g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+    Call call = { g_main_loop_new(NULL, FALSE), NULL };
+    g_dbus_connection_call(c, "org.freedesktop.impl.portal.desktop.infynitae", "/org/freedesktop/portal/desktop",
+        "org.freedesktop.impl.portal.Screenshot", "Screenshot",
+        g_variant_new("(ossa{sv})", "/r/ss1", "org.test.App", "", &opts),
+        G_VARIANT_TYPE("(ua{sv})"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, done, &call);
+    g_main_loop_run(call.loop);
+    guint32 code = 99;
+    if (call.reply) {
+        GVariant *res = NULL;
+        g_variant_get(call.reply, "(u@a{sv})", &code, &res);
+        if (res) g_variant_unref(res);
+        g_variant_unref(call.reply);
+    }
+    return code == 0 ? 0 : 1;
+}
+EOF
+cc -O1 -Wall -Werror -o "$TMP/ss_driver" "$TMP/ss_driver.c" $(pkg-config --cflags --libs gio-2.0)
+mkdir -p "$TMP/home/.local/bin"
+cat > "$TMP/home/.local/bin/infynitae-shot" <<EOF
+#!/bin/sh
+printf '%s\n' "\${WAYLAND_DISPLAY:-}" > "$TMP/ss.wd"
+: > "\$2"
+EOF
+chmod +x "$TMP/home/.local/bin/infynitae-shot"
+cat > "$TMP/ss_bus.sh" <<'BUS'
+set -u
+D=org.freedesktop.impl.portal.desktop.infynitae O=/org/freedesktop/portal/desktop
+env -u WAYLAND_DISPLAY -u DISPLAY HOME="$1" XDG_RUNTIME_DIR="$2" "$3" > "$1/ss-portal.log" 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null || true' EXIT
+for _ in $(seq 50); do gdbus introspect --session --dest $D --object-path $O 2>/dev/null | grep -q Screenshot && break; sleep 0.05; done
+"$4"
+BUS
+dbus-run-session -- sh "$TMP/ss_bus.sh" "$TMP/home" "$TMP/run" "$TMP/portal" "$TMP/ss_driver" >/dev/null 2>&1 || true
+check "Screenshot portal child learns WAYLAND_DISPLAY from systemd1" "$(cat "$TMP/ss.wd" 2>/dev/null || true)" "wayland-9"
 exit $fail

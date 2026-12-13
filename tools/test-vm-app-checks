@@ -1,0 +1,38 @@
+#!/bin/sh
+# tools/test-vm-app-checks: headless CI test for tools/vm-app-checks and tools/vm-app-checks.py.
+set -u
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+RUN="$REPO_DIR/tools/vm-app-checks"
+PY="$REPO_DIR/tools/vm-app-checks.py"
+TMP=$(mktemp -d "/tmp/infynitae-test-vm-apps.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+fail=0
+check() {
+    if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$3', got '$2'"; fail=1; fi
+}
+has() {
+    if printf '%s\n' "$2" | grep -qE -- "$3"; then echo "ok   $1"; else echo "FAIL $1: missing '$3'"; fail=1; fi
+}
+
+check "vm-app-checks parses (sh -n)" "$(sh -n "$RUN" 2>&1; echo $?)" 0
+check "vm-app-checks.py compiles" "$(python3 -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$PY" 2>&1; echo $?)" 0
+
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\ntouch "%s/qemu-ran"\n' "$TMP" > "$TMP/bin/qemu-system-x86_64"
+cp "$TMP/bin/qemu-system-x86_64" "$TMP/bin/qemu-img"
+chmod +x "$TMP/bin"/*
+
+out=$(PATH="$TMP/bin:$PATH" sh "$RUN" --dry-run --installed "$TMP/inst.qcow2" --out "$TMP/out" --with-flatpak)
+check "dry-run exits 0" "$?" 0
+check "lists all 8 batches" "$(printf '%s\n' "$out" | grep -c '^-- batch: ')" "$(sh "$RUN" --list | wc -l)"
+has "dry-run uses nice -n 19 qemu" "$out" "^nice -n 19 qemu-system-x86_64 "
+check "dry-run uses software rendering only" "$(printf '%s\n' "$out" | grep -c 'virtio-vga-gl\|renderD' || true)" 0
+check "dry-run creates nothing" "$([ -e "$TMP/out" ] && echo yes || echo no)" no
+check "dry-run never starts qemu" "$([ -e "$TMP/qemu-ran" ] && echo yes || echo no)" no
+
+check "unknown batch refused" "$(sh "$RUN" --dry-run --batch nope >/dev/null 2>&1; echo $?)" 2
+check "unknown option refused" "$(sh "$RUN" --nope >/dev/null 2>&1; echo $?)" 2
+
+exit "$fail"

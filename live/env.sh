@@ -380,7 +380,7 @@ fi
 
 # 9. Notify D-Bus / systemd activation environment if available: once per session and again only
 # when a pushed value changed (an Xwayland restart: new DISPLAY or XAUTHORITY), not on every Super+key
-_infy_env_key="$WAYLAND_DISPLAY|$DISPLAY|$XAUTHORITY|$XDG_CURRENT_DESKTOP|$XCURSOR_THEME|$XCURSOR_SIZE|$DCONF_PROFILE|$BROWSER"
+_infy_env_key="$WAYLAND_DISPLAY|$DISPLAY|$XAUTHORITY|$XDG_CURRENT_DESKTOP|$XCURSOR_THEME|$XCURSOR_SIZE|$DCONF_PROFILE|$BROWSER|${GTK_USE_PORTAL:-}|${GDK_DEBUG:-}|${QT_QPA_PLATFORMTHEME:-}"
 _infy_env_stamp="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/infynitae}/infynitae-env-pushed"
 _infy_env_old=""
 [ -r "$_infy_env_stamp" ] && read -r _infy_env_old < "$_infy_env_stamp" 2>/dev/null
@@ -398,7 +398,16 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         XCURSOR_THEME \
         XCURSOR_SIZE \
         DCONF_PROFILE \
-        BROWSER 2>/dev/null || true
+        BROWSER \
+        GDK_BACKEND \
+        MOZ_ENABLE_WAYLAND \
+        ELECTRON_OZONE_PLATFORM_HINT \
+        QT_QPA_PLATFORM \
+        QT_QPA_PLATFORMTHEME \
+        QT_WAYLAND_DISABLE_WINDOWDECORATION \
+        QT_WAYLAND_RECONNECT \
+        GTK_USE_PORTAL \
+        GDK_DEBUG 2>/dev/null || true
 fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user import-environment \
@@ -413,7 +422,16 @@ if command -v systemctl >/dev/null 2>&1; then
         XCURSOR_THEME \
         XCURSOR_SIZE \
         DCONF_PROFILE \
-        BROWSER 2>/dev/null || true
+        BROWSER \
+        GDK_BACKEND \
+        MOZ_ENABLE_WAYLAND \
+        ELECTRON_OZONE_PLATFORM_HINT \
+        QT_QPA_PLATFORM \
+        QT_QPA_PLATFORMTHEME \
+        QT_WAYLAND_DISABLE_WINDOWDECORATION \
+        QT_WAYLAND_RECONNECT \
+        GTK_USE_PORTAL \
+        GDK_DEBUG 2>/dev/null || true
 fi
 printf '%s\n' "$_infy_env_key" > "$_infy_env_stamp" 2>/dev/null
 fi
