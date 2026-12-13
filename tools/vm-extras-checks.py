@@ -342,6 +342,44 @@ def measure_replay_cost(duration=8.0):
     return stats
 
 
+def find_user_procs(match_fn, uid=1000):
+    """Scan /proc directly for processes owned by `uid`, avoiding pgrep/su self-matches."""
+    found = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            uid_ok = False
+            for line in open(f"/proc/{d}/status"):
+                if line.startswith("Uid:"):
+                    uid_ok = int(line.split()[1]) == uid
+                    break
+            if not uid_ok:
+                continue
+            comm = open(f"/proc/{d}/comm").read().strip()
+            cmd = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except Exception:
+            continue
+        if match_fn(comm, cmd):
+            found.append((int(d), comm, cmd))
+    return found
+
+
+def quick_row_count(boxes):
+    """Count rows in Quick Settings (`hit settings/quick 10`, `11`, `12`, ...)."""
+    return sum(1 for l in boxes.splitlines() if re.match(r"^hit settings/quick 1\d ", l))
+
+
+def search_result_labels(boxes):
+    """Only `label apps/results ...` lines (never the `query ...` echo line)."""
+    return "\n".join(l for l in boxes.splitlines() if l.startswith("label apps/results "))
+
+
+def launcher_labels(boxes):
+    """Only `label apps/...` lines (never the `query ...` echo line)."""
+    return "\n".join(l for l in boxes.splitlines() if l.startswith("label apps/"))
+
+
 def update_cmd(args, timeout=600):
     return sh(f"infynitae-update {args} 2>&1", timeout=timeout)
 
@@ -351,14 +389,16 @@ def check_recorder(ui):
     # 1. Absent before install
     b_before = edge_boxes(ui, "super+a")
     s_before = edge_boxes(ui, "super+w", "Replay keeps")
+    q_before = quick_row_count(b_before)
+    sr_before = search_result_labels(s_before)
     check(g, "before install: recorder binaries and packages absent",
           not os.path.exists(f"{BIN}/infynitae-recorder") and not os.path.exists(f"{BIN}/infynitae-record-stream")
           and sh("pacman -Qq ffmpeg gpu-screen-recorder 2>/dev/null")[0] != 0,
           f"bins={os.path.exists(f'{BIN}/infynitae-recorder')}/{os.path.exists(f'{BIN}/infynitae-record-stream')}")
     check(g, "before install: Quick Settings hides Replay switch",
-          "Replay" not in b_before, [l for l in b_before.splitlines() if "quick" in l][:4])
+          q_before == 2, [l for l in b_before.splitlines() if "settings/quick" in l][:6])
     check(g, "before install: launcher search hides Recording settings",
-          "Replay keeps" not in s_before, [l for l in s_before.splitlines() if "search" in l][:4])
+          "Replay keeps" not in sr_before, sr_before[:160])
 
     # 2. Install --with-recorder
     rc, out = update_cmd("--with-recorder")
@@ -370,10 +410,12 @@ def check_recorder(ui):
     # 3. UI shows Replay switch and Recording settings
     b_after = edge_boxes(ui, "super+a")
     s_after = edge_boxes(ui, "super+w", "Replay keeps")
+    q_after = quick_row_count(b_after)
+    sr_after = search_result_labels(s_after)
     check(g, "installed: Quick Settings shows Replay switch",
-          "Replay" in b_after, [l for l in b_after.splitlines() if "Replay" in l or "quick" in l][:5])
+          q_after == q_before + 1, [l for l in b_after.splitlines() if "settings/quick" in l][:8])
     check(g, "installed: launcher search shows Recording settings",
-          "Replay keeps" in s_after, [l for l in s_after.splitlines() if "Replay" in l or "search" in l][:5])
+          "Replay keeps" in sr_after, sr_after[:160])
 
     # 4. Replay buffer runs, measure cost, save clip, continuous recording
     sh("rm -rf ~/Videos/Clips ~/Videos/Recordings")
@@ -407,37 +449,41 @@ def check_recorder(ui):
     # 5. Survives reload + compositor restart with ONE supervisor
     rc_rel, _ = sh("infynitae-reload all 2>&1", timeout=40)
     time.sleep(2.5)
-    sup_cnt_rel = len(sh_out("pgrep -u tester -f 'infynitae-recorder supervisor' || true").splitlines())
+    sups_rel = find_user_procs(lambda comm, cmd: "infynitae-recorder supervisor" in cmd)
     check(g, "survives infynitae-reload all with single supervisor",
-          rc_rel == 0 and sup_cnt_rel == 1, f"rc={rc_rel} supervisors={sup_cnt_rel}")
+          rc_rel == 0 and len(sups_rel) == 1, f"rc={rc_rel} supervisors={len(sups_rel)} {sups_rel}")
 
     restart_compositor(ui, g)
     time.sleep(4.0)
-    sup_cnt_rst = len(sh_out("pgrep -u tester -f 'infynitae-recorder supervisor' || true").splitlines())
-    eng_alive = sh_out("pgrep -u tester -f 'infynitae-record-stream|gpu-screen-recorder' || true") != ""
+    sups_rst = find_user_procs(lambda comm, cmd: "infynitae-recorder supervisor" in cmd)
+    eng_alive = bool(find_user_procs(lambda comm, cmd: "infynitae-record-stream" in cmd or comm.startswith("gpu-screen-reco")))
     check(g, "survives compositor restart with single supervisor and live capture",
-          sup_cnt_rst == 1 and eng_alive, f"supervisors={sup_cnt_rst} eng_alive={eng_alive}")
+          len(sups_rst) == 1 and eng_alive, f"supervisors={len(sups_rst)} eng_alive={eng_alive} {sups_rst}")
 
     # 6. Removal --without-recorder
     rc_rm, out_rm = update_cmd("--without-recorder")
     time.sleep(1.5)
-    procs_left = sh_out("pgrep -u tester -af 'infynitae-recorder|infynitae-record-stream|gpu-screen-recorder|infynitae-replay/chunk' || true")
+    procs_left = find_user_procs(lambda comm, cmd: any(x in cmd for x in (
+        "infynitae-recorder", "infynitae-record-stream", "gpu-screen-recorder", "infynitae-replay/chunk"
+    )))
     b_rm = edge_boxes(ui, "super+a")
     s_rm = edge_boxes(ui, "super+w", "Replay keeps")
+    q_rm = quick_row_count(b_rm)
+    sr_rm = search_result_labels(s_rm)
     check(g, "infynitae-update --without-recorder removes binaries, packages and stops services",
           rc_rm == 0 and not os.path.exists(f"{BIN}/infynitae-recorder")
           and not os.path.exists(f"{BIN}/infynitae-record-stream")
           and sh("pacman -Qq gpu-screen-recorder 2>/dev/null")[0] != 0
-          and procs_left == "",
-          f"rc={rc_rm} procs={procs_left!r} out={out_rm[-160:]}")
+          and not procs_left,
+          f"rc={rc_rm} procs={procs_left} out={out_rm[-160:]}")
     check(g, "after removal: Quick Settings and search hide recorder UI",
-          "Replay" not in b_rm and "Replay keeps" not in s_rm,
-          f"quick_has_replay={'Replay' in b_rm} search_has_replay={'Replay keeps' in s_rm}")
+          q_rm == q_before and "Replay keeps" not in sr_rm,
+          f"quick_rows={q_rm} (want {q_before}) search={sr_rm[:100]}")
     sh("infynitae-reload all >/dev/null 2>&1")
     time.sleep(1.0)
-    after_rel = sh_out("pgrep -u tester -af 'infynitae-recorder|infynitae-record-stream' || true")
+    after_rel = find_user_procs(lambda comm, cmd: "infynitae-recorder" in cmd or "infynitae-record-stream" in cmd)
     check(g, "after removal: infynitae-reload all does not spawn checkout recorder",
-          after_rel == "", f"procs={after_rel!r}")
+          not after_rel, f"procs={after_rel}")
     sh("infynitae-settings set ENABLE_REPLAY_BUFFER false >/dev/null 2>&1")
 
 
@@ -535,9 +581,10 @@ def check_viewers(ui):
 def check_gamemode(ui):
     g = "gamemode"
     s_before = edge_boxes(ui, "super+w", "Game mode")
+    sr_before = search_result_labels(s_before)
     check(g, "before install: gamemode absent and Game mode setting hidden",
-          sh("pacman -Qq gamemode 2>/dev/null")[0] != 0 and "Game mode" not in s_before,
-          [l for l in s_before.splitlines() if "Game mode" in l or "search" in l][:4])
+          sh("pacman -Qq gamemode 2>/dev/null")[0] != 0 and "Game mode" not in sr_before,
+          sr_before[:160])
 
     rc, out = update_cmd("--with-gamemode")
     in_grp = sh("grep -E '^gamemode:.*\\btester\\b' /etc/group >/dev/null 2>&1")[0] == 0
@@ -546,14 +593,15 @@ def check_gamemode(ui):
           f"rc={rc} group={in_grp} out={out[-160:]}")
 
     s_after = edge_boxes(ui, "super+w", "Game mode")
+    sr_after = search_result_labels(s_after)
     check(g, "installed: Game mode setting appears in search",
-          "Game mode" in s_after, [l for l in s_after.splitlines() if "Game mode" in l][:4])
+          "Game mode" in sr_after, sr_after[:160])
 
     def test_dbus(label):
         rc_gm, out_gm = sh(
             "sleep 20 & p=$!; "
             "r1=$(gdbus call --session --dest com.feralinteractive.GameMode --object-path /com/feralinteractive/GameMode --method com.feralinteractive.GameMode.RegisterGame $p 2>&1); "
-            "q1=$(gdbus call --session --dest com.feralinteractive.GameMode --object-path /com/feralinteractive/GameMode --method com.feralinteractive.GameMode.QueryStatus 2>&1); "
+            "q1=$(gdbus call --session --dest com.feralinteractive.GameMode --object-path /com/feralinteractive/GameMode --method com.feralinteractive.GameMode.QueryStatus $p 2>&1); "
             "r2=$(gdbus call --session --dest com.feralinteractive.GameMode --object-path /com/feralinteractive/GameMode --method com.feralinteractive.GameMode.UnregisterGame $p 2>&1); "
             "kill $p 2>/dev/null || true; "
             "echo \"r1=$r1 q1=$q1 r2=$r2\"",
@@ -568,11 +616,12 @@ def check_gamemode(ui):
 
     rc_rm, out_rm = update_cmd("--without-gamemode")
     s_rm = edge_boxes(ui, "super+w", "Game mode")
+    sr_rm = search_result_labels(s_rm)
+    gm_left = find_user_procs(lambda comm, cmd: comm == "gamemoded")
     check(g, "infynitae-update --without-gamemode removes package, stops daemon, hides setting",
           rc_rm == 0 and sh("pacman -Qq gamemode 2>/dev/null")[0] != 0
-          and sh_out("pgrep -u tester -x gamemoded || true") == ""
-          and "Game mode" not in s_rm,
-          f"rc={rc_rm} search_has={'Game mode' in s_rm} out={out_rm[-140:]}")
+          and not gm_left and "Game mode" not in sr_rm,
+          f"rc={rc_rm} daemons={gm_left} search={sr_rm[:100]} out={out_rm[-140:]}")
 
 
 def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, verify_fn, cleanup_fn):
@@ -724,8 +773,8 @@ def check_foreign_apps(ui):
           f"rc={rc} multilib={multilib} pkgs={pkgs_ok} bins={bins_ok} flathub={flathub} handlers={handlers_ok} tail={out[-120:]}")
 
     # Check winapp watcher started
-    w_cnt = len(sh_out("pgrep -u tester -f 'infynitae-winapp watch' || true").splitlines())
-    check(g, "infynitae-winapp watch runs after install", w_cnt == 1, f"watchers={w_cnt}")
+    watchers = find_user_procs(lambda comm, cmd: "infynitae-winapp watch" in cmd)
+    check(g, "infynitae-winapp watch runs after install", len(watchers) == 1, f"watchers={len(watchers)} {watchers}")
 
     # Download official test files into ~/Downloads
     sh("mkdir -p ~/Downloads ~/Windows ~/Apps")
@@ -753,8 +802,8 @@ def check_foreign_apps(ui):
 
         # Launcher lists 7-Zip
         l_boxes = edge_boxes(ui, "super+w", "7-Zip")
-        check(g, "winapp: 7-Zip appears in launcher", "7-Zip" in l_boxes,
-              [l for l in l_boxes.splitlines() if "7-Zip" in l][:4])
+        l_lbls = launcher_labels(l_boxes)
+        check(g, "winapp: 7-Zip appears in launcher", "7-Zip" in l_lbls, l_lbls[:160])
 
         # Open 7-Zip File Manager via its Exec=
         exec_m = re.search(r"^Exec=(.+)$", entry_txt, re.M)
@@ -819,8 +868,9 @@ def check_foreign_apps(ui):
 
         # Verify in launcher
         l_npp = edge_boxes(ui, "super+w", "Notepad")
+        l_npp_lbls = launcher_labels(l_npp)
         check(g, "Add to apps (portable .exe): Notepad++ appears in launcher",
-              "Notepad" in l_npp, [l for l in l_npp.splitlines() if "Notepad" in l][:4])
+              "Notepad" in l_npp_lbls, l_npp_lbls[:160])
 
         # Launch via its Exec= (infynitae-windows-run sandboxed)
         npp_exec_m = re.search(r"^Exec=(.+)$", npp_txt, re.M)
@@ -891,22 +941,22 @@ def check_foreign_apps(ui):
     # Reload + compositor restart: single winapp watcher
     sh("infynitae-reload all >/dev/null 2>&1")
     restart_compositor(ui, g)
-    w_cnt2 = len(sh_out("pgrep -u tester -f 'infynitae-winapp watch' || true").splitlines())
+    watchers2 = find_user_procs(lambda comm, cmd: "infynitae-winapp watch" in cmd)
     check(g, "survives reload and compositor restart with single infynitae-winapp watch",
-          w_cnt2 == 1, f"watchers={w_cnt2}")
+          len(watchers2) == 1, f"watchers={len(watchers2)} {watchers2}")
 
     # Removal --without-foreign-apps
     rc_rm, out_rm = update_cmd("--without-foreign-apps")
     time.sleep(1.0)
-    w_left = sh_out("pgrep -u tester -f 'infynitae-winapp watch' || true")
+    w_left = find_user_procs(lambda comm, cmd: "infynitae-winapp watch" in cmd)
     bins_gone = not any(os.path.exists(f"{BIN}/{b}") for b in ("infynitae-windows-run", "infynitae-android-run", "infynitae-sandbox-socket", "infynitae-winapp"))
     handlers_gone = not any(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
     ma = sh_out("cat ~/.config/mimeapps.list 2>/dev/null || true")
     mime_clean = not any(x in ma for x in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
     check(g, "infynitae-update --without-foreign-apps stops watcher, removes binaries, handlers and packages",
-          rc_rm == 0 and w_left == "" and bins_gone and handlers_gone and mime_clean
+          rc_rm == 0 and not w_left and bins_gone and handlers_gone and mime_clean
           and sh("pacman -Qq umu-launcher waydroid 2>/dev/null")[0] != 0,
-          f"rc={rc_rm} w_left={w_left!r} bins_gone={bins_gone} handlers_gone={handlers_gone} mime_clean={mime_clean} out={out_rm[-140:]}")
+          f"rc={rc_rm} w_left={w_left} bins_gone={bins_gone} handlers_gone={handlers_gone} mime_clean={mime_clean} out={out_rm[-140:]}")
 
 
 def check_all(ui, skip_core):
