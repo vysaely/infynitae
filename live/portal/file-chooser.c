@@ -13,6 +13,7 @@
 
 #include "file-chooser.h"
 #include "remote-desktop.h"
+#include "screencast.h"
 
 #include <ctype.h>
 #include <gio/gio.h>
@@ -914,6 +915,7 @@ static void fc_method_call(GDBusConnection *c, const gchar *sender, const gchar 
     GBytes *stdin_bytes = build_request_json(method, app_id, parent_window, title, options);
     g_variant_unref(options);
 
+    ensure_wayland_display();
     char *bin = g_build_filename(g_get_home_dir(), ".local", "bin", "infynitae-files", NULL);
     GError *spawn_err = NULL;
     GSubprocess *proc = g_subprocess_new(

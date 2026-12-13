@@ -111,9 +111,13 @@ impl Capability {
     fn helpers(self) -> &'static [&'static str] {
         match self {
             // the portal makes screen shares' streams itself (2026-11-25), from the screens and
-            // the windows of the list
-            Capability::Capture => &["infynitae-record-stream", "infynitae-portal"],
-            Capability::Clipboard => &["xwayland-satellite"],
+            // the windows of the list; infynitae-shot is the built-in screenshot helper.
+            Capability::Capture => &[
+                "infynitae-record-stream",
+                "infynitae-portal",
+                "infynitae-shot",
+            ],
+            Capability::Clipboard => &["xwayland-satellite", "infynitae-shot"],
             Capability::Input => &["infynitae-portal"],
             Capability::InputMethod => &[],
             Capability::Windows => &["infynitae-edge", "infynitae-island", "infynitae-portal"],
@@ -124,6 +128,7 @@ impl Capability {
                 "infynitae-island",
                 "infynitae-lock",
                 "infynitae-wallpaper",
+                "infynitae-shot",
             ],
         }
     }
@@ -586,6 +591,26 @@ mod tests {
         let path = Path::new("/home/someone/.local/bin/infynitae-portal");
         assert!(p.names(path, Capability::Capture), "capture");
         assert!(p.names(path, Capability::Windows), "windows");
+        assert!(!p.names(path, Capability::Lock), "lock");
+    }
+
+    /// The built-in screenshot helper (`live/shot-rs`, installed as `infynitae-shot`) captures
+    /// outputs, draws its region overlay on layer-shell, and copies to the clipboard even when
+    /// `native` is removed from those capability lists.
+    #[test]
+    fn the_screenshot_helper_keeps_its_rights_without_native() {
+        let p = Policy::from_lists(
+            None,
+            [
+                (Capability::Capture, ""),
+                (Capability::Layers, ""),
+                (Capability::Clipboard, ""),
+            ],
+        );
+        let path = Path::new("/home/someone/.local/bin/infynitae-shot");
+        assert!(p.names(path, Capability::Capture), "capture");
+        assert!(p.names(path, Capability::Layers), "layers");
+        assert!(p.names(path, Capability::Clipboard), "clipboard");
         assert!(!p.names(path, Capability::Lock), "lock");
     }
 

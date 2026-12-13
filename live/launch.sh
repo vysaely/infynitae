@@ -444,7 +444,14 @@ GM_ARGS
         b="${BROWSER:-auto}"
         [ "$b" = "auto" ] && b="xdg-open"
         if [ "$b" = "xdg-open" ] || [ "$b" = "gio open" ]; then
-            exec gtk-launch "$(xdg-settings get default-web-browser 2>/dev/null || echo firefox.desktop)"
+            def=""
+            if command -v xdg-settings >/dev/null 2>&1; then
+                def=$(xdg-settings get default-web-browser 2>/dev/null || true)
+            fi
+            if [ -z "$def" ] && command -v gio >/dev/null 2>&1; then
+                def=$(LC_ALL=C gio mime x-scheme-handler/https 2>/dev/null | sed -n 's/^Default application for .*: //p')
+            fi
+            exec gtk-launch "${def:-firefox.desktop}"
         fi
         exec sh -c "$b"
         ;;

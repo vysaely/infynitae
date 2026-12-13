@@ -141,4 +141,36 @@ PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE
 check "unset FILE_MANAGER syncs auto default via xdg-mime" \
     "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infynitae-files.desktop inode/directory"
 
+# Without xdg-mime (default build omits xdg-utils), FILE_MANAGER and BROWSER sync via gio mime
+GIO_BIN="$TMP/gio-bin"
+GIO_LOG="$TMP/gio-mime.log"
+mkdir -p "$GIO_BIN" "$H_FM/.local/share/applications"
+for cmd in sh cat cmp cp mv rm mkdir sed awk grep tail cut mktemp tr head basename dirname id stat date; do
+    p=$(command -v "$cmd" 2>/dev/null || true)
+    [ -n "$p" ] && ln -sf "$p" "$GIO_BIN/$cmd"
+done
+for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
+    ln -sf "$STUB_BIN/$cmd" "$GIO_BIN/$cmd"
+done
+printf '#!/bin/sh\nexit 0\n' > "$GIO_BIN/infynitae-files"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$GIO_LOG" > "$GIO_BIN/gio"
+chmod +x "$GIO_BIN/infynitae-files" "$GIO_BIN/gio"
+: > "$H_FM/.local/share/applications/chromium.desktop"
+
+: > "$GIO_LOG"
+PATH="$GIO_BIN" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
+    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "infynitae-files" >/dev/null 2>&1
+check "set FILE_MANAGER falls back to gio mime when xdg-mime is absent" \
+    "$(tail -n 1 "$GIO_LOG" 2>/dev/null || echo missing)" "mime inode/directory infynitae-files.desktop"
+
+: > "$GIO_LOG"
+PATH="$GIO_BIN" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
+    sh "$REPO_DIR/live/settings.sh" set BROWSER "chromium" >/dev/null 2>&1
+check "set BROWSER syncs x-scheme-handler/https via gio mime when xdg-mime is absent" \
+    "$(grep -x 'mime x-scheme-handler/https chromium.desktop' "$GIO_LOG" 2>/dev/null || echo missing)" \
+    "mime x-scheme-handler/https chromium.desktop"
+check "set BROWSER syncs x-scheme-handler/http and text/html too" \
+    "$(grep -cxE 'mime (x-scheme-handler/http|text/html) chromium\.desktop' "$GIO_LOG" 2>/dev/null || true)" \
+    "2"
+
 exit $fail

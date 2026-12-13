@@ -27,3 +27,4 @@ xorg-xprop
 xorg-xwininfo
 libxcb
 xdg-user-dirs
+pacman-contrib
