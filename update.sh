@@ -213,6 +213,19 @@ fi
 #    when a package is gone from them, the system needs an update first (sudo pacman -Syu),
 #    which is the user's to start. Graphics drivers: infynitae-drivers.
 if command -v pacman >/dev/null 2>&1; then
+    # Windows programs need [multilib] (umu-launcher) and 32-bit drivers, as install.sh --with-foreign-apps does
+    if want_foreign_apps; then
+        case " $ADD " in
+            *" foreign-apps "* | *" all "*)
+                bash "$REPO_DIR/live/setup-drivers.sh" --gaming
+                ;;
+            *)
+                if ! grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null; then
+                    bash "$REPO_DIR/live/setup-drivers.sh" --gaming
+                fi
+                ;;
+        esac
+    fi
     mapfile -t NEW_PKGS < <(wanted_pkgs)
     if [ ${#NEW_PKGS[@]} -gt 0 ]; then
         echo "==> Installing: ${NEW_PKGS[*]}"
@@ -291,7 +304,10 @@ fi
 
 if compositor_running; then
     echo "==> Restarting the helpers (windows stay open)..."
-    "$HOME/.local/bin/infynitae-reload" settings wallpaper edge portal polkit || true
+    RELOAD_PARTS="settings wallpaper edge portal polkit"
+    case " $ADD " in *" foreign-apps "* | *" all "*) RELOAD_PARTS="$RELOAD_PARTS winapps" ;; esac
+    # shellcheck disable=SC2086
+    "$HOME/.local/bin/infynitae-reload" $RELOAD_PARTS || true
     echo "    The replay recorder keeps running; infynitae-reload recorder restarts it (clears its buffer)."
 fi
 
