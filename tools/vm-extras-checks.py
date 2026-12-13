@@ -39,7 +39,7 @@ KEYS = {
     "'": 40, "`": 41, "shift": 42, "\\": 43,
     "z": 44, "x": 45, "c": 46, "v": 47, "b": 48, "n": 49, "m": 50, ",": 51, ".": 52, "/": 53,
     "alt": 56, "space": 57, "f1": 59, "f10": 68, "up": 103, "left": 105, "right": 106, "down": 108,
-    "del": 111, "super": 125, "menu": 139,
+    "del": 111, "super": 125, "menu": 127,  # KEY_COMPOSE, the Menu key (139 is XF86MenuKB)
 }
 BTN = {"left": 0x110, "right": 0x111, "middle": 0x112}
 
