@@ -1416,11 +1416,7 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             look.text,
             &e.name,
         );
-        let note_color = if e.alert {
-            look.alert
-        } else {
-            look.muted
-        };
+        let note_color = if e.alert { look.alert } else { look.muted };
         p.text(
             x + INSET_X,
             ry + 22.0,

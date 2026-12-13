@@ -455,11 +455,13 @@ LOOK_FONT=""
 
     #[test]
     fn on_alert_picks_higher_contrast_between_text_and_card() {
-        let mut dark = Look::default();
-        dark.card = Rgba::rgb8(0x11, 0x13, 0x17);
-        dark.text = Rgba::rgb8(0xee, 0xf2, 0xf8);
         // Light salmon alert: dark card has stronger contrast than near-white text
-        dark.alert = Rgba::rgb8(0xf2, 0x8b, 0x82);
+        let mut dark = Look {
+            card: Rgba::rgb8(0x11, 0x13, 0x17),
+            text: Rgba::rgb8(0xee, 0xf2, 0xf8),
+            alert: Rgba::rgb8(0xf2, 0x8b, 0x82),
+            ..Look::default()
+        };
         assert_eq!(dark.on_alert(), dark.card.alpha(1.0));
         // Deep crimson alert: bright text has stronger contrast than dark card
         dark.alert = Rgba::rgb8(0x7a, 0x10, 0x16);
