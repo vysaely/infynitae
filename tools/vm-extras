@@ -1,0 +1,320 @@
+#!/bin/sh
+# tools/vm-extras: boots a throwaway copy-on-write VM overlay over a default-installed Infynitae
+# image (or creates one from clean Arch cloudimg), tests every opt-in extra from
+# docs/DEFAULT_BUILD.md (--with-<group>, UI visibility, work, reload, compositor restart,
+# --without-<group> removal, replay cost measurement, Windows/Android/Add-to-apps end-to-end,
+# and --with-all alongside core checks).
+#
+#   tools/vm-extras --installed IMG [options]           run extra checks over a default-installed IMG
+#   tools/vm-extras --base PATH [options]               fresh default install first, then extra checks
+#   tools/vm-extras --dry-run                           print commands, create nothing, run no QEMU
+#   tools/vm-extras --sync-repo                         sync current worktree into ~/infynitae first
+#   tools/vm-extras --only LIST                         comma-separated groups:
+#                                                       recorder,files,viewers,gamemode,games,music,chat,foreign-apps,all
+#   tools/vm-extras --skip-core                         skip vm-fresh-install-checks.py after --with-all
+#   tools/vm-extras --out DIR                           directory for results.tsv and logs
+set -eu
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+DEFAULT_BASE="$HOME/.cache/infynitae-vm/Arch-Linux-x86_64-cloudimg.qcow2"
+
+BASE="$DEFAULT_BASE"
+INSTALLED=""
+SYNC_REPO=0
+DRY=0
+ONLY="recorder,files,viewers,gamemode,games,music,chat,foreign-apps,all"
+SKIP_CORE=0
+OUT=""
+CPUS=4
+MEM=4096
+SSH_KEY_IN=""
+
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) DRY=1 ;;
+        --base) BASE=$2; shift ;;
+        --installed) INSTALLED=$2; shift ;;
+        --sync-repo) SYNC_REPO=1 ;;
+        --only) ONLY=$2; shift ;;
+        --skip-core) SKIP_CORE=1 ;;
+        --out) OUT=$2; shift ;;
+        --ssh-key) SSH_KEY_IN=$2; shift ;;
+        --cpus) CPUS=$2; shift ;;
+        --mem) MEM=$2; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "vm-extras: unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+OUT=${OUT:-${TMPDIR:-/tmp}/infynitae-vm-extras-$(date +%Y%m%d-%H%M%S)}
+case "$OUT$BASE$INSTALLED" in
+    *" "*) echo "vm-extras: paths may not contain spaces" >&2; exit 2 ;;
+esac
+
+qemu_cmd() {
+    disk=$1 ssh_port=$2 seed_port=$3 mon=$4 serial=$5
+    echo "nice -n 19 qemu-system-x86_64 -enable-kvm -cpu host -smp $CPUS -m $MEM -machine q35" \
+        "-drive file=$disk,if=virtio,cache=unsafe" \
+        "-nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22" \
+        "-smbios 'type=1,serial=ds=nocloud;s=http://10.0.2.2:$seed_port/'" \
+        "-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0" \
+        "-device qemu-xhci -device usb-kbd -device usb-tablet" \
+        "-device virtio-vga,xres=1920,yres=1080 -display none" \
+        "-monitor unix:$mon,server,nowait -serial file:$serial"
+}
+
+if [ "$DRY" = 1 ]; then
+    BACKING=${INSTALLED:-$BASE}
+    echo "== vm-extras (dry-run)"
+    echo "base: $BACKING"
+    echo "out: $OUT"
+    if [ -n "$INSTALLED" ]; then
+        echo "qemu-img create -f qcow2 -b $BACKING -F qcow2 $OUT/work/disk.qcow2"
+        echo "mode: existing default-installed image (sync-repo=$SYNC_REPO)"
+    else
+        echo "qemu-img create -f qcow2 -b $BACKING -F qcow2 $OUT/work/disk.qcow2 40G"
+        echo "install: ~/infynitae/install.sh --defaults"
+    fi
+    qemu_cmd "$OUT/work/disk.qcow2" "<ssh_port>" "<seed_port>" "$OUT/work/mon.sock" "$OUT/serial.log"
+    echo "checks: sudo -E python3 /home/tester/vm-extras-checks.py --only $ONLY$([ "$SKIP_CORE" = 1 ] && echo ' --skip-core')"
+    exit 0
+fi
+
+BACKING=${INSTALLED:-$BASE}
+[ -f "$BACKING" ] || { echo "vm-extras: base image not found: $BACKING" >&2; exit 1; }
+for bin in qemu-img qemu-system-x86_64 ssh scp ssh-keygen python3; do
+    command -v "$bin" >/dev/null 2>&1 || { echo "vm-extras: missing $bin" >&2; exit 1; }
+done
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-extras-work.XXXXXX")
+mkdir -p "$OUT"
+TABLE="$OUT/results.tsv"
+printf 'group\tcheck\tresult\tevidence\n' > "$TABLE"
+row() {
+    ev=$(printf '%s' "${4:-}" | tr '\t\r\n' '   ' | cut -c1-280)
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$ev" >> "$TABLE"
+    printf '%-5s %-18s %s  [%s]\n' "$3" "$1" "$2" "$ev"
+}
+
+QEMU_PID=""
+SEED_PID=""
+cleanup() {
+    [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
+    [ -n "$SEED_PID" ] && kill "$SEED_PID" 2>/dev/null || true
+    rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+read -r SSH_PORT SEED_PORT <<EOF
+$(python3 -c '
+import socket
+s1, s2 = socket.socket(), socket.socket()
+s1.bind(("127.0.0.1", 0)); s2.bind(("127.0.0.1", 0))
+print(s1.getsockname()[1], s2.getsockname()[1])
+s1.close(); s2.close()
+')
+EOF
+
+if [ -n "$SSH_KEY_IN" ]; then
+    cp "$SSH_KEY_IN" "$WORK/key"
+    chmod 600 "$WORK/key"
+    ssh-keygen -y -f "$WORK/key" > "$WORK/key.pub"
+elif [ -n "$INSTALLED" ] && [ -f "${INSTALLED}.key" ]; then
+    cp "${INSTALLED}.key" "$WORK/key"
+    chmod 600 "$WORK/key"
+    ssh-keygen -y -f "$WORK/key" > "$WORK/key.pub"
+else
+    ssh-keygen -q -t ed25519 -N "" -f "$WORK/key"
+fi
+PUBKEY=$(cat "$WORK/key.pub")
+
+mkdir -p "$WORK/seed"
+cat > "$WORK/seed/meta-data" <<EOF
+instance-id: infynitae-extras-$(date +%s)
+local-hostname: infyextras
+EOF
+cat > "$WORK/seed/user-data" <<EOF
+#cloud-config
+users:
+  - name: tester
+    groups: [wheel, video, input, seat]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: false
+    plain_text_passwd: tester
+    ssh_authorized_keys:
+      - $PUBKEY
+growpart: {mode: auto, devices: ["/"]}
+EOF
+
+python3 -I - "$WORK/seed" "$SEED_PORT" > "$OUT/seed.log" 2>&1 <<'PY' &
+import http.server, os, socketserver, sys
+os.chdir(sys.argv[1])
+class Q(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *a): sys.stdout.write((fmt % a) + "\n"); sys.stdout.flush()
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(("127.0.0.1", int(sys.argv[2])), Q) as srv:
+    srv.serve_forever()
+PY
+SEED_PID=$!
+
+SSH_OPTS="-q -i $WORK/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -o BatchMode=yes"
+vm() { ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 "$@"; }
+vm_copy() { scp -q $SSH_OPTS -P "$SSH_PORT" "$1" "tester@127.0.0.1:$2"; }
+
+wait_for() {
+    max=$1; shift
+    t0=$(date +%s)
+    while ! vm "$@" >/dev/null 2>&1; do
+        kill -0 "$QEMU_PID" 2>/dev/null || return 1
+        [ $(($(date +%s) - t0)) -ge "$max" ] && return 1
+        sleep 2
+    done
+    echo $(($(date +%s) - t0))
+}
+
+start_vm() {
+    rm -f "$WORK/mon.sock"
+    CMD=$(qemu_cmd "$WORK/disk.qcow2" "$SSH_PORT" "$SEED_PORT" "$WORK/mon.sock" "$OUT/serial.log")
+    printf '%s\n' "$CMD" > "$OUT/qemu-line"
+    sh -c "exec $CMD" 2>> "$OUT/qemu.err" &
+    QEMU_PID=$!
+}
+
+stop_vm() {
+    vm 'sudo systemctl poweroff' >/dev/null 2>&1 || true
+    t0=$(date +%s)
+    while [ -n "$QEMU_PID" ] && kill -0 "$QEMU_PID" 2>/dev/null && [ $(($(date +%s) - t0)) -lt 90 ]; do
+        sleep 2
+    done
+    if [ -n "$QEMU_PID" ] && kill -0 "$QEMU_PID" 2>/dev/null; then
+        kill "$QEMU_PID" 2>/dev/null || true
+    fi
+    wait "$QEMU_PID" 2>/dev/null || true
+    QEMU_PID=""
+}
+
+sync_repo_into_vm() {
+    git -C "$REPO_DIR" bundle create "$WORK/repo.bundle" HEAD >/dev/null 2>&1
+    git -C "$REPO_DIR" diff HEAD > "$WORK/worktree.diff"
+    vm_copy "$WORK/repo.bundle" "/tmp/repo.bundle"
+    vm_copy "$WORK/worktree.diff" "/tmp/worktree.diff"
+    vm '
+        set -eu
+        if ! command -v git >/dev/null 2>&1; then
+            sudo pacman -Sy --needed --noconfirm archlinux-keyring >/dev/null
+            sudo pacman -S --needed --noconfirm git >/dev/null
+        fi
+        rm -rf ~/infynitae-origin.git
+        git clone --bare -q /tmp/repo.bundle ~/infynitae-origin.git
+        git -C ~/infynitae-origin.git update-ref refs/heads/main HEAD
+        git -C ~/infynitae-origin.git symbolic-ref HEAD refs/heads/main
+        if [ -d ~/infynitae/.git ]; then
+            git -C ~/infynitae remote set-url origin ~/infynitae-origin.git
+            git -C ~/infynitae fetch -q origin main
+            git -C ~/infynitae checkout -B main origin/main -q
+            git -C ~/infynitae clean -fd -q -e target -e live/edge-apps/target -e live/files/target -e live/tasks/target -e live/shot-rs/target -e live/health/target -e live/winapp/target -e live/sandbox-socket/target
+        else
+            rm -rf ~/infynitae
+            git clone -q -b main ~/infynitae-origin.git ~/infynitae
+        fi
+        if [ -s /tmp/worktree.diff ]; then
+            git -C ~/infynitae apply /tmp/worktree.diff
+        fi
+        rm -f /tmp/repo.bundle /tmp/worktree.diff
+    '
+}
+
+if [ -n "$INSTALLED" ]; then
+    qemu-img create -q -f qcow2 -b "$BACKING" -F qcow2 "$WORK/disk.qcow2"
+else
+    qemu-img create -q -f qcow2 -b "$BACKING" -F qcow2 "$WORK/disk.qcow2" 40G
+fi
+
+start_vm
+if took=$(wait_for 240 true); then
+    row "vm" "VM boots to SSH" PASS "ssh ready in ${took}s"
+else
+    row "vm" "VM boots to SSH" FAIL "timeout waiting for ssh"
+    stop_vm
+    exit 1
+fi
+
+if [ -z "$INSTALLED" ]; then
+    vm 'command -v cloud-init >/dev/null 2>&1 && sudo cloud-init status --wait >/dev/null 2>&1 || true'
+    sync_repo_into_vm > "$OUT/sync.log" 2>&1
+    t0=$(date +%s)
+    if vm 'nice -n 10 ~/infynitae/install.sh --defaults' > "$OUT/install.log" 2>&1; then
+        row "vm" "install.sh --defaults exits 0" PASS "finished in $(($(date +%s) - t0))s"
+    else
+        row "vm" "install.sh --defaults exits 0" FAIL "$(tail -n 3 "$OUT/install.log" | tr '\n' ' ')"
+        stop_vm
+        exit 1
+    fi
+    vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
+    sleep 6
+elif [ "$SYNC_REPO" = 1 ]; then
+    if sync_repo_into_vm > "$OUT/sync.log" 2>&1; then
+        # Update installed scripts & helpers (default build WITH="") from synced worktree
+        if vm 'cd ~/infynitae && source live/install-lib.sh && load_install_choices && cargo build --release -p infynitae -j 4 && install_programs ~/infynitae && install_system_files ~/infynitae && install_config ~/infynitae && install_default_apps' > "$OUT/rebuild.log" 2>&1; then
+            row "vm" "sync and rebuild worktree into overlay" PASS "commit $(git -C "$REPO_DIR" rev-parse --short HEAD)"
+        else
+            row "vm" "sync and rebuild worktree into overlay" FAIL "$(tail -n 5 "$OUT/rebuild.log" | tr '\n' ' ')"
+            stop_vm
+            exit 1
+        fi
+        vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
+        sleep 6
+    else
+        row "vm" "sync repo into overlay" FAIL "see $OUT/sync.log"
+        stop_vm
+        exit 1
+    fi
+fi
+
+if took=$(wait_for 300 'pgrep -x infynitae-lock'); then
+    row "vm" "boots directly to Infynitae lock screen" PASS "lock screen up in ${took}s"
+else
+    row "vm" "boots directly to Infynitae lock screen" FAIL "no infynitae-lock"
+    vm 'cat ~/.local/state/infynitae/session.log' > "$OUT/session-fail.log" 2>&1 || true
+    stop_vm
+    exit 1
+fi
+sleep 2
+
+vm_copy "$REPO_DIR/tools/vm-extras-checks.py" "/home/tester/vm-extras-checks.py"
+vm_copy "$REPO_DIR/tools/vm-fresh-install-checks.py" "/home/tester/vm-fresh-install-checks.py"
+
+GUEST_ARGS="--only $ONLY"
+[ "$SKIP_CORE" = 1 ] && GUEST_ARGS="$GUEST_ARGS --skip-core"
+
+set +e
+timeout 3600 ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 \
+    "sudo -E python3 /home/tester/vm-extras-checks.py $GUEST_ARGS" > "$OUT/guest-checks.txt" 2>&1
+GUEST_RC=$?
+set -e
+
+while IFS="$(printf '\t')" read -r res grp name ev; do
+    case "$res" in
+        PASS|FAIL|SKIP) row "$grp" "$name" "$res" "$ev" ;;
+    esac
+done < "$OUT/guest-checks.txt"
+if [ "$GUEST_RC" -ne 0 ] && ! grep -q '^SUMMARY' "$OUT/guest-checks.txt"; then
+    row "guest" "guest extras check script completed" FAIL "rc=$GUEST_RC (see $OUT/guest-checks.txt)"
+fi
+
+vm 'cat ~/.local/state/infynitae/session.log' > "$OUT/session.log" 2>&1 || true
+vm 'cat ~/.local/state/infynitae/helpers.log' > "$OUT/helpers.log" 2>&1 || true
+vm 'cat ~/.local/state/infynitae/install.log' > "$OUT/install-update.log" 2>&1 || true
+stop_vm
+
+echo ""
+echo "=== SUMMARY ==="
+PASS_N=$(awk -F '\t' 'NR > 1 && $3 == "PASS" { n++ } END { print n + 0 }' "$TABLE")
+FAIL_N=$(awk -F '\t' 'NR > 1 && $3 == "FAIL" { n++ } END { print n + 0 }' "$TABLE")
+SKIP_N=$(awk -F '\t' 'NR > 1 && $3 == "SKIP" { n++ } END { print n + 0 }' "$TABLE")
+echo "PASS=$PASS_N FAIL=$FAIL_N SKIP=$SKIP_N TABLE=$TABLE"
+[ "$FAIL_N" -eq 0 ]
