@@ -361,10 +361,7 @@ fn decode_markup(src: &str) -> String {
             if let Some(end) = rest.find('>') {
                 let raw = &rest[1..end];
                 let is_tag = if let Some(closing) = raw.strip_prefix('/') {
-                    matches!(
-                        closing.to_ascii_lowercase().as_str(),
-                        "b" | "i" | "u" | "a"
-                    )
+                    matches!(closing.to_ascii_lowercase().as_str(), "b" | "i" | "u" | "a")
                 } else {
                     let lc = raw.to_ascii_lowercase();
                     matches!(lc.as_str(), "b" | "i" | "u" | "a" | "br" | "br/" | "br /")

@@ -470,7 +470,11 @@ impl Shell {
             let step = if notches.abs() >= 0.5 {
                 notches.round() as i32
             } else if dy.abs() > 1.0 {
-                if dy > 0.0 { 1 } else { -1 }
+                if dy > 0.0 {
+                    1
+                } else {
+                    -1
+                }
             } else {
                 0
             };

@@ -96,15 +96,8 @@ impl Shell {
             return Some(r);
         }
         if let Some(idx) = self.open {
-            let panel_r = self.draw_panel(
-                output,
-                cr,
-                w,
-                h,
-                &self.panels[idx],
-                self.panel_scroll,
-                true,
-            );
+            let panel_r =
+                self.draw_panel(output, cr, w, h, &self.panels[idx], self.panel_scroll, true);
             if let (Some(tm), Some(mr)) = (self.text_menu, self.text_menu_rect(w, h)) {
                 let cx = self.cx(Size::M, None, false);
                 let sel = self

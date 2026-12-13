@@ -452,7 +452,10 @@ pub enum Action {
     /// to the card's "located" source key (`crate::locate`)
     Locate(String),
     /// right-click on a text field (e.g. SearchCard): opens the unified text-field context menu
-    OpenTextMenu { at: (i32, i32), has_text: bool },
+    OpenTextMenu {
+        at: (i32, i32),
+        has_text: bool,
+    },
 }
 
 /// The fixture's values (`INFYNITAE_EDGE_RENDER_DATA`: `key=value` lines, `\n` and `\t` escaped),

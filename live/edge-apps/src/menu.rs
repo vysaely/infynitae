@@ -117,7 +117,12 @@ pub fn draw_items(cr: &cairo::Context, cx: &Cx, hits: &mut Hits, r: Rect, items:
         match item {
             MenuItem::Separator => {
                 crate::draw::set(cr, cx.theme.edge);
-                cr.rectangle(r.0 + PAD + 4.0, (y + SEP_H / 2.0).floor(), r.2 - 2.0 * PAD - 8.0, 1.0);
+                cr.rectangle(
+                    r.0 + PAD + 4.0,
+                    (y + SEP_H / 2.0).floor(),
+                    r.2 - 2.0 * PAD - 8.0,
+                    1.0,
+                );
                 let _ = cr.fill();
                 y += SEP_H;
             }
@@ -129,15 +134,7 @@ pub fn draw_items(cr: &cairo::Context, cx: &Cx, hits: &mut Hits, r: Rect, items:
             } => {
                 let rr = (r.0 + PAD, y, r.2 - 2.0 * PAD, LIST_ROW_H);
                 crate::cards::tray_menu::draw_menu_row_styled(
-                    cr,
-                    cx,
-                    hits,
-                    action_idx,
-                    rr,
-                    label,
-                    *enabled,
-                    *checked,
-                    *danger,
+                    cr, cx, hits, action_idx, rr, label, *enabled, *checked, *danger,
                 );
                 action_idx += 1;
                 y += LIST_ROW_H;

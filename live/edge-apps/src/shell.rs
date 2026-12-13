@@ -1243,11 +1243,8 @@ impl Shell {
             }
             (TextMenuTarget::Search(idx), TextMenuAction::Paste) => {
                 if let Some(clip) = paste_from_clipboard() {
-                    let clean: String = clip
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(128)
-                        .collect();
+                    let clean: String =
+                        clip.chars().filter(|c| !c.is_control()).take(128).collect();
                     if !clean.is_empty() {
                         self.query.push_str(&clean);
                         if self.open == Some(idx) {
@@ -2123,10 +2120,7 @@ fn copy_to_clipboard(text: &str) {
 
 fn paste_from_clipboard() -> Option<String> {
     use std::process::Command;
-    let out = Command::new("wl-paste")
-        .arg("--no-newline")
-        .output()
-        .ok()?;
+    let out = Command::new("wl-paste").arg("--no-newline").output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())

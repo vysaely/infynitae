@@ -237,7 +237,9 @@ fn fetch_menu(conn: &zbus::Connection, bus: &str, path: &str) -> Vec<MenuEntry> 
         // Lazy dbusmenu submenus populate only after AboutToShow(submenu_id).
         for n in &mut nodes {
             if n.visible && (n.is_submenu || !n.children.is_empty()) {
-                let _ = proxy.call::<&str, (i32,), bool>("AboutToShow", &(n.id,)).await;
+                let _ = proxy
+                    .call::<&str, (i32,), bool>("AboutToShow", &(n.id,))
+                    .await;
                 if n.children.is_empty() {
                     if let Ok((_, (_, _, sub))) = proxy
                         .call::<_, _, Layout>("GetLayout", &(n.id, 1i32, &props[..]))

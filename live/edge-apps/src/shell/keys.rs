@@ -164,10 +164,8 @@ impl Shell {
                     }
                 }
                 Key::Char(c) => {
-                    let labels: Vec<&str> = enabled
-                        .iter()
-                        .map(|&id| actions[id as usize].1)
-                        .collect();
+                    let labels: Vec<&str> =
+                        enabled.iter().map(|&id| actions[id as usize].1).collect();
                     let at = self
                         .selected
                         .filter(|_| self.keyboard)
@@ -574,14 +572,17 @@ impl Shell {
                         }
                         return false;
                     }
-                    let at = self.selected.filter(|_| self.keyboard).and_then(|(ci, hit)| {
-                        entries.iter().position(|(eci, ehit, _)| *eci == ci && *ehit == hit)
-                    });
-                    if let Some(pos) = crate::menu::by_letter(
-                        entries.iter().map(|(_, _, l)| l.as_str()),
-                        at,
-                        c,
-                    ) {
+                    let at = self
+                        .selected
+                        .filter(|_| self.keyboard)
+                        .and_then(|(ci, hit)| {
+                            entries
+                                .iter()
+                                .position(|(eci, ehit, _)| *eci == ci && *ehit == hit)
+                        });
+                    if let Some(pos) =
+                        crate::menu::by_letter(entries.iter().map(|(_, _, l)| l.as_str()), at, c)
+                    {
                         let (ci, hit, _) = &entries[pos];
                         self.keyboard = true;
                         self.selected = Some((*ci, *hit));

@@ -1291,7 +1291,9 @@ mod tests {
             .iter()
             .position(|p| p.panel.name == "control")
             .unwrap();
-        assert!(app.shell.open_panel_on(Some(out_id), idx, false, Instant::now()));
+        assert!(app
+            .shell
+            .open_panel_on(Some(out_id), idx, false, Instant::now()));
         app.sync_all();
         eq.roundtrip(&mut app).unwrap();
 
@@ -1317,30 +1319,24 @@ mod tests {
         let r = app.shell.window_menu_rect(1280.0, 800.0).unwrap();
         let row1_x = r.0 + 40.0;
         let row1_y = r.1 + crate::menu::PAD + crate::ui::LIST_ROW_H * 1.5;
-        assert!(app.shell.pointer_motion_on(
-            out_id,
-            1280.0,
-            800.0,
-            row1_x,
-            row1_y,
-            Instant::now()
-        ));
+        assert!(app
+            .shell
+            .pointer_motion_on(out_id, 1280.0, 800.0, row1_x, row1_y, Instant::now()));
         let hit_row1 = app
             .shell
             .frame_hits(Some(out_id))
             .iter()
             .find_map(|(_, _, h)| h.top_at((row1_x, row1_y)));
-        assert_eq!(hit_row1, Some(1), "frame_hits for out_id must contain window menu row 1");
+        assert_eq!(
+            hit_row1,
+            Some(1),
+            "frame_hits for out_id must contain window menu row 1"
+        );
 
         // Clicking outside dismisses the window menu
-        assert!(app.shell.click_on(
-            out_id,
-            1280.0,
-            800.0,
-            10.0,
-            10.0,
-            crate::card::Button::Left
-        ));
+        assert!(app
+            .shell
+            .click_on(out_id, 1280.0, 800.0, 10.0, 10.0, crate::card::Button::Left));
         assert!(app.shell.window_menu.is_none());
     }
 

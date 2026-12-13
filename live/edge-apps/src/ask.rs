@@ -1249,10 +1249,7 @@ fn draw_inner(cr: &Context, th: &Theme, ask: &AskState, (gx, gy, gw, gh): Rect) 
         // Cancel button (matches polkit btn-cancel)
         let cancel_hover = ask.hover_btn == Some(AskButton::Cancel);
         draw::round_rect(cr, cancel_x, by, BTN_W, BTN_H, br);
-        draw::set(
-            cr,
-            th.text.alpha(if cancel_hover { 0.14 } else { 0.08 }),
-        );
+        draw::set(cr, th.text.alpha(if cancel_hover { 0.14 } else { 0.08 }));
         let _ = cr.fill();
         let cancel_t = Text {
             size: 12.0,
@@ -1261,7 +1258,12 @@ fn draw_inner(cr: &Context, th: &Theme, ask: &AskState, (gx, gy, gw, gh): Rect) 
             text: "Cancel",
         };
         let (_, ch) = draw::measure(cr, &cancel_t);
-        draw::text_center(cr, cancel_x + BTN_W / 2.0, by + (BTN_H - ch) / 2.0, &cancel_t);
+        draw::text_center(
+            cr,
+            cancel_x + BTN_W / 2.0,
+            by + (BTN_H - ch) / 2.0,
+            &cancel_t,
+        );
 
         // Confirm button (matches polkit btn-auth: soft accent block)
         let confirm_hover = can_confirm && ask.hover_btn == Some(AskButton::Confirm);
