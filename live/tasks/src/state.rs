@@ -949,6 +949,9 @@ impl State {
                 Some(Row::Group(i)) => {
                     let key = self.groups[i].key.clone();
                     let multi = self.groups[i].procs.len() > 1;
+                    let own = self.groups[i].own;
+                    let can_end = Self::may_end(&self.groups[i]);
+                    let has_procs = !self.groups[i].procs.is_empty();
                     let expanded = self.open.as_ref() == Some(&key);
                     self.selected = Some(key);
                     self.chosen = None;
@@ -969,21 +972,21 @@ impl State {
                     items.push(ContextItem {
                         label: "Open folder",
                         action: ContextAction::OpenFolder,
-                        enabled: !self.groups[i].procs.is_empty(),
+                        enabled: own && has_procs,
                         danger: false,
                         separator_before: false,
                     });
                     items.push(ContextItem {
                         label: "End",
                         action: ContextAction::End,
-                        enabled: true,
+                        enabled: can_end,
                         danger: false,
                         separator_before: true,
                     });
                     items.push(ContextItem {
                         label: "Kill",
                         action: ContextAction::Kill,
-                        enabled: true,
+                        enabled: can_end,
                         danger: true,
                         separator_before: false,
                     });
@@ -1025,13 +1028,15 @@ impl State {
     }
 
     fn open_proc_menu(&mut self, pos: (f64, f64)) {
+        let own = self.selected_group().is_some_and(|g| g.own);
+        let can_end = self.selected_group().is_some_and(Self::may_end);
         self.menu = Some(ContextMenu {
             pos,
             items: vec![
                 ContextItem {
                     label: "Open folder",
                     action: ContextAction::OpenFolder,
-                    enabled: self.chosen.is_some() || self.selected_group().is_some(),
+                    enabled: own && (self.chosen.is_some() || self.selected_group().is_some()),
                     danger: false,
                     separator_before: false,
                 },
@@ -1045,14 +1050,14 @@ impl State {
                 ContextItem {
                     label: "End",
                     action: ContextAction::End,
-                    enabled: self.selected.is_some(),
+                    enabled: can_end,
                     danger: false,
                     separator_before: true,
                 },
                 ContextItem {
                     label: "Kill",
                     action: ContextAction::Kill,
-                    enabled: self.selected.is_some(),
+                    enabled: can_end,
                     danger: true,
                     separator_before: false,
                 },
@@ -2112,5 +2117,65 @@ pub mod tests {
         assert!(s.search.is_empty());
         let _ = s.apply_paste(TextTarget::Search, "fire\n", &procs);
         assert_eq!(s.search, "fire");
+    }
+
+    #[test]
+    fn protected_and_foreign_groups_disable_end_and_kill_in_menu() {
+        let (mut s, procs) = sample();
+        let firefox_row = s
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if s.groups[*i].name.as_ref() == "Firefox"))
+            .unwrap();
+        let Row::Group(gi) = s.rows[firefox_row] else {
+            unreachable!();
+        };
+        s.groups[gi].session = true;
+        s.right_click(Some(Hit::Row(firefox_row)), (320.0, 240.0), &procs);
+        let menu = s.menu.as_ref().expect("menu open");
+        let end = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::End)
+            .unwrap();
+        let kill = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::Kill)
+            .unwrap();
+        let folder = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::OpenFolder)
+            .unwrap();
+        assert!(!end.enabled, "session group must disable End");
+        assert!(!kill.enabled, "session group must disable Kill");
+        assert!(
+            folder.enabled,
+            "own session group keeps Open folder enabled"
+        );
+
+        s.groups[gi].session = false;
+        s.groups[gi].own = false;
+        s.right_click(Some(Hit::Row(firefox_row)), (320.0, 240.0), &procs);
+        let menu = s.menu.as_ref().expect("menu open");
+        let end = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::End)
+            .unwrap();
+        let kill = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::Kill)
+            .unwrap();
+        let folder = menu
+            .items
+            .iter()
+            .find(|it| it.action == ContextAction::OpenFolder)
+            .unwrap();
+        assert!(!end.enabled, "foreign group must disable End");
+        assert!(!kill.enabled, "foreign group must disable Kill");
+        assert!(!folder.enabled, "foreign group must disable Open folder");
     }
 }
