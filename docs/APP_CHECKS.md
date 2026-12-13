@@ -65,10 +65,26 @@ Apps covered (native Arch package and Flathub Flatpak where both exist):
 
 ## VM test results
 
-Results are recorded here from `tools/vm-app-checks` runs (populated with exact before/after
-counts and evidence once executed in the VM).
+Run of 2026-12-12 with `tools/vm-app-checks` on a fresh install of this tree. A failed check is not
+yet proof of a fault in Infynitae: several depend on the app's own dialogs or on the test page.
 
-*(Pending baseline VM run.)*
+| Batches | Passed | Failed |
+| :--- | ---: | ---: |
+| Six native batches | 86 | 8 |
+| `flatpak-browsers` | 27 | 22 |
+| `flatpak-apps` | 38 | 6 |
+
+Open after that run:
+
+- **Firefox Flatpak**: the page checks (keyboard layout, video, Open dialog, screen sharing, media
+  devices, download, clipboard) failed; the copied text was Firefox's own Terms of Use page, so the
+  first-run page covered the test page. Not retested without it.
+- **Chromium and Brave Flatpak**: screen sharing ended with "Permission denied by user"; downloads
+  did not appear in `~/Downloads`; middle-click paste typed nothing new. Brave also failed copy,
+  paste and drag and drop. Causes not established. Their Open dialogs do use `infynitae-files`.
+- **GIMP, LibreOffice and VS Code**: the Open dialog is not the portal's.
+- **VLC Flatpak**: fullscreen was not entered. **Kate Flatpak**: the copy and paste check failed.
+- **Steam Flatpak**: did not open; its `org.freedesktop.Platform` 26.08 runtime was not installed.
 
 ## Needs real hardware
 

@@ -20,9 +20,6 @@ set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 DEFAULT_BASE="$HOME/.cache/infynitae-vm/Arch-Linux-x86_64-cloudimg.qcow2"
-if [ ! -f "$DEFAULT_BASE" ] && [ -f "/home/vysaely/.cache/infynitae-vm/Arch-Linux-x86_64-cloudimg.qcow2" ]; then
-    DEFAULT_BASE="/home/vysaely/.cache/infynitae-vm/Arch-Linux-x86_64-cloudimg.qcow2"
-fi
 
 BASE="$DEFAULT_BASE"
 INSTALLED=""
