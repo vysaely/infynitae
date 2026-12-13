@@ -207,8 +207,9 @@ impl Core {
                     .filter(|_| self.keyed_choice().is_none())
                 {
                     self.raise_and_focus(id, out);
-                    if let PointerState::Located { p, .. } = self.pointer {
+                    if let PointerState::Located { output, p } = self.pointer {
                         self.window_menu = Some((id, p));
+                        self.window_menu_output = Some(output);
                     }
                 } else if let Some(id) = self.focus.target() {
                     self.show_window_menu(id, crate::geom::LocalPoint { x: 0, y: 0 });

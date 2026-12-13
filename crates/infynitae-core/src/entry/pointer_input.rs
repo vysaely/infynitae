@@ -726,6 +726,19 @@ impl Core {
             self.input.ownership.press(button, Owner::Compositor);
             return;
         }
+        // Plain right-click on empty desktop canvas (no modifiers, no held client button,
+        // no layer surface or window under pointer) requests the shell's desktop context menu.
+        if button == 0x111
+            && mods == bindings::Modifiers::default()
+            && !self.input.ownership.client_owns_any()
+            && !self.locked()
+            && self.layer_hit(output, p, true).is_none()
+            && self
+                .hit_test(output, crate::geom::OutputLogicalPoint { x: p.0, y: p.1 })
+                .is_none()
+        {
+            self.desktop_menu = Some((output, p));
+        }
         self.input.ownership.press(button, Owner::Client);
         self.tap_focus(output, p, out);
         out.push(Effect::PointerButton {
@@ -2303,5 +2316,62 @@ mod tests {
             .unwrap();
         assert_eq!(c.focus().target(), Some(ws[0]));
         assert!(!tap_fx.iter().any(|e| matches!(e, Effect::KeyboardFocus(_))));
+    }
+
+    #[test]
+    fn plain_right_click_on_empty_canvas_requests_desktop_menu() {
+        use crate::PhysicalEvent;
+        let (mut c, mut i, _s, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        let ws = map_windows(&mut c, a, 1);
+        let mut fx = Vec::new();
+        c.place_by_user(ws[0], crate::geom::CanvasPoint { x: 0, y: 0 }, &mut fx)
+            .unwrap();
+        let _ = c.render_list(a);
+
+        // Move to empty canvas at (1500, 900) and right-click: requests desktop_menu
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (1500.0, 900.0),
+        };
+        c.physical_input_vec(
+            &mut i,
+            PhysicalEvent::PointerButton {
+                button: 0x111,
+                pressed: true,
+                modifiers: Modifiers::default(),
+                time_us: 2_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(c.take_desktop_menu(), Some((a, (1500.0, 900.0))));
+
+        // Release, then right-click on the window: does NOT request desktop_menu
+        c.physical_input_vec(
+            &mut i,
+            PhysicalEvent::PointerButton {
+                button: 0x111,
+                pressed: false,
+                modifiers: Modifiers::default(),
+                time_us: 3_000,
+            },
+        )
+        .unwrap();
+        // Window is at canvas (0,0)..(400,300); output centre (960,540) is canvas (0,0)
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (1000.0, 600.0),
+        };
+        c.physical_input_vec(
+            &mut i,
+            PhysicalEvent::PointerButton {
+                button: 0x111,
+                pressed: true,
+                modifiers: Modifiers::default(),
+                time_us: 5_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(c.take_desktop_menu(), None);
     }
 }

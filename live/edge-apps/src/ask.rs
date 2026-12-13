@@ -1673,7 +1673,7 @@ mod tests {
         let mut world = World::now();
         let (w, h) = (1280.0, 800.0);
         world.ask = AskState::from_render_spec("text:Drive name", None, None);
-        let (cancel, confirm) = world.ask.button_rects(w, h).expect("text mode buttons");
+        let (_cancel, confirm) = world.ask.button_rects(w, h).expect("text mode buttons");
         // Confirm with empty buffer does not submit
         assert!(!click(
             &mut world,

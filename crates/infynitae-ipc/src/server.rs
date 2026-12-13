@@ -392,8 +392,22 @@ impl ShellServer {
             }
         }
         self.model = Some(next);
-        if let Some((id, pos)) = core.take_window_menu() {
-            let ev = crate::model::window_menu_event(core, id, pos);
+        if let Some((id, pos, output)) = core.take_window_menu_with_output() {
+            let ev = crate::model::window_menu_event(core, id, pos, output);
+            self.generation += 1;
+            let line = protocol::event_line(ev, self.generation);
+            let subscribers: Vec<u64> = self
+                .conns
+                .iter()
+                .filter(|c| c.subscribed)
+                .map(|c| c.id)
+                .collect();
+            for sub in subscribers {
+                self.send(sub, line.clone(), core, done);
+            }
+        }
+        if let Some((output, pos)) = core.take_desktop_menu() {
+            let ev = crate::model::desktop_menu_event(core, output, pos);
             self.generation += 1;
             let line = protocol::event_line(ev, self.generation);
             let subscribers: Vec<u64> = self

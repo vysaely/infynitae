@@ -621,6 +621,9 @@ impl WaylandState {
         if self.keyboard_handle().is_grabbed() {
             self.keyboard_unset_grab();
         }
+        if self.pointer_handle().is_grabbed() {
+            self.pointer_unset_grab(SERIAL_COUNTER.next_serial(), 0);
+        }
     }
 
     pub(crate) fn set_keyboard_grab(

@@ -96,6 +96,92 @@ impl Shell {
     /// A key while a panel is open. True when something must be drawn again.
     pub fn key(&mut self, k: Key) -> bool {
         // the question first: it takes the keyboard while it asks, panel or not
+        if let Some(tm) = self.text_menu {
+            let actions = tm.actions();
+            let enabled: Vec<u32> = actions
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, _, en))| *en)
+                .map(|(i, _)| i as u32)
+                .collect();
+            return match k {
+                Key::Escape => {
+                    self.text_menu = None;
+                    self.menu_output = None;
+                    self.hovered.clear();
+                    self.selected = None;
+                    self.keyboard = false;
+                    true
+                }
+                Key::Up | Key::Down | Key::Tab | Key::BackTab | Key::Home | Key::End => {
+                    if enabled.is_empty() {
+                        return false;
+                    }
+                    let pos = self
+                        .selected
+                        .and_then(|(_, h)| enabled.iter().position(|&id| id == h));
+                    let next = match k {
+                        Key::Home => 0,
+                        Key::End => enabled.len() - 1,
+                        _ => match (pos, self.keyboard) {
+                            (Some(i), false) => i,
+                            (None, _) => {
+                                if matches!(k, Key::Up | Key::BackTab) {
+                                    enabled.len() - 1
+                                } else {
+                                    0
+                                }
+                            }
+                            (Some(i), true) => {
+                                if matches!(k, Key::Up | Key::BackTab) {
+                                    (i + enabled.len() - 1) % enabled.len()
+                                } else {
+                                    (i + 1) % enabled.len()
+                                }
+                            }
+                        },
+                    };
+                    self.keyboard = true;
+                    self.selected = Some((0, enabled[next]));
+                    true
+                }
+                Key::Enter | Key::Char(' ') => {
+                    let idx = self
+                        .selected
+                        .filter(|_| self.keyboard)
+                        .map(|(_, h)| h)
+                        .or_else(|| {
+                            self.last_output
+                                .and_then(|o| self.hovered.get(&o))
+                                .map(|&(_, h)| h)
+                        });
+                    if let Some((action, _, true)) =
+                        idx.and_then(|hit| actions.get(hit as usize).copied())
+                    {
+                        self.run_text_menu_action(action)
+                    } else {
+                        false
+                    }
+                }
+                Key::Char(c) => {
+                    let labels: Vec<&str> = enabled
+                        .iter()
+                        .map(|&id| actions[id as usize].1)
+                        .collect();
+                    let at = self
+                        .selected
+                        .filter(|_| self.keyboard)
+                        .and_then(|(_, h)| enabled.iter().position(|&id| id == h));
+                    let Some(i) = crate::menu::by_letter(labels.iter().copied(), at, c) else {
+                        return false;
+                    };
+                    self.keyboard = true;
+                    self.selected = Some((0, enabled[i]));
+                    true
+                }
+                _ => false,
+            };
+        }
         if self.ask.ask.on {
             let (sym, ch) = match k {
                 Key::Escape => (0xff1b, None),
@@ -116,13 +202,7 @@ impl Shell {
         }
         if let Some(wm) = self.window_menu {
             return match k {
-                Key::Escape => {
-                    self.window_menu = None;
-                    self.hovered.clear();
-                    self.selected = None;
-                    self.keyboard = false;
-                    true
-                }
+                Key::Escape => self.close_popup_menu(),
                 Key::Up | Key::Down | Key::Tab | Key::BackTab | Key::Home | Key::End => {
                     let len = wm.items().len() as u32;
                     let at = self.selected.map(|(_, h)| h);
@@ -151,7 +231,7 @@ impl Shell {
                     self.selected = Some((0, next));
                     true
                 }
-                Key::Enter => {
+                Key::Enter | Key::Char(' ') => {
                     let idx = self
                         .selected
                         .filter(|_| self.keyboard)
@@ -170,10 +250,7 @@ impl Shell {
                             "windows",
                             &[],
                         ));
-                        self.window_menu = None;
-                        self.hovered.clear();
-                        self.selected = None;
-                        self.keyboard = false;
+                        self.close_popup_menu();
                         true
                     } else {
                         false
@@ -186,6 +263,72 @@ impl Shell {
                         .map(|(_, h)| h as usize);
                     let items = wm.items();
                     let Some(i) = crate::menu::by_letter(items.iter().map(|it| it.1), at, c) else {
+                        return false;
+                    };
+                    self.keyboard = true;
+                    self.selected = Some((0, i as u32));
+                    true
+                }
+                _ => false,
+            };
+        }
+        if self.desktop_menu.is_some() {
+            let actions = DesktopMenu::actions();
+            return match k {
+                Key::Escape => self.close_popup_menu(),
+                Key::Up | Key::Down | Key::Tab | Key::BackTab | Key::Home | Key::End => {
+                    let len = actions.len() as u32;
+                    let at = self.selected.map(|(_, h)| h);
+                    let next = match k {
+                        Key::Home => 0,
+                        Key::End => len - 1,
+                        _ => match (at, self.keyboard) {
+                            (Some(i), false) => i,
+                            (None, _) => {
+                                if matches!(k, Key::Up | Key::BackTab) {
+                                    len - 1
+                                } else {
+                                    0
+                                }
+                            }
+                            (Some(i), true) => {
+                                if matches!(k, Key::Up | Key::BackTab) {
+                                    (i + len - 1) % len
+                                } else {
+                                    (i + 1) % len
+                                }
+                            }
+                        },
+                    };
+                    self.keyboard = true;
+                    self.selected = Some((0, next));
+                    true
+                }
+                Key::Enter | Key::Char(' ') => {
+                    let idx = self
+                        .selected
+                        .filter(|_| self.keyboard)
+                        .map(|(_, h)| h)
+                        .or_else(|| {
+                            self.last_output
+                                .and_then(|o| self.hovered.get(&o))
+                                .map(|&(_, h)| h)
+                        });
+                    if let Some((action, _)) =
+                        idx.and_then(|hit| actions.get(hit as usize).copied())
+                    {
+                        self.run_desktop_action(action)
+                    } else {
+                        false
+                    }
+                }
+                Key::Char(c) => {
+                    let at = self
+                        .selected
+                        .filter(|_| self.keyboard)
+                        .map(|(_, h)| h as usize);
+                    let Some(i) = crate::menu::by_letter(actions.iter().map(|it| it.1), at, c)
+                    else {
                         return false;
                     };
                     self.keyboard = true;
@@ -408,6 +551,49 @@ impl Shell {
             }
             Key::Char(c) => {
                 if c.is_control() {
+                    return false;
+                }
+                if let Some(entries) = self.open_tray_menu_entries(idx) {
+                    if c == ' ' {
+                        if let (true, Some((ci, hit))) = (self.keyboard, self.selected) {
+                            let r = self
+                                .hit_order()
+                                .into_iter()
+                                .find(|(oc, oh, _)| *oc == ci && *oh == hit)
+                                .map_or((0.0, 0.0, 0.0, 0.0), |(_, _, r)| r);
+                            let ev = Event::Press {
+                                hit,
+                                button: Button::Left,
+                                at: (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0),
+                            };
+                            let changed = self.card_event(idx, ci, &ev);
+                            if self.open == Some(idx) {
+                                self.card_event(idx, ci, &Event::Release { hit });
+                            }
+                            return changed;
+                        }
+                        return false;
+                    }
+                    let at = self.selected.filter(|_| self.keyboard).and_then(|(ci, hit)| {
+                        entries.iter().position(|(eci, ehit, _)| *eci == ci && *ehit == hit)
+                    });
+                    if let Some(pos) = crate::menu::by_letter(
+                        entries.iter().map(|(_, _, l)| l.as_str()),
+                        at,
+                        c,
+                    ) {
+                        let (ci, hit, _) = &entries[pos];
+                        self.keyboard = true;
+                        self.selected = Some((*ci, *hit));
+                        if let Some((_, _, r)) = self
+                            .hit_order()
+                            .into_iter()
+                            .find(|(oc, oh, _)| *oc == *ci && *oh == *hit)
+                        {
+                            self.scroll_to_hit(idx, r, false);
+                        }
+                        return true;
+                    }
                     return false;
                 }
                 self.query.push(c);

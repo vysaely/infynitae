@@ -72,10 +72,25 @@ fn text_on(shell: &Shell, output: Option<crate::shell::OutputId>, w: f64, h: f64
     }
     if let Some((x, y, mw, mh)) = shell.window_menu_rect(w, h) {
         let mut out = format!("windowmenu {x:.0} {y:.0} {mw:.0} {mh:.0}\n");
-        for (_, _, hits) in shell.frame.borrow().iter() {
+        for (_, _, hits) in shell.frame_hits(output) {
             for (id, r) in &hits.list {
                 out += &format!(
                     "hit window/menu {id} {:.0} {:.0} {:.0} {:.0}\n",
+                    r.0, r.1, r.2, r.3
+                );
+            }
+        }
+        if let Some(line) = osd {
+            out += &line;
+        }
+        return out;
+    }
+    if let Some((x, y, mw, mh)) = shell.desktop_menu_rect(w, h) {
+        let mut out = format!("desktopmenu {x:.0} {y:.0} {mw:.0} {mh:.0}\n");
+        for (_, _, hits) in shell.frame_hits(output) {
+            for (id, r) in &hits.list {
+                out += &format!(
+                    "hit desktop/menu {id} {:.0} {:.0} {:.0} {:.0}\n",
                     r.0, r.1, r.2, r.3
                 );
             }

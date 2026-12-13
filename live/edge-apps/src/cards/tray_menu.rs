@@ -44,6 +44,7 @@ struct Node {
     enabled: bool,
     separator: bool,
     checked: bool,
+    is_submenu: bool,
     children: Vec<Node>,
 }
 
@@ -205,6 +206,7 @@ fn node(v: zbus::OwnedVariant) -> Option<Node> {
         enabled: flag("enabled"),
         separator: text("type") == "separator",
         checked: !text("toggle-type").is_empty() && toggle_on,
+        is_submenu: text("children-display") == "submenu",
         children: children.into_iter().filter_map(node).collect(),
     })
 }
@@ -222,6 +224,7 @@ fn fetch_menu(conn: &zbus::Connection, bus: &str, path: &str) -> Vec<MenuEntry> 
             "type",
             "toggle-type",
             "toggle-state",
+            "children-display",
         ];
         // depth -1: the submenus' entries too
         let Ok((_, (_, _, children))) = proxy
@@ -230,7 +233,21 @@ fn fetch_menu(conn: &zbus::Connection, bus: &str, path: &str) -> Vec<MenuEntry> 
         else {
             return Vec::new();
         };
-        let nodes: Vec<Node> = children.into_iter().filter_map(node).collect();
+        let mut nodes: Vec<Node> = children.into_iter().filter_map(node).collect();
+        // Lazy dbusmenu submenus populate only after AboutToShow(submenu_id).
+        for n in &mut nodes {
+            if n.visible && (n.is_submenu || !n.children.is_empty()) {
+                let _ = proxy.call::<&str, (i32,), bool>("AboutToShow", &(n.id,)).await;
+                if n.children.is_empty() {
+                    if let Ok((_, (_, _, sub))) = proxy
+                        .call::<_, _, Layout>("GetLayout", &(n.id, 1i32, &props[..]))
+                        .await
+                    {
+                        n.children = sub.into_iter().filter_map(node).collect();
+                    }
+                }
+            }
+        }
         let mut out = Vec::new();
         flatten(&nodes, 0, &mut out);
         out
@@ -309,7 +326,23 @@ pub fn draw_menu_row(
     enabled: bool,
     checked: bool,
 ) {
-    if enabled {
+    draw_menu_row_styled(cr, cx, hits, id, r, label, enabled, checked, false);
+}
+
+/// Draws one menu row with optional destructive (`danger`) styling.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_menu_row_styled(
+    cr: &Context,
+    cx: &Cx,
+    hits: &mut Hits,
+    id: u32,
+    r: Rect,
+    label: &str,
+    enabled: bool,
+    checked: bool,
+    danger: bool,
+) {
+    if enabled && !danger {
         ui::list_row(
             cr,
             cx,
@@ -321,12 +354,31 @@ pub fn draw_menu_row(
             checked,
             checked.then_some(ui::Icon::Check),
         );
-    } else {
+    } else if enabled && danger {
+        let hot = hits.add(id, r);
+        let sel = hits.selected(id);
+        if hot || sel {
+            ui::light(cr, cx, r);
+        }
         draw::text_max(
             cr,
-            r.0 + 8.0,
+            r.0 + 10.0,
             r.1 + (r.3 - 15.0) / 2.0,
-            r.2 - 16.0,
+            (r.2 - 20.0).max(0.0),
+            &Text {
+                size: 13.0,
+                bold: false,
+                color: cx.theme.alert,
+                text: label,
+            },
+        );
+    } else {
+        let right_pad = if checked { 28.0 } else { 10.0 };
+        draw::text_max(
+            cr,
+            r.0 + 10.0,
+            r.1 + (r.3 - 15.0) / 2.0,
+            (r.2 - 10.0 - right_pad).max(0.0),
             &Text {
                 size: 13.0,
                 bold: false,
@@ -334,10 +386,28 @@ pub fn draw_menu_row(
                 text: label,
             },
         );
+        if checked {
+            ui::icon(
+                cr,
+                ui::Icon::Check,
+                r.0 + r.2 - 10.0 - 16.0,
+                r.1 + (r.3 - 16.0) / 2.0,
+                cx.theme.muted,
+            );
+        }
     }
 }
 
 impl Card for MenuCard {
+    fn menu_entries(&self) -> Option<Vec<(u32, String)>> {
+        let entries = self
+            .rows()
+            .into_iter()
+            .filter(|(_, e)| !e.separator && e.enabled && !e.submenu)
+            .map(|(i, e)| (ENTRY + i as u32, e.label.clone()))
+            .collect();
+        Some(entries)
+    }
     fn apply(&mut self, key: &str, data: &dyn Any) -> bool {
         let (true, Some(d)) = (key == "traymenu", data.downcast_ref::<MenusData>()) else {
             return false;

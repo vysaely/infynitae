@@ -1279,16 +1279,13 @@ impl Card for SearchCard {
             Event::Press {
                 hit: H_SEARCH_FIELD,
                 button: Button::Right,
-                ..
+                at,
             } => {
-                if self.query.is_empty() {
-                    false
-                } else {
-                    // the panel's query too, or the next letter brings the old text back
-                    self.query.clear();
-                    out.push(Action::SetQuery(String::new()));
-                    true
-                }
+                out.push(Action::OpenTextMenu {
+                    at: (at.0.round() as i32, at.1.round() as i32),
+                    has_text: !self.query.is_empty(),
+                });
+                true
             }
             // Enter with nothing selected: the first result
             Event::Enter => {
@@ -1860,7 +1857,17 @@ impl Card for BackgroundCard {
                 let Some(item) = d.items.get(idx) else {
                     return false;
                 };
-                if !self.is_item_visible(idx) || !item.can_activate() {
+                if !self.is_item_visible(idx) {
+                    return false;
+                }
+                if item.item_is_menu {
+                    let words = tray_words(item, cx.apps);
+                    if !words.is_empty() {
+                        out.push(Action::ShowCards(words));
+                        return true;
+                    }
+                }
+                if !item.can_activate() {
                     return false;
                 }
                 out.push(Action::Run(dbus_activate_cmd(

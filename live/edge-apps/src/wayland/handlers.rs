@@ -398,6 +398,9 @@ impl KeyboardHandler for App {
         {
             if self.keyboard_output == Some(id) {
                 self.keyboard_output = None;
+                if self.shell.close_popup_menu() {
+                    self.sync_all();
+                }
             }
         }
     }

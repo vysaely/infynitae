@@ -31,19 +31,16 @@ impl Shell {
         {
             return false;
         }
-        if self.ask.ask.on {
-            if self.ask_output.is_some_and(|id| id != output) {
+        if self.has_popup_menu() {
+            if self.menu_output.is_some_and(|id| id != output) {
                 return false;
             }
-            self.last_output = Some(output);
-            self.last_screen = (w, h);
-            return crate::ask::hover(&mut self.ask, w, h, x, y);
-        }
-        if self.window_menu.is_some() {
             // the pointer moved: the keyboard's selection hides (the light follows the pointer)
             let hid = std::mem::take(&mut self.keyboard);
+            self.pointers.insert(output, (x, y));
             self.pointer = Some((x, y));
             self.last_output = Some(output);
+            self.last_screen = (w, h);
             let now = self.hit_at_on(output, (x, y));
             let changed = now != self.hovered.get(&output).copied();
             match now {
@@ -51,6 +48,14 @@ impl Shell {
                 None => self.hovered.remove(&output),
             };
             return changed || hid;
+        }
+        if self.ask.ask.on {
+            if self.ask_output.is_some_and(|id| id != output) {
+                return false;
+            }
+            self.last_output = Some(output);
+            self.last_screen = (w, h);
+            return crate::ask::hover(&mut self.ask, w, h, x, y);
         }
         if self.shortcuts.open {
             if self.shortcuts.output.is_some_and(|id| id != output) {
@@ -247,7 +252,44 @@ impl Shell {
     ) -> bool {
         self.last_output = Some(output);
         self.last_screen = (w, h);
+        if let Some(tm) = self.text_menu {
+            let r = self.text_menu_rect(w, h).unwrap();
+            if x < r.0 || x > r.0 + r.2 || y < r.1 || y > r.1 + r.3 {
+                self.text_menu = None;
+                self.menu_output = None;
+                self.hovered.clear();
+                self.selected = None;
+                self.keyboard = false;
+                return true;
+            }
+            if button == Button::Left {
+                if let Some((action, _, true)) = self
+                    .hit_at_on(output, (x, y))
+                    .and_then(|(_, hit)| tm.actions().get(hit as usize).copied())
+                {
+                    return self.run_text_menu_action(action);
+                }
+            }
+            return false;
+        }
         if self.ask.ask.on {
+            if self.ask.ask.text && button == Button::Right {
+                let (gx, gy, gw, _) = self.ask.ask.geometry(w, h);
+                let fx = gx + crate::draw::PAD_X;
+                let fy = gy + crate::draw::PAD_Y + crate::ask::TITLE_H;
+                let fw = (gw - 2.0 * crate::draw::PAD_X).max(20.0);
+                if x >= fx && x <= fx + fw && y >= fy && y <= fy + crate::ask::FIELD_H {
+                    return self.open_text_menu_on(
+                        TextMenu {
+                            at: (x, y),
+                            target: TextMenuTarget::Ask,
+                            has_text: !self.ask.ask.buf.is_empty(),
+                            secret: self.ask.ask.secret,
+                        },
+                        Some(output),
+                    );
+                }
+            }
             let raw = match button {
                 Button::Left => 0x110,
                 Button::Right => 0x111,
@@ -258,11 +300,7 @@ impl Shell {
         if let Some(wm) = self.window_menu {
             let r = self.window_menu_rect(w, h).unwrap();
             if x < r.0 || x > r.0 + r.2 || y < r.1 || y > r.1 + r.3 {
-                self.window_menu = None;
-                self.hovered.clear();
-                self.selected = None;
-                self.keyboard = false;
-                return true;
+                return self.close_popup_menu();
             }
             if button == Button::Left {
                 if let Some((action, _, _)) = self
@@ -275,11 +313,23 @@ impl Shell {
                         "windows",
                         &[],
                     ));
-                    self.window_menu = None;
-                    self.hovered.clear();
-                    self.selected = None;
-                    self.keyboard = false;
+                    self.close_popup_menu();
                     return true;
+                }
+            }
+            return false;
+        }
+        if self.desktop_menu.is_some() {
+            let r = self.desktop_menu_rect(w, h).unwrap();
+            if x < r.0 || x > r.0 + r.2 || y < r.1 || y > r.1 + r.3 {
+                return self.close_popup_menu();
+            }
+            if button == Button::Left {
+                if let Some((action, _)) = self
+                    .hit_at_on(output, (x, y))
+                    .and_then(|(_, hit)| DesktopMenu::actions().get(hit as usize).copied())
+                {
+                    return self.run_desktop_action(action);
                 }
             }
             return false;
