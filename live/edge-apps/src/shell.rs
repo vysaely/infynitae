@@ -2225,9 +2225,13 @@ fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// The shell waits for this, so an app that never hands over its text is given one second.
 fn paste_from_clipboard() -> Option<String> {
     use std::process::Command;
-    let out = Command::new("wl-paste").arg("--no-newline").output().ok()?;
+    let out = Command::new("timeout")
+        .args(["1", "wl-paste", "--no-newline", "--type", "text"])
+        .output()
+        .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())

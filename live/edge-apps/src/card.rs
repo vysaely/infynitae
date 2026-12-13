@@ -421,7 +421,6 @@ pub fn scroll_rows(
     true
 }
 
-/// What a card asks the core to do. Cards never start a process or touch a window themselves.
 /// Window state operations dispatched through `zwlr_foreign_toplevel_handle_v1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowOp {
@@ -433,6 +432,7 @@ pub enum WindowOp {
     Unfullscreen,
 }
 
+/// What a card asks the core to do. Cards never start a process or touch a window themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// sh -c, off the UI thread, one at a time per card

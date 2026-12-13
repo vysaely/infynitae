@@ -84,10 +84,11 @@ pub fn copy(text: &str) -> Result<(), String> {
     start(c, "wl-copy")
 }
 
-/// Reads plain text from the clipboard through wl-paste.
+/// Reads plain text from the clipboard through wl-paste. The window waits for it, so an app that
+/// never answers is given one second.
 pub fn paste() -> Result<String, String> {
-    let out = Command::new("wl-paste")
-        .arg("--no-newline")
+    let out = Command::new("timeout")
+        .args(["1", "wl-paste", "--no-newline", "--type", "text"])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Could not read clipboard: {e}"))?;

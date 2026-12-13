@@ -440,10 +440,17 @@ impl State {
             self.lines.retain(|k, _| live.contains(k));
         }
         self.groups = groups;
+        let target = (self.selected.clone(), self.chosen);
         if !procs.iter().any(|p| Some((p.pid, p.start)) == self.chosen) {
             self.chosen = None;
         }
         self.arrange();
+        // A process menu acts on the selection, so it closes when what it was opened on ends.
+        if self.menu.as_ref().is_some_and(|m| m.text_target.is_none())
+            && target != (self.selected.clone(), self.chosen)
+        {
+            self.menu = None;
+        }
         self.sort_table(procs);
         if !self.search.is_empty() {
             self.find(procs);
@@ -937,6 +944,29 @@ impl State {
             self.scroll = row;
         } else if row >= self.scroll + page.max(1) {
             self.scroll = row + 1 - page.max(1);
+        }
+    }
+
+    /// The control the Menu key opens a menu on.
+    pub fn menu_key_hit(&self, procs: &[Proc]) -> Option<Hit> {
+        let chosen = |i: usize| {
+            procs
+                .get(i)
+                .is_some_and(|p| Some((p.pid, p.start)) == self.chosen)
+        };
+        if let Some((key, _)) = self.typing {
+            Some(Hit::Type(key))
+        } else if !self.search.is_empty() {
+            Some(Hit::Search)
+        } else if self.table_on {
+            let at = self.table.iter().position(|&i| chosen(i))?;
+            Some(Hit::TableRow(at))
+        } else {
+            self.rows
+                .iter()
+                .position(|r| matches!(r, Row::Proc(i) if chosen(*i)))
+                .or_else(|| self.selected_row())
+                .map(Hit::Row)
         }
     }
 
@@ -2117,6 +2147,36 @@ pub mod tests {
         assert!(s.search.is_empty());
         let _ = s.apply_paste(TextTarget::Search, "fire\n", &procs);
         assert_eq!(s.search, "fire");
+    }
+
+    #[test]
+    fn a_process_menu_closes_when_its_app_ends() {
+        let (mut s, procs) = sample();
+        let firefox = s
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Group(i) if s.groups[*i].name.as_ref() == "Firefox"))
+            .unwrap();
+        s.right_click(Some(Hit::Row(firefox)), (320.0, 240.0), &procs);
+        assert_eq!(s.menu_key_hit(&procs), Some(Hit::Row(firefox)));
+        let groups = s.groups.clone();
+        s.set_groups(groups.clone(), &procs);
+        assert!(s.menu.is_some(), "a new read with the app still there");
+        let without: Vec<Group> = groups
+            .into_iter()
+            .filter(|g| g.name.as_ref() != "Firefox")
+            .collect();
+        s.set_groups(without.clone(), &procs);
+        assert!(s.menu.is_none(), "End would reach another app");
+
+        s.search = "kitty".into();
+        s.right_click(Some(Hit::Search), (80.0, 30.0), &procs);
+        s.set_groups(without, &procs);
+        assert!(
+            s.menu.is_some(),
+            "a text menu does not follow the processes"
+        );
+        assert_eq!(s.menu_key_hit(&procs), Some(Hit::Search));
     }
 
     #[test]

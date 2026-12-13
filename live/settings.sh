@@ -1288,8 +1288,8 @@ EOF
         "brave:brave-flags.conf:BraveSoftware" \
         "google-chrome-stable:chrome-flags.conf:google-chrome" \
         "google-chrome:chrome-flags.conf:google-chrome" \
-        "vivaldi-stable:vivaldi-flags.conf:vivaldi" \
-        "vivaldi:vivaldi-flags.conf:vivaldi" \
+        "vivaldi-stable:vivaldi-stable.conf:vivaldi" \
+        "vivaldi:vivaldi-stable.conf:vivaldi" \
         "code:code-flags.conf:Code" \
         "electron:electron-flags.conf:electron"; do
         IFS=':' read -r app_bin flags_name cfg_dir << EOF

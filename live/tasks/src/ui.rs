@@ -109,6 +109,14 @@ impl Hits {
             .map_or(0.0, |(x, _, w, _, _)| ((px - x) / w).clamp(0.0, 1.0))
     }
 
+    /// Just under a control's left end: where the Menu key opens its menu.
+    pub fn under(&self, hit: Hit) -> Option<(f64, f64)> {
+        self.rects
+            .iter()
+            .find(|r| r.4 == hit)
+            .map(|(x, y, _, h, _)| (x + 24.0, y + h))
+    }
+
     #[cfg(test)]
     pub fn center_of(&self, hit: Hit) -> Option<(f64, f64)> {
         self.rects

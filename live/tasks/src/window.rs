@@ -825,6 +825,10 @@ impl App {
                 _ => return,
             },
         };
+        if press == Press::Menu {
+            let hit = self.state.menu_key_hit(&self.readers.procs.procs);
+            self.state.menu_anchor = hit.and_then(|h| self.hits.under(h));
+        }
         let fx = self
             .state
             .press(press, self.hits.page, &self.readers.procs.procs);
