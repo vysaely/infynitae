@@ -4,11 +4,15 @@
 use crate::draw::{self, Icon, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
 use crate::fs_list::{format_modified, format_size, FileEntry, SortColumn, SortOrder};
 use crate::look::Look;
-use crate::portal::mode::{Focus, OpenMenu, OverwritePrompt, PickerMode, PickerState, PlaceTarget};
+use crate::portal::mode::{
+    Focus, OpenMenu, OverwritePrompt, PickerContextAction, PickerContextMenu, PickerMode,
+    PickerState, PlaceTarget,
+};
 use crate::preview::PreviewContent;
 use crate::text_input::TextInput;
 use cairo::Context;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_W: u32 = 920;
 pub const DEFAULT_H: u32 = 580;
@@ -67,6 +71,7 @@ pub enum HitAction {
     Place(PlaceTarget),
     SortCol(SortColumn),
     FileRow(usize),
+    ListBackground,
     OverwriteCancel,
     OverwriteReplace,
     OverwriteRename,
@@ -76,6 +81,9 @@ pub enum HitAction {
     ChoiceMenuItem(usize, String),
     FilterBtn,
     FilterItem(usize),
+    MenuBackdrop,
+    MenuBg,
+    ContextItem(usize, PickerContextAction),
     CancelBtn,
     AcceptBtn,
 }
@@ -103,6 +111,109 @@ pub struct LayoutHits {
     pub places_max_scroll: f64,
     pub row_height: f64,
     pub text_boxes: Vec<(Focus, Rect, f64, bool)>,
+    pub tooltips: Vec<(Rect, &'static str)>,
+}
+
+const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
+
+/// Tracks hover dwell over an icon control so a plain tooltip pill opens after ~450 ms without
+/// waking the event loop while idle.
+#[derive(Default)]
+pub(crate) struct TooltipTimer {
+    target: Option<(Rect, &'static str)>,
+    since: Option<Instant>,
+    shown: bool,
+}
+
+impl TooltipTimer {
+    pub fn hover(&mut self, next: Option<(Rect, &'static str)>, now: Instant) -> bool {
+        if self.target == next {
+            return false;
+        }
+        let was_shown = self.shown;
+        self.target = next;
+        self.since = next.map(|_| now);
+        self.shown = false;
+        was_shown
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let was_shown = self.shown;
+        self.target = None;
+        self.since = None;
+        self.shown = false;
+        was_shown
+    }
+
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        if self.shown {
+            return None;
+        }
+        let since = self.since?;
+        Some(TOOLTIP_DELAY.saturating_sub(now.saturating_duration_since(since)))
+    }
+
+    pub fn poll(&mut self, now: Instant) -> bool {
+        if self.shown {
+            return false;
+        }
+        if let Some(since) = self.since {
+            if now.saturating_duration_since(since) >= TOOLTIP_DELAY {
+                self.shown = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn visible(&self) -> Option<(Rect, &'static str)> {
+        self.shown.then_some(self.target).flatten()
+    }
+}
+
+/// Computes the tooltip pill rect below `anchor` (flipping above near the bottom edge) clamped
+/// within `4 px` of `(win_w, win_h)`.
+pub(crate) fn place_tooltip(anchor: Rect, size: (f64, f64), win: (f64, f64)) -> Rect {
+    const GAP: f64 = 6.0;
+    const MARGIN: f64 = 4.0;
+    let x = (anchor.x + (anchor.w - size.0) * 0.5)
+        .min(win.0 - size.0 - MARGIN)
+        .max(MARGIN);
+    let below = anchor.y + anchor.h + GAP;
+    let above = anchor.y - GAP - size.1;
+    let y = if below + size.1 <= win.1 - MARGIN || above < MARGIN {
+        below.min(win.1 - size.1 - MARGIN).max(MARGIN)
+    } else {
+        above
+    };
+    Rect::new(x.round(), y.round(), size.0, size.1)
+}
+
+/// Draws a non-interactive unified tooltip pill (`LOOK_CARD`, `1 px` `LOOK_EDGE`, `small_radius`,
+/// `6 px` vert / `10 px` horiz pad, `12 px` `LOOK_TEXT`).
+pub(crate) fn draw_tooltip(
+    cr: &Context,
+    look: &Look,
+    anchor: Rect,
+    label: &str,
+    win_w: f64,
+    win_h: f64,
+) {
+    draw::with_font(&look.font, || {
+        let t = Text {
+            size: SIZE_SMALL,
+            bold: false,
+            color: look.text,
+            text: label,
+        };
+        let (tw, th) = draw::measure(cr, &t);
+        let pw = (tw + 20.0).ceil();
+        let ph = (th + 12.0).ceil();
+        let r = place_tooltip(anchor, (pw, ph), (win_w, win_h));
+        draw::fill_round_rect(cr, r.x, r.y, r.w, r.h, look.small_radius, look.window_bg());
+        draw::stroke_round_rect(cr, r.x, r.y, r.w, r.h, look.small_radius, look.edge);
+        draw::text(cr, r.x + 10.0, r.y + (r.h - th) * 0.5, &t);
+    });
 }
 
 impl LayoutHits {
@@ -165,6 +276,7 @@ pub fn render(
             },
         );
         hits.push(close_r, HitAction::CloseBtn, CursorKind::Pointer);
+        hits.tooltips.push((close_r, "Close"));
 
         let mut title_right = close_r.x - 10.0;
         if !state.app_id.is_empty() {
@@ -260,19 +372,22 @@ pub fn render(
         draw::hline(cr, 0.0, footer_r.y, w, look.edge);
         let filter_btn_rect = draw_footer(cr, look, state, footer_r, hover_pos, &mut hits);
 
-        // 6. Overlay dropdown menus on top
+        // 6. Overlay dropdown menus and context menus on top
         match state.open_menu {
             Some(OpenMenu::Filter) => {
                 if let Some(anchor) = filter_btn_rect {
-                    draw_filter_menu(cr, look, state, anchor, hover_pos, &mut hits);
+                    draw_filter_menu(cr, look, state, anchor, w, h, hover_pos, &mut hits);
                 }
             }
             Some(OpenMenu::Choice(ci)) => {
                 if let Some(&(_, anchor)) = choice_btn_rects.iter().find(|(idx, _)| *idx == ci) {
-                    draw_choice_menu(cr, look, state, ci, anchor, hover_pos, &mut hits);
+                    draw_choice_menu(cr, look, state, ci, anchor, w, h, hover_pos, &mut hits);
                 }
             }
             None => {}
+        }
+        if let Some(ref menu) = state.context_menu {
+            draw_picker_context_menu(cr, look, menu, w, h, hover_pos, &mut hits);
         }
     });
 
@@ -294,13 +409,19 @@ fn draw_toolbar(
 
     // Back / Forward / Up
     let nav_items = [
-        (Icon::Back, state.can_go_back(), HitAction::BackBtn),
-        (Icon::Forward, state.can_go_forward(), HitAction::ForwardBtn),
-        (Icon::Up, state.can_go_up(), HitAction::UpBtn),
+        (Icon::Back, state.can_go_back(), HitAction::BackBtn, "Back"),
+        (
+            Icon::Forward,
+            state.can_go_forward(),
+            HitAction::ForwardBtn,
+            "Forward",
+        ),
+        (Icon::Up, state.can_go_up(), HitAction::UpBtn, "Up"),
     ];
-    for (ic, enabled, action) in nav_items {
+    for (ic, enabled, action, tip) in nav_items {
         let r = Rect::new(x, btn_y, 28.0, 28.0);
         draw_icon_button(cr, look, r, ic, enabled, false, hover_pos);
+        hits.tooltips.push((r, tip));
         if enabled {
             hits.push(r, action, CursorKind::Pointer);
         }
@@ -317,23 +438,27 @@ fn draw_toolbar(
             true,
             state.preview_open,
             HitAction::TogglePreview,
+            "Preview",
         ),
         (
             Icon::Hidden,
             true,
             state.show_hidden,
             HitAction::ToggleHidden,
+            "Show hidden files",
         ),
         (
             Icon::NewFolder,
             !state.in_recent_view,
             state.new_folder.is_some(),
             HitAction::NewFolderBtn,
+            "New folder",
         ),
     ];
-    for (i, (ic, enabled, pressed, action)) in tool_items.into_iter().enumerate() {
+    for (i, (ic, enabled, pressed, action, tip)) in tool_items.into_iter().enumerate() {
         let r = Rect::new(tools_x + i as f64 * 30.0, btn_y, 28.0, 28.0);
         draw_icon_button(cr, look, r, ic, enabled, pressed, hover_pos);
+        hits.tooltips.push((r, tip));
         if enabled {
             hits.push(r, action, CursorKind::Pointer);
         }
@@ -1031,6 +1156,7 @@ fn draw_main_area(
     // Scrollable file list
     let list_r = Rect::new(r.x, y, r.w, (r.y + r.h - y).max(20.0));
     hits.list_rect = Some(list_r);
+    hits.push(list_r, HitAction::ListBackground, CursorKind::Default);
     let row_h = if state.in_recent_view {
         RECENT_ROW_H
     } else {
@@ -1897,11 +2023,14 @@ fn draw_footer(
     filter_rect
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_filter_menu(
     cr: &Context,
     look: &Look,
     state: &PickerState,
     anchor: Rect,
+    win_w: f64,
+    win_h: f64,
     hover_pos: Option<(f64, f64)>,
     hits: &mut LayoutHits,
 ) {
@@ -1918,15 +2047,28 @@ fn draw_filter_menu(
             )
         })
         .collect();
-    draw_popup_menu(cr, look, anchor, &items, hover_pos, hits);
+    draw_popup_menu(
+        cr,
+        look,
+        anchor,
+        win_w,
+        win_h,
+        state.open_menu_selected,
+        &items,
+        hover_pos,
+        hits,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_choice_menu(
     cr: &Context,
     look: &Look,
     state: &PickerState,
     ci: usize,
     anchor: Rect,
+    win_w: f64,
+    win_h: f64,
     hover_pos: Option<(f64, f64)>,
     hits: &mut LayoutHits,
 ) {
@@ -1949,13 +2091,27 @@ fn draw_choice_menu(
             )
         })
         .collect();
-    draw_popup_menu(cr, look, anchor, &items, hover_pos, hits);
+    draw_popup_menu(
+        cr,
+        look,
+        anchor,
+        win_w,
+        win_h,
+        state.open_menu_selected,
+        &items,
+        hover_pos,
+        hits,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_popup_menu(
     cr: &Context,
     look: &Look,
     anchor: Rect,
+    win_w: f64,
+    win_h: f64,
+    kbd_selected: Option<usize>,
     items: &[(String, bool, HitAction)],
     hover_pos: Option<(f64, f64)>,
     hits: &mut LayoutHits,
@@ -1963,31 +2119,50 @@ fn draw_popup_menu(
     if items.is_empty() {
         return;
     }
-    let item_h = 28.0;
-    let pad = 4.0;
-    let menu_h = items.len() as f64 * item_h + pad * 2.0;
-    let mut menu_w = anchor.w.max(200.0);
+    const ITEM_H: f64 = 32.0;
+    const PAD: f64 = 6.0;
+    const MARGIN: f64 = 4.0;
+    let menu_h = items.len() as f64 * ITEM_H + PAD * 2.0;
+    let mut menu_w = anchor.w.max(180.0);
     for (label, _, _) in items {
         let tw = draw::measure(
             cr,
             &Text {
-                size: SIZE_SMALL,
+                size: SIZE_BODY,
                 bold: false,
                 color: look.text,
                 text: label,
             },
         )
         .0;
-        menu_w = menu_w.max((tw + 44.0).min(360.0));
+        menu_w = menu_w.max((tw + 2.0 * PAD + 38.0).min(360.0));
     }
-    let menu_r = Rect::new(anchor.x, (anchor.y - 4.0 - menu_h).max(8.0), menu_w, menu_h);
+    let menu_x = anchor.x.min(win_w - menu_w - MARGIN).max(MARGIN);
+    let above_y = anchor.y - 4.0 - menu_h;
+    let below_y = anchor.y + anchor.h + 4.0;
+    let menu_y = if above_y >= MARGIN {
+        above_y
+    } else if below_y + menu_h <= win_h - MARGIN {
+        below_y
+    } else {
+        above_y.min(win_h - menu_h - MARGIN).max(MARGIN)
+    };
+    let menu_r = Rect::new(menu_x, menu_y, menu_w, menu_h);
+
+    hits.push(
+        Rect::new(0.0, 0.0, win_w, win_h),
+        HitAction::MenuBackdrop,
+        CursorKind::Default,
+    );
+    hits.push(menu_r, HitAction::MenuBg, CursorKind::Default);
+
     draw::fill_round_rect(
         cr,
         menu_r.x,
         menu_r.y,
         menu_r.w,
         menu_r.h,
-        look.small_radius,
+        look.corners,
         look.window_bg(),
     );
     draw::stroke_round_rect(
@@ -1996,19 +2171,32 @@ fn draw_popup_menu(
         menu_r.y,
         menu_r.w,
         menu_r.h,
-        look.small_radius,
+        look.corners,
         look.edge,
     );
 
-    for (i, (label, selected, action)) in items.iter().enumerate() {
+    for (i, (label, checked, action)) in items.iter().enumerate() {
         let ir = Rect::new(
-            menu_r.x + pad,
-            menu_r.y + pad + i as f64 * item_h,
-            menu_r.w - pad * 2.0,
-            item_h,
+            menu_r.x + PAD,
+            menu_r.y + PAD + i as f64 * ITEM_H,
+            menu_r.w - PAD * 2.0,
+            ITEM_H,
         );
-        let hov = hover_pos.is_some_and(|(px, py)| ir.contains(px, py));
-        if *selected {
+        let lit = match kbd_selected {
+            Some(s) => s == i,
+            None => hover_pos.is_some_and(|(px, py)| ir.contains(px, py)),
+        };
+        if lit {
+            draw::fill_round_rect(
+                cr,
+                ir.x,
+                ir.y,
+                ir.w,
+                ir.h,
+                look.small_radius,
+                look.hover_fill(),
+            );
+        } else if *checked {
             draw::fill_round_rect(
                 cr,
                 ir.x,
@@ -2018,7 +2206,114 @@ fn draw_popup_menu(
                 look.small_radius,
                 look.chosen_fill(),
             );
-        } else if hov {
+        }
+        let t = Text {
+            size: SIZE_BODY,
+            bold: *checked,
+            color: if *checked {
+                look.accent_text
+            } else {
+                look.text
+            },
+            text: label,
+        };
+        let th = draw::measure(cr, &t).1;
+        draw::text_max(cr, ir.x + 10.0, ir.y + (ir.h - th) * 0.5, ir.w - 34.0, &t);
+        if *checked {
+            draw::icon(
+                cr,
+                Icon::Check,
+                ir.x + ir.w - 24.0,
+                ir.y + (ir.h - 16.0) * 0.5,
+                look.accent_text,
+            );
+        }
+        hits.push(ir, action.clone(), CursorKind::Pointer);
+    }
+}
+
+fn draw_picker_context_menu(
+    cr: &Context,
+    look: &Look,
+    menu: &PickerContextMenu,
+    win_w: f64,
+    win_h: f64,
+    hover_pos: Option<(f64, f64)>,
+    hits: &mut LayoutHits,
+) {
+    if menu.items.is_empty() {
+        return;
+    }
+    const ITEM_H: f64 = 32.0;
+    const SEP_H: f64 = 9.0;
+    const PAD: f64 = 6.0;
+    const MARGIN: f64 = 4.0;
+    let sep_count = menu
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(i, it)| *i > 0 && it.separator_before)
+        .count();
+    let menu_h = menu.items.len() as f64 * ITEM_H + sep_count as f64 * SEP_H + PAD * 2.0;
+    let mut menu_w = 180.0_f64;
+    for item in &menu.items {
+        let tw = draw::measure(
+            cr,
+            &Text {
+                size: SIZE_BODY,
+                bold: false,
+                color: look.text,
+                text: &item.label,
+            },
+        )
+        .0;
+        let extra = if item.checked { 38.0 } else { 20.0 };
+        menu_w = menu_w.max((tw + 2.0 * PAD + extra).min(280.0));
+    }
+    let axis = |p: f64, len: f64, room: f64| {
+        let p = if p + len > room - MARGIN && p - len >= MARGIN {
+            p - len
+        } else {
+            p
+        };
+        p.min(room - len - MARGIN).max(MARGIN)
+    };
+    let mr = Rect::new(
+        axis(menu.pos.0, menu_w, win_w),
+        axis(menu.pos.1, menu_h, win_h),
+        menu_w,
+        menu_h,
+    );
+
+    hits.push(
+        Rect::new(0.0, 0.0, win_w, win_h),
+        HitAction::MenuBackdrop,
+        CursorKind::Default,
+    );
+    hits.push(mr, HitAction::MenuBg, CursorKind::Default);
+
+    draw::fill_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.corners, look.window_bg());
+    draw::stroke_round_rect(cr, mr.x, mr.y, mr.w, mr.h, look.corners, look.edge);
+
+    let mut y = mr.y + PAD;
+    for (i, item) in menu.items.iter().enumerate() {
+        if i > 0 && item.separator_before {
+            draw::hline(
+                cr,
+                mr.x + PAD + 4.0,
+                (y + SEP_H * 0.5).floor(),
+                mr.w - PAD * 2.0 - 8.0,
+                look.edge,
+            );
+            y += SEP_H;
+        }
+        let ir = Rect::new(mr.x + PAD, y, mr.w - PAD * 2.0, ITEM_H);
+        let lit = item.enabled
+            && match menu.selected {
+                Some(s) => s == i,
+                None => hover_pos.is_some_and(|(px, py)| ir.contains(px, py)),
+            };
+        if lit {
             draw::fill_round_rect(
                 cr,
                 ir.x,
@@ -2029,32 +2324,43 @@ fn draw_popup_menu(
                 look.hover_fill(),
             );
         }
+        let col = if !item.enabled { look.muted } else { look.text };
+        let t = Text {
+            size: SIZE_BODY,
+            bold: false,
+            color: col,
+            text: &item.label,
+        };
+        let th = draw::measure(cr, &t).1;
+        let right_pad = if item.checked { 34.0 } else { 20.0 };
         draw::text_max(
             cr,
-            ir.x + 8.0,
-            ir.y + 6.0,
-            ir.w - 30.0,
-            &Text {
-                size: SIZE_SMALL,
-                bold: *selected,
-                color: if *selected {
-                    look.accent_text
-                } else {
-                    look.text
-                },
-                text: label,
-            },
+            ir.x + 10.0,
+            ir.y + (ir.h - th) * 0.5,
+            ir.w - right_pad,
+            &t,
         );
-        if *selected {
+        if item.checked {
             draw::icon(
                 cr,
                 Icon::Check,
-                ir.x + ir.w - 22.0,
-                ir.y + 6.0,
-                look.accent_text,
+                ir.x + ir.w - 24.0,
+                ir.y + (ir.h - 16.0) * 0.5,
+                if item.enabled {
+                    look.accent_text
+                } else {
+                    look.muted
+                },
             );
         }
-        hits.push(ir, action.clone(), CursorKind::Pointer);
+        if item.enabled {
+            hits.push(
+                ir,
+                HitAction::ContextItem(i, item.action),
+                CursorKind::Pointer,
+            );
+        }
+        y += ITEM_H;
     }
 }
 
@@ -2294,5 +2600,112 @@ mod tests {
             .iter()
             .any(|t| t.action == HitAction::SaveNameInput));
         assert!(hits.list_rect.is_some());
+        assert!(hits.tooltips.iter().any(|(_, l)| *l == "Preview"));
+    }
+
+    #[test]
+    fn tooltip_timer_and_placement_and_picker_menus_work() {
+        let mut timer = TooltipTimer::default();
+        let t0 = Instant::now();
+        let anchor = Rect::new(100.0, 20.0, 28.0, 28.0);
+        assert!(timer.remaining(t0).is_none());
+        timer.hover(Some((anchor, "Preview")), t0);
+        assert!(timer.visible().is_none());
+        assert!(!timer.poll(t0 + Duration::from_millis(200)));
+        assert!(timer.poll(t0 + Duration::from_millis(460)));
+        assert_eq!(timer.visible(), Some((anchor, "Preview")));
+        assert!(timer.remaining(t0 + Duration::from_millis(500)).is_none());
+        assert!(timer.clear());
+        assert!(timer.visible().is_none());
+
+        // Placement flips above near bottom edge and clamps right edge
+        let below = place_tooltip(
+            Rect::new(100.0, 20.0, 28.0, 28.0),
+            (80.0, 26.0),
+            (800.0, 600.0),
+        );
+        assert!(below.y > 48.0);
+        let above = place_tooltip(
+            Rect::new(770.0, 566.0, 28.0, 28.0),
+            (80.0, 26.0),
+            (800.0, 600.0),
+        );
+        assert!(above.y + above.h < 566.0);
+        assert!(above.x + above.w <= 796.0);
+
+        // Portal picker context menu and dropdown keyboard nav + clamping
+        let req = PortalRequest {
+            method: "OpenFile".into(),
+            app_id: "org.mozilla.firefox".into(),
+            parent_window: String::new(),
+            title: "Open".into(),
+            options: PortalOptions {
+                filters: vec![
+                    crate::portal::protocol::PortalFilter {
+                        label: "Images".into(),
+                        patterns: vec![crate::portal::protocol::FilterPattern {
+                            kind: 0,
+                            pattern: "*.png".into(),
+                        }],
+                    },
+                    crate::portal::protocol::PortalFilter {
+                        label: "All files".into(),
+                        patterns: vec![crate::portal::protocol::FilterPattern {
+                            kind: 0,
+                            pattern: "*".into(),
+                        }],
+                    },
+                ],
+                ..Default::default()
+            },
+        };
+        let (mut state, _) = PickerState::from_request(
+            req,
+            Places::default(),
+            Arc::new(MimeDb::default()),
+            None,
+            Vec::new(),
+        );
+        state.open_menu = Some(OpenMenu::Filter);
+        let _ = state.handle_key(
+            crate::portal::mode::Key::Down,
+            crate::portal::mode::KeyMods::default(),
+        );
+        let _ = state.handle_key(
+            crate::portal::mode::Key::Down,
+            crate::portal::mode::KeyMods::default(),
+        );
+        let _ = state.handle_key(
+            crate::portal::mode::Key::Enter,
+            crate::portal::mode::KeyMods::default(),
+        );
+        assert!(state.open_menu.is_none());
+        assert_eq!(state.filters.active, 1);
+
+        let _ = state.open_context_menu(None, (790.0, 590.0));
+        assert!(state.context_menu.is_some());
+        let surf =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, DEFAULT_W as i32, DEFAULT_H as i32)
+                .unwrap();
+        let cr = cairo::Context::new(&surf).unwrap();
+        let hits = render(
+            &cr,
+            &Look::default(),
+            &state,
+            DEFAULT_W as f64,
+            DEFAULT_H as f64,
+            None,
+        );
+        assert_eq!(
+            hits.hit_test(10.0, 10.0).map(|h| h.action.clone()),
+            Some(HitAction::MenuBackdrop)
+        );
+        let bg = hits
+            .targets
+            .iter()
+            .find(|t| t.action == HitAction::MenuBg)
+            .expect("picker context MenuBg");
+        assert!(bg.rect.x + bg.rect.w <= DEFAULT_W as f64 - 4.0);
+        assert!(bg.rect.y + bg.rect.h <= DEFAULT_H as f64 - 4.0);
     }
 }

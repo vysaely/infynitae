@@ -44,7 +44,9 @@ pub fn resolve_drop_target(
         match &target.action {
             ManagerHit::ModalBackdrop
             | ManagerHit::PropertiesClose
-            | ManagerHit::ContextItem(_) => return None,
+            | ManagerHit::ContextBackdrop
+            | ManagerHit::ContextMenuBg
+            | ManagerHit::ContextItem(_, _) => return None,
             ManagerHit::FileRow(pane_id, vi) => {
                 if let Some(pane) = tab.pane(*pane_id) {
                     if !pane.in_trash() {
@@ -211,7 +213,9 @@ pub fn resolve_spring_load_target(
         match &target.action {
             ManagerHit::ModalBackdrop
             | ManagerHit::PropertiesClose
-            | ManagerHit::ContextItem(_)
+            | ManagerHit::ContextBackdrop
+            | ManagerHit::ContextMenuBg
+            | ManagerHit::ContextItem(_, _)
             | ManagerHit::PaneBackground(_) => return None,
             ManagerHit::FileRow(pane_id, vi) => {
                 if let Some(pane) = tab.pane(*pane_id) {

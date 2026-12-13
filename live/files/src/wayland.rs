@@ -27,7 +27,7 @@ use smithay_client_toolkit::seat::keyboard::{
     KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
 };
 use smithay_client_toolkit::seat::pointer::{
-    PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT,
+    PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT, BTN_RIGHT,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::xdg::window::{
@@ -119,6 +119,7 @@ struct App {
 
     modifiers: Modifiers,
     hover_pos: Option<(f64, f64)>,
+    tooltip: ui::TooltipTimer,
     last_click: Option<LastClick>,
     hits: LayoutHits,
 
@@ -257,6 +258,7 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
         last_cursor: None,
         modifiers: Modifiers::default(),
         hover_pos: None,
+        tooltip: ui::TooltipTimer::default(),
         last_click: None,
         hits: LayoutHits::default(),
         look,
@@ -272,11 +274,15 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
     app.apply_effects(initial_effects);
 
     while app.finished.is_none() {
+        if app.tooltip.poll(Instant::now()) {
+            app.dirty = true;
+        }
         if app.configured && app.dirty {
             app.draw();
         }
+        let timeout = app.tooltip.remaining(Instant::now());
         event_loop
-            .dispatch(None, &mut app)
+            .dispatch(timeout, &mut app)
             .map_err(|e| format!("event loop dispatch error: {e}"))?;
     }
 
@@ -329,6 +335,9 @@ impl App {
                 }
                 PickerEffect::SetClipboard(text) => {
                     self.set_clipboard(text);
+                }
+                PickerEffect::RequestPaste => {
+                    self.request_paste();
                 }
                 PickerEffect::Finish(resp) => {
                     self.dir_worker.cancel();
@@ -440,14 +449,20 @@ impl App {
                     return;
                 };
                 cr.scale(sx, sy);
-                ui::render(
+                let hits = ui::render(
                     &cr,
                     &self.look,
                     &self.state,
                     lw as f64,
                     lh as f64,
                     self.hover_pos,
-                )
+                );
+                if self.state.open_menu.is_none() && self.state.context_menu.is_none() {
+                    if let Some((anchor, label)) = self.tooltip.visible() {
+                        ui::draw_tooltip(&cr, &self.look, anchor, label, lw as f64, lh as f64);
+                    }
+                }
+                hits
             };
             surf.flush();
             if let Ok(data) = surf.data() {
@@ -492,10 +507,12 @@ impl App {
 
     fn handle_click(&mut self, pos: (f64, f64), serial: u32) {
         self.last_serial = serial;
+        self.tooltip.clear();
         let hit = self.hits.hit_test(pos.0, pos.1).cloned();
         let Some(hit) = hit else {
-            if self.state.open_menu.is_some() {
-                self.state.open_menu = None;
+            if self.state.open_menu.take().is_some() || self.state.context_menu.take().is_some() {
+                self.state.open_menu_selected = None;
+                self.state.open_menu_hovered = None;
                 self.dirty = true;
             }
             return;
@@ -506,6 +523,51 @@ impl App {
             alt: self.modifiers.alt,
             shift: self.modifiers.shift,
         };
+
+        if self.state.context_menu.is_some() {
+            match hit.action {
+                HitAction::ContextItem(_, action) => {
+                    let fx = self.state.trigger_context_action(action);
+                    self.apply_effects(fx);
+                    self.dirty = true;
+                    return;
+                }
+                HitAction::MenuBg => return,
+                _ => {
+                    self.state.context_menu = None;
+                    self.dirty = true;
+                    return;
+                }
+            }
+        }
+
+        if self.state.open_menu.is_some() {
+            match hit.action {
+                HitAction::FilterItem(idx) => {
+                    self.state.open_menu_selected = None;
+                    self.state.open_menu_hovered = None;
+                    let fx = self.state.select_filter(idx);
+                    self.apply_effects(fx);
+                    self.dirty = true;
+                    return;
+                }
+                HitAction::ChoiceMenuItem(ci, opt_id) => {
+                    self.state.open_menu_selected = None;
+                    self.state.open_menu_hovered = None;
+                    self.state.set_choice_option(ci, opt_id);
+                    self.dirty = true;
+                    return;
+                }
+                HitAction::MenuBg => return,
+                _ => {
+                    self.state.open_menu = None;
+                    self.state.open_menu_selected = None;
+                    self.state.open_menu_hovered = None;
+                    self.dirty = true;
+                    return;
+                }
+            }
+        }
 
         let effects = match hit.action {
             HitAction::WindowDrag => {
@@ -603,6 +665,8 @@ impl App {
                 Vec::new()
             }
             HitAction::ChoiceMenuBtn(ci) => {
+                self.state.open_menu_selected = None;
+                self.state.open_menu_hovered = None;
                 self.state.open_menu = match self.state.open_menu {
                     Some(OpenMenu::Choice(cur)) if cur == ci => None,
                     _ => Some(OpenMenu::Choice(ci)),
@@ -614,6 +678,8 @@ impl App {
                 Vec::new()
             }
             HitAction::FilterBtn => {
+                self.state.open_menu_selected = None;
+                self.state.open_menu_hovered = None;
                 self.state.open_menu = match self.state.open_menu {
                     Some(OpenMenu::Filter) => None,
                     _ => Some(OpenMenu::Filter),
@@ -621,10 +687,100 @@ impl App {
                 Vec::new()
             }
             HitAction::FilterItem(idx) => self.state.select_filter(idx),
+            HitAction::ListBackground | HitAction::MenuBackdrop | HitAction::MenuBg => Vec::new(),
+            HitAction::ContextItem(_, action) => self.state.trigger_context_action(action),
         };
 
         self.apply_effects(effects);
         self.dirty = true;
+    }
+
+    fn handle_right_click(&mut self, pos: (f64, f64), serial: u32) {
+        self.last_serial = serial;
+        self.tooltip.clear();
+        if self.state.context_menu.is_some()
+            && matches!(
+                self.hits.hit_test(pos.0, pos.1).map(|h| &h.action),
+                Some(HitAction::MenuBg | HitAction::ContextItem(_, _))
+            )
+        {
+            return;
+        }
+        let hit = self
+            .hits
+            .targets
+            .iter()
+            .rev()
+            .find(|t| {
+                t.rect.contains(pos.0, pos.1)
+                    && !matches!(
+                        t.action,
+                        HitAction::MenuBackdrop
+                            | HitAction::MenuBg
+                            | HitAction::ContextItem(_, _)
+                            | HitAction::FilterItem(_)
+                            | HitAction::ChoiceMenuItem(_, _)
+                    )
+            })
+            .cloned();
+        let fx = match hit.map(|h| h.action) {
+            Some(HitAction::FileRow(vi)) => self.state.open_context_menu(Some(vi), pos),
+            Some(HitAction::ListBackground) => self.state.open_context_menu(None, pos),
+            Some(HitAction::PathInput) => {
+                self.state.open_text_context_menu(Focus::PathEdit, pos);
+                Vec::new()
+            }
+            Some(HitAction::SearchInput) => {
+                self.state.open_text_context_menu(Focus::Search, pos);
+                Vec::new()
+            }
+            Some(HitAction::NewFolderInput) => {
+                self.state.open_text_context_menu(Focus::NewFolder, pos);
+                Vec::new()
+            }
+            Some(HitAction::SaveNameInput) => {
+                self.state.open_text_context_menu(Focus::SaveName, pos);
+                Vec::new()
+            }
+            _ => {
+                self.state.context_menu = None;
+                self.state.open_menu = None;
+                self.state.open_menu_selected = None;
+                self.state.open_menu_hovered = None;
+                Vec::new()
+            }
+        };
+        self.apply_effects(fx);
+        self.dirty = true;
+    }
+
+    fn compute_menu_anchor(&self) -> (f64, f64) {
+        if matches!(
+            self.state.focus,
+            Focus::PathEdit | Focus::Search | Focus::NewFolder | Focus::SaveName
+        ) {
+            if let Some(&(_, r, _, _)) = self
+                .hits
+                .text_boxes
+                .iter()
+                .find(|(f, _, _, _)| *f == self.state.focus)
+            {
+                return (r.x + 12.0, r.y + r.h + 2.0);
+            }
+        }
+        if let Some(cur) = self.state.cursor {
+            if let Some(t) = self
+                .hits
+                .targets
+                .iter()
+                .find(|t| t.action == HitAction::FileRow(cur))
+            {
+                return (t.rect.x + 28.0, t.rect.y + t.rect.h);
+            }
+        }
+        self.hits
+            .list_rect
+            .map_or((240.0, 140.0), |r| (r.x + 24.0, r.y + 24.0))
     }
 
     fn place_text_caret(&mut self, target_focus: Focus, click_x: f64) {
@@ -667,6 +823,9 @@ impl App {
 
     fn handle_key_event(&mut self, event: KeyEvent, serial: u32) {
         self.last_serial = serial;
+        if self.tooltip.clear() {
+            self.dirty = true;
+        }
         let mods = KeyMods {
             ctrl: self.modifiers.ctrl,
             alt: self.modifiers.alt,
@@ -674,7 +833,9 @@ impl App {
         };
 
         // Ctrl+V in text inputs triggers async Wayland clipboard read.
-        if mods.ctrl
+        if self.state.context_menu.is_none()
+            && self.state.open_menu.is_none()
+            && mods.ctrl
             && !mods.alt
             && matches!(event.keysym, Keysym::v | Keysym::V)
             && matches!(
@@ -689,6 +850,7 @@ impl App {
         let Some(key) = map_key_event(&event, mods) else {
             return;
         };
+        self.state.menu_anchor = Some(self.compute_menu_anchor());
         let fx = self.state.handle_key(key, mods);
         self.apply_effects(fx);
         self.dirty = true;
@@ -712,6 +874,8 @@ fn map_key_event(event: &KeyEvent, mods: KeyMods) -> Option<Key> {
         Keysym::BackSpace => return Some(Key::Backspace),
         Keysym::Delete => return Some(Key::Delete),
         Keysym::space => return Some(Key::Space),
+        Keysym::F10 => return Some(Key::F10),
+        Keysym::Menu => return Some(Key::Menu),
         _ => {}
     }
 
@@ -911,6 +1075,18 @@ impl KeyboardHandler for App {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
+        let mut changed = self.tooltip.clear();
+        if self.state.open_menu.take().is_some() {
+            self.state.open_menu_selected = None;
+            self.state.open_menu_hovered = None;
+            changed = true;
+        }
+        if self.state.context_menu.take().is_some() {
+            changed = true;
+        }
+        if changed {
+            self.dirty = true;
+        }
     }
 
     fn press_key(
@@ -978,10 +1154,52 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => {
                     self.hover_pos = None;
                     self.last_cursor = None;
+                    self.tooltip.clear();
+                    if let Some(menu) = self.state.context_menu.as_mut() {
+                        menu.hovered = None;
+                    }
+                    self.state.open_menu_hovered = None;
                     self.dirty = true;
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover_pos = Some(ev.position);
+                    if let Some(menu) = self.state.context_menu.as_mut() {
+                        menu.selected = None;
+                        menu.hovered = match self
+                            .hits
+                            .hit_test(ev.position.0, ev.position.1)
+                            .map(|h| &h.action)
+                        {
+                            Some(HitAction::ContextItem(idx, _)) => Some(*idx),
+                            _ => None,
+                        };
+                        self.tooltip.clear();
+                    } else if self.state.open_menu.is_some() {
+                        self.state.open_menu_selected = None;
+                        self.state.open_menu_hovered = match self
+                            .hits
+                            .hit_test(ev.position.0, ev.position.1)
+                            .map(|h| &h.action)
+                        {
+                            Some(HitAction::FilterItem(idx)) => Some(*idx),
+                            Some(HitAction::ChoiceMenuItem(ci, opt_id)) => self
+                                .state
+                                .choices
+                                .get(*ci)
+                                .and_then(|c| c.options.iter().position(|o| &o.id == opt_id)),
+                            _ => None,
+                        };
+                        self.tooltip.clear();
+                    } else {
+                        let tip = self
+                            .hits
+                            .tooltips
+                            .iter()
+                            .rev()
+                            .find(|(r, _)| r.contains(ev.position.0, ev.position.1))
+                            .copied();
+                        self.tooltip.hover(tip, Instant::now());
+                    }
                     self.update_cursor();
                     self.dirty = true;
                 }
@@ -989,9 +1207,28 @@ impl PointerHandler for App {
                     self.hover_pos = Some(ev.position);
                     if button == BTN_LEFT {
                         self.handle_click(ev.position, serial);
+                    } else if button == BTN_RIGHT {
+                        self.handle_right_click(ev.position, serial);
+                    } else if self.state.context_menu.take().is_some()
+                        || self.state.open_menu.take().is_some()
+                    {
+                        self.state.open_menu_selected = None;
+                        self.state.open_menu_hovered = None;
+                        self.dirty = true;
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
+                    if self.tooltip.clear() {
+                        self.dirty = true;
+                    }
+                    if self.state.context_menu.take().is_some()
+                        || self.state.open_menu.take().is_some()
+                    {
+                        self.state.open_menu_selected = None;
+                        self.state.open_menu_hovered = None;
+                        self.dirty = true;
+                        continue;
+                    }
                     let delta = if vertical.discrete != 0 {
                         vertical.discrete as f64 * 36.0
                     } else {

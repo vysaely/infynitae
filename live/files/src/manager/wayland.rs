@@ -286,6 +286,7 @@ struct ManagerApp {
 
     modifiers: Modifiers,
     hover_pos: Option<(f64, f64)>,
+    tooltip: crate::ui::TooltipTimer,
     last_click: Option<LastClick>,
     hits: ManagerLayoutHits,
 
@@ -543,6 +544,7 @@ pub fn run_manager_window(
         last_cursor: None,
         modifiers: Modifiers::default(),
         hover_pos: None,
+        tooltip: crate::ui::TooltipTimer::default(),
         last_click: None,
         hits: ManagerLayoutHits::default(),
         look,
@@ -573,10 +575,17 @@ pub fn run_manager_window(
 
     while !app.state.should_quit {
         app.check_spring_load();
+        if app.tooltip.poll(Instant::now()) {
+            app.dirty = true;
+        }
         if app.configured && app.dirty {
             app.draw();
         }
-        let timeout = app.spring_load.remaining(Instant::now());
+        let now = Instant::now();
+        let timeout = match (app.spring_load.remaining(now), app.tooltip.remaining(now)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         event_loop
             .dispatch(timeout, &mut app)
             .map_err(|e| format!("event loop dispatch error: {e}"))?;
@@ -772,6 +781,9 @@ impl ManagerApp {
                 }
                 ManagerEffect::SetTextClipboard(text) => {
                     self.set_text_clipboard(text);
+                }
+                ManagerEffect::RequestTextPaste => {
+                    self.request_text_paste();
                 }
                 ManagerEffect::SetFileClipboard { mode, paths } => {
                     self.set_file_clipboard(mode, paths);
@@ -1057,7 +1069,7 @@ impl ManagerApp {
                     return;
                 };
                 cr.scale(sx, sy);
-                ui::render(
+                let hits = ui::render(
                     &cr,
                     &self.look,
                     &self.state,
@@ -1065,7 +1077,15 @@ impl ManagerApp {
                     lh as f64,
                     self.hover_pos,
                     self.dnd_target.as_ref().map(|t| t.rect),
-                )
+                );
+                if self.state.context_menu.is_none() && self.state.properties.is_none() {
+                    if let Some((anchor, label)) = self.tooltip.visible() {
+                        crate::ui::draw_tooltip(
+                            &cr, &self.look, anchor, label, lw as f64, lh as f64,
+                        );
+                    }
+                }
+                hits
             };
             surf.flush();
             if let Ok(data) = surf.data() {
@@ -1120,6 +1140,7 @@ impl ManagerApp {
     fn handle_left_click(&mut self, pos: (f64, f64), serial: u32) {
         self.last_serial = serial;
         self.drag_press = None;
+        self.tooltip.clear();
         let hit = self.hits.hit_test(pos.0, pos.1).cloned();
         let Some(hit) = hit else {
             if self.state.context_menu.is_some() {
@@ -1135,10 +1156,21 @@ impl ManagerApp {
             shift: self.modifiers.shift,
         };
 
-        if self.state.context_menu.is_some() && !matches!(hit.action, ManagerHit::ContextItem(_)) {
-            self.state.context_menu = None;
-            self.dirty = true;
-            return;
+        if self.state.context_menu.is_some() {
+            match hit.action {
+                ManagerHit::ContextItem(_, action) => {
+                    let fx = self.state.trigger_context_action(action);
+                    self.apply_effects(fx);
+                    self.dirty = true;
+                    return;
+                }
+                ManagerHit::ContextMenuBg => return,
+                _ => {
+                    self.state.context_menu = None;
+                    self.dirty = true;
+                    return;
+                }
+            }
         }
 
         let effects = match hit.action {
@@ -1254,7 +1286,8 @@ impl ManagerApp {
             ManagerHit::JobTogglePause => self.state.toggle_pause_active_job(),
             ManagerHit::JobCancel => self.state.cancel_active_job(),
             ManagerHit::UndoBtn => self.state.undo_last(),
-            ManagerHit::ContextItem(action) => self.state.trigger_context_action(action),
+            ManagerHit::ContextBackdrop | ManagerHit::ContextMenuBg => Vec::new(),
+            ManagerHit::ContextItem(_, action) => self.state.trigger_context_action(action),
             ManagerHit::PropertiesClose | ManagerHit::ModalBackdrop => {
                 self.state.properties = None;
                 Vec::new()
@@ -1267,7 +1300,31 @@ impl ManagerApp {
 
     fn handle_right_click(&mut self, pos: (f64, f64), serial: u32) {
         self.last_serial = serial;
-        let hit = self.hits.hit_test(pos.0, pos.1).cloned();
+        self.tooltip.clear();
+        if self.state.context_menu.is_some()
+            && matches!(
+                self.hits.hit_test(pos.0, pos.1).map(|h| &h.action),
+                Some(ManagerHit::ContextMenuBg | ManagerHit::ContextItem(_, _))
+            )
+        {
+            return;
+        }
+        // Look past any ContextBackdrop so right-clicking a new row or field opens its menu at once.
+        let hit = self
+            .hits
+            .targets
+            .iter()
+            .rev()
+            .find(|t| {
+                t.rect.contains(pos.0, pos.1)
+                    && !matches!(
+                        t.action,
+                        ManagerHit::ContextBackdrop
+                            | ManagerHit::ContextMenuBg
+                            | ManagerHit::ContextItem(_, _)
+                    )
+            })
+            .cloned();
         let effects = match hit.map(|h| h.action) {
             Some(ManagerHit::FileRow(pane, vi)) => {
                 self.state.open_context_menu(pane, Some(vi), pos)
@@ -1275,6 +1332,20 @@ impl ManagerApp {
             Some(ManagerHit::PaneBackground(pane)) => self.state.open_context_menu(pane, None, pos),
             Some(ManagerHit::Place(target)) => {
                 self.state.open_place_context_menu(target, pos);
+                Vec::new()
+            }
+            Some(ManagerHit::PathInput) => {
+                self.state
+                    .open_text_context_menu(ManagerFocus::PathEdit, pos);
+                Vec::new()
+            }
+            Some(ManagerHit::SearchInput) => {
+                self.state.open_text_context_menu(ManagerFocus::Search, pos);
+                Vec::new()
+            }
+            Some(ManagerHit::InlineInput) => {
+                self.state
+                    .open_text_context_menu(ManagerFocus::InlineInput, pos);
                 Vec::new()
             }
             _ => {
@@ -1288,6 +1359,12 @@ impl ManagerApp {
 
     fn handle_middle_click(&mut self, pos: (f64, f64), serial: u32) {
         self.last_serial = serial;
+        self.tooltip.clear();
+        if self.state.context_menu.is_some() {
+            self.state.context_menu = None;
+            self.dirty = true;
+            return;
+        }
         let hit = self.hits.hit_test(pos.0, pos.1).cloned();
         let effects = match hit.map(|h| h.action) {
             Some(ManagerHit::SelectTab(i)) => self.state.close_tab(i),
@@ -1452,15 +1529,54 @@ impl ManagerApp {
         }
     }
 
+    fn compute_menu_anchor(&self) -> (f64, f64) {
+        if matches!(
+            self.state.focus,
+            ManagerFocus::PathEdit | ManagerFocus::Search | ManagerFocus::InlineInput
+        ) {
+            if let Some(&(_, r, _, _)) = self
+                .hits
+                .text_boxes
+                .iter()
+                .find(|(f, _, _, _)| *f == self.state.focus)
+            {
+                return (r.x + 12.0, r.y + r.h + 2.0);
+            }
+        }
+        let pane_id = self.state.current_tab().active_pane;
+        if let Some(cur) = self.state.active_pane().cursor {
+            if let Some(t) = self
+                .hits
+                .targets
+                .iter()
+                .find(|t| t.action == ManagerHit::FileRow(pane_id, cur))
+            {
+                return (t.rect.x + 28.0, t.rect.y + t.rect.h);
+            }
+        }
+        let list_r = match pane_id {
+            PaneId::Left => self.hits.left_list_rect,
+            PaneId::Right => self.hits.right_list_rect,
+        };
+        list_r.map_or((260.0, 140.0), |r| (r.x + 24.0, r.y + 24.0))
+    }
+
     fn handle_key_event(&mut self, event: KeyEvent, serial: u32) {
         self.last_serial = serial;
+        if self.tooltip.clear() {
+            self.dirty = true;
+        }
         let mods = KeyMods {
             ctrl: self.modifiers.ctrl,
             alt: self.modifiers.alt,
             shift: self.modifiers.shift,
         };
 
-        if mods.ctrl && !mods.alt && matches!(event.keysym, Keysym::v | Keysym::V) {
+        if self.state.context_menu.is_none()
+            && mods.ctrl
+            && !mods.alt
+            && matches!(event.keysym, Keysym::v | Keysym::V)
+        {
             if matches!(
                 self.state.focus,
                 ManagerFocus::PathEdit | ManagerFocus::Search | ManagerFocus::InlineInput
@@ -1475,6 +1591,7 @@ impl ManagerApp {
         let Some(key) = map_manager_key_event(&event, mods) else {
             return;
         };
+        self.state.menu_anchor = Some(self.compute_menu_anchor());
         let fx = self.state.handle_key(key, mods);
         self.apply_effects(fx);
         self.dirty = true;
@@ -1684,6 +1801,13 @@ impl KeyboardHandler for ManagerApp {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
+        let mut changed = self.tooltip.clear();
+        if self.state.context_menu.take().is_some() {
+            changed = true;
+        }
+        if changed {
+            self.dirty = true;
+        }
     }
     fn press_key(
         &mut self,
@@ -1748,6 +1872,10 @@ impl PointerHandler for ManagerApp {
                     self.hover_pos = None;
                     self.drag_press = None;
                     self.last_cursor = None;
+                    self.tooltip.clear();
+                    if let Some(menu) = self.state.context_menu.as_mut() {
+                        menu.hovered = None;
+                    }
                     self.dirty = true;
                 }
                 PointerEventKind::Motion { .. } => {
@@ -1755,6 +1883,26 @@ impl PointerHandler for ManagerApp {
                     self.maybe_start_drag(ev.position);
                     if let Some(menu) = self.state.context_menu.as_mut() {
                         menu.selected = None;
+                        menu.hovered = match self
+                            .hits
+                            .hit_test(ev.position.0, ev.position.1)
+                            .map(|h| &h.action)
+                        {
+                            Some(ManagerHit::ContextItem(idx, _)) => Some(*idx),
+                            _ => None,
+                        };
+                        self.tooltip.clear();
+                    } else if self.state.properties.is_none() {
+                        let tip = self
+                            .hits
+                            .tooltips
+                            .iter()
+                            .rev()
+                            .find(|(r, _)| r.contains(ev.position.0, ev.position.1))
+                            .copied();
+                        self.tooltip.hover(tip, Instant::now());
+                    } else {
+                        self.tooltip.clear();
                     }
                     self.update_cursor();
                     self.dirty = true;
@@ -1770,6 +1918,13 @@ impl PointerHandler for ManagerApp {
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
+                    if self.tooltip.clear() {
+                        self.dirty = true;
+                    }
+                    if self.state.context_menu.take().is_some() {
+                        self.dirty = true;
+                        continue;
+                    }
                     let delta = if vertical.discrete != 0 {
                         vertical.discrete as f64 * 36.0
                     } else {

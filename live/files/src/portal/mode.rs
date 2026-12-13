@@ -51,6 +51,38 @@ pub enum OpenMenu {
     Choice(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerContextAction {
+    Open,
+    CopyPath,
+    NewFolder,
+    ToggleHidden,
+    TextCut,
+    TextCopy,
+    TextPaste,
+    TextSelectAll,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickerContextItem {
+    pub label: String,
+    pub action: PickerContextAction,
+    pub enabled: bool,
+    pub checked: bool,
+    pub separator_before: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PickerContextMenu {
+    pub pos: (f64, f64),
+    pub target_path: Option<PathBuf>,
+    pub target_row: Option<usize>,
+    pub target_text: Option<Focus>,
+    pub items: Vec<PickerContextItem>,
+    pub selected: Option<usize>,
+    pub hovered: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OverwritePrompt {
     Single {
@@ -87,6 +119,8 @@ pub enum Key {
     Backspace,
     Delete,
     Space,
+    F10,
+    Menu,
     Char(char),
 }
 
@@ -104,6 +138,7 @@ pub enum PickerEffect {
     LoadPreview(PathBuf),
     ClearPreview,
     SetClipboard(String),
+    RequestPaste,
     Finish(PortalResponse),
 }
 
@@ -144,6 +179,10 @@ pub struct PickerState {
     pub new_folder: Option<TextInput>,
     pub save_input: TextInput,
     pub open_menu: Option<OpenMenu>,
+    pub open_menu_selected: Option<usize>,
+    pub open_menu_hovered: Option<usize>,
+    pub context_menu: Option<PickerContextMenu>,
+    pub menu_anchor: Option<(f64, f64)>,
     pub overwrite: Option<OverwritePrompt>,
     pub error_msg: Option<String>,
 
@@ -312,6 +351,10 @@ impl PickerState {
             new_folder: None,
             save_input,
             open_menu: None,
+            open_menu_selected: None,
+            open_menu_hovered: None,
+            context_menu: None,
+            menu_anchor: None,
             overwrite: None,
             error_msg: None,
             preview_open: true,
@@ -1058,11 +1101,355 @@ impl PickerState {
         Vec::new()
     }
 
+    pub fn open_context_menu(&mut self, row: Option<usize>, pos: (f64, f64)) -> Vec<PickerEffect> {
+        self.open_menu = None;
+        self.open_menu_selected = None;
+        self.open_menu_hovered = None;
+        let mut fx = Vec::new();
+        if let Some(vi) = row {
+            if vi < self.visible.len() && !self.selected.contains(&vi) {
+                self.selected.clear();
+                self.selected.insert(vi);
+                self.cursor = Some(vi);
+                self.selection_anchor = Some(vi);
+                fx.extend(self.refresh_preview_effect());
+            }
+        }
+        let mut items = Vec::new();
+        let target_path = row.and_then(|vi| self.visible_entry(vi).map(|e| e.path.clone()));
+        if let Some(vi) = row {
+            if let Some(entry) = self.visible_entry(vi) {
+                let open_label = if entry.is_dir {
+                    "Open folder"
+                } else {
+                    self.accept_label.as_str()
+                };
+                items.push(PickerContextItem {
+                    label: open_label.to_string(),
+                    action: PickerContextAction::Open,
+                    enabled: true,
+                    checked: false,
+                    separator_before: false,
+                });
+                items.push(PickerContextItem {
+                    label: "Copy path".to_string(),
+                    action: PickerContextAction::CopyPath,
+                    enabled: true,
+                    checked: false,
+                    separator_before: false,
+                });
+            }
+        }
+        let sep_dir = !items.is_empty();
+        if !self.in_recent_view {
+            items.push(PickerContextItem {
+                label: "New folder".to_string(),
+                action: PickerContextAction::NewFolder,
+                enabled: true,
+                checked: false,
+                separator_before: sep_dir,
+            });
+        }
+        items.push(PickerContextItem {
+            label: "Show hidden files".to_string(),
+            action: PickerContextAction::ToggleHidden,
+            enabled: true,
+            checked: self.show_hidden,
+            separator_before: sep_dir && self.in_recent_view,
+        });
+        self.context_menu = Some(PickerContextMenu {
+            pos,
+            target_path,
+            target_row: row,
+            target_text: None,
+            items,
+            selected: None,
+            hovered: None,
+        });
+        fx
+    }
+
+    pub fn open_text_context_menu(&mut self, focus: Focus, pos: (f64, f64)) {
+        self.open_menu = None;
+        self.open_menu_selected = None;
+        self.open_menu_hovered = None;
+        self.focus = focus;
+        let (has_sel, has_text) = match focus {
+            Focus::PathEdit => (
+                self.path_input.selection().is_some(),
+                !self.path_input.is_empty(),
+            ),
+            Focus::Search => (
+                self.search_input.selection().is_some(),
+                !self.search_input.is_empty(),
+            ),
+            Focus::SaveName => (
+                self.save_input.selection().is_some(),
+                !self.save_input.is_empty(),
+            ),
+            Focus::NewFolder => match self.new_folder.as_ref() {
+                Some(ti) => (ti.selection().is_some(), !ti.is_empty()),
+                None => return,
+            },
+            _ => return,
+        };
+        self.context_menu = Some(PickerContextMenu {
+            pos,
+            target_path: None,
+            target_row: None,
+            target_text: Some(focus),
+            items: vec![
+                PickerContextItem {
+                    label: "Cut".to_string(),
+                    action: PickerContextAction::TextCut,
+                    enabled: has_sel,
+                    checked: false,
+                    separator_before: false,
+                },
+                PickerContextItem {
+                    label: "Copy".to_string(),
+                    action: PickerContextAction::TextCopy,
+                    enabled: has_sel,
+                    checked: false,
+                    separator_before: false,
+                },
+                PickerContextItem {
+                    label: "Paste".to_string(),
+                    action: PickerContextAction::TextPaste,
+                    enabled: true,
+                    checked: false,
+                    separator_before: false,
+                },
+                PickerContextItem {
+                    label: "Select all".to_string(),
+                    action: PickerContextAction::TextSelectAll,
+                    enabled: has_text,
+                    checked: false,
+                    separator_before: true,
+                },
+            ],
+            selected: None,
+            hovered: None,
+        });
+    }
+
+    pub fn trigger_context_action(&mut self, action: PickerContextAction) -> Vec<PickerEffect> {
+        let menu = self.context_menu.take();
+        match action {
+            PickerContextAction::Open => {
+                if let Some(vi) = menu.and_then(|m| m.target_row).or(self.cursor) {
+                    self.activate_row(vi)
+                } else {
+                    Vec::new()
+                }
+            }
+            PickerContextAction::CopyPath => {
+                if let Some(p) = menu.and_then(|m| m.target_path) {
+                    vec![PickerEffect::SetClipboard(p.to_string_lossy().into_owned())]
+                } else {
+                    Vec::new()
+                }
+            }
+            PickerContextAction::NewFolder => {
+                self.start_new_folder();
+                Vec::new()
+            }
+            PickerContextAction::ToggleHidden => self.toggle_hidden(),
+            PickerContextAction::TextCut => {
+                let focus = menu.and_then(|m| m.target_text).unwrap_or(self.focus);
+                let cut = match focus {
+                    Focus::PathEdit => self.path_input.cut(),
+                    Focus::Search => self.search_input.cut(),
+                    Focus::SaveName => self.save_input.cut(),
+                    Focus::NewFolder => self.new_folder.as_mut().and_then(TextInput::cut),
+                    _ => None,
+                };
+                let mut fx = Vec::new();
+                if let Some(s) = cut {
+                    fx.push(PickerEffect::SetClipboard(s));
+                    if focus == Focus::Search {
+                        self.rebuild_visible();
+                        fx.extend(self.refresh_preview_effect());
+                    }
+                }
+                fx
+            }
+            PickerContextAction::TextCopy => {
+                let focus = menu.and_then(|m| m.target_text).unwrap_or(self.focus);
+                let copied = match focus {
+                    Focus::PathEdit => self.path_input.selected_text().map(str::to_string),
+                    Focus::Search => self.search_input.selected_text().map(str::to_string),
+                    Focus::SaveName => self.save_input.selected_text().map(str::to_string),
+                    Focus::NewFolder => self
+                        .new_folder
+                        .as_ref()
+                        .and_then(|ti| ti.selected_text().map(str::to_string)),
+                    _ => None,
+                };
+                copied
+                    .map(|s| vec![PickerEffect::SetClipboard(s)])
+                    .unwrap_or_default()
+            }
+            PickerContextAction::TextPaste => {
+                if let Some(focus) = menu.and_then(|m| m.target_text) {
+                    self.focus = focus;
+                }
+                vec![PickerEffect::RequestPaste]
+            }
+            PickerContextAction::TextSelectAll => {
+                let focus = menu.and_then(|m| m.target_text).unwrap_or(self.focus);
+                match focus {
+                    Focus::PathEdit => self.path_input.select_all(),
+                    Focus::Search => self.search_input.select_all(),
+                    Focus::SaveName => self.save_input.select_all(),
+                    Focus::NewFolder => {
+                        if let Some(ti) = self.new_folder.as_mut() {
+                            ti.select_all();
+                        }
+                    }
+                    _ => {}
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn handle_context_menu_key(&mut self, key: Key, mods: KeyMods) -> Vec<PickerEffect> {
+        let Some(menu) = self.context_menu.as_mut() else {
+            return Vec::new();
+        };
+        let usable: Vec<usize> = (0..menu.items.len())
+            .filter(|&i| menu.items[i].enabled)
+            .collect();
+        let Some((&first, &last)) = usable.first().zip(usable.last()) else {
+            return Vec::new();
+        };
+        let at = menu
+            .selected
+            .and_then(|s| usable.iter().position(|&i| i == s));
+        let back = matches!(key, Key::Up) || (key == Key::Tab && mods.shift);
+        menu.selected = match key {
+            Key::Home => Some(first),
+            Key::End => Some(last),
+            Key::Up | Key::Down | Key::Tab => Some(match (at, back) {
+                (None, false) => first,
+                (None, true) => last,
+                (Some(k), false) => usable[(k + 1) % usable.len()],
+                (Some(k), true) => usable[(k + usable.len() - 1) % usable.len()],
+            }),
+            Key::Char(c) if !mods.ctrl && !mods.alt => {
+                let c = c.to_lowercase().next();
+                let n = usable.len();
+                let start = at.map_or(0, |k| k + 1);
+                let found = (0..n).map(|k| usable[(start + k) % n]).find(|&i| {
+                    menu.items[i]
+                        .label
+                        .chars()
+                        .next()
+                        .and_then(|f| f.to_lowercase().next())
+                        == c
+                });
+                found.or(menu.selected)
+            }
+            Key::Enter | Key::Space => {
+                return match menu.selected.or(menu.hovered) {
+                    Some(i) if menu.items.get(i).is_some_and(|it| it.enabled) => {
+                        let action = menu.items[i].action;
+                        self.trigger_context_action(action)
+                    }
+                    _ => Vec::new(),
+                };
+            }
+            _ => menu.selected,
+        };
+        Vec::new()
+    }
+
+    fn handle_open_menu_key(&mut self, key: Key, mods: KeyMods) -> Vec<PickerEffect> {
+        let Some(which) = self.open_menu else {
+            return Vec::new();
+        };
+        let labels: Vec<String> = match which {
+            OpenMenu::Filter => self
+                .filters
+                .filters
+                .iter()
+                .map(|f| f.label.clone())
+                .collect(),
+            OpenMenu::Choice(ci) => self
+                .choices
+                .get(ci)
+                .map(|c| c.options.iter().map(|o| o.label.clone()).collect())
+                .unwrap_or_default(),
+        };
+        let n = labels.len();
+        if n == 0 {
+            self.open_menu = None;
+            return Vec::new();
+        }
+        let back = matches!(key, Key::Up) || (key == Key::Tab && mods.shift);
+        let at = self.open_menu_selected;
+        match key {
+            Key::Home => self.open_menu_selected = Some(0),
+            Key::End => self.open_menu_selected = Some(n - 1),
+            Key::Up | Key::Down | Key::Tab => {
+                self.open_menu_selected = Some(match (at, back) {
+                    (None, false) => 0,
+                    (None, true) => n - 1,
+                    (Some(k), false) => (k + 1) % n,
+                    (Some(k), true) => (k + n - 1) % n,
+                });
+            }
+            Key::Char(c) if !mods.ctrl && !mods.alt => {
+                let c = c.to_lowercase().next();
+                let start = at.map_or(0, |k| k + 1);
+                if let Some(i) = (0..n).map(|k| (start + k) % n).find(|&i| {
+                    labels[i]
+                        .chars()
+                        .next()
+                        .and_then(|f| f.to_lowercase().next())
+                        == c
+                }) {
+                    self.open_menu_selected = Some(i);
+                }
+            }
+            Key::Enter | Key::Space => {
+                let idx = self.open_menu_selected.or(self.open_menu_hovered);
+                self.open_menu_selected = None;
+                self.open_menu_hovered = None;
+                if let Some(i) = idx {
+                    return match which {
+                        OpenMenu::Filter => self.select_filter(i),
+                        OpenMenu::Choice(ci) => {
+                            if let Some(opt_id) = self
+                                .choices
+                                .get(ci)
+                                .and_then(|c| c.options.get(i))
+                                .map(|o| o.id.clone())
+                            {
+                                self.set_choice_option(ci, opt_id);
+                            }
+                            Vec::new()
+                        }
+                    };
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
     pub fn handle_key(&mut self, key: Key, mods: KeyMods) -> Vec<PickerEffect> {
         // Escape follows strict priority order (docs/FILE_PICKER.md).
         if key == Key::Escape {
+            if self.context_menu.is_some() {
+                self.context_menu = None;
+                return Vec::new();
+            }
             if self.open_menu.is_some() {
                 self.open_menu = None;
+                self.open_menu_selected = None;
+                self.open_menu_hovered = None;
                 return Vec::new();
             }
             if self.overwrite.is_some() {
@@ -1089,6 +1476,25 @@ impl PickerState {
                 return self.refresh_preview_effect();
             }
             return self.cancel();
+        }
+
+        if self.context_menu.is_some() {
+            return self.handle_context_menu_key(key, mods);
+        }
+        if self.open_menu.is_some() {
+            return self.handle_open_menu_key(key, mods);
+        }
+
+        if matches!(key, Key::Menu) || (key == Key::F10 && mods.shift) {
+            let anchor = self.menu_anchor.unwrap_or((240.0, 140.0));
+            if matches!(
+                self.focus,
+                Focus::PathEdit | Focus::Search | Focus::NewFolder | Focus::SaveName
+            ) {
+                self.open_text_context_menu(self.focus, anchor);
+                return Vec::new();
+            }
+            return self.open_context_menu(self.cursor, anchor);
         }
 
         // Global shortcuts.
