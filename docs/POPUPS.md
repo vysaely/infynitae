@@ -5,7 +5,10 @@ reads the resolved theme in `~/.cache/infynitae/look` (`LOOK_*` tokens written b
 `live/settings.sh` from `infynitae-edge-apps --print-theme`). No surface hard-codes colours,
 fonts or corner radii outside the allowlisted theme modules (`tools/theme-colours-allow.txt`).
 
-Before and after VM screenshots live in `docs/reviews/2026-12-06-popups/`.
+Before and after 1280x800 VM screenshots live in `docs/reviews/2026-12-06-popups/` (`before-<name>.png`
+and `after-<name>.png` for all 13 scenarios: `ask`, `desktop-rclick`, `files-menu`, `gtk-dialog`,
+`light-gtk`, `notification`, `open-with`, `osd`, `panel`, `polkit`, `portal-picker`, `tasks-rclick`,
+`window-menu`).
 
 ## Style by kind
 
@@ -25,59 +28,60 @@ rules.
 
 ## Inventory
 
-Baseline status reflects `origin/main` (`fedd46e`) verified in code and in a 1280x800 VM.
+Baseline gaps were measured on `origin/main` (`fedd46e`); the final column shows the verified state
+after unification.
 
 ### Notifications & OSD
 
-| What | Where in code | How it looks at baseline (`origin/main`) | Unified? |
+| What | Where in code | Final state (and what changed from baseline) | Unified? |
 | --- | --- | --- | --- |
-| Built-in notification server & cards | `live/edge-apps/src/notify.rs`, `notify_server.rs` | Theme card top-right; critical bar wrongly uses `th.accent` instead of `th.alert`; displays raw `&amp;`/`&lt;` entities from scripts. | Partial (fixing) |
-| Fallback notification daemon (`mako`) | `live/settings.sh` (section 3b) | Theme colours/font/padding, but sets `ignore-timeout=1` (breaks OSD and critical timeouts), `layer=overlay`, and lacks `[urgency=high]` alert border. | Partial (fixing) |
-| Volume / brightness / mic OSD | `live/edge-apps/src/notify.rs`, `live/launch.sh` | Bottom-centre pill via synchronous hint; `amixer` volume fallback shows no OSD; mic mute OSD not recognised (`sync == "mic"`). | Partial (fixing) |
-| Toggle toasts (night light, DND, idle, privacy, recorder) | `live/launch.sh:694-726`, `live/record/infynitae-recorder:86` | Uses Edge notification card, but misses `-h int:transient:1`, filling Notification History with status chatter. `clipboard-history` omits `-a Infynitae`. | Partial (fixing) |
-| Drive automount / format / disk guard / update / config-check notices | `live/infynitae-automount`, `live/infynitae-format-drive`, `live/infynitae-disk-guard`, `live/infynitae-update-check`, `live/config-check` | Uses `notify-send -a Infynitae`, but HTML-escapes text with `plain()` causing literal `&amp;`/`&lt;` in Edge. | Partial (fixing) |
+| Built-in notification server & cards | `live/edge-apps/src/notify.rs`, `notify_server.rs` | Theme card top-right; critical bar now uses `LOOK_ALERT` (was `LOOK_ACCENT`); XML entities (`&amp;`, `&lt;`, etc.) and basic tags decode to plain text. | Yes |
+| Fallback notification daemon (`mako`) | `live/settings.sh` (section 3b) | `width=340`, `layer=top`, dropped `ignore-timeout=1` so OSD and critical timeouts work, added `[urgency=high]` alert border. | Yes |
+| Volume / brightness / mic OSD | `live/edge-apps/src/notify.rs`, `live/launch.sh` | Bottom-centre pill via synchronous hint; `amixer` fallback now emits volume OSD; `sync == "mic"` recognised. | Yes |
+| Toggle toasts (night light, DND, idle, privacy, recorder, clipboard) | `live/launch.sh`, `live/record/infynitae-recorder` | All set `-a Infynitae` and `-h int:transient:1` so status toasts do not clutter Notification History; duplicate clipboard toast removed. | Yes |
+| Drive automount / format / disk guard / update / config-check notices | `live/infynitae-automount`, `live/infynitae-format-drive`, `live/infynitae-disk-guard`, `live/infynitae-update-check`, `live/config-check` | Plain text with `notify-send -a Infynitae`; decoded cleanly in Edge without raw `&amp;`/`&lt;`. | Yes |
 
 ### Dialogs, prompts & script errors
 
-| What | Where in code | How it looks at baseline (`origin/main`) | Unified? |
+| What | Where in code | Final state (and what changed from baseline) | Unified? |
 | --- | --- | --- | --- |
-| Edge `ask` (choice, text, secret) | `live/edge-apps/src/ask.rs` | Centred theme card; capped at 12 items (no scroll); `--text`/`--secret` has no Confirm/Cancel buttons; no first-letter jump or `Space` confirm. | Partial (fixing) |
-| Open-with picker | `live/infynitae-open-with` | Always runs `fuzzel --dmenu` instead of `infynitae-edge ask`. | No (fixing) |
-| Quick control menu (fallback when Edge off) | `live/control-menu` | Always runs `fuzzel --dmenu`; uses `" · "` meta strings; passes Wi-Fi password on `nmcli` argv; volume changes lack synchronous OSD tag. | No (fixing) |
-| Screen share source chooser | `live/screenshare-chooser` | Uses `infynitae-edge ask` up to 12 items, then falls back to themed `fuzzel` (searchable for large lists). | Yes (themed fallback) |
-| Screen share & remote desktop permission prompts | `live/remote/screenshare-ask`, `live/remote/remote-desktop-ask` | Uses `infynitae-edge ask` with Deny first; intentionally fails closed (denies without `fuzzel`) if Edge is not running. | Yes (adding plain notice on Edge absent) |
-| Polkit password prompt | `live/polkit/infynitae-polkit.c` | GTK3 window themed from `~/.cache/infynitae/look`; spawns top-left `(0,0)` on Wayland; shows raw `action_id` and duplicate `"Password:"` label; ignores `LOOK_CARD_AA` / `LOOK_TRACK`. | Partial (fixing) |
-| Portal file picker & dropdowns | `live/files/src/ui.rs`, `live/files/src/wayland.rs`, `live/portal/file-chooser.c` | Theme window, but `infynitae-portal` starts before compositor without `WAYLAND_DISPLAY` so first-login Open/Save fails and falls back to GTK; dropdowns use `28 px`/`4 px`/`small_radius`/`12 px` and lack keyboard nav, right-edge clamp, and focus-loss dismiss; no right-click menu. | No (fixing) |
-| Keyring prompts (`gnome-keyring` / `gcr`) | Third-party (`gcr-prompter` GTK3/4) | Draws own GTK window; follows `~/.config/gtk-{3,4}.0/gtk.css` when `DCONF_PROFILE` and light/dark CSS are valid. | Third-party (GTK themed) |
-| `fuzzel` picker fallback | `live/settings.sh` (section 3b) | Theme colours/font, but uses raw `LOOK_ACCENT` instead of `LOOK_ACCENT_TEXT`, `layer=overlay`, and `12/8` padding. | Partial (fixing) |
-| Silent / terminal-only GUI errors | `live/launch.sh` (`terminal`, `files`, `tasks`, `apps`, `lock-screen`, `screenshot`, `reload`), `live/infynitae-supervise`, `live/record/infynitae-recorder`, `live/windows-run`, `live/xdg-open` | Failures write only to stderr/log or exit silently; `launch.sh reload` reports success even when reload fails; `infynitae-supervise` gives up after 5 crashes without notifying the user. | No (fixing) |
-| Files in-app dialogs (Rename, Properties, Delete confirm, Format) | `live/files/src/manager/ui.rs`, `live/files/src/ui.rs` | Theme modal cards; `ButtonStyle::Danger` draws `on_accent` text on `alert` (contrast bug); Properties lacks dimmed backdrop. | Partial (fixing) |
-| Tasks inline dialogs & notices | `live/tasks/src/ui.rs` | Theme cards; failed services highlight in `accent_text` instead of `alert`; nav and row pills use `corners` instead of `small_radius`. | Partial (fixing) |
-| Shot-rs toolbar, size badge & hints | `live/shot-rs/src/{look.rs,draw.rs,edit.rs}` | Reads only 6 `LOOK_*` tokens; markup toolbar lacks `1 px` `edge` border and hover fill; active tool uses raw `accent` instead of `accent_text`; hints hardcode `text@0.6` instead of `muted`. | Partial (fixing) |
-| Lock screen & greeter messages / OSK | `live/lock/infynitae-lock.c`, `live/greeter/infynitae-login-screen` | Reads full `~/.cache/infynitae/look` (`LOOK_ALERT` on auth failure, `LOOK_ACCENT_TEXT` on Caps Lock); built-in touch OSK draws sharp rectangles instead of `small_corners`. | Partial (fixing) |
+| Edge `ask` (choice, text, secret) | `live/edge-apps/src/ask.rs` | Centred theme card; scrollable up to 64 items (`159` bytes each); `--text`/`--secret` shows Cancel and Confirm buttons; first-letter jump and `Space` confirm; right-click text menu on input field. | Yes |
+| Open-with picker | `live/infynitae-open-with` | Uses `infynitae-edge ask` when Edge is running and the list fits `ask` limits (≤64 items, ≤159 bytes, no control chars); falls back to themed `fuzzel`. | Yes |
+| Quick control menu (fallback when Edge off) | `live/control-menu` | Uses `infynitae-edge ask` when Edge is running and list fits, else themed `fuzzel`; plain labels without `" · "` meta strings; passes Wi-Fi password via `nmcli` config rather than argv; volume changes send synchronous OSD hint. | Yes |
+| Screen share source chooser | `live/screenshare-chooser` | Uses `infynitae-edge ask` when list fits (≤64 items), falls back to themed `fuzzel` for longer lists. | Yes |
+| Screen share & remote desktop permission prompts | `live/remote/screenshare-ask`, `live/remote/remote-desktop-ask` | Uses `infynitae-edge ask` with Deny first; fails closed with a plain notice when Edge is absent. | Yes |
+| Polkit password prompt | `live/polkit/infynitae-polkit.c` | GTK3 window themed from `~/.cache/infynitae/look` (`LOOK_CARD_AA`, `LOOK_TRACK`, `LOOK_ALERT`); centred on screen; raw `action_id` moved to tooltip; duplicate `"Password:"` removed. | Yes |
+| Portal file picker & dropdowns | `live/files/src/{portal/mode.rs,ui.rs,wayland.rs}`, `live/portal/file-chooser.c` | `infynitae-portal` resolves `WAYLAND_DISPLAY` before spawning `infynitae-files`; Filter/Choice dropdowns use `32 px` rows, `6 px` pad, `LOOK_CORNERS`, `SIZE_BODY`, edge clamping, keyboard nav, and focus-loss/scroll dismiss; right-click context menus added for rows, background, and text fields. | Yes |
+| Keyring prompts (`gnome-keyring` / `gcr`) | Third-party (`gcr-prompter` GTK3/4) | Draws own GTK window; follows `~/.config/gtk-{3,4}.0/gtk.css` with `DCONF_PROFILE` set before first-login `settings.sh apply`. | Third-party (GTK themed) |
+| `fuzzel` picker fallback | `live/settings.sh` (section 3b) | Uses `LOOK_ACCENT_TEXT`, `layer=top`, `horizontal-pad=20`, `vertical-pad=16`, matching `ask` card spacing and colours. | Yes |
+| Silent / terminal-only GUI errors | `live/launch.sh`, `live/infynitae-supervise`, `live/record/infynitae-recorder`, `live/windows-run`, `live/xdg-open` | Failures emit plain `notify-send -a Infynitae` messages stating what failed and what to do; `launch.sh reload` follows `reload_settings` exit status; `infynitae-supervise` notifies on crash backoff exit. | Yes |
+| Files in-app dialogs (Rename, Properties, Delete confirm, Format) | `live/files/src/manager/ui.rs`, `live/files/src/ui.rs` | Theme modal cards; `ButtonStyle::Danger` picks readable contrast text on `LOOK_ALERT`; Properties draws dimmed backdrop. | Yes |
+| Tasks inline dialogs & notices | `live/tasks/src/ui.rs` | Theme cards; failed services use `LOOK_ALERT`; nav and row pills use `LOOK_SMALL_RADIUS`. | Yes |
+| Shot-rs toolbar, size badge & hints | `live/shot-rs/src/{look.rs,draw.rs,edit.rs}` | Reads full `LOOK_*` tokens; markup toolbar draws `1 px` `LOOK_EDGE` border and hover fill; active tool uses `LOOK_ACCENT_TEXT`; hints use `LOOK_MUTED`. | Yes |
+| Lock screen & greeter messages / OSK | `live/lock/infynitae-lock.c`, `live/greeter/infynitae-login-screen` | Reads full `~/.cache/infynitae/look` (`LOOK_ALERT` on auth failure, `LOOK_ACCENT_TEXT` on Caps Lock); touch OSK keys draw with `small_corners`. | Yes |
 
 ### Context menus & tooltips
 
-| What | Where in code | How it looks at baseline (`origin/main`) | Unified? |
+| What | Where in code | Final state (and what changed from baseline) | Unified? |
 | --- | --- | --- | --- |
-| Window menu (`Super+M` / client `show_window_menu`) | `live/edge-apps/src/menu.rs`, `shell.rs`, `shell/pointer.rs`, `shell/drawing.rs`, `wayland/surfaces.rs`, `crates/infynitae-core/src/protocol/toplevels.rs` | **Broken on Wayland**: zero Wayland input region (clicks/hover pass through; clicking outside does not dismiss); stale `pointers`/`frames` caches; ignores multi-monitor output; `Close` is not `alert`; 0 px separator overlaps row highlight; `Space` does not activate. | Broken (fixing) |
-| Compositor popup pointer grab cleanup | `crates/infynitae-wayland/src/pointer.rs:615` | `end_keyboard_grabs_for_focus` unsets keyboard grab but leaves popup pointer grab set. | Broken (fixing) |
-| Tray menu (`MenuCard`) | `live/edge-apps/src/cards/tray_menu.rs`, `cards/apps.rs` | `ItemIsMenu` ignored on left-click; no `ContextMenu` fallback; submenus flattened as disabled headers and `AboutToShow(id)` never called; disabled checked items omit mark and shift 2 px; typing letters appends to hidden `query` (requires 2x `Esc`, breaks first-letter jump & `Space`). | Broken (fixing) |
-| Panel window-list right-click | `live/edge-apps/src/cards/windows.rs:493` | Ignores right-click completely. | Missing (adding) |
-| "Edit panel" menu | Removed in PR #257 (`96ae80c`) | Removed intentionally with the old card-grid editor; only a stale doc comment remains in `live/edge-apps/src/menu.rs:1`. | Removed (cleaning comment) |
-| Desktop / empty-canvas right-click | `live/wallpaper/infynitae-wallpaper.c`, `crates/infynitae-core` + `live/edge-apps` | Empty input region on wallpaper; compositor drops plain right-click on empty canvas — nothing opens. | Missing (adding) |
-| Files manager context menu | `live/files/src/manager/ui.rs`, `state.rs`, `wayland.rs` | Theme card with keyboard nav, but no backdrop hit rect (clicks on disabled items/padding hit file rows behind), no group separators, multi-select `Open` opens only cursor item, hover+`Enter` ignored, focus loss does not dismiss, scroll/middle-click/`Ctrl+V` bypass open menu, `Menu`/`Shift+F10` hardcoded at `(260, 140)`. | Partial (fixing) |
-| Portal file picker context menu | `live/files/src/wayland.rs:988` | Ignores right-click completely. | Missing (adding) |
-| Tasks process context menu | `live/tasks/src/window.rs:1077` | Ignores right-click completely. | Missing (adding) |
-| Text-field context menus (own apps) | `edge-apps` (`apps.rs`, `ask.rs`), `files` (path/search/inline), `tasks` (search/settings) | None exist; `apps.rs` silently clears search on right-click. | Missing (adding) |
-| Tooltips (own apps & GTK) | `live/files/src/ui.rs`, `live/settings.sh:909` | Zero hover tooltips on icon-only toolbar buttons in Files; GTK3 tooltip lacks rounded corners and uses `shade()`. | Missing / partial (fixing) |
+| Window menu (`Super+M` / client `show_window_menu`) | `live/edge-apps/src/{menu.rs,shell.rs,shell/pointer.rs,shell/drawing.rs,shell/keys.rs,wayland/surfaces.rs}`, `crates/infynitae-core/src/protocol/toplevels.rs` | Full-screen Wayland input region while open (clicks outside dismiss; hover and clicks work); per-output `menu_output` tracking; real `9 px` separator before `LOOK_ALERT` `Close`; `Space`/`Enter` and first-letter activation. | Yes |
+| Compositor popup pointer grab cleanup | `crates/infynitae-wayland/src/pointer.rs` | `end_keyboard_grabs_for_focus` clears both keyboard and popup pointer grabs. | Yes |
+| Tray menu (`MenuCard`) | `live/edge-apps/src/cards/{tray_menu.rs,apps.rs}` | `ItemIsMenu` left-click and right-click open dbusmenu or fall back to `StatusNotifierItem.ContextMenu`; recursive `AboutToShow` (depth 4) and submenu chevrons/navigation; typing navigates menu instead of hidden search query; disabled checked items keep alignment. | Yes |
+| Panel window-list right-click | `live/edge-apps/src/cards/windows.rs`, `live/edge-apps/src/wayland.rs` | Right-clicking a window row opens the unified window menu (`Focus`, `Minimize`, `Maximize`, `Fullscreen`, separator, `Close`) dispatched over `zwlr_foreign_toplevel_handle_v1`. | Yes |
+| "Edit panel" menu | Removed in PR #257 (`96ae80c`) | Removed with the old card-grid editor; stale doc comment in `live/edge-apps/src/menu.rs` cleaned up. | Removed |
+| Desktop / empty-canvas right-click | `crates/infynitae-core`, `crates/infynitae-ipc/src/server.rs`, `live/edge-apps` | Plain right-click on empty canvas emits `desktop_menu` immediately (bypassing 8 ms refresh batching) and opens the unified desktop menu (`Open terminal`, `Open files`, `Screenshot`, `Control panel`, `Shortcuts`, `Settings`, `Lock screen`). | Yes |
+| Files manager context menu | `live/files/src/manager/{ui.rs,state.rs,wayland.rs,dnd.rs}` | `ContextBackdrop` and `ContextMenuBg` block bleed-through on padding and disabled rows; `9 px` group separators; multi-select `Open` opens all selected items; hover+`Enter`/`Space`, `Menu`/`Shift+F10` anchored on active row or focused field, focus-loss/scroll/middle-click dismiss, `Ctrl+V` blocked while open. | Yes |
+| Portal file picker context menu | `live/files/src/{portal/mode.rs,ui.rs,wayland.rs}` | Right-click and `Menu`/`Shift+F10` open unified menus on rows (`Open folder`/`Open`, `Copy path`, separator, `New folder`, `Show hidden files`), empty background, and text fields. | Yes |
+| Tasks process context menu | `live/tasks/src/{actions.rs,state.rs,ui.rs,window.rs}` | Right-click on app groups, child processes, and Details rows opens unified menu with `9 px` separator and `LOOK_ALERT` `Kill`; disables `End`/`Kill` on protected session and foreign-user groups (`Open folder` disabled on foreign groups). | Yes |
+| Text-field context menus (own apps) | `edge-apps` (`apps.rs`, `ask.rs`), `files` (path/search/inline), `tasks` (search/settings) | Unified Cut/Copy/Paste/Select all (or Copy/Paste/Clear in Tasks) context menu on right-click and `Menu`/`Shift+F10`; `apps.rs` no longer clears search on right-click. | Yes |
+| Tooltips (own apps & GTK) | `live/files/src/ui.rs`, `live/settings.sh` | `TooltipTimer` (450 ms dwell, zero idle wakeups) and `draw_tooltip` pill wired to icon-only toolbar buttons in Files manager and portal picker; GTK3 `tooltip` uses `LOOK_SMALL_RADIUS` and `6px 10px` padding without deprecated `shade()`. | Yes |
 
 ## What was wrong with the Infynitae context menu
 
 Direct inspection in the VM (`origin/main`, `fedd46e`) and source audit found six distinct failures:
 
 1. **Window menu was unclickable on Wayland**: `OutputSurface::input_rects` (`live/edge-apps/src/wayland/surfaces.rs:175-206`) only gave full-screen input to `ask` and `shortcuts`, and only called `open_input_rect` when `shell.open.is_some()`. Because `open_window_menu` closes `shell.open`, the `window_menu` branch was unreachable. In the VM, clicking at `(100, 100)` left `windowmenu` open and passed clicks through to windows behind it, while `KeyboardInteractivity::Exclusive` trapped keyboard input until `Esc`.
-2. **Stale hover and hit caches**: `Shell::pointer_move_on` updated `self.pointer` without updating `self.pointers`, and `Shell::draw_on` updated `self.frame` without updating `self.frames`, so cached per-output state from the previous closed panel shadowed live hover and click targets.
+2. **Stale hover and hit caches**: `Shell::pointer_motion_on` updated `self.pointer` without updating `self.pointers`, and `Shell::draw_on` updated `self.frame` without updating `self.frames`, so cached per-output state from the previous closed panel shadowed live hover and click targets.
 3. **Multi-monitor and lifecycle gaps**: `WindowMenu` had no `OutputId`, `visible_output()` ignored it, `open_window_menu` did not clear `closing`/`shortcuts`/`ask_output`, and focus leave did not dismiss it.
 4. **Tray menu broke keyboard input and submenus**: `cards/apps.rs` routed typed keys into the hidden search query while a tray menu was open (breaking first-letter jump, `Space`, and requiring `Esc` twice), ignored `ItemIsMenu` on left-click, never called `AboutToShow(submenu_id)`, and flattened submenus into disabled headers.
 5. **Files context menu bled clicks through**: Missing container/backdrop hit rect meant clicking padding or disabled rows (like `Paste`) clicked file rows underneath; multi-select `Open` ignored the rest of the selection; scroll, middle-click and focus loss did not dismiss it; `Menu`/`Shift+F10` opened at fixed `(260, 140)`.
@@ -88,7 +92,7 @@ Direct inspection in the VM (`origin/main`, `fedd46e`) and source audit found si
 To avoid manual setup after a fresh install:
 
 - **Dconf profile ordering**: `live/env.sh` creates and exports `DCONF_PROFILE` *before* calling `live/settings.sh apply`, so GTK and `xdg-desktop-portal-gtk` read the settings written on first login.
-- **First-login portal display**: `infynitae-portal` learns `WAYLAND_DISPLAY` before spawning `infynitae-files` or `infynitae-shot` (matching `screencast.c` and `remote-desktop.c`), and `portal/settings.c` reads `LOOK_ACCENT` from `~/.cache/infynitae/look`.
+- **First-login portal display and live look sync**: `infynitae-portal` resolves `WAYLAND_DISPLAY` before spawning `infynitae-files` or `infynitae-shot` (matching `screencast.c` and `remote-desktop.c`), `portal/settings.c` reads `LOOK_ACCENT` and light/dark scheme from `~/.cache/infynitae/look`, and `infynitae-portal.c` watches `~/.cache/infynitae/look` via `GFileMonitor` to emit `SettingChanged`.
 - **Light and dark polarity**: `live/settings.sh` computes light-mode `app_canvas`, GTK 3/4, Qt 5/6 (`qt6ct`/`qt5ct`/`kdeglobals`), and terminal 16-colour ANSI palettes (`foot`, `kitty`, `alacritty`) according to surface luminance rather than mixing everything with `#000000` / `#0b0f14`.
 - **Browsers, Electron, Steam, legacy X11**: Firefox `user.js` enables XDG desktop portals (`widget.use-xdg-desktop-portal.*`) and syncs newly created profiles even when `config` has not changed; Chromium/Brave/Chrome/Vivaldi/Electron/Code get managed `*-flags.conf` (`--ozone-platform-hint=auto`) when installed or configured; `STEAM_FORCE_DESKTOPUI_SCALING` follows `OUTPUT_SCALE`; `~/.Xresources` sets `Xcursor.*` and `Xft.dpi` for XWayland apps; session environment exports `QT_*`, `GTK_USE_PORTAL`, `GDK_DEBUG`, `MOZ_ENABLE_WAYLAND`, and `ELECTRON_OZONE_PLATFORM_HINT` to D-Bus/systemd.
 - **Sound and default apps**: `live/packages.txt` includes `pipewire-alsa`; `install_default_apps` and first-login sync register `infynitae-files.desktop` for `inode/directory`, `xarchiver.desktop` for archives when present, and any installed browser, PDF viewer, image/media viewer, text editor and mail handler via `gio mime` without overwriting existing user choices.
