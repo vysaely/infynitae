@@ -99,7 +99,7 @@ for bin in qemu-img qemu-system-x86_64 ssh scp ssh-keygen python3; do
     command -v "$bin" >/dev/null 2>&1 || { echo "vm-fresh-install: missing $bin" >&2; exit 1; }
 done
 
-WORK=$(mktemp -d /tmp/infynitae-fresh-work.XXXXXX)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-fresh-work.XXXXXX")
 mkdir -p "$OUT"
 TABLE="$OUT/results.tsv"
 printf 'group\tcheck\tresult\tevidence\n' > "$TABLE"
