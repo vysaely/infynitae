@@ -255,7 +255,9 @@ impl ShellServer {
             (self.wake)();
         }
         if self.conns.iter().any(|c| c.subscribed) {
-            if core.window_menu().is_none() && self.next_refresh.is_some_and(|t| Instant::now() < t)
+            if core.window_menu().is_none()
+                && core.desktop_menu().is_none()
+                && self.next_refresh.is_some_and(|t| Instant::now() < t)
             {
                 self.refresh_owed = true;
             } else {

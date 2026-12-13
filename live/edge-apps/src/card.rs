@@ -422,6 +422,17 @@ pub fn scroll_rows(
 }
 
 /// What a card asks the core to do. Cards never start a process or touch a window themselves.
+/// Window state operations dispatched through `zwlr_foreign_toplevel_handle_v1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOp {
+    Minimize,
+    Unminimize,
+    Maximize,
+    Unmaximize,
+    Fullscreen,
+    Unfullscreen,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// sh -c, off the UI thread, one at a time per card
@@ -434,6 +445,13 @@ pub enum Action {
     OpenUri(String),
     Focus(u64),
     CloseWindow(u64),
+    /// window state toggle from the panel window-list context menu
+    WindowOp(u64, WindowOp),
+    /// right-click on a window row in the panel window list
+    OpenWindowMenu {
+        id: u64,
+        at: (i32, i32),
+    },
     /// a notification
     Dismiss(u32),
     /// a notification's action

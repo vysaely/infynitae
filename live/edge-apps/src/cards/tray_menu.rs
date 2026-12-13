@@ -211,6 +211,31 @@ fn node(v: zbus::OwnedVariant) -> Option<Node> {
     })
 }
 
+async fn populate_submenus(proxy: &zbus::Proxy<'_>, props: &[&str], nodes: &mut [Node], depth: u8) {
+    if depth >= 4 {
+        return;
+    }
+    for n in nodes {
+        if !n.visible || (!n.is_submenu && n.children.is_empty()) {
+            continue;
+        }
+        let _ = proxy
+            .call::<&str, (i32,), bool>("AboutToShow", &(n.id,))
+            .await;
+        if n.children.is_empty() {
+            if let Ok((_, (_, _, sub))) = proxy
+                .call::<_, _, Layout>("GetLayout", &(n.id, 1i32, props))
+                .await
+            {
+                n.children = sub.into_iter().filter_map(node).collect();
+            }
+        }
+        if !n.children.is_empty() {
+            Box::pin(populate_submenus(proxy, props, &mut n.children, depth + 1)).await;
+        }
+    }
+}
+
 fn fetch_menu(conn: &zbus::Connection, bus: &str, path: &str) -> Vec<MenuEntry> {
     zbus::block_on(async {
         let Ok(proxy) = zbus::Proxy::new(conn, bus, path, "com.canonical.dbusmenu").await else {
@@ -235,21 +260,7 @@ fn fetch_menu(conn: &zbus::Connection, bus: &str, path: &str) -> Vec<MenuEntry> 
         };
         let mut nodes: Vec<Node> = children.into_iter().filter_map(node).collect();
         // Lazy dbusmenu submenus populate only after AboutToShow(submenu_id).
-        for n in &mut nodes {
-            if n.visible && (n.is_submenu || !n.children.is_empty()) {
-                let _ = proxy
-                    .call::<&str, (i32,), bool>("AboutToShow", &(n.id,))
-                    .await;
-                if n.children.is_empty() {
-                    if let Ok((_, (_, _, sub))) = proxy
-                        .call::<_, _, Layout>("GetLayout", &(n.id, 1i32, &props[..]))
-                        .await
-                    {
-                        n.children = sub.into_iter().filter_map(node).collect();
-                    }
-                }
-            }
-        }
+        populate_submenus(&proxy, &props, &mut nodes, 0).await;
         let mut out = Vec::new();
         flatten(&nodes, 0, &mut out);
         out
@@ -471,6 +482,17 @@ impl Card for MenuCard {
                 e.enabled && !e.submenu,
                 e.checked,
             );
+            if e.submenu {
+                // Chevron aligned in the right icon column so submenu headers stay distinct from disabled leaves.
+                draw::set(cr, cx.theme.muted);
+                cr.set_line_width(1.3);
+                let cx_i = r.0 + r.2 - 18.0;
+                let cy_i = r.1 + r.3 / 2.0;
+                cr.move_to(cx_i - 3.0, cy_i - 2.0);
+                cr.line_to(cx_i, cy_i + 1.5);
+                cr.line_to(cx_i + 3.0, cy_i - 2.0);
+                let _ = cr.stroke();
+            }
             y += ui::LIST_ROW_H;
         }
     }

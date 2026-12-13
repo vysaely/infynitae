@@ -1300,6 +1300,7 @@ mod tests {
         // Open the window menu (closes panel): surface MUST keep full-screen input region
         assert!(app.shell.open_window_menu(crate::shell::WindowMenu {
             element: (1, 7),
+            toplevel: None,
             at: (400.0, 300.0),
             on_top: false,
             maximized: false,

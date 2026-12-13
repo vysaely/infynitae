@@ -307,14 +307,7 @@ impl Shell {
                     .hit_at_on(output, (x, y))
                     .and_then(|(_, hit)| wm.items().get(hit as usize).copied())
                 {
-                    self.actions.push((
-                        Action::ShellCommand(wm.command_line(action)),
-                        "window/menu".into(),
-                        "windows",
-                        &[],
-                    ));
-                    self.close_popup_menu();
-                    return true;
+                    return self.run_window_menu_action(wm, action);
                 }
             }
             return false;

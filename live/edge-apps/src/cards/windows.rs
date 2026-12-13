@@ -489,10 +489,7 @@ impl Card for WindowsCard {
                 out.push(Action::CloseWindow(win.id));
                 true
             }
-            Event::Press { hit, button, .. } => {
-                if *button != Button::Left {
-                    return false;
-                }
+            Event::Press { hit, button, at } => {
                 let Some((idx, is_close)) = decode_hit(*hit) else {
                     return false;
                 };
@@ -500,6 +497,19 @@ impl Card for WindowsCard {
                 let Some(item) = filtered.get(idx) else {
                     return false;
                 };
+                if *button == Button::Right {
+                    if let ListItem::Window(win, _) = item {
+                        out.push(Action::OpenWindowMenu {
+                            id: win.id,
+                            at: (at.0.round() as i32, at.1.round() as i32),
+                        });
+                        return true;
+                    }
+                    return false;
+                }
+                if *button != Button::Left {
+                    return false;
+                }
                 match item {
                     ListItem::Window(win, _) if is_close => {
                         out.push(Action::CloseWindow(win.id));
@@ -756,9 +766,9 @@ mod tests {
         ));
         assert_eq!(out, vec![Action::CloseWindow(20)]);
 
-        // Right click does nothing.
+        // Right click opens the window menu at the pointer.
         out.clear();
-        assert!(!c.event(
+        assert!(c.event(
             &Event::Press {
                 hit: row_hit_id,
                 button: Button::Right,
@@ -767,7 +777,13 @@ mod tests {
             &cx,
             &mut out
         ));
-        assert!(out.is_empty());
+        assert_eq!(
+            out,
+            vec![Action::OpenWindowMenu {
+                id: 20,
+                at: (row_pt.0.round() as i32, row_pt.1.round() as i32),
+            }]
+        );
     }
 
     #[test]
@@ -1048,6 +1064,37 @@ mod tests {
                 Action::ClosePanel,
             ]
         );
+
+        // Right-clicking a window row opens its context menu; right-clicking a place does nothing.
+        assert!(c.event(&Event::Text(""), &cx, &mut out));
+        out.clear();
+        assert!(c.event(
+            &Event::Press {
+                hit: hit_row(0),
+                button: Button::Right,
+                at: (120.0, 24.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert_eq!(
+            out,
+            vec![Action::OpenWindowMenu {
+                id: 10,
+                at: (120, 24),
+            }]
+        );
+        out.clear();
+        assert!(!c.event(
+            &Event::Press {
+                hit: hit_row(1),
+                button: Button::Right,
+                at: (120.0, ROW_H + 10.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert!(out.is_empty());
 
         // Filtering by chord text matches the place too.
         assert!(c.event(&Event::Text("super+f1"), &cx, &mut out));

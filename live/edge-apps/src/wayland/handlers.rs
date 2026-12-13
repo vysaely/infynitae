@@ -874,6 +874,8 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for App {
                 title: String::new(),
                 app_id: String::new(),
                 focused: false,
+                maximized: false,
+                minimized: false,
                 fullscreen: false,
                 outputs: Vec::new(),
             });
@@ -916,9 +918,16 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for App {
                         .iter()
                         .any(|&c| u32::from_ne_bytes(c) == s as u32)
                 };
-                let (active, fullscreen) = (has(S::Activated), has(S::Fullscreen));
+                let (active, maximized, minimized, fullscreen) = (
+                    has(S::Activated),
+                    has(S::Maximized),
+                    has(S::Minimized),
+                    has(S::Fullscreen),
+                );
                 if let Some(t) = t {
                     t.focused = active;
+                    t.maximized = maximized;
+                    t.minimized = minimized;
                     if t.fullscreen != fullscreen {
                         t.fullscreen = fullscreen;
                         state.fullscreen_changed = true;

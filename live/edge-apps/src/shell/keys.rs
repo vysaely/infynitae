@@ -242,14 +242,7 @@ impl Shell {
                     if let Some((action, _, _)) =
                         idx.and_then(|hit| wm.items().get(hit as usize).copied())
                     {
-                        self.actions.push((
-                            Action::ShellCommand(wm.command_line(action)),
-                            "window/menu".into(),
-                            "windows",
-                            &[],
-                        ));
-                        self.close_popup_menu();
-                        true
+                        self.run_window_menu_action(wm, action)
                     } else {
                         false
                     }

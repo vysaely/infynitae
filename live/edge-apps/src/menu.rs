@@ -24,11 +24,6 @@ pub enum MenuItem<'a> {
     Separator,
 }
 
-/// The height of a menu of `rows` rows.
-pub fn height(rows: usize) -> f64 {
-    rows as f64 * LIST_ROW_H + 2.0 * PAD
-}
-
 /// The height of a menu containing both action rows and `SEP_H` separators.
 pub fn height_items(items: &[MenuItem<'_>]) -> f64 {
     let body: f64 = items
@@ -73,38 +68,6 @@ pub fn place(at: (f64, f64), size: (f64, f64), screen: (f64, f64)) -> Rect {
         size.0,
         size.1,
     )
-}
-
-/// The rectangle of row `i` of a menu at `r`.
-pub fn row(r: Rect, i: usize) -> Rect {
-    (
-        r.0 + PAD,
-        r.1 + PAD + i as f64 * LIST_ROW_H,
-        r.2 - 2.0 * PAD,
-        LIST_ROW_H,
-    )
-}
-
-/// Draws a menu at `r` with `rows` (`(label, checked)`); row `i` is hit `i`.
-pub fn draw(cr: &cairo::Context, cx: &Cx, hits: &mut Hits, r: Rect, rows: &[(&str, bool)]) {
-    crate::draw::card(cr, cx.theme, r.0, r.1, r.2, r.3);
-    for (i, (label, checked)) in rows.iter().enumerate() {
-        let rr = row(r, i);
-        let is_close = *label == "Close";
-        if i > 0 && is_close {
-            crate::draw::set(cr, cx.theme.edge);
-            cr.rectangle(rr.0 + 4.0, rr.1, rr.2 - 8.0, 1.0);
-            let _ = cr.fill();
-        }
-        let draw_r = if i > 0 && is_close {
-            (rr.0, rr.1 + 2.0, rr.2, rr.3 - 2.0)
-        } else {
-            rr
-        };
-        crate::cards::tray_menu::draw_menu_row_styled(
-            cr, cx, hits, i as u32, draw_r, label, true, *checked, is_close,
-        );
-    }
 }
 
 /// Draws a structured menu containing action rows and `SEP_H` separators.

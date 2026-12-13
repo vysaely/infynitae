@@ -65,8 +65,8 @@ impl Shell {
                 .map(|(_, h)| h);
             let ptr = self.pointers.get(&output).copied().or(self.pointer);
             let mut hits = Hits::new(ptr, sel);
-            let rows = wm.items().map(|(_, label, checked)| (label, checked));
-            crate::menu::draw(cr, &cx, &mut hits, r, &rows);
+            let items = wm.menu_items();
+            crate::menu::draw_items(cr, &cx, &mut hits, r, &items);
             store_menu_frame(r, hits);
             return Some(r);
         }

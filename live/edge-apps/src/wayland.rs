@@ -118,6 +118,8 @@ struct Toplevel {
     title: String,
     app_id: String,
     focused: bool,
+    maximized: bool,
+    minimized: bool,
     fullscreen: bool,
     outputs: Vec<wl_output::WlOutput>,
 }
@@ -775,6 +777,34 @@ impl App {
                 Action::CloseWindow(id) => {
                     if let Some(t) = self.toplevels.iter().find(|t| t.id == id) {
                         t.handle.close();
+                    }
+                }
+                Action::WindowOp(id, op) => {
+                    if let Some(t) = self.toplevels.iter().find(|t| t.id == id) {
+                        use crate::card::WindowOp;
+                        match op {
+                            WindowOp::Minimize => t.handle.set_minimized(),
+                            WindowOp::Unminimize => t.handle.unset_minimized(),
+                            WindowOp::Maximize => t.handle.set_maximized(),
+                            WindowOp::Unmaximize => t.handle.unset_maximized(),
+                            WindowOp::Fullscreen => t.handle.set_fullscreen(None),
+                            WindowOp::Unfullscreen => t.handle.unset_fullscreen(),
+                        }
+                    }
+                }
+                Action::OpenWindowMenu { id, at } => {
+                    if let Some(t) = self.toplevels.iter().find(|t| t.id == id) {
+                        let out_id = self.shell.open_output.or_else(|| self.key_target_output());
+                        self.shell.open_window_menu_on(
+                            crate::shell::WindowMenu::for_toplevel(
+                                id,
+                                (f64::from(at.0), f64::from(at.1)),
+                                t.maximized,
+                                t.minimized,
+                                t.fullscreen,
+                            ),
+                            out_id,
+                        );
                     }
                 }
                 Action::Dismiss(id) => {

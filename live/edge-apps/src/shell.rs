@@ -304,6 +304,7 @@ struct TouchState {
 /// or `BIND_WINDOW_MENU`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowMenuAction {
+    Focus,
     KeepOnTop,
     Minimize,
     Maximize,
@@ -311,10 +312,12 @@ pub enum WindowMenuAction {
     Close,
 }
 
-/// The window menu shown at `at` for `element` (`[instance, element]`).
+/// The window menu shown at `at` for either a compositor element (`toplevel: None`) or a panel
+/// window-list toplevel (`toplevel: Some((id, minimized))`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowMenu {
     pub element: (u64, u64),
+    pub toplevel: Option<(u64, bool)>,
     pub at: (f64, f64),
     pub on_top: bool,
     pub maximized: bool,
@@ -322,11 +325,38 @@ pub struct WindowMenu {
 }
 
 impl WindowMenu {
+    pub fn for_toplevel(
+        id: u64,
+        at: (f64, f64),
+        maximized: bool,
+        minimized: bool,
+        fullscreen: bool,
+    ) -> Self {
+        Self {
+            element: (0, 0),
+            toplevel: Some((id, minimized)),
+            at,
+            on_top: false,
+            maximized,
+            fullscreen,
+        }
+    }
+
     /// The menu's items in order: `(action, label, checked)`.
     pub fn items(&self) -> [(WindowMenuAction, &'static str, bool); 5] {
+        let first = if self.toplevel.is_some() {
+            (WindowMenuAction::Focus, "Focus", false)
+        } else {
+            (WindowMenuAction::KeepOnTop, "Keep on top", self.on_top)
+        };
+        let min_label = if self.toplevel.is_some_and(|(_, minimized)| minimized) {
+            "Unminimize"
+        } else {
+            "Minimize"
+        };
         [
-            (WindowMenuAction::KeepOnTop, "Keep on top", self.on_top),
-            (WindowMenuAction::Minimize, "Minimize", false),
+            first,
+            (WindowMenuAction::Minimize, min_label, false),
             (
                 WindowMenuAction::Maximize,
                 if self.maximized {
@@ -341,10 +371,34 @@ impl WindowMenu {
         ]
     }
 
+    /// Structured menu rows with a real `SEP_H` separator before `Close` (`danger: true`).
+    pub fn menu_items(&self) -> [crate::menu::MenuItem<'static>; 6] {
+        use crate::menu::MenuItem;
+        let items = self.items();
+        let row =
+            |(action, label, checked): (WindowMenuAction, &'static str, bool)| MenuItem::Action {
+                label,
+                checked,
+                enabled: true,
+                danger: action == WindowMenuAction::Close,
+            };
+        [
+            row(items[0]),
+            row(items[1]),
+            row(items[2]),
+            row(items[3]),
+            MenuItem::Separator,
+            row(items[4]),
+        ]
+    }
+
     /// The shell IPC command line for `action` on `self.element`.
     pub fn command_line(&self, action: WindowMenuAction) -> String {
         let (inst, elem) = self.element;
         match action {
+            WindowMenuAction::Focus => {
+                format!("{{\"id\":1,\"cmd\":\"focus\",\"element\":[{inst},{elem}]}}\n")
+            }
             WindowMenuAction::KeepOnTop => format!(
                 "{{\"id\":1,\"cmd\":\"keep_on_top\",\"element\":[{inst},{elem}],\"on\":{}}}\n",
                 !self.on_top
@@ -370,6 +424,7 @@ impl WindowMenu {
     pub fn from_render_env(raw: &str) -> Self {
         let mut wm = Self {
             element: (1, 1),
+            toplevel: None,
             at: (200.0, 200.0),
             on_top: true,
             maximized: false,
@@ -581,6 +636,7 @@ pub fn parse_window_menu_event(line: &str) -> Option<WindowMenu> {
     let (x_s, y_s) = pair("position")?;
     Some(WindowMenu {
         element: (inst_s.parse().ok()?, elem_s.parse().ok()?),
+        toplevel: None,
         at: (x_s.parse().ok()?, y_s.parse().ok()?),
         on_top: bool_of("on_top"),
         maximized: bool_of("maximized"),
@@ -1159,6 +1215,53 @@ impl Shell {
         true
     }
 
+    /// Runs one action from `wm` (IPC command for compositor element, foreign-toplevel action for
+    /// panel window-list row) and closes the popup menu.
+    pub fn run_window_menu_action(&mut self, wm: WindowMenu, action: WindowMenuAction) -> bool {
+        if let Some((id, minimized)) = wm.toplevel {
+            let act = match action {
+                WindowMenuAction::Focus => Action::Focus(id),
+                WindowMenuAction::Minimize => Action::WindowOp(
+                    id,
+                    if minimized {
+                        crate::card::WindowOp::Unminimize
+                    } else {
+                        crate::card::WindowOp::Minimize
+                    },
+                ),
+                WindowMenuAction::Maximize => Action::WindowOp(
+                    id,
+                    if wm.maximized {
+                        crate::card::WindowOp::Unmaximize
+                    } else {
+                        crate::card::WindowOp::Maximize
+                    },
+                ),
+                WindowMenuAction::Fullscreen => Action::WindowOp(
+                    id,
+                    if wm.fullscreen {
+                        crate::card::WindowOp::Unfullscreen
+                    } else {
+                        crate::card::WindowOp::Fullscreen
+                    },
+                ),
+                WindowMenuAction::Close => Action::CloseWindow(id),
+                WindowMenuAction::KeepOnTop => return false,
+            };
+            self.actions
+                .push((act, "window/menu".into(), "windows", &[]));
+        } else {
+            self.actions.push((
+                Action::ShellCommand(wm.command_line(action)),
+                "window/menu".into(),
+                "windows",
+                &[],
+            ));
+        }
+        self.close_popup_menu();
+        true
+    }
+
     /// Runs a desktop menu action and closes the desktop menu.
     pub fn run_desktop_action(&mut self, action: DesktopMenuAction) -> bool {
         let out = self.menu_output.or(self.last_output);
@@ -1290,7 +1393,11 @@ impl Shell {
     /// The window menu's card rectangle, flipped at the screen's edges.
     pub fn window_menu_rect(&self, w: f64, h: f64) -> Option<Rect> {
         let wm = self.window_menu?;
-        let size = (crate::menu::WIDTH, crate::menu::height(wm.items().len()));
+        let items = wm.menu_items();
+        let size = (
+            crate::menu::width_items(&items),
+            crate::menu::height_items(&items),
+        );
         Some(crate::menu::place(wm.at, size, (w, h)))
     }
 
@@ -2678,7 +2785,7 @@ mod tests {
         assert!(sh.active());
         frame(&sh);
         let dump = crate::boxes::text(&sh, 1920.0, 1080.0);
-        assert!(dump.contains("windowmenu 320 180 180 172\n"));
+        assert!(dump.contains("windowmenu 320 180 180 181\n"));
         assert!(dump.contains("hit window/menu 0 "));
         assert!(dump.contains("hit window/menu 4 "));
 
@@ -2745,8 +2852,62 @@ mod tests {
         });
         assert_eq!(
             sh.window_menu_rect(1920.0, 1080.0),
-            Some((1730.0, 898.0, 180.0, 172.0))
+            Some((1730.0, 889.0, 180.0, 181.0))
         );
+    }
+
+    #[test]
+    fn desktop_menu_text_menu_and_panel_window_menu_work_with_keys_and_clicks() {
+        let mut sh = Shell::new(Config::from_text(""), Vec::new());
+
+        // Desktop menu opens at pointer, clamps at screen edges, runs action on Enter/Space/click
+        let (dm, out_name) =
+            parse_desktop_menu_event(r#"{"event":"desktop_menu","position":[1900,1060],"output":"Virtual-1","generation":2}"#)
+                .expect("parsed desktop_menu event");
+        assert_eq!(out_name.as_deref(), Some("Virtual-1"));
+        assert!(sh.open_desktop_menu_on(dm, None));
+        let dr = sh.desktop_menu_rect(1920.0, 1080.0).unwrap();
+        assert!(dr.0 + dr.2 <= 1920.0 - 4.0 && dr.1 + dr.3 <= 1080.0 - 4.0);
+        assert!(sh.key(Key::Char('s'))); // "Screenshot"
+        assert!(sh.key(Key::Char(' ')));
+        assert!(!sh.active());
+        assert!(
+            matches!(&std::mem::take(&mut sh.actions)[0].0, Action::RunBackground(c) if c.contains("region-screenshot"))
+        );
+
+        // Panel window-list right-click menu dispatches foreign-toplevel WindowOp / CloseWindow
+        let wm_top = WindowMenu::for_toplevel(9, (300.0, 200.0), true, false, false);
+        assert!(sh.open_window_menu(wm_top));
+        assert!(sh.key(Key::Char('r'))); // "Restore"
+        assert!(sh.key(Key::Char(' ')));
+        assert!(!sh.active());
+        assert_eq!(
+            std::mem::take(&mut sh.actions)[0].0,
+            Action::WindowOp(9, crate::card::WindowOp::Unmaximize)
+        );
+        assert!(sh.open_window_menu(wm_top));
+        assert!(sh.key(Key::Char('c'))); // "Close"
+        assert!(sh.key(Key::Enter));
+        assert_eq!(std::mem::take(&mut sh.actions)[0].0, Action::CloseWindow(9));
+
+        // Text menu on ask --text: Clear empties buffer without closing ask
+        sh.ask.ask = crate::ask::AskState::from_render_spec("text:Name", None, None);
+        sh.ask.ask.buf = "hello".into();
+        assert!(sh.open_text_menu_on(
+            TextMenu {
+                at: (400.0, 400.0),
+                target: TextMenuTarget::Ask,
+                has_text: true,
+                secret: false,
+            },
+            None,
+        ));
+        assert!(sh.key(Key::Char('c'))); // "Copy"
+        assert!(sh.key(Key::Char('c'))); // "Clear"
+        assert!(sh.key(Key::Enter));
+        assert!(sh.text_menu.is_none());
+        assert!(sh.ask.ask.on);
+        assert!(sh.ask.ask.buf.is_empty());
     }
 
     #[test]
