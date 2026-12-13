@@ -83,7 +83,13 @@ notify_toast() {
     title="$1"
     msg="$2"
     if command -v notify-send >/dev/null 2>&1; then
-        notify-send -a "Infynitae" -u low -h string:x-canonical-private-synchronous:recorder -t 2000 "$title" "$msg" 2>/dev/null || true
+        notify-send -a "Infynitae" -u low -h int:transient:1 -h string:x-canonical-private-synchronous:recorder -t 2000 "$title" "$msg" 2>/dev/null || true
+    fi
+}
+
+notify_err() {
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Infynitae" "$1" "${2:-}" 2>/dev/null || true
     fi
 }
 
@@ -403,6 +409,7 @@ start_replay_engine() {
 
     if ! GEOM=$(detect_screen_geometry); then
         echo "[infynitae-recorder] Could not read the screen size from the compositor; not recording" >&2
+        notify_err "Recording could not start" "Could not read the screen size from the compositor."
         return 1
     fi
     V_PIPELINE=$(detect_encoder_pipeline)
@@ -476,6 +483,7 @@ save_replay_clip() {
     if [ ! -d "$REPLAY_DIR" ]; then
         notify_toast "The replay is off" "Turn it on in Settings, Screenshots and recording"
         echo "Error: Replay directory $REPLAY_DIR does not exist" >&2
+        notify_err "No replay buffer running" "Turn on Replay in Settings or start the recorder first."
         return 1
     fi
 
@@ -489,6 +497,7 @@ save_replay_clip() {
     if [ -z "$CHUNKS" ]; then
         notify_toast "Nothing to save yet" "The replay started a moment ago. Try again in a few seconds."
         echo "Error: No chunks found in $REPLAY_DIR" >&2
+        notify_err "No replay clip ready yet" "Wait a few seconds for the buffer to record."
         return 1
     fi
 
@@ -544,6 +553,7 @@ start_recording() {
 
     if ! GEOM=$(detect_screen_geometry); then
         echo "[infynitae-recorder] Could not read the screen size from the compositor; not recording" >&2
+        notify_err "Recording could not start" "Could not read the screen size from the compositor."
         return 1
     fi
     V_PIPELINE=$(detect_encoder_pipeline)

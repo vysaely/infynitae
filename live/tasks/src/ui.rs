@@ -377,7 +377,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                 } else {
                     look.hover_fill()
                 };
-                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.corners, fill);
+                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.small_radius, fill);
             }
             let color = if on { look.accent_text } else { look.text };
             p.text(
@@ -389,7 +389,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                 tab.title(),
             );
             let (hint, alert) = tab_hint(state, facts, tab);
-            let hint_color = if alert { look.accent_text } else { look.muted };
+            let hint_color = if alert { look.alert } else { look.muted };
             p.right(PAD + NAV_W - 12.0, y + 8.0, SIZE_SMALL, hint_color, &hint);
             p.hits.add(PAD, y, NAV_W, LINE_H, Hit::Tab(tab));
             y += LINE_H;
@@ -1417,7 +1417,7 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             &e.name,
         );
         let note_color = if e.alert {
-            look.accent_text
+            look.alert
         } else {
             look.muted
         };
@@ -1462,9 +1462,9 @@ fn name_and_note(p: &Paint, x: f64, y: f64, w: f64, name: &str, note: &str, colo
 fn row_light(p: &Paint, x: f64, y: f64, w: f64, h: f64, on: bool) {
     let look = p.look;
     if on {
-        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.chosen_fill());
+        draw::fill_round_rect(p.cr, x, y, w, h, look.small_radius, look.chosen_fill());
     } else if p.hovered(x, y, w, h) {
-        draw::fill_round_rect(p.cr, x, y, w, h, look.corners, look.hover_fill());
+        draw::fill_round_rect(p.cr, x, y, w, h, look.small_radius, look.hover_fill());
     }
 }
 

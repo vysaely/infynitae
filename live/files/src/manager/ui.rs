@@ -2450,7 +2450,10 @@ fn draw_properties_card(
     hover_pos: Option<(f64, f64)>,
     hits: &mut ManagerLayoutHits,
 ) {
-    // Clicking outside closes the modal card.
+    // Dimmed modal backdrop; clicking outside closes the card.
+    draw::set(cr, look.card.alpha(0.45));
+    cr.rectangle(0.0, 0.0, win_w, win_h);
+    let _ = cr.fill();
     hits.push(
         Rect::new(0.0, 0.0, win_w, win_h),
         ManagerHit::ModalBackdrop,

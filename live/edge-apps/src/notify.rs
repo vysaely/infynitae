@@ -124,11 +124,15 @@ pub struct Osd {
     pub until: Instant,
 }
 
-/// Synchronous notifications with a value hint (or volume/brightness tags such as `launch.sh` mute)
-/// render as the bottom-centre OSD instead of a notification pop-up or history entry.
+/// Synchronous notifications with a value hint (or volume/brightness/mic tags such as `launch.sh`
+/// mute) render as the bottom-centre OSD instead of a notification pop-up or history entry.
 pub fn is_osd_note(note: &Note) -> bool {
     note.sync.is_some()
-        && (note.value.is_some() || matches!(note.sync.as_deref(), Some("volume" | "brightness")))
+        && (note.value.is_some()
+            || matches!(
+                note.sync.as_deref(),
+                Some("volume" | "brightness" | "mic" | "microphone")
+            ))
 }
 
 fn contains_word_ci(haystack: &str, word: &str) -> bool {
@@ -153,7 +157,17 @@ fn first_percent(text: &str) -> Option<i32> {
 fn osd_from_note(note: Note, until: Instant) -> Osd {
     let muted = contains_word_ci(&note.summary, "muted");
     let sync_tag = note.sync.as_deref().unwrap_or("");
-    let label = if muted {
+    let is_mic = sync_tag.eq_ignore_ascii_case("mic")
+        || sync_tag.eq_ignore_ascii_case("microphone")
+        || contains_word_ci(&note.summary, "mic")
+        || contains_word_ci(&note.summary, "microphone");
+    let label = if is_mic {
+        if muted {
+            "Mic muted".to_string()
+        } else {
+            "Microphone".to_string()
+        }
+    } else if muted {
         "Muted".to_string()
     } else if sync_tag.eq_ignore_ascii_case("brightness")
         || contains_word_ci(&note.summary, "brightness")
@@ -181,7 +195,7 @@ fn osd_from_note(note: Note, until: Instant) -> Osd {
     } else {
         note.value
             .or_else(|| first_percent(&note.summary))
-            .unwrap_or(0)
+            .unwrap_or(if is_mic { 100 } else { 0 })
             .clamp(0, 100)
     };
     Osd {
@@ -337,14 +351,84 @@ pub fn sanitize_inline_text_with_home(src: &str, home: Option<&str>) -> String {
     out
 }
 
-/// One line of text from a sender: control characters as spaces, trimmed (`sanitize_inline_text`).
-pub fn clean_line(s: &str) -> String {
-    sanitize_inline_text(s)
+/// Strips the Desktop Notifications 1.2 markup subset (`<b>`, `<i>`, `<u>`, `<a>`, `<br>`, `<img>`)
+/// and decodes XML entities so senders that escape for Pango/mako display plain text cleanly.
+fn decode_markup(src: &str) -> String {
+    let mut stripped = String::with_capacity(src.len());
+    let mut rest = src;
+    while !rest.is_empty() {
+        if rest.starts_with('<') {
+            if let Some(end) = rest.find('>') {
+                let raw = &rest[1..end];
+                let is_tag = if let Some(closing) = raw.strip_prefix('/') {
+                    matches!(
+                        closing.to_ascii_lowercase().as_str(),
+                        "b" | "i" | "u" | "a"
+                    )
+                } else {
+                    let lc = raw.to_ascii_lowercase();
+                    matches!(lc.as_str(), "b" | "i" | "u" | "a" | "br" | "br/" | "br /")
+                        || ((lc.starts_with("a ") || lc.starts_with("img ")) && raw.contains('='))
+                };
+                if is_tag {
+                    if raw.to_ascii_lowercase().starts_with("br") {
+                        stripped.push('\n');
+                    }
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        stripped.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+
+    let mut out = String::with_capacity(stripped.len());
+    let mut s = stripped.as_str();
+    while !s.is_empty() {
+        if s.starts_with('&') {
+            if let Some(semi) = s[1..].find(';').filter(|&i| i <= 10) {
+                let ent = &s[1..=semi];
+                let decoded = match ent {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                        u32::from_str_radix(&ent[2..], 16)
+                            .ok()
+                            .and_then(char::from_u32)
+                    }
+                    _ if ent.starts_with('#') => {
+                        ent[1..].parse::<u32>().ok().and_then(char::from_u32)
+                    }
+                    _ => None,
+                };
+                if let Some(c) = decoded {
+                    out.push(c);
+                    s = &s[semi + 2..];
+                    continue;
+                }
+            }
+        }
+        let ch = s.chars().next().unwrap();
+        out.push(ch);
+        s = &s[ch.len_utf8()..];
+    }
+    out
 }
 
-/// A body: its lines cleaned, empty ones dropped, at most 1000 characters.
+/// One line of text from a sender: markup/entities decoded, control characters as spaces, trimmed.
+pub fn clean_line(s: &str) -> String {
+    sanitize_inline_text(&decode_markup(s))
+}
+
+/// A body: markup/entities decoded, lines cleaned, empty ones dropped, at most 1000 characters.
 pub fn clean_body(s: &str) -> String {
-    let lines: Vec<String> = s
+    let decoded = decode_markup(s);
+    let lines: Vec<String> = decoded
         .lines()
         .map(sanitize_inline_text)
         .filter(|l| !l.is_empty())
@@ -871,9 +955,9 @@ fn draw_one(
     let (x, y, w, h) = r;
     draw::card(cr, th, x, y, w, h);
     if note.urgency >= 2 {
-        // critical: a thin accent line along its left edge inside the card
+        // critical: a thin alert line along its left edge inside the card
         draw::round_rect(cr, x + 6.0, y + 12.0, 3.0, h - 24.0, 1.5);
-        draw::set(cr, th.accent);
+        draw::set(cr, th.alert);
         let _ = cr.fill();
     }
     let tx = x + PAD_X;
@@ -1471,6 +1555,64 @@ mod tests {
         // control characters dropped (sanitize_inline_text), empty lines gone
         assert_eq!(clean_body("a\u{7}b\n\n  c  \n"), "ab\nc");
         assert!(clean_body(&"x".repeat(2000)).chars().count() <= 1000);
+    }
+
+    #[test]
+    fn xml_entities_and_basic_markup_are_decoded() {
+        assert_eq!(
+            clean_line("Work &amp; Photos &lt;USB&gt;"),
+            "Work & Photos <USB>"
+        );
+        assert_eq!(
+            clean_body("<b>Disk</b> is &quot;96%&quot; full<br/>Free space &apos;now&apos;"),
+            "Disk is \"96%\" full\nFree space 'now'"
+        );
+        // Plain angle brackets and ampersands outside known markup stay untouched
+        assert_eq!(clean_line("a < b & c > d"), "a < b & c > d");
+    }
+
+    #[test]
+    fn critical_notification_bar_uses_alert_colour() {
+        let mut n = Notify::default();
+        let t0 = Instant::now();
+        let mut crit = note(1);
+        crit.urgency = 2;
+        n.receive(crit, t0, Quiet::No);
+        let th = Theme::from_config(&crate::config::Config::from_text("ACCENT=\"#3366ff\"\n"));
+        let w = 420.0;
+        let (_, r) = layout(&n, w)[0];
+        let mut surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 420, 240).unwrap();
+        {
+            let cr = Context::new(&surf).unwrap();
+            draw(&cr, &th, &n, w, false, None, t0 + Duration::from_secs(1));
+        }
+        surf.flush();
+        let stride = surf.stride() as usize;
+        let data = surf.data().unwrap();
+        let px_x = (r.0 + 7.5) as usize;
+        let px_y = (r.1 + 24.0) as usize;
+        let off = px_y * stride + px_x * 4;
+        // ARGB32 on little-endian is BGRA bytes
+        let (b, _g, red) = (data[off], data[off + 1], data[off + 2]);
+        assert!(
+            red > b + 40,
+            "critical left bar must use alert red, not accent blue (r={red}, b={b})"
+        );
+    }
+
+    #[test]
+    fn mic_sync_tag_routes_to_osd() {
+        let mut n = Notify::default();
+        let t0 = Instant::now();
+        let mut mic = note(1);
+        mic.sync = Some("mic".into());
+        mic.summary = "Microphone muted".into();
+        assert!(n.receive(mic, t0, Quiet::No));
+        assert!(n.popups.is_empty());
+        assert!(n.history.is_empty());
+        let osd = n.osd.as_ref().expect("mic mute should open OSD");
+        assert!(osd.muted);
+        assert_eq!(osd.label, "Mic muted");
     }
 
     #[test]

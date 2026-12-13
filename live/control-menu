@@ -21,7 +21,32 @@ TERM_BIN="${TERMINAL:-auto}"
 done
 
 have() { command -v "$1" >/dev/null 2>&1; }
-pick() { printf '%s\n' "$@" | $PICKER; }
+# Prefer the running edge's ask card when MENU_PICKER is unset; fall back to fuzzel.
+edge_ask_bin() {
+    [ -z "${MENU_PICKER:-}" ] || return 1
+    [ -n "${XDG_RUNTIME_DIR:-}" ] || return 1
+    cat "$XDG_RUNTIME_DIR/infynitae-edge.features" "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask || return 1
+    for _c in "$HOME/.local/bin/infynitae-edge" "$(command -v infynitae-edge 2>/dev/null || true)"; do
+        [ -n "$_c" ] && [ -x "$_c" ] && { printf '%s\n' "$_c"; return 0; }
+    done
+    return 1
+}
+run_picker() {
+    _title="${1:-Choose}"
+    _items=$(cat)
+    if _eb=$(edge_ask_bin); then
+        _rc=0
+        _ans=$(printf '%s\n' "$_items" | "$_eb" ask "$_title") || _rc=$?
+        if [ "$_rc" -eq 0 ]; then
+            printf '%s\n' "$_ans"
+            return 0
+        elif [ "$_rc" -eq 1 ]; then
+            return 1
+        fi
+    fi
+    printf '%s\n' "$_items" | $PICKER
+}
+pick() { printf '%s\n' "$@" | run_picker "Control menu"; }
 # Show column 1 of tab-separated rows (after any fixed header lines) in $PICKER; sets
 # PICKED to the raw choice and PICKED_ROW to the matched row (returns 1 if cancelled or extra).
 pick_row() {
@@ -30,7 +55,7 @@ pick_row() {
     PICKED=$( {
         [ "$#" -gt 0 ] && printf '%s\n' "$@"
         [ -n "$_rows" ] && printf '%s\n' "$_rows" | cut -f1
-    } | $PICKER)
+    } | run_picker "Control menu")
     [ -z "$PICKED" ] && return 1
     for _extra in "$@"; do
         [ "$PICKED" = "$_extra" ] && return 1
@@ -78,10 +103,19 @@ wifi_menu() {
         if nmcli -t -f NAME connection show | grep -qxF -- "$ssid"; then
             nmcli connection up id "$ssid" >/dev/null 2>&1 && note "Connected" "$ssid" || note "Could not connect" "$ssid"
         elif [ "$secured" = 1 ]; then
-            case "$PICKER" in
-                fuzzel*) pass=$(printf '' | fuzzel --dmenu --password --prompt "Password for $ssid: ") ;;
-                *) in_terminal nmcli --ask dev wifi connect "$ssid" ;;
-            esac
+            pass=""
+            if _eb=$(edge_ask_bin); then
+                _rc=0
+                pass=$("$_eb" ask --secret "Password for $ssid") || _rc=$?
+                [ "$_rc" -eq 1 ] && return
+                [ "$_rc" -ne 0 ] && pass=""
+            fi
+            if [ -z "$pass" ]; then
+                case "$PICKER" in
+                    fuzzel*) pass=$(printf '' | fuzzel --dmenu --password --prompt "Password for $ssid: ") ;;
+                    *) in_terminal nmcli --ask dev wifi connect "$ssid" ;;
+                esac
+            fi
             [ -z "$pass" ] && return
             nmcli dev wifi connect "$ssid" password "$pass" >/dev/null 2>&1 \
                 && note "Connected" "$ssid" || note "Could not connect" "$ssid"

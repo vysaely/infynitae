@@ -65,6 +65,20 @@ impl Core {
         Some((view, pointer))
     }
 
+    /// Centred anchor in the usable view for a system password/keyring prompt (`is_system_prompt`).
+    pub(crate) fn system_prompt_anchor(&self, tree: &SurfaceTree) -> Option<CanvasPoint> {
+        let view = self.usable_view()?;
+        let g = tree.geometry;
+        let w = i64::from(g.size.w.max(0));
+        let h = i64::from(g.size.h.max(0));
+        let x = keep_in_range((view.0 + view.2) / 2 - w / 2, w, view.0, view.2);
+        let y = keep_in_range((view.1 + view.3) / 2 - h / 2, h, view.1, view.3);
+        Some(CanvasPoint {
+            x: x - i64::from(g.loc.x),
+            y: y - i64::from(g.loc.y),
+        })
+    }
+
     /// A window that opened larger than its room and was offered the room (the adapter's fit,
     /// `fit_opening_window`) is placed again as if it had opened at that size (F-PLACE-1): its
     /// first place was chosen for a size it never keeps, and would leave the fitted window off
@@ -154,7 +168,10 @@ impl Core {
         }
         let at = self.first_map_spot(id, tree)?;
         // `center` asks for every window in the middle of the view, stacked: the rule is off there
-        if self.is_notification(id) || self.placement == PlacementPolicy::CentredInView {
+        if self.is_notification(id)
+            || self.is_system_prompt(id)
+            || self.placement == PlacementPolicy::CentredInView
+        {
             return Some(at);
         }
         let size = (
@@ -172,7 +189,11 @@ impl Core {
     /// fullscreen window, a notification and a window kept above are left alone.
     pub(crate) fn bring_into_view_now(&mut self, id: ElementId) {
         const SEEN: f64 = 0.6;
-        if self.fullscreen_of(id).is_some() || self.is_notification(id) || self.stage.is_above(id) {
+        if self.fullscreen_of(id).is_some()
+            || self.is_notification(id)
+            || self.is_system_prompt(id)
+            || self.stage.is_above(id)
+        {
             return;
         }
         let (Some(at), Some(tree), Some((x0, y0, x1, y1))) = (
@@ -242,6 +263,9 @@ impl Core {
         // an app's notification: the view's bottom right corner, above the ones already there
         if self.is_notification(id) {
             return self.notification_anchor(id, tree);
+        }
+        if self.is_system_prompt(id) {
+            return self.system_prompt_anchor(tree);
         }
         // a child window (xdg_toplevel.set_parent: dialogs, an app's second window) opens centred
         // over its mapped parent's window geometry, whatever the policy and whatever its size, kept
@@ -414,6 +438,7 @@ impl Core {
         if self.fullscreen_of(id).is_some()
             || self.stage.is_above(id)
             || self.is_notification(id)
+            || self.is_system_prompt(id)
             || self.placement == PlacementPolicy::CentredInView
         {
             return None;
@@ -1613,6 +1638,27 @@ mod tests {
             assert!(
                 wholly_on(s, 1920.0),
                 "B at screen {s:?} once the camera stopped"
+            );
+        }
+
+        #[test]
+        fn system_prompt_opens_centred_over_existing_window() {
+            let Desk { mut c, .. } = desk(1.0, (0, 0));
+            // Existing terminal occupies the centre of the 1920x1080 view
+            let _term = open(&mut c, 1, 800, 600);
+            // System password prompt opens with app_id "infynitae-polkit"
+            let id = c.toplevel_created();
+            c.toplevel_metadata(id, Some("Password needed"), Some("infynitae-polkit"))
+                .unwrap();
+            c.toplevel_committed(id, win(2, 360, 260, false)).unwrap();
+            c.toplevel_committed(id, win(2, 360, 260, true)).unwrap();
+            let a = c.stage().anchor(id).unwrap();
+            let s = on_screen(&c, (a.x, a.y, a.x + 360, a.y + 260));
+            let cx = (s.0 + s.2) / 2.0;
+            let cy = (s.1 + s.3) / 2.0;
+            assert!(
+                (cx - 960.0).abs() <= 2.0 && (cy - 540.0).abs() <= 2.0,
+                "polkit prompt must centre on screen, got {s:?} (centre {cx},{cy})"
             );
         }
 

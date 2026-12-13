@@ -41,7 +41,8 @@ pub const FEATURES_FILE: &str = "infynitae-edge.features";
 pub const ASK_PIPE_PREFIX: &str = "infynitae-edge-rs.ask.";
 pub const ASK_CANCEL_FILE: &str = "infynitae-edge-rs.ask-cancel";
 
-pub const ASK_MAX: usize = 12;
+pub const ASK_MAX: usize = 64;
+pub const VISIBLE_ROWS: usize = 10;
 pub const MAX_TITLE_BYTES: usize = 159;
 pub const MAX_ITEM_BYTES: usize = 159;
 pub const MAX_TEXT_BYTES: usize = 255;
@@ -51,8 +52,10 @@ pub const CARD_MAX_W: f64 = 460.0;
 pub const TITLE_H: f64 = 28.0;
 pub const ROW_H: f64 = 32.0;
 pub const FIELD_H: f64 = 38.0;
-pub const HINT_GAP: f64 = 8.0;
-pub const HINT_H: f64 = 18.0;
+pub const BTN_GAP: f64 = 14.0;
+pub const BTN_H: f64 = 32.0;
+pub const BTN_W: f64 = 92.0;
+pub const BTN_SPACING: f64 = 8.0;
 
 pub const DEFAULT_RENDER_ASK: &str = "Format Type-C 119.5G (sdf) as|exFAT: every computer, phone and console|FAT32: every device, but no file over 4 GB|ext4: Linux only";
 
@@ -598,6 +601,12 @@ pub fn valid_reply_fifo_with_prefix(reply: &str, expected_prefix: &str, expected
     (meta.file_type().is_fifo() || meta.file_type().is_socket()) && meta.uid() == expected_uid
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskButton {
+    Cancel,
+    Confirm,
+}
+
 /// Active question state inside the edge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AskState {
@@ -607,6 +616,10 @@ pub struct AskState {
     pub title: String,
     pub items: Vec<String>,
     pub sel: usize,
+    /// First visible choice row when `items.len() > VISIBLE_ROWS`.
+    pub scroll: usize,
+    /// Hovered button in text/secret mode.
+    pub hover_btn: Option<AskButton>,
     /// where the pointer was last reported over the question (rounded): the selection follows the
     /// pointer only when it moves. The compositor also reports a pointer that did not move, which
     /// put the selection back under a resting mouse right after an arrow key.
@@ -630,6 +643,8 @@ impl AskState {
         self.items.clear();
         self.buf.clear();
         self.sel = 0;
+        self.scroll = 0;
+        self.hover_btn = None;
         self.hover_at = None;
         self.pid = None;
     }
@@ -643,9 +658,39 @@ impl AskState {
         self.buf = req.start;
         self.items = req.items;
         self.sel = 0;
+        self.scroll = 0;
+        self.hover_btn = None;
         self.pid = req.pid;
         self.conn_fd = fd.or(req.conn_fd.take());
         self.on = true;
+    }
+
+    pub fn ensure_visible(&mut self) {
+        if self.items.len() <= VISIBLE_ROWS {
+            self.scroll = 0;
+            return;
+        }
+        if self.sel < self.scroll {
+            self.scroll = self.sel;
+        } else if self.sel >= self.scroll + VISIBLE_ROWS {
+            self.scroll = self.sel + 1 - VISIBLE_ROWS;
+        }
+        let max_scroll = self.items.len().saturating_sub(VISIBLE_ROWS);
+        self.scroll = self.scroll.min(max_scroll);
+    }
+
+    pub fn scroll_by(&mut self, delta: i32) -> bool {
+        if self.text || self.items.len() <= VISIBLE_ROWS || delta == 0 {
+            return false;
+        }
+        let max_scroll = self.items.len().saturating_sub(VISIBLE_ROWS);
+        let next = (self.scroll as isize + delta as isize).clamp(0, max_scroll as isize) as usize;
+        if next != self.scroll {
+            self.scroll = next;
+            true
+        } else {
+            false
+        }
     }
 
     pub fn advance_queue(&mut self) -> bool {
@@ -717,20 +762,24 @@ impl AskState {
         } else {
             sel_raw.min(items.len() - 1)
         };
-        Self {
+        let mut state = Self {
             on: true,
             text,
             secret,
             title,
             items,
             sel,
+            scroll: 0,
+            hover_btn: None,
             hover_at: None,
             buf,
             reply: String::new(),
             conn_fd: None,
             pid: None,
             queue: Vec::new(),
-        }
+        };
+        state.ensure_visible();
+        state
     }
 
     /// Populates `self` from `INFYNITAE_EDGE_RENDER_ASK`, `INFYNITAE_EDGE_RENDER_SEARCH`, and
@@ -750,14 +799,39 @@ impl AskState {
     pub fn geometry(&self, w: f64, h: f64) -> Rect {
         let card_w = (w - 32.0).clamp(0.0, CARD_MAX_W);
         let body_h = if self.text {
-            FIELD_H + HINT_GAP + HINT_H
+            FIELD_H + BTN_GAP + BTN_H
         } else {
-            (self.items.len() as f64) * ROW_H
+            (self.items.len().min(VISIBLE_ROWS) as f64) * ROW_H
         };
         let card_h = 2.0 * PAD_Y + TITLE_H + body_h;
         let gx = ((w - card_w) / 2.0).round();
         let gy = (h * 0.3 - card_h / 2.0).max(16.0).round();
         (gx, gy, card_w, card_h)
+    }
+
+    /// Returns `(cancel_rect, confirm_rect)` in text/secret mode.
+    pub fn button_rects(&self, w: f64, h: f64) -> Option<(Rect, Rect)> {
+        if !self.text {
+            return None;
+        }
+        let (gx, gy, gw, _) = self.geometry(w, h);
+        let by = gy + PAD_Y + TITLE_H + FIELD_H + BTN_GAP;
+        let confirm_x = (gx + gw - PAD_X - BTN_W).max(gx + PAD_X);
+        let cancel_x = (confirm_x - BTN_SPACING - BTN_W).max(gx + PAD_X);
+        Some(((cancel_x, by, BTN_W, BTN_H), (confirm_x, by, BTN_W, BTN_H)))
+    }
+
+    /// Returns the button under `(x, y)` in text/secret mode, if any.
+    pub fn button_at(&self, w: f64, h: f64, x: f64, y: f64) -> Option<AskButton> {
+        let (cancel, confirm) = self.button_rects(w, h)?;
+        let inside = |r: Rect| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        if inside(confirm) {
+            Some(AskButton::Confirm)
+        } else if inside(cancel) {
+            Some(AskButton::Cancel)
+        } else {
+            None
+        }
     }
 
     /// Returns the choice row index at `(x, y)` on a screen of size `w x h`, or `None`.
@@ -767,15 +841,16 @@ impl AskState {
         }
         let (gx, gy, gw, _) = self.geometry(w, h);
         let top = gy + PAD_Y + TITLE_H;
+        let visible = self.items.len().min(VISIBLE_ROWS);
         if x < gx + PAD_X - 8.0 || x > gx + gw - (PAD_X - 8.0) || y < top {
             return None;
         }
-        let idx = ((y - top) / ROW_H).floor() as isize;
-        if idx >= 0 && (idx as usize) < self.items.len() {
-            Some(idx as usize)
-        } else {
-            None
+        let vis_idx = ((y - top) / ROW_H).floor() as isize;
+        if vis_idx < 0 || (vis_idx as usize) >= visible {
+            return None;
         }
+        let idx = self.scroll + vis_idx as usize;
+        (idx < self.items.len()).then_some(idx)
     }
 }
 
@@ -979,24 +1054,58 @@ pub fn key(world: &mut World, keysym: u32, ch: Option<char>) -> bool {
         if n == 0 {
             return false;
         }
+        if keysym == 0x20 || ch == Some(' ') {
+            if let Some(ans) = world.ask.items.get(world.ask.sel).cloned() {
+                answer(world, Some(&ans));
+                return true;
+            }
+            return false;
+        }
         match keysym {
             0xff52 | 0xff51 | 0xfe20 => {
                 world.ask.sel = (world.ask.sel + n - 1) % n;
+                world.ask.ensure_visible();
                 return true;
             }
             0xff54 | 0xff53 | 0xff09 => {
                 world.ask.sel = (world.ask.sel + 1) % n;
+                world.ask.ensure_visible();
                 return true;
             }
             0xff50 => {
                 world.ask.sel = 0;
+                world.ask.ensure_visible();
                 return true;
             }
             0xff57 => {
                 world.ask.sel = n - 1;
+                world.ask.ensure_visible();
                 return true;
             }
-            _ => return false,
+            0xff55 => {
+                world.ask.sel = world.ask.sel.saturating_sub(VISIBLE_ROWS);
+                world.ask.ensure_visible();
+                return true;
+            }
+            0xff56 => {
+                world.ask.sel = (world.ask.sel + VISIBLE_ROWS).min(n - 1);
+                world.ask.ensure_visible();
+                return true;
+            }
+            _ => {
+                if let Some(c) = ch.filter(|c| !c.is_control() && !c.is_whitespace()) {
+                    if let Some(hit) = crate::menu::by_letter(
+                        world.ask.items.iter().map(String::as_str),
+                        Some(world.ask.sel),
+                        c,
+                    ) {
+                        world.ask.sel = hit;
+                        world.ask.ensure_visible();
+                        return true;
+                    }
+                }
+                return false;
+            }
         }
     }
     if keysym == 0xff08 {
@@ -1011,7 +1120,7 @@ pub fn key(world: &mut World, keysym: u32, ch: Option<char>) -> bool {
     false
 }
 
-/// Updates the selected choice row when the pointer moves over it.
+/// Updates the selected choice row (or hovered button in text mode) when the pointer moves.
 pub fn hover(world: &mut World, w: f64, h: f64, x: f64, y: f64) -> bool {
     if !world.ask.on {
         return false;
@@ -1023,6 +1132,14 @@ pub fn hover(world: &mut World, w: f64, h: f64, x: f64, y: f64) -> bool {
         Some(before) if before != at => {}
         _ => return false,
     }
+    if world.ask.text {
+        let next = world.ask.button_at(w, h, x, y);
+        if next != world.ask.hover_btn {
+            world.ask.hover_btn = next;
+            return true;
+        }
+        return false;
+    }
     if let Some(row) = world.ask.row_at(w, h, x, y) {
         if row != world.ask.sel {
             world.ask.sel = row;
@@ -1033,10 +1150,28 @@ pub fn hover(world: &mut World, w: f64, h: f64, x: f64, y: f64) -> bool {
 }
 
 /// Handles a pointer click while `world.ask.on` is true: left-clicking a row answers with that
-/// choice; clicking outside the card cancels.
+/// choice; in text mode clicking Cancel or Confirm acts on the button; clicking outside cancels.
 pub fn click(world: &mut World, w: f64, h: f64, x: f64, y: f64, button: u32) -> bool {
     if !world.ask.on {
         return false;
+    }
+    if world.ask.text && is_left_button(button) {
+        if let Some(btn) = world.ask.button_at(w, h, x, y) {
+            match btn {
+                AskButton::Cancel => {
+                    answer(world, None);
+                    return true;
+                }
+                AskButton::Confirm => {
+                    if !world.ask.buf.is_empty() {
+                        let ans = world.ask.buf.clone();
+                        answer(world, Some(&ans));
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        }
     }
     if let Some(row) = world.ask.row_at(w, h, x, y) {
         if is_left_button(button) {
@@ -1105,22 +1240,66 @@ fn draw_inner(cr: &Context, th: &Theme, ask: &AskState, (gx, gy, gw, gh): Rect) 
             },
         );
 
-        draw::text_max(
+        let by = top + FIELD_H + BTN_GAP;
+        let confirm_x = (gx + gw - PAD_X - BTN_W).max(gx + PAD_X);
+        let cancel_x = (confirm_x - BTN_SPACING - BTN_W).max(gx + PAD_X);
+        let br = th.small_radius().max(4.0);
+        let can_confirm = !ask.buf.is_empty();
+
+        // Cancel button (matches polkit btn-cancel)
+        let cancel_hover = ask.hover_btn == Some(AskButton::Cancel);
+        draw::round_rect(cr, cancel_x, by, BTN_W, BTN_H, br);
+        draw::set(
             cr,
-            gx + PAD_X,
-            top + FIELD_H + HINT_GAP,
-            (gw - 2.0 * PAD_X).max(20.0),
-            &Text {
-                size: 12.0,
-                bold: false,
-                color: th.muted,
-                text: "Enter to confirm, Esc to cancel",
+            th.text.alpha(if cancel_hover { 0.14 } else { 0.08 }),
+        );
+        let _ = cr.fill();
+        let cancel_t = Text {
+            size: 12.0,
+            bold: false,
+            color: if cancel_hover { th.text } else { th.muted },
+            text: "Cancel",
+        };
+        let (_, ch) = draw::measure(cr, &cancel_t);
+        draw::text_center(cr, cancel_x + BTN_W / 2.0, by + (BTN_H - ch) / 2.0, &cancel_t);
+
+        // Confirm button (matches polkit btn-auth: soft accent block)
+        let confirm_hover = can_confirm && ask.hover_btn == Some(AskButton::Confirm);
+        draw::round_rect(cr, confirm_x, by, BTN_W, BTN_H, br);
+        draw::set(
+            cr,
+            if can_confirm {
+                th.accent.alpha(if confirm_hover { 0.22 } else { 0.16 })
+            } else {
+                th.track
             },
+        );
+        let _ = cr.fill();
+        let confirm_t = Text {
+            size: 12.0,
+            bold: true,
+            color: if can_confirm {
+                th.accent_text
+            } else {
+                th.muted.alpha(0.6)
+            },
+            text: "Confirm",
+        };
+        let (_, oh) = draw::measure(cr, &confirm_t);
+        draw::text_center(
+            cr,
+            confirm_x + BTN_W / 2.0,
+            by + (BTN_H - oh) / 2.0,
+            &confirm_t,
         );
     } else {
         let r = th.small_radius().max(4.0);
-        for (i, item) in ask.items.iter().enumerate() {
-            let ry = top + (i as f64) * ROW_H;
+        let scrollable = ask.items.len() > VISIBLE_ROWS;
+        let end = (ask.scroll + VISIBLE_ROWS).min(ask.items.len());
+        let text_w = (gw - 2.0 * PAD_X - if scrollable { 10.0 } else { 0.0 }).max(20.0);
+        for (vis_i, i) in (ask.scroll..end).enumerate() {
+            let item = &ask.items[i];
+            let ry = top + (vis_i as f64) * ROW_H;
             let is_sel = i == ask.sel;
             if is_sel {
                 let row_x = gx + PAD_X - 8.0;
@@ -1128,7 +1307,7 @@ fn draw_inner(cr: &Context, th: &Theme, ask: &AskState, (gx, gy, gw, gh): Rect) 
                     cr,
                     row_x,
                     ry + 1.0,
-                    (gw - 2.0 * (PAD_X - 8.0)).max(0.0),
+                    (gw - 2.0 * (PAD_X - 8.0) - if scrollable { 8.0 } else { 0.0 }).max(0.0),
                     ROW_H - 2.0,
                     r,
                 );
@@ -1145,13 +1324,27 @@ fn draw_inner(cr: &Context, th: &Theme, ask: &AskState, (gx, gy, gw, gh): Rect) 
                 text: item,
             };
             let (_, lh) = draw::measure(cr, &item_t);
-            draw::text_max(
-                cr,
-                gx + PAD_X,
-                ry + (ROW_H - lh) / 2.0,
-                (gw - 2.0 * PAD_X).max(20.0),
-                &item_t,
-            );
+            draw::text_max(cr, gx + PAD_X, ry + (ROW_H - lh) / 2.0, text_w, &item_t);
+        }
+        if scrollable {
+            let track_h = (VISIBLE_ROWS as f64) * ROW_H - 8.0;
+            let track_x = gx + gw - 10.0;
+            let track_y = top + 4.0;
+            let total = ask.items.len() as f64;
+            let thumb_h = (track_h * (VISIBLE_ROWS as f64 / total)).clamp(20.0, track_h);
+            let max_scroll = ask.items.len().saturating_sub(VISIBLE_ROWS) as f64;
+            let frac = if max_scroll > 0.0 {
+                ask.scroll as f64 / max_scroll
+            } else {
+                0.0
+            };
+            let thumb_y = track_y + frac * (track_h - thumb_h);
+            draw::round_rect(cr, track_x, track_y, 3.0, track_h, 1.5);
+            draw::set(cr, th.track);
+            let _ = cr.fill();
+            draw::round_rect(cr, track_x, thumb_y, 3.0, thumb_h, 1.5);
+            draw::set(cr, th.muted.alpha(0.6));
+            let _ = cr.fill();
         }
     }
 
@@ -1432,6 +1625,91 @@ mod tests {
         // Click outside cancels
         world.ask = AskState::from_render_spec("secret:Passphrase", Some("secret"), None);
         assert!(click(&mut world, w, h, 20.0, 20.0, 1));
+        assert!(!world.ask.on);
+        assert_eq!(world.actions.last().map(String::as_str), Some("ask:cancel"));
+    }
+
+    #[test]
+    fn choice_list_supports_over_12_items_first_letter_and_space_confirm() {
+        let lines: String = (1..=16).map(|i| format!("Option {i}\n")).collect();
+        let items = parse_choices(&lines);
+        assert_eq!(items.len(), 16, "ask should accept more than 12 choices");
+
+        let mut world = World::now();
+        world.ask = AskState::from_render_spec("Choose|Alpha|Beta|Gamma|Bravo", None, None);
+        // First-letter jump ('b' -> Beta, 'b' again -> Bravo)
+        assert!(key(&mut world, 'b' as u32, Some('b')));
+        assert_eq!(world.ask.sel, 1);
+        assert!(key(&mut world, 'b' as u32, Some('b')));
+        assert_eq!(world.ask.sel, 3);
+        // Space confirms the focused choice
+        assert!(key(&mut world, 0x20, Some(' ')));
+        assert!(!world.ask.on);
+        assert_eq!(
+            world.actions.last().map(String::as_str),
+            Some("ask:answer:Bravo")
+        );
+
+        // Scrolling viewport caps visible rows and scrolls with selection / wheel
+        let spec = format!(
+            "Pick one|{}",
+            (1..=16)
+                .map(|i| format!("Item {i}"))
+                .collect::<Vec<_>>()
+                .join("|")
+        );
+        world.ask = AskState::from_render_spec(&spec, None, None);
+        let (_, _, _, gh) = world.ask.geometry(1280.0, 800.0);
+        assert_eq!(gh, 2.0 * PAD_Y + TITLE_H + (VISIBLE_ROWS as f64) * ROW_H);
+        assert!(key(&mut world, 0xff57, None)); // End -> index 15
+        assert_eq!(world.ask.sel, 15);
+        assert_eq!(world.ask.scroll, 6);
+        assert!(world.ask.scroll_by(-2));
+        assert_eq!(world.ask.scroll, 4);
+    }
+
+    #[test]
+    fn text_mode_clickable_confirm_and_cancel_buttons() {
+        let mut world = World::now();
+        let (w, h) = (1280.0, 800.0);
+        world.ask = AskState::from_render_spec("text:Drive name", None, None);
+        let (cancel, confirm) = world.ask.button_rects(w, h).expect("text mode buttons");
+        // Confirm with empty buffer does not submit
+        assert!(!click(
+            &mut world,
+            w,
+            h,
+            confirm.0 + confirm.2 / 2.0,
+            confirm.1 + confirm.3 / 2.0,
+            1
+        ));
+        assert!(world.ask.on);
+        // Type text, then click Confirm
+        world.ask.buf = "Backup".to_string();
+        assert!(click(
+            &mut world,
+            w,
+            h,
+            confirm.0 + confirm.2 / 2.0,
+            confirm.1 + confirm.3 / 2.0,
+            1
+        ));
+        assert!(!world.ask.on);
+        assert_eq!(
+            world.actions.last().map(String::as_str),
+            Some("ask:answer:Backup")
+        );
+        // Click Cancel cancels
+        world.ask = AskState::from_render_spec("secret:Passphrase", Some("pw"), None);
+        let (cancel, _) = world.ask.button_rects(w, h).expect("secret mode buttons");
+        assert!(click(
+            &mut world,
+            w,
+            h,
+            cancel.0 + cancel.2 / 2.0,
+            cancel.1 + cancel.3 / 2.0,
+            1
+        ));
         assert!(!world.ask.on);
         assert_eq!(world.actions.last().map(String::as_str), Some("ask:cancel"));
     }

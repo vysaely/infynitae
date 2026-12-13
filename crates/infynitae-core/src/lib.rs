@@ -1099,6 +1099,19 @@ impl Core {
         })
     }
 
+    /// Whether `id` is a system password/keyring prompt (`infynitae-polkit`, `gcr-prompter`,
+    /// `pinentry*`) that should always open centred over the active view rather than beside a cluster.
+    pub fn is_system_prompt(&self, id: stage::ElementId) -> bool {
+        self.stage.meta(id).is_some_and(|m| {
+            m.app_id.as_deref().is_some_and(|a| {
+                a.eq_ignore_ascii_case("infynitae-polkit")
+                    || a.eq_ignore_ascii_case("gcr-prompter")
+                    || a.eq_ignore_ascii_case("gcr-ssh-askpass")
+                    || a.to_ascii_lowercase().starts_with("pinentry")
+            })
+        })
+    }
+
     /// Grants initial focus to `target` if the seat is eligible for initial activation (INV-INPUT-8, Section 5).
     pub fn grant_initial_focus(
         &mut self,

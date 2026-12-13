@@ -413,6 +413,19 @@ impl Shell {
         dy: f64,
         notches: f64,
     ) -> bool {
+        if self.ask.ask.on {
+            if self.ask_output.is_some_and(|id| id != output) {
+                return false;
+            }
+            let step = if notches.abs() >= 0.5 {
+                notches.round() as i32
+            } else if dy.abs() > 1.0 {
+                if dy > 0.0 { 1 } else { -1 }
+            } else {
+                0
+            };
+            return self.ask.ask.scroll_by(step);
+        }
         if self.visible_output().is_some_and(|id| id != output) {
             return false;
         }

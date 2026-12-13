@@ -41,6 +41,7 @@ impl Core {
             s[..end].to_owned()
         };
         let was_notification = self.is_notification(id);
+        let was_prompt = self.is_system_prompt(id);
         let was_on_top = self.stage.is_above(id);
         self.stage
             .set_meta(
@@ -57,6 +58,14 @@ impl Core {
             && self.stage.mapped(id).is_some()
             && let Some(tree) = self.stage.tree(id).cloned()
             && let Some(at) = self.notification_anchor(id, &tree)
+        {
+            self.place_by_shell(id, at, &mut out)?;
+        }
+        if !was_prompt
+            && self.is_system_prompt(id)
+            && self.stage.mapped(id).is_some()
+            && let Some(tree) = self.stage.tree(id).cloned()
+            && let Some(at) = self.system_prompt_anchor(&tree)
         {
             self.place_by_shell(id, at, &mut out)?;
         }

@@ -13,6 +13,30 @@ target="$1"
 [ -n "$target" ] || { echo "usage: infynitae-open-with FILE|URL" >&2; exit 2; }
 note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infynitae "$1" "${2:-}"; }
 
+# Prefer the running edge's ask card when MENU_PICKER is unset; fall back to fuzzel.
+edge_bin=""
+if [ -z "${MENU_PICKER:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] \
+    && cat "$XDG_RUNTIME_DIR/infynitae-edge.features" "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask; then
+    for cand in "$HOME/.local/bin/infynitae-edge" "$(command -v infynitae-edge 2>/dev/null || true)"; do
+        [ -n "$cand" ] && [ -x "$cand" ] && edge_bin="$cand" && break
+    done
+fi
+pick_menu() {
+    _title="$1"
+    _items=$(cat)
+    if [ -n "$edge_bin" ]; then
+        _rc=0
+        _ans=$(printf '%s\n' "$_items" | "$edge_bin" ask "$_title") || _rc=$?
+        if [ "$_rc" -eq 0 ]; then
+            printf '%s\n' "$_ans"
+            return 0
+        elif [ "$_rc" -eq 1 ]; then
+            return 1
+        fi
+    fi
+    printf '%s\n' "$_items" | $PICKER
+}
+
 # the type: a URL's scheme handler, or the file's content type
 case "$target" in
     *://*) type="x-scheme-handler/${target%%://*}" ;;
@@ -45,10 +69,10 @@ default=$(LC_ALL=C gio mime "$type" 2>/dev/null | sed -n 's/^Default application
 label() { awk -F'\t' -v d="$default" '{ print $2 ($1 == d ? "  (default)" : "") }'; }
 set_label="Set the default for $type…"
 
-choice=$( { printf '%s\n' "$apps" | label; echo "$set_label"; } | $PICKER)
+choice=$( { printf '%s\n' "$apps" | label; echo "$set_label"; } | pick_menu "Open with")
 [ -n "$choice" ] || exit 0
 if [ "$choice" = "$set_label" ]; then
-    choice=$(printf '%s\n' "$apps" | label | $PICKER)
+    choice=$(printf '%s\n' "$apps" | label | pick_menu "Set default for $type")
     [ -n "$choice" ] || exit 0
     save=1
 fi

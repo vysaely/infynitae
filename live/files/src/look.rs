@@ -98,6 +98,30 @@ impl Look {
         self.alert.alpha(ALERT_BG_ALPHA)
     }
 
+    /// Legible text colour on top of `self.alert` (picks whichever of `self.text` or `self.card`
+    /// has stronger relative-luminance contrast against `self.alert`).
+    pub fn on_alert(&self) -> Rgba {
+        let lum = |c: Rgba| {
+            let lin = |u: f64| {
+                if u <= 0.03928 {
+                    u / 12.92
+                } else {
+                    ((u + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+        };
+        let ratio = |a: f64, b: f64| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        let bg = lum(self.alert);
+        let t = self.text.alpha(1.0);
+        let c = self.card.alpha(1.0);
+        if ratio(bg, lum(t)) >= ratio(bg, lum(c)) {
+            t
+        } else {
+            c
+        }
+    }
+
     pub fn load() -> Self {
         let mut look = match look_path() {
             Some(path) => Self::load_from(&path),
@@ -427,6 +451,19 @@ LOOK_SMALL_RADIUS="nope"
 LOOK_FONT=""
 "##;
         assert_eq!(Look::parse(input), Look::default());
+    }
+
+    #[test]
+    fn on_alert_picks_higher_contrast_between_text_and_card() {
+        let mut dark = Look::default();
+        dark.card = Rgba::rgb8(0x11, 0x13, 0x17);
+        dark.text = Rgba::rgb8(0xee, 0xf2, 0xf8);
+        // Light salmon alert: dark card has stronger contrast than near-white text
+        dark.alert = Rgba::rgb8(0xf2, 0x8b, 0x82);
+        assert_eq!(dark.on_alert(), dark.card.alpha(1.0));
+        // Deep crimson alert: bright text has stronger contrast than dark card
+        dark.alert = Rgba::rgb8(0x7a, 0x10, 0x16);
+        assert_eq!(dark.on_alert(), dark.text.alpha(1.0));
     }
 
     #[test]

@@ -2127,7 +2127,7 @@ pub(crate) fn draw_button(
                 &Text {
                     size: SIZE_SMALL,
                     bold: true,
-                    color: look.on_accent,
+                    color: look.on_alert(),
                     text: label,
                 },
             );

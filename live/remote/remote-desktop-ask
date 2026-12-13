@@ -13,6 +13,14 @@ INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
 # the id is shown as text only, on one line, without control characters
 app=$(printf '%s' "${1:-}" | tr '\000-\037\177' ' ' | sed 's/^ *//; s/ *$//' | LC_ALL=C cut -c1-80)
 
+notify_unavailable() {
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a Infynitae "Remote control denied" \
+            "Start infynitae-edge or set MENU_PICKER in config to confirm remote-control requests." \
+            2>/dev/null || true
+    fi
+}
+
 ask_choice() {
     title="$1"
     shift
@@ -22,8 +30,14 @@ ask_choice() {
     fi
     edge="$HOME/.local/bin/infynitae-edge"
     [ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
-    [ -n "$edge" ] && [ -x "$edge" ] || return 1
-    printf '%s\n' "$@" | "$edge" ask "$title"
+    if [ -z "$edge" ] || [ ! -x "$edge" ]; then
+        notify_unavailable
+        return 1
+    fi
+    _rc=0
+    printf '%s\n' "$@" | "$edge" ask "$title" || _rc=$?
+    [ "$_rc" -eq 3 ] && notify_unavailable
+    return "$_rc"
 }
 
 if [ -n "$app" ]; then
