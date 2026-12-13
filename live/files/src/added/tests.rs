@@ -473,6 +473,11 @@ fn remove_cleans_dedicated_windows_prefix_but_keeps_shared_drives() {
     fs::write(own_pfx.join("drive_c/users/steamuser/prefs.ini"), "x=1").unwrap();
     remove(&s.env, &exe).unwrap();
     assert!(!own_pfx.exists(), "dedicated prefix should be removed");
+    let trashed = s.env.data_home.join("Trash/files/infynitae-added-portable");
+    assert!(
+        trashed.join("drive_c/users/steamuser/prefs.ini").is_file(),
+        "what the program saved should be in the Trash"
+    );
     assert!(exe.exists(), "original exe file stays");
 
     // 2. MSI with its own infynitae-added-* drive: remove deletes shortcuts, icon and prefix

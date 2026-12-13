@@ -169,6 +169,10 @@ Downloads, Desktop, Documents, `/tmp`, any XDG user folder, `/` or the top of a
 mounted drive. A program in one of those sees only its own file; move it into a
 folder of its own to give it its neighbours.
 
+**Remove from apps** moves the C: drive a `.exe` or `.msi` got to the Trash, with
+the settings and saves in it. The drive stays when another added app uses it or
+when the added file itself is inside it.
+
 Opening a `.exe` that is not added asks once: **Run** or **Add to apps**.
 
 An AppImage entry runs `infynitae-files --run-added FILE`, which sets the exec

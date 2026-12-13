@@ -12,6 +12,7 @@ mod version;
 
 use crate::desktop::{exec_arg, slug};
 use crate::manager::launch::{find_executable, system_search_dirs};
+use crate::manager::trash::trash_items;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -784,10 +785,9 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
             }
         }
         if own_prefix {
-            if let Err(e) = fs::remove_dir_all(&pfx_dir) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    return Err(format!("Cannot remove {}: {e}", pfx_dir.display()));
-                }
+            // the drive also holds the program's settings and saves: the Trash can give them back
+            if pfx_dir.symlink_metadata().is_ok() {
+                trash_items(std::slice::from_ref(&pfx_dir), Some(&env.data_home))?;
             }
         }
     }
