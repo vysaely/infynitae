@@ -700,57 +700,63 @@ def check_games(ui):
 
 
 def check_music(ui):
-    mpris_proc = [None]
     def setup():
-        # Minimal MPRIS2 D-Bus player using Gio (python-gobject or gdbus/python)
-        subprocess.run(["pacman", "-S", "--needed", "--noconfirm", "python-gobject"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-        script = r'''
-import gi
-gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
-XML = """
-<node>
-  <interface name='org.mpris.MediaPlayer2'>
-    <property name='Identity' type='s' access='read'/>
-    <property name='DesktopEntry' type='s' access='read'/>
-  </interface>
-  <interface name='org.mpris.MediaPlayer2.Player'>
-    <property name='PlaybackStatus' type='s' access='read'/>
-    <property name='Metadata' type='a{sv}' access='read'/>
-    <property name='Position' type='x' access='read'/>
-    <method name='PlayPause'/>
-  </interface>
-</node>"""
-state = {"status": "Playing"}
-def get_prop(conn, sender, path, iface, prop):
-    if prop == "Identity": return GLib.Variant("s", "VM Player")
-    if prop == "DesktopEntry": return GLib.Variant("s", "vm-player")
-    if prop == "PlaybackStatus": return GLib.Variant("s", state["status"])
-    if prop == "Position": return GLib.Variant("x", 15000000)
-    if prop == "Metadata":
-        return GLib.Variant("a{sv}", {
-            "xesam:title": GLib.Variant("s", "Test Sonata"),
-            "xesam:artist": GLib.Variant("as", ["VM Synth"]),
-            "mpris:length": GLib.Variant("x", 180000000),
-        })
-    return None
-def call_method(conn, sender, path, iface, method, params, inv):
-    if method == "PlayPause":
-        state["status"] = "Paused" if state["status"] == "Playing" else "Playing"
-    inv.return_value(None)
-info = Gio.DBusNodeInfo.new_for_xml(XML)
-def on_bus(conn, name):
-    for iface in info.interfaces:
-        conn.register_object("/org/mpris/MediaPlayer2", iface, call_method, get_prop, None)
-Gio.bus_own_name(Gio.BusType.SESSION, "org.mpris.MediaPlayer2.vmplayer", Gio.BusNameOwnerFlags.NONE, on_bus, None, None)
-GLib.MainLoop().run()
+        # A minimal MPRIS player, built here: the desktop's own build already needs cc and GIO, and
+        # a package from a mirror may be missing (404), which looked like a missing card.
+        src = r'''
+#include <gio/gio.h>
+static const char *status = "Playing";
+static const char XML[] =
+"<node><interface name='org.mpris.MediaPlayer2'>"
+"<property name='Identity' type='s' access='read'/>"
+"<property name='DesktopEntry' type='s' access='read'/></interface>"
+"<interface name='org.mpris.MediaPlayer2.Player'>"
+"<property name='PlaybackStatus' type='s' access='read'/>"
+"<property name='Metadata' type='a{sv}' access='read'/>"
+"<property name='Position' type='x' access='read'/>"
+"<method name='PlayPause'/></interface></node>";
+static GVariant *get(GDBusConnection *c, const char *sender, const char *path, const char *iface,
+                     const char *prop, GError **err, gpointer d) {
+    if (g_str_equal(prop, "Identity")) return g_variant_new_string("VM Player");
+    if (g_str_equal(prop, "DesktopEntry")) return g_variant_new_string("vm-player");
+    if (g_str_equal(prop, "PlaybackStatus")) return g_variant_new_string(status);
+    if (g_str_equal(prop, "Position")) return g_variant_new_int64(15000000);
+    const char *artists[] = {"VM Synth", NULL};
+    GVariantBuilder b;
+    g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&b, "{sv}", "xesam:title", g_variant_new_string("Test Sonata"));
+    g_variant_builder_add(&b, "{sv}", "xesam:artist", g_variant_new_strv(artists, -1));
+    g_variant_builder_add(&b, "{sv}", "mpris:length", g_variant_new_int64(180000000));
+    return g_variant_builder_end(&b);
+}
+static void call(GDBusConnection *c, const char *sender, const char *path, const char *iface,
+                 const char *method, GVariant *args, GDBusMethodInvocation *inv, gpointer d) {
+    status = g_str_equal(status, "Playing") ? "Paused" : "Playing";
+    g_dbus_method_invocation_return_value(inv, NULL);
+}
+static const GDBusInterfaceVTable VTABLE = {call, get, NULL};
+static void on_bus(GDBusConnection *c, const char *name, gpointer d) {
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(XML, NULL);
+    for (int i = 0; info->interfaces[i]; i++)
+        g_dbus_connection_register_object(c, "/org/mpris/MediaPlayer2", info->interfaces[i],
+                                          &VTABLE, NULL, NULL, NULL);
+}
+int main(void) {
+    g_bus_own_name(G_BUS_TYPE_SESSION, "org.mpris.MediaPlayer2.vmplayer", 0, on_bus, NULL, NULL,
+                   NULL, NULL);
+    g_main_loop_run(g_main_loop_new(NULL, FALSE));
+}
 '''
-        open("/tmp/vm-mpris.py", "w").write(script)
-        run_bg("python3 /tmp/vm-mpris.py")
-        until(lambda: "vmplayer" in sh_out("gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ListNames 2>&1"), 8)
+        open("/tmp/vm-mpris.c", "w").write(src)
+        rc, out = sh("cc -o /tmp/vm-mpris /tmp/vm-mpris.c $(pkg-config --cflags --libs gio-2.0)")
+        run_bg("/tmp/vm-mpris")
+        up = until(lambda: "Test Sonata" in sh_out(
+            "gdbus call --session --dest org.mpris.MediaPlayer2.vmplayer"
+            " --object-path /org/mpris/MediaPlayer2 --method org.freedesktop.DBus.Properties.Get"
+            " org.mpris.MediaPlayer2.Player Metadata 2>&1"), 8)
+        check("music", "the test's player answers on the session bus", rc == 0 and up, out[-200:])
     def cleanup():
-        sh("pkill -u tester -f vm-mpris.py || true; rm -f /tmp/vm-mpris.py")
+        sh("pkill -u tester -x vm-mpris; rm -f /tmp/vm-mpris /tmp/vm-mpris.c")
     check_edge_card_extra(ui, "music", "media", "music/playing", setup, 5, cleanup)
 
 
