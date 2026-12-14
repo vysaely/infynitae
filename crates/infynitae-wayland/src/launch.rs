@@ -16,7 +16,10 @@
 //! 4. it opens fullscreen or as large as a screen: a game, started from a launcher (Steam, a
 //!    Roblox launcher) long enough ago that no rule above still traces it, and often shown through
 //!    xwayland-satellite. It takes the screen whoever opened it, so it takes the keys and the
-//!    camera with it (owner's report, 2026-11-19: games opened unfocused, wherever the free space was).
+//!    camera with it (owner's report, 2026-11-19: games opened unfocused, wherever the free space was);
+//! 5. it follows the focused window of the same app (process and app id), which closed less than
+//!    [`REPLACED`] ago: each page of a Windows installer (.msi) is a window of its own, and from
+//!    the second on, keys went nowhere (found in the VM, 2026-12-14).
 
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -32,6 +35,8 @@ pub const TAGGED: Duration = Duration::from_secs(15);
 pub const ANY_LAUNCH: Duration = Duration::from_secs(3);
 /// A window of a child of the focused window counts when the user acted this recently.
 pub const TYPED: Duration = Duration::from_secs(5);
+/// A window of the app whose focused window closed this recently takes its place.
+pub const REPLACED: Duration = Duration::from_secs(1);
 /// The environment variable a launch's processes carry.
 const TAG: &str = "INFYNITAE_LAUNCH";
 
@@ -77,6 +82,8 @@ impl Launch {
 pub(crate) struct Launches {
     next: u64,
     list: Vec<Launch>,
+    /// The process and app id of the last window that closed with the focus, and when.
+    closed_focused: Option<(u32, String, Instant)>,
 }
 
 impl Launches {
@@ -177,6 +184,30 @@ impl WaylandState {
             })
     }
 
+    /// `element` is about to go: when it has the focus, its app's next window may take it (rule 5).
+    pub(crate) fn note_focused_closing(&mut self, element: ElementId) {
+        if self.core.focus().target() == Some(element) {
+            self.launches.closed_focused = self
+                .process_and_app_id(element)
+                .map(|(pid, app_id)| (pid, app_id, Instant::now()));
+        }
+    }
+
+    fn process_and_app_id(&self, element: ElementId) -> Option<(u32, String)> {
+        let app_id = self.core.stage().meta(element)?.app_id.clone()?;
+        Some((self.client_pid(element)?, app_id))
+    }
+
+    /// Rule 5: `element` follows its app's focused window, which just closed.
+    fn replaces_focused(&self, element: ElementId, now: Instant) -> bool {
+        self.launches
+            .closed_focused
+            .as_ref()
+            .filter(|(_, _, at)| now.duration_since(*at) < REPLACED)
+            .zip(self.process_and_app_id(element))
+            .is_some_and(|((pid, app_id, _), new)| new == (*pid, app_id.clone()))
+    }
+
     /// Whether the user opened the new window `element` (module docs), given when they last
     /// typed or clicked.
     pub fn opened_by_user(&mut self, element: ElementId, last_input: Instant) -> bool {
@@ -198,6 +229,9 @@ impl WaylandState {
         // tools started from the focused terminal)
         if env_has(pid, b"INFYNITAE_NO_FOCUS=1") {
             return false;
+        }
+        if self.replaces_focused(element, now) {
+            return true;
         }
         let tag = tag_of(pid);
         for l in &mut self.launches.list {

@@ -785,6 +785,7 @@ impl XdgShellHandler for WaylandState {
             .collect();
         for &id in &gone {
             self.record_app_size(id);
+            self.note_focused_closing(id);
         }
         self.elements
             .retain(|e| e.window.toplevel() != Some(&surface));

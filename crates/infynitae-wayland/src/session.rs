@@ -181,8 +181,8 @@ pub struct Session {
     fallback: Option<Instant>,
     /// When an idle notification timer fires; `None` while no notification is pending (INV-IDLE-1).
     idle: Option<Instant>,
-    /// When a window asked to close is due to be asked about (`not_responding`); `None` while
-    /// none waits.
+    /// When a window asked to close is due to be asked about (`not_responding`) or one that has
+    /// not drawn to be pinged (`unmapped_ping`); `None` while none waits.
     not_responding: Option<Instant>,
     /// When the cursor animation redraw timer fires; `None` while no animation frame change is pending.
     cursor_anim: Option<Instant>,
@@ -600,7 +600,7 @@ impl Session {
         self.idle = deadline.map(|d| Instant::now() + d.saturating_sub(now));
     }
 
-    /// Arms the wake-up for the next window asked to close to be asked about, given on the
+    /// Arms the wake-up for the next window to be asked about or pinged, given on the
     /// presentation clock whose current time is `now`
     /// ([`crate::WaylandState::not_responding_check`]), or disarms it.
     pub fn set_not_responding_deadline(&mut self, deadline: Option<Duration>, now: Duration) {

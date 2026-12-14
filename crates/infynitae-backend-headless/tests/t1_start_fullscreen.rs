@@ -152,6 +152,40 @@ fn a_window_taking_the_screen_counts_as_opened_by_the_user() {
     );
 }
 
+/// Each page of a Windows installer is a window of its own: the next page, long after the launch,
+/// takes the place and the focus of the one that closed. Another app's window does not, and
+/// neither does one opened after a window closed that had no focus.
+#[test]
+fn the_next_window_of_an_app_replaces_its_focused_one() {
+    let (mut r, w) = rig();
+    let long_ago = Instant::now() - Duration::from_secs(60);
+    let page = |r: &mut Rig, label, app: &str| {
+        let (idx, id) = open(r, label, (500, 360));
+        let s = &r.ls.probe.surfaces[idx];
+        s.toplevel.as_ref().unwrap().set_app_id(app.into());
+        s.wl.commit();
+        r.ls.pump();
+        (idx, id)
+    };
+    let (first, id) = page(&mut r, "P1", "msiexec.exe");
+    assert!(!r.ls.state.opened_by_user(id, long_ago), "the control");
+    set_focus(&mut r.ls.state, &mut r.ls.input, Some(id)).expect("focus");
+    r.ls.probe.destroy_toplevel(first);
+    r.ls.pump();
+    let (_, other) = page(&mut r, "O", "other");
+    assert!(!r.ls.state.opened_by_user(other, long_ago), "another app");
+    let (second, id) = page(&mut r, "P2", "msiexec.exe");
+    assert!(r.ls.state.opened_by_user(id, long_ago), "the next page");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(!r.ls.state.opened_by_user(id, long_ago), "too long after");
+
+    set_focus(&mut r.ls.state, &mut r.ls.input, Some(w)).expect("focus");
+    r.ls.probe.destroy_toplevel(second);
+    r.ls.pump();
+    let (_, id) = page(&mut r, "P3", "msiexec.exe");
+    assert!(!r.ls.state.opened_by_user(id, long_ago), "it had no focus");
+}
+
 /// A window exactly as large as the screen is not offered the smaller room (the bounds less the
 /// 12 px gap): a game that obeyed would no longer fill the screen. One larger still is.
 #[test]

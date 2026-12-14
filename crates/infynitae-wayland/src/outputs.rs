@@ -48,6 +48,10 @@ impl WaylandState {
                             .toplevel_size_offered(id, infynitae_core::geom::LocalSize { w, h });
                     }
                     self.configure_toplevel(id, remembered);
+                    let now = self
+                        .current_time
+                        .unwrap_or_else(crate::presentation_clock_now);
+                    self.unmapped.start(id, now);
                     self.wlr_toplevels.dirty = true;
                 }
                 Effect::ToplevelConfigure(id) => {
