@@ -96,7 +96,7 @@ Compiled the real `infynitae-portal` binary (207 KB, `chmod 644` so `env.sh` can
 
 ### Action taken
 
-**Fixed** in commit `c9556f3`. `live/env.sh` now caches `1|<path>` or `0|<path>` in `$XDG_RUNTIME_DIR/infynitae-portal-has` with its mtime matched to `$HOME/.local/bin/infynitae-portal` via `touch -r` (written atomically via temp file + `mv -f` on miss only). Warm calls check `[ -f ]`, `! [ -nt ]`, `! [ -ot ]`, and `read` (all shell builtins, zero forks; `/bin/sh` compares nanosecond timestamps, verified 20/20 on rapid overwrites). Any rollback (older mtime), upgrade (newer mtime), removal (`[ -f ]` false), or `HOME` change (path mismatch) re-probes immediately even when the compositor still exports `INFYNITAE_PORTAL_HAS_SCREENCAST=1`.
+**Fixed** in commit `c9556f3`. `live/env.sh` then cached `1|<path>` or `0|<path>` in `$XDG_RUNTIME_DIR/infynitae-portal-screencast` with its mtime matched to `$HOME/.local/bin/infynitae-portal` via `touch -r` (written atomically via temp file + `mv -f` on miss only). Warm calls check `[ -f ]`, `! [ -nt ]`, `! [ -ot ]`, and `read` (all shell builtins, zero forks; `/bin/sh` compares nanosecond timestamps, verified 20/20 on rapid overwrites). Any rollback (older mtime), upgrade (newer mtime), removal (`[ -f ]` false), or `HOME` change (path mismatch) re-probes immediately even when the compositor still exports `INFYNITAE_PORTAL_HAS_SCREENCAST=1`.
 
 Regression test added as section 11 in `tools/test-env`:
 - Before fix: `FAIL rollback: stale INFYNITAE_PORTAL_HAS_SCREENCAST=1 kept org.freedesktop.impl.portal.Screenshot=infynitae`
