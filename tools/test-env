@@ -202,7 +202,6 @@ echo "ok portal routing: ScreenCast and Screenshot by our portal once it has the
 fc_env() {
     (
         export HOME="$TMP/home4" XDG_RUNTIME_DIR="$TMP/run4" FILE_PICKER="$1"
-        unset INFYNITAE_PORTAL_HAS_FILECHOOSER
         mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
         set +eu
         . "$ENV_SCRIPT" >/dev/null 2>&1
@@ -323,3 +322,41 @@ if [ "$ord_steam" != "1.5" ]; then
     exit 1
 fi
 echo "ok dconf ordering and Steam scaling: DCONF_PROFILE exported before settings.sh apply, STEAM_FORCE_DESKTOPUI_SCALING=1.5"
+
+# ---- 11. What infynitae-portal can do is asked again after a rollback, an upgrade and a removal
+# in the running session, for all three of its optional interfaces.
+SC_HOME="$TMP/home_sc"
+SC_RUN="$TMP/run_sc"
+mkdir -p "$SC_HOME/.local/bin" "$SC_RUN"
+sc_conf="$SC_HOME/.config/xdg-desktop-portal/infynitae-portals.conf"
+sc_bin="$SC_HOME/.local/bin/infynitae-portal"
+printf '#!/bin/sh\nexit 0\n' > "$SC_HOME/.local/bin/infynitae-files"
+chmod +x "$SC_HOME/.local/bin/infynitae-files"
+sc_check() { # STEP SCREENSHOT SETTINGS FILECHOOSER
+    (
+        export HOME="$SC_HOME" XDG_RUNTIME_DIR="$SC_RUN" FILE_PICKER=infynitae
+        set +eu
+        . "$ENV_SCRIPT" >/dev/null 2>&1
+    )
+    for sc_want in "Screenshot=$2" "Settings=$3" "FileChooser=$4"; do
+        if ! grep -qxF "org.freedesktop.impl.portal.$sc_want" "$sc_conf"; then
+            echo "FAIL portal probe, $1: want $sc_want, got $(grep "${sc_want%%=*}=" "$sc_conf")"
+            exit 1
+        fi
+    done
+}
+sc_new() {
+    printf 'infynitae-screencast\norg.freedesktop.impl.portal.Settings\norg.freedesktop.impl.portal.FileChooser\n' > "$sc_bin"
+    touch -d "$1" "$sc_bin"
+}
+sc_new @2000
+sc_check "first start" infynitae "infynitae;gtk" "infynitae;gtk"
+sc_check "unchanged" infynitae "infynitae;gtk" "infynitae;gtk"
+printf 'old-portal-binary\n' > "$sc_bin"
+touch -d @1000 "$sc_bin"
+sc_check "rollback" wlr gtk gtk
+sc_new @3000
+sc_check "upgrade" infynitae "infynitae;gtk" "infynitae;gtk"
+rm -f "$sc_bin"
+sc_check "removal" wlr gtk gtk
+echo "ok portal probe: asked again after a rollback, an upgrade and a removal"

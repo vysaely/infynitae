@@ -407,7 +407,7 @@ if systemctl is-active --quiet rustdesk.service 2>/dev/null; then
         if systemctl restart --no-ask-password rustdesk.service 2>>"${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/rustdesk.log"; then
             echo "$(date '+%F %T') restarted rustdesk.service for this Wayland session" >>"${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/rustdesk.log"
         fi
-    ) &
+    ) </dev/null >/dev/null &
 fi
 
 # 7. User autostart script

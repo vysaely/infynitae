@@ -847,6 +847,138 @@ else
     bad "unit_keyboard compile" "failed"
 fi
 
+# 2c. Unit check: cached org.freedesktop.portal.Desktop owner tracking across unowned, acquire,
+# replace, and re-init on a new connection (must clear stale owner and unwatch old connection).
+if command -v dbus-run-session >/dev/null 2>&1; then
+    cat > "$TMP/unit_portal_owner.c" <<'EOF'
+#define _GNU_SOURCE
+#include <gio/gio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include "remote-desktop.c"
+
+static double test_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+static GDBusConnection *dial(const char *addr) {
+    GError *err = NULL;
+    GDBusConnection *c = g_dbus_connection_new_for_address_sync(
+        addr,
+        G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+        NULL, NULL, &err);
+    if (!c) {
+        fprintf(stderr, "FAIL dial: %s\n", err ? err->message : "?");
+        exit(2);
+    }
+    return c;
+}
+
+static void call_bus_u32(GDBusConnection *c, const char *method, GVariant *args) {
+    GError *err = NULL;
+    GVariant *r = g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                              "org.freedesktop.DBus", method, args,
+                                              G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 2000,
+                                              NULL, &err);
+    if (!r) {
+        fprintf(stderr, "FAIL %s: %s\n", method, err ? err->message : "?");
+        exit(2);
+    }
+    g_variant_unref(r);
+}
+
+static void pump_ms(int ms) {
+    GMainContext *ctx = g_main_context_default();
+    double end = test_now_ms() + ms;
+    while (test_now_ms() < end) {
+        while (g_main_context_iteration(ctx, FALSE)) {}
+        g_usleep(1000);
+    }
+    while (g_main_context_iteration(ctx, FALSE)) {}
+}
+
+int main(void) {
+    const char *addr = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+    if (!addr) {
+        fprintf(stderr, "FAIL: no DBUS_SESSION_BUS_ADDRESS\n");
+        return 2;
+    }
+
+    GDBusConnection *b1 = dial(addr);
+    GDBusConnection *b2 = dial(addr);
+    GDBusConnection *p1 = dial(addr);
+    GDBusConnection *p2 = dial(addr);
+    const char *u1 = g_dbus_connection_get_unique_name(p1);
+    const char *u2 = g_dbus_connection_get_unique_name(p2);
+
+    remote_desktop_init(b1, OBJECT_PATH);
+    if (from_portal(b1, u1)) {
+        printf("FAIL portal_owner: unowned accepted before watch\n");
+        return 1;
+    }
+    pump_ms(30);
+    if (from_portal(b1, u1)) {
+        printf("FAIL portal_owner: unowned accepted after watch\n");
+        return 1;
+    }
+
+    call_bus_u32(p1, "RequestName", g_variant_new("(su)", "org.freedesktop.portal.Desktop", 3));
+    pump_ms(30);
+    if (!from_portal(b1, u1) || from_portal(b1, u2)) {
+        printf("FAIL portal_owner: p1 acquire cache mismatch\n");
+        return 1;
+    }
+    call_bus_u32(p2, "RequestName", g_variant_new("(su)", "org.freedesktop.portal.Desktop", 3));
+    pump_ms(30);
+    if (from_portal(b1, u1) || !from_portal(b1, u2)) {
+        printf("FAIL portal_owner: p2 replace cache mismatch\n");
+        return 1;
+    }
+
+    call_bus_u32(p2, "ReleaseName", g_variant_new("(s)", "org.freedesktop.portal.Desktop"));
+    remote_desktop_init(b2, OBJECT_PATH);
+    if (from_portal(b2, u2)) {
+        printf("FAIL portal_owner: re-init kept stale portal_owner from previous connection\n");
+        return 1;
+    }
+    pump_ms(30);
+    call_bus_u32(p1, "RequestName", g_variant_new("(su)", "org.freedesktop.portal.Desktop", 3));
+    pump_ms(30);
+    g_dbus_connection_close_sync(b1, NULL, NULL);
+    pump_ms(30);
+    if (!from_portal(b2, u1) || from_portal(b2, u2)) {
+        printf("FAIL portal_owner: re-init watch did not track new owner after old conn closed\n");
+        return 1;
+    }
+
+    g_object_unref(b1);
+    g_object_unref(b2);
+    g_object_unref(p1);
+    g_object_unref(p2);
+    printf("ok   from_portal: unowned, acquire, replace, and re-init reset cached owner\n");
+    return 0;
+}
+EOF
+    # shellcheck disable=SC2046
+    if gcc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$P" $(pkg-config --cflags $MODS) \
+            -o "$TMP/unit_portal_owner" "$TMP/unit_portal_owner.c" "$P/screencast.c" \
+            "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
+            "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
+            "$P/ext-image-capture-source-v1-protocol.c" \
+            "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
+            $(pkg-config --libs $MODS); then
+        if ! dbus-run-session -- "$TMP/unit_portal_owner"; then
+            fail=1
+        fi
+    else
+        bad "unit_portal_owner compile" "failed"
+    fi
+fi
+
 # 3. D-Bus integration test on a private dbus-run-session.
 if ! command -v dbus-run-session >/dev/null 2>&1; then
     echo "skip: no dbus-run-session"

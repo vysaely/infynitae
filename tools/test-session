@@ -652,3 +652,43 @@ if [ "$(sort "$CLIP_LOG")" != "$expected" ]; then
     exit 1
 fi
 echo "ok   an older compositor: wl-clip-persist and cliphist's two watchers start as before"
+
+# ---- 12. Background rustdesk.service restart detaches stdin/stdout so callers capturing
+# session.sh output do not block until systemctl restart completes.
+HOME12="$TMP/home12"
+mkdir -p "$HOME12/infynitae/live" "$TMP/bin12"
+printf 'export INFYNITAE_SETTINGS_APPLIED=1\n' > "$HOME12/infynitae/live/env.sh"
+printf '# stub\n' > "$HOME12/infynitae/live/config.sh"
+RD_DONE="$TMP/rd12.done"
+rm -f "$RD_DONE"
+cat > "$TMP/bin12/systemctl" <<EOF
+#!/bin/sh
+if [ "\$1" = "is-active" ]; then exit 0; fi
+if [ "\$1" = "restart" ]; then
+    sleep 0.6
+    : > "$RD_DONE"
+    exit 0
+fi
+exit 1
+EOF
+chmod +x "$TMP/bin12/systemctl"
+_rd_out=$(
+    env -i HOME="$HOME12" WAYLAND_DISPLAY="wayland-test" START_TERMINAL="false" START_LOCKED="0" \
+        ENABLE_EDGE="false" POLKIT_AGENT="none" AUTOMOUNT="false" LOCK_WHEN_AWAY="false" \
+        AUTO_ROTATE="false" NOTIFICATIONS="none" CLIPBOARD_PERSIST="false" \
+        CLIPBOARD_HISTORY="false" SESSION_RESTORE="false" XDG_RUNTIME_DIR="$TMP" \
+        PATH="$TMP/bin12:$MOCK_BIN:/usr/bin:/bin" \
+        sh "$SESSION_SCRIPT" 2>/dev/null
+) || true
+if [ -f "$RD_DONE" ]; then
+    echo "FAIL rustdesk background: capturing session.sh stdout blocked until systemctl restart finished"
+    exit 1
+fi
+i=0
+while [ ! -f "$RD_DONE" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+sleep 0.05
+if ! grep -q 'restarted rustdesk.service' "$HOME12/.local/state/infynitae/rustdesk.log" 2>/dev/null; then
+    echo "FAIL rustdesk background: restart log line not written to rustdesk.log"
+    exit 1
+fi
+echo "ok rustdesk background: detaches stdout/stdin and still logs restart"

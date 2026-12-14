@@ -1429,20 +1429,23 @@ static Call *call_new(GDBusMethodInvocation *inv, const char *handle, Consent co
 
 static char *portal_owner = NULL;
 static gboolean portal_owner_known = FALSE;
+static guint portal_watch_id = 0;
 
 static void on_portal_appeared(GDBusConnection *c, const gchar *name, const gchar *owner, gpointer data) {
-    (void)c;
     (void)name;
     (void)data;
+    if (c != conn)
+        return;
     g_free(portal_owner);
     portal_owner = g_strdup(owner);
     portal_owner_known = TRUE;
 }
 
 static void on_portal_vanished(GDBusConnection *c, const gchar *name, gpointer data) {
-    (void)c;
     (void)name;
     (void)data;
+    if (c != conn)
+        return;
     g_clear_pointer(&portal_owner, g_free);
     portal_owner_known = TRUE;
 }
@@ -1604,10 +1607,16 @@ static GVariant *get_property(GDBusConnection *c, const gchar *sender, const gch
 }
 
 void remote_desktop_init(GDBusConnection *connection, const char *object_path) {
+    if (portal_watch_id) {
+        g_bus_unwatch_name(portal_watch_id);
+        portal_watch_id = 0;
+    }
+    g_clear_pointer(&portal_owner, g_free);
+    portal_owner_known = FALSE;
     conn = connection;
-    g_bus_watch_name_on_connection(conn, "org.freedesktop.portal.Desktop",
-                                   G_BUS_NAME_WATCHER_FLAGS_NONE,
-                                   on_portal_appeared, on_portal_vanished, NULL, NULL);
+    portal_watch_id = g_bus_watch_name_on_connection(conn, "org.freedesktop.portal.Desktop",
+                                                     G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                                     on_portal_appeared, on_portal_vanished, NULL, NULL);
     GError *error = NULL;
     node = g_dbus_node_info_new_for_xml(rd_xml, &error);
     if (!node) {

@@ -95,20 +95,18 @@ fi
 # when XKB_DEFAULT_LAYOUT is unset or empty in ~/.config/infynitae/config)
 if [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then
     if command -v localectl >/dev/null 2>&1; then
-        _SYS_LCTL=$(localectl status 2>/dev/null || true)
-        _SYS_LAYOUT=$(printf '%s\n' "$_SYS_LCTL" | awk '/X11 Layout:/ {print $3; exit}')
+        _SYS_LAYOUT=$(localectl status 2>/dev/null | awk '/X11 Layout:/ {print $3}')
         if [ -n "$_SYS_LAYOUT" ] && [ "$_SYS_LAYOUT" != "n/a" ]; then
             export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
         fi
-        _SYS_VARIANT=$(printf '%s\n' "$_SYS_LCTL" | awk '/X11 Variant:/ {print $3; exit}')
+        _SYS_VARIANT=$(localectl status 2>/dev/null | awk '/X11 Variant:/ {print $3}')
         if [ -n "$_SYS_VARIANT" ] && [ "$_SYS_VARIANT" != "n/a" ]; then
             export XKB_DEFAULT_VARIANT="$_SYS_VARIANT"
         fi
-        _SYS_OPTIONS=$(printf '%s\n' "$_SYS_LCTL" | awk -F': ' '/X11 Options:/ {print $2; exit}')
+        _SYS_OPTIONS=$(localectl status 2>/dev/null | awk -F': ' '/X11 Options:/ {print $2}')
         if [ -n "$_SYS_OPTIONS" ] && [ "$_SYS_OPTIONS" != "n/a" ]; then
             export XKB_DEFAULT_OPTIONS="$_SYS_OPTIONS"
         fi
-        unset _SYS_LCTL
     elif [ -f /etc/vconsole.conf ]; then
         _SYS_LAYOUT=$(grep -E '^KEYMAP=' /etc/vconsole.conf 2>/dev/null | cut -d= -f2 | tr -d '"')
         if [ -n "$_SYS_LAYOUT" ]; then
@@ -192,45 +190,47 @@ case "${REMOTE_DESKTOP:-false}" in
         REMOTE_IFACES="org.freedesktop.impl.portal.RemoteDesktop;org.freedesktop.impl.portal.ScreenCast;"
         SCREENCAST_BACKEND="infynitae" RD_BACKEND="infynitae" ;;
 esac
-if [ "${INFYNITAE_PORTAL_HAS_SCREENCAST:-}" != "1" ]; then
-    if grep -qF infynitae-screencast "$HOME/.local/bin/infynitae-portal" 2>/dev/null; then
-        export INFYNITAE_PORTAL_HAS_SCREENCAST="1"
+# What the installed infynitae-portal can do, read from the binary once and kept in the runtime
+# dir with the binary's mtime: Super+key starts no grep, and an update, rollback or removal in
+# the running session is seen (an exported answer would stay until logout).
+_infy_pbin="$HOME/.local/bin/infynitae-portal"
+_infy_stamp="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/infynitae}/infynitae-portal-has"
+_infy_has=""
+if [ -f "$_infy_pbin" ]; then
+    if [ -r "$_infy_stamp" ] && ! [ "$_infy_pbin" -nt "$_infy_stamp" ] \
+        && ! [ "$_infy_pbin" -ot "$_infy_stamp" ]; then
+        IFS= read -r _infy_has < "$_infy_stamp" 2>/dev/null || _infy_has=""
     fi
+    if [ "${_infy_has#*|}" != "$_infy_pbin" ]; then
+        _infy_has=""
+        for _infy_l in infynitae-screencast org.freedesktop.impl.portal.Settings \
+            org.freedesktop.impl.portal.FileChooser; do
+            ! grep -qF "$_infy_l" "$_infy_pbin" 2>/dev/null || _infy_has="$_infy_has ${_infy_l##*[.-]}"
+        done
+        _infy_has="$_infy_has |$_infy_pbin"
+        if ! { printf '%s\n' "$_infy_has" > "$_infy_stamp.$$" && touch -r "$_infy_pbin" "$_infy_stamp.$$" \
+            && mv -f "$_infy_stamp.$$" "$_infy_stamp"; } 2>/dev/null; then
+            rm -f "$_infy_stamp.$$"
+        fi
+    fi
+    _infy_has="${_infy_has%%|*}"
 fi
-if [ "${INFYNITAE_PORTAL_HAS_SCREENCAST:-}" = "1" ]; then
+case "$_infy_has" in *" screencast "*)
     REMOTE_IFACES="${REMOTE_IFACES:-org.freedesktop.impl.portal.ScreenCast;}org.freedesktop.impl.portal.Screenshot;"
-    SCREENCAST_BACKEND="infynitae" SCREENSHOT_BACKEND="infynitae" DEFAULT_BACKEND="gtk"
-fi
+    SCREENCAST_BACKEND="infynitae" SCREENSHOT_BACKEND="infynitae" DEFAULT_BACKEND="gtk" ;;
+esac
 # Settings (dark or light, the accent colour) from infynitae-portal once the installed one has it
-# (built before 2026-11-06 it does not: the GTK portal alone answers then). Cache the probe in
-# the session env so Super+key presses do not grep the binary every time.
+# (built before 2026-11-06 it does not: the GTK portal alone answers then).
 SETTINGS_IFACE="" SETTINGS_BACKEND="gtk"
-if [ -z "${INFYNITAE_PORTAL_HAS_SETTINGS:-}" ]; then
-    if grep -qF org.freedesktop.impl.portal.Settings "$HOME/.local/bin/infynitae-portal" 2>/dev/null; then
-        INFYNITAE_PORTAL_HAS_SETTINGS="1"
-    else
-        INFYNITAE_PORTAL_HAS_SETTINGS="0"
-    fi
-    export INFYNITAE_PORTAL_HAS_SETTINGS
-fi
-if [ "$INFYNITAE_PORTAL_HAS_SETTINGS" = "1" ]; then
-    SETTINGS_IFACE="org.freedesktop.impl.portal.Settings;" SETTINGS_BACKEND="infynitae;gtk"
-fi
+case "$_infy_has" in *" Settings "*)
+    SETTINGS_IFACE="org.freedesktop.impl.portal.Settings;" SETTINGS_BACKEND="infynitae;gtk" ;;
+esac
 # FileChooser (Open and Save dialogs) from infynitae-portal when FILE_PICKER requests it and both
-# the portal binary and infynitae-files are installed. Cache the probe so Super+key never greps.
+# the portal binary and infynitae-files are installed.
 FILECHOOSER_IFACE="" FILECHOOSER_BACKEND="gtk"
 case "${FILE_PICKER:-infynitae}" in
     infynitae|auto)
-        if [ -z "${INFYNITAE_PORTAL_HAS_FILECHOOSER:-}" ]; then
-            if [ -x "$HOME/.local/bin/infynitae-files" ] \
-                && grep -qF org.freedesktop.impl.portal.FileChooser "$HOME/.local/bin/infynitae-portal" 2>/dev/null; then
-                INFYNITAE_PORTAL_HAS_FILECHOOSER="1"
-            else
-                INFYNITAE_PORTAL_HAS_FILECHOOSER="0"
-            fi
-            export INFYNITAE_PORTAL_HAS_FILECHOOSER
-        fi
-        if [ "$INFYNITAE_PORTAL_HAS_FILECHOOSER" = "1" ]; then
+        if [ "${_infy_has#* FileChooser }" != "$_infy_has" ] && [ -x "$HOME/.local/bin/infynitae-files" ]; then
             FILECHOOSER_IFACE="org.freedesktop.impl.portal.FileChooser;" FILECHOOSER_BACKEND="infynitae;gtk"
         fi
         ;;
@@ -267,7 +267,7 @@ org.freedesktop.impl.portal.FileChooser=$FILECHOOSER_BACKEND
 org.freedesktop.impl.portal.AppChooser=gtk
 org.freedesktop.impl.portal.Notification=gtk"
 unset -f _infy_put
-unset _infy_old _infy_l
+unset _infy_old _infy_l _infy_pbin _infy_stamp _infy_has
 
 # Ensure infynitae-portal is running
 PORTAL_LOG="$HOME/.local/state/infynitae/portal.log"
