@@ -737,7 +737,8 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
     let work = WorkDir::new()?;
     if let Some(package) = field(&text, PACKAGE_KEY).and_then(id) {
         // the runner starts the session and checks the app is gone: Waydroid's `app remove`
-        // does neither and exits 0 when Android refused
+        // does neither and exits 0 when Android refused. It can wait for the user's answer to
+        // Android's uninstall question
         let android = env.tool("infynitae-android-run")?;
         run(&android, &["--remove".as_ref(), package.as_ref()], &work)?;
     }

@@ -13,11 +13,15 @@
 # Waydroid shows no single new one, so that "Remove from apps" knows what to remove.
 #
 # --remove PACKAGE (Files' "Remove from apps") uninstalls it. `waydroid app remove` exits 0 also
-# when Android refused (in a test VM it always answered "Failed with code: -3"), so the app list
-# is asked afterwards.
+# when it failed (in a test VM it always answered "Failed with code: -3"), so the app list is
+# asked afterwards, and when the app is still there Android's own uninstall question opens.
 
 # made by `sudo waydroid init` (Waydroid's tools/actions/initializer.py checks it)
 WAYDROID_ROOTFS=/var/lib/waydroid/rootfs
+# seconds an install may take until the new app is listed
+INSTALL_WAIT=60
+# seconds the user has to answer Android's uninstall question
+REMOVE_WAIT=120
 
 note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infynitae "$1" "${2:-}"; }
 fail() {
@@ -31,10 +35,23 @@ session_running() { waydroid status 2>/dev/null | grep -q "^Session:"$'\t'"RUNNI
 # The package names `waydroid app list` prints, sorted.
 packages() { waydroid app list 2>/dev/null | sed -n 's/^packageName: //p' | sort; }
 
+# A stopped session's process can own its D-Bus name a moment longer, and a session started in
+# that moment ends with "Session is already running", so the name has to be free first.
+session_ended() {
+    local i
+    for i in $(seq 50); do
+        busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+            NameHasOwner s id.waydro.Session 2>/dev/null | grep -qx "b true" || return 0
+        sleep 0.2
+    done
+    fail "The old Android session did not end in 10 seconds" "See: waydroid log"
+}
+
 # Starts the session in the background, through the sandbox socket, and waits until Waydroid
 # says it runs. Waydroid gives no signal for that, so its status is asked once a second.
 start_session() {
     local sockets="$XDG_RUNTIME_DIR/infynitae-android" socket i
+    session_ended
     mkdir -p -m 700 "$sockets"
     socket="$sockets/wayland.$$"
     # an absolute WAYLAND_DISPLAY is the socket's path (Waydroid's session_manager.py)
@@ -72,16 +89,64 @@ start() {
     session_running || start_session
 }
 
+# Waydroid freezes Android while none of its windows is shown, and an install asked of a frozen
+# Android is frozen again before it has ended. The container service lets the user wake it.
+wake() {
+    busctl --system call id.waydro.Container /ContainerManager id.waydro.ContainerManager Unfreeze >/dev/null 2>&1
+}
+
+# Prints the package that is listed now and was not in BEFORE. `waydroid app install` returns
+# before Android has installed the file, so the list is asked again for INSTALL_WAIT seconds.
+new_package() {
+    local new end=$((SECONDS + INSTALL_WAIT))
+    while :; do
+        new=$(comm -13 <(printf '%s\n' "$1") <(packages) | grep .)
+        [ -z "$new" ] || break
+        [ "$SECONDS" -lt "$end" ] || return 1
+        sleep 1
+    done
+    [ "$(printf '%s\n' "$new" | wc -l)" -eq 1 ] && printf '%s' "$new"
+}
+
+# Opens PACKAGE. Android lists a new app while it still compiles it, and refuses to start it
+# until that is done ("Package ... is currently frozen!" in its log; Waydroid reports nothing),
+# so the launch is repeated until the app's window is there.
+open_app() {
+    local i try
+    for try in 1 2 3 4 5 6; do
+        waydroid app launch "$1"
+        command -v infynitae >/dev/null 2>&1 || return 0
+        for i in 1 2 3 4 5; do
+            sleep 1
+            infynitae msg snapshot 2>/dev/null | grep -qF "\"waydroid.$1\"" && return 0
+        done
+    done
+    note "Installed $1, but it did not open" "Open it from the app list"
+}
+
+# PACKAGE is not in Android's app list; no list at all (the session ended) says nothing
+gone() {
+    local list
+    list=$(packages)
+    [ -n "$list" ] && ! printf '%s\n' "$list" | grep -qxF -- "$1"
+}
+
 remove() {
     start
     wait_for_boot
     waydroid app remove "$1"
-    ! packages | grep -qxF -- "$1" \
-        || fail "Android did not remove $1" "Remove it in Android's Settings, Apps"
+    ! gone "$1" || return 0
+    waydroid app intent android.intent.action.DELETE "package:$1"
+    local end=$((SECONDS + REMOVE_WAIT))
+    while [ "$SECONDS" -lt "$end" ]; do
+        ! gone "$1" || return 0
+        sleep 1
+    done
+    fail "Android did not remove $1" "Remove it in Android's Settings, Apps"
 }
 
 main() {
-    local record="" file before after new
+    local record="" file before new
     if [ "${1:-}" = --remove ] && [ $# -eq 2 ]; then
         remove "$2"
         return
@@ -94,24 +159,25 @@ main() {
     file=$(realpath -e "$1") || fail "Cannot open" "$1"
 
     start
+    # before Android has booted every property reads as empty
+    wait_for_boot
     if [ "$(waydroid prop get persist.waydroid.multi_windows 2>/dev/null)" != true ]; then
         waydroid prop set persist.waydroid.multi_windows true \
             || fail "Could not turn on Waydroid's window mode" "waydroid prop set persist.waydroid.multi_windows true"
         waydroid session stop
         start_session
+        wait_for_boot
     fi
 
-    wait_for_boot
     before=$(packages)
+    wake
     waydroid app install "$file" || fail "Waydroid could not install" "${file##*/}"
-    after=$(packages)
-    new=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | grep .)
-    [ "$(printf '%s\n' "$new" | grep -c .)" -eq 1 ] || new=""
+    new=$(new_package "$before") || new=""
     if [ -n "$record" ]; then
         printf '%s' "$new" > "$record" || fail "Installed, but could not write" "$record"
     fi
     if [ -n "$new" ]; then
-        waydroid app launch "$new"
+        open_app "$new"
     else
         # installed before (an update keeps the name), or not installed: Waydroid says neither
         note "Installed or updated ${file##*/}" "It is in the app list; if not, Waydroid could not install it (waydroid log)"
