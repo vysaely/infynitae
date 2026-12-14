@@ -1,12 +1,10 @@
 //! `infynitae restore`: saving and restoring the canvas session across restarts (it replaces the
 //! Python `infynitae-restore`; `live/infynitae-restore` is now a wrapper around this).
 //!
-//! - `watch`: subscribes to the shell socket and saves the mapped windows (app, title, anchor,
-//!   size, fullscreen, maximized) and each screen's camera centre to
-//!   `~/.local/state/infynitae/session.json` after changes settle (every 15 s while changing, zero
-//!   wake-ups while idle). Ended by SIGTERM or socket EOF with no last snapshot: the session is
-//!   ending and its windows are already closing, so it would overwrite the last good file with a
-//!   partial one.
+//! - `watch`: every 15 s, the mapped windows (app, title, anchor, size, fullscreen, maximized) and each
+//!   screen's camera centre to `~/.local/state/infynitae/session.json`. Ended by SIGTERM with no
+//!   last snapshot: the session is ending and its windows are already closing, so it would
+//!   overwrite the last good file with a partial one.
 //! - `restore`: each saved app (found by its desktop file) is launched once, and launched again
 //!   while it still has windows to place and nothing came for [`RELAUNCH_AFTER`] (a terminal
 //!   opens one window per launch; a browser reopens all its own); for 60 s each new window of a
@@ -18,21 +16,14 @@
 //! (its `boot_id`), so apps come back after the compositor restarts but not after the PC does.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use infynitae_ipc::json::{self, Value};
 
-/// How often `watch` saves after a change (coalescing bursts, and keeping shutdown teardowns
-/// from overwriting the last good snapshot).
+/// How often `watch` saves the session.
 const WATCH_INTERVAL: Duration = Duration::from_secs(15);
-/// How long `watch` waits for a `subscribe` or `snapshot` reply on the shell socket.
-const WATCH_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
-/// Startup retries when the compositor socket is not ready yet (4 × 15 s = 1 minute).
-const WATCH_CONNECT_TRIES: usize = 4;
 /// How long `restore` places windows.
 const POLL_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -218,10 +209,11 @@ pub fn session_of(reply: &Value) -> Option<Value> {
     ]))
 }
 
-/// Writes a snapshot reply to `path`; false (and the file untouched) when the reply failed.
-/// When `last` already holds this snapshot's text, the write is skipped.
-fn save_snapshot_reply(path: &Path, reply: &Value, last: &mut Option<String>) -> bool {
-    match session_of(reply) {
+/// One snapshot saved to `path`; false (and the file untouched) when the compositor did not
+/// answer. When `last` already holds this snapshot's text, the write is skipped.
+pub fn save_snapshot(path: &Path, ipc: &mut impl Ipc, id: u64, last: &mut Option<String>) -> bool {
+    let reply = ipc.request(req(id, "snapshot", []));
+    match session_of(&reply) {
         Some(mut session) => {
             if let (Value::Obj(members), Some(id)) = (&mut session, boot_id()) {
                 members.push(("boot_id".to_string(), Value::Str(id)));
@@ -238,178 +230,6 @@ fn save_snapshot_reply(path: &Path, reply: &Value, last: &mut Option<String>) ->
             }
         }
         None => false,
-    }
-}
-
-/// One snapshot saved to `path`; false (and the file untouched) when the compositor did not
-/// answer. When `last` already holds this snapshot's text, the write is skipped.
-pub fn save_snapshot(path: &Path, ipc: &mut impl Ipc, id: u64, last: &mut Option<String>) -> bool {
-    let reply = ipc.request(req(id, "snapshot", []));
-    save_snapshot_reply(path, &reply, last)
-}
-
-/// Whether a shell-socket event line can change what `session.json` records (windows, outputs,
-/// cameras, or window order). Focus, attention, lock and menus do not appear in `session.json`.
-fn event_affects_session(line: &str) -> bool {
-    let Ok(val) = json::parse(line) else {
-        return false;
-    };
-    matches!(
-        val.get("event").and_then(Value::as_str),
-        Some(
-            "output_added"
-                | "output_removed"
-                | "output_changed"
-                | "element_added"
-                | "element_removed"
-                | "element_changed"
-                | "stacking"
-        )
-    )
-}
-
-fn connect_subscribe(
-    socket: &Path,
-    reply_timeout: Duration,
-) -> Option<(UnixStream, BufReader<UnixStream>, Value)> {
-    let mut writer = UnixStream::connect(socket).ok()?;
-    let _ = writer.set_read_timeout(Some(reply_timeout));
-    let _ = writer.set_write_timeout(Some(reply_timeout));
-    let reader_stream = writer.try_clone().ok()?;
-    let line = format!("{}\n", req(1, "subscribe", []).to_json());
-    writer.write_all(line.as_bytes()).ok()?;
-    let mut reader = BufReader::new(reader_stream);
-    let mut buf = String::new();
-    if reader.read_line(&mut buf).ok()? == 0 {
-        return None;
-    }
-    let reply = json::parse(buf.trim()).ok()?;
-    ok(&reply).then_some((writer, reader, reply))
-}
-
-fn request_snapshot_on(
-    writer: &mut UnixStream,
-    reader: &mut BufReader<UnixStream>,
-    id: u64,
-    timeout: Duration,
-) -> Option<Value> {
-    let _ = writer.set_write_timeout(Some(timeout));
-    let line = format!("{}\n", req(id, "snapshot", []).to_json());
-    writer.write_all(line.as_bytes()).ok()?;
-    let deadline = Instant::now() + timeout;
-    let mut buf = String::new();
-    loop {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        if rem.is_zero() {
-            return None;
-        }
-        let _ = reader.get_ref().set_read_timeout(Some(rem));
-        buf.clear();
-        match reader.read_line(&mut buf) {
-            Ok(0) => return None,
-            Ok(_) => {
-                let Ok(val) = json::parse(buf.trim()) else {
-                    continue;
-                };
-                if val.get("id").and_then(Value::as_u64) == Some(id) {
-                    return Some(val);
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
-        }
-    }
-}
-
-/// Watches `socket` via `subscribe` and writes `path` after session-affecting events settle
-/// (`interval`), sleeping with no timer while idle. Exits without saving when the compositor
-/// closes the socket.
-fn watch_at(
-    socket: &Path,
-    path: &Path,
-    interval: Duration,
-    reply_timeout: Duration,
-    mut enabled: impl FnMut() -> bool,
-) -> ExitCode {
-    if !enabled() {
-        let _ = std::fs::remove_file(path);
-        return ExitCode::SUCCESS;
-    }
-    if let Some(dir) = path.parent() {
-        clean_stale_tmp_files(dir);
-    }
-    let (mut writer, mut reader, initial_reply) = {
-        let mut connected = None;
-        for attempt in 0..WATCH_CONNECT_TRIES {
-            if let Some(conn) = connect_subscribe(socket, reply_timeout) {
-                connected = Some(conn);
-                break;
-            }
-            if attempt + 1 == WATCH_CONNECT_TRIES {
-                return ExitCode::FAILURE;
-            }
-            std::thread::sleep(interval);
-            if !enabled() {
-                let _ = std::fs::remove_file(path);
-                return ExitCode::SUCCESS;
-            }
-        }
-        match connected {
-            Some(c) => c,
-            None => return ExitCode::FAILURE,
-        }
-    };
-    let mut last = None;
-    save_snapshot_reply(path, &initial_reply, &mut last);
-    let mut next_id: u64 = 2;
-    let mut dirty_since: Option<Instant> = None;
-    let mut line = String::new();
-    loop {
-        let timeout = match dirty_since {
-            None => None,
-            Some(since) => {
-                let rem = interval.saturating_sub(since.elapsed());
-                if rem.is_zero() && line.is_empty() {
-                    dirty_since = None;
-                    if !enabled() {
-                        let _ = std::fs::remove_file(path);
-                        return ExitCode::SUCCESS;
-                    }
-                    let id = next_id;
-                    next_id += 1;
-                    match request_snapshot_on(&mut writer, &mut reader, id, reply_timeout) {
-                        Some(reply) => {
-                            save_snapshot_reply(path, &reply, &mut last);
-                        }
-                        None => return ExitCode::FAILURE,
-                    }
-                    continue;
-                }
-                Some(if rem.is_zero() { reply_timeout } else { rem })
-            }
-        };
-        let _ = reader.get_ref().set_read_timeout(timeout);
-        match reader.read_line(&mut line) {
-            Ok(0) => return ExitCode::FAILURE,
-            Ok(_) => {
-                if dirty_since.is_none() && event_affects_session(line.trim()) {
-                    dirty_since = Some(Instant::now());
-                }
-                line.clear();
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                if dirty_since.is_some() {
-                    continue;
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return ExitCode::FAILURE,
-        }
     }
 }
 
@@ -1066,13 +886,36 @@ fn session_restore_mode() -> Mode {
 /// `infynitae restore watch|save|restore|check` (`args` after "restore").
 pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
-        Some("watch") => watch_at(
-            &crate::msg::shell_socket(),
-            &session_path(),
-            WATCH_INTERVAL,
-            WATCH_REPLY_TIMEOUT,
-            || session_restore_mode() != Mode::Off,
-        ),
+        Some("watch") => {
+            if session_restore_mode() == Mode::Off {
+                let _ = std::fs::remove_file(session_path());
+                return ExitCode::SUCCESS;
+            }
+            clean_stale_tmp_files(&state_dir());
+            let mut ipc = Socket(0);
+            let mut last = None;
+            let first_id = ipc.next().as_u64().unwrap_or(1);
+            save_snapshot(&session_path(), &mut ipc, first_id, &mut last);
+            // a minute without an answer: the compositor is gone (the session ended, or this was
+            // started outside one), and the next session starts its own watcher
+            let mut unanswered = 0;
+            loop {
+                std::thread::sleep(WATCH_INTERVAL);
+                if session_restore_mode() == Mode::Off {
+                    let _ = std::fs::remove_file(session_path());
+                    return ExitCode::SUCCESS;
+                }
+                let id = ipc.next().as_u64().unwrap_or(1);
+                if save_snapshot(&session_path(), &mut ipc, id, &mut last) {
+                    unanswered = 0;
+                } else {
+                    unanswered += 1;
+                    if unanswered >= 4 {
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+        }
         Some("save") => {
             let path = args.get(1).map_or_else(session_path, PathBuf::from);
             if args.get(1).is_none() && session_restore_mode() == Mode::Off {
@@ -1865,347 +1708,5 @@ mod tests {
             ),
             Mode::Always
         );
-    }
-
-    #[test]
-    fn watch_subscribes_sleeps_when_idle_coalesces_events_and_keeps_snapshot_on_eof() {
-        use std::os::unix::net::UnixListener;
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-
-        let d = tmp("watch-subscribe");
-        let sock = d.join("shell.sock");
-        let file = d.join("session.json");
-        let listener = UnixListener::bind(&sock).unwrap();
-
-        let snap1 = r#"{"id":1,"ok":true,"snapshot":{"outputs":[{"id":1,"camera":{"center":[100.0,200.0],"zoom":1.0}}],"elements":[{"id":[1,1],"state":"mapped","app_id":"demo","title":"A","anchor":[10.0,20.0],"size":[800.0,600.0],"fullscreen":null,"maximized":false}]}}"#;
-        let snap2 = r#"{"id":2,"ok":true,"snapshot":{"outputs":[{"id":1,"camera":{"center":[300.0,400.0],"zoom":1.0}}],"elements":[{"id":[1,1],"state":"mapped","app_id":"demo","title":"B","anchor":[50.0,60.0],"size":[800.0,600.0],"fullscreen":null,"maximized":false}]}}"#;
-
-        let connects = Arc::new(AtomicUsize::new(0));
-        let requests = Arc::new(AtomicUsize::new(0));
-        let connects_s = connects.clone();
-        let requests_s = requests.clone();
-
-        let server = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            connects_s.fetch_add(1, Ordering::SeqCst);
-            let mut writer = stream.try_clone().unwrap();
-            let mut reader = BufReader::new(stream);
-
-            // 1. Initial subscribe request -> returns initial snapshot.
-            let mut line = String::new();
-            assert!(reader.read_line(&mut line).unwrap() > 0);
-            let req1 = json::parse(line.trim()).unwrap();
-            assert_eq!(req1.get("cmd").and_then(Value::as_str), Some("subscribe"));
-            requests_s.fetch_add(1, Ordering::SeqCst);
-            writeln!(writer, "{snap1}").unwrap();
-
-            // 2. Stay idle for 4x interval and emit non-session events: watcher must NOT poll.
-            writeln!(
-                writer,
-                r#"{{"event":"focus","element":[1,1],"generation":2}}"#
-            )
-            .unwrap();
-            writeln!(
-                writer,
-                r#"{{"event":"lock","locked":false,"generation":3}}"#
-            )
-            .unwrap();
-            std::thread::sleep(Duration::from_millis(200));
-            reader
-                .get_ref()
-                .set_read_timeout(Some(Duration::from_millis(10)))
-                .unwrap();
-            line.clear();
-            let idle_read = reader.read_line(&mut line);
-            assert!(
-                idle_read.is_err(),
-                "idle watcher sent unexpected request: {line:?}"
-            );
-
-            // 3. Burst of 10 session-changing events -> watcher coalesces into 1 snapshot on same socket.
-            for g in 4..14 {
-                writeln!(
-                    writer,
-                    r#"{{"event":"element_changed","element":{{"id":[1,1]}},"generation":{g}}}"#
-                )
-                .unwrap();
-            }
-            reader
-                .get_ref()
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            line.clear();
-            assert!(reader.read_line(&mut line).unwrap() > 0);
-            let req2 = json::parse(line.trim()).unwrap();
-            assert_eq!(req2.get("cmd").and_then(Value::as_str), Some("snapshot"));
-            assert_eq!(req2.get("id").and_then(Value::as_u64), Some(2));
-            requests_s.fetch_add(1, Ordering::SeqCst);
-            // Send an interleaved event ahead of the reply to verify request_snapshot_on skips it.
-            writeln!(
-                writer,
-                r#"{{"event":"focus","element":[1,1],"generation":14}}"#
-            )
-            .unwrap();
-            writeln!(writer, "{snap2}").unwrap();
-
-            // Wait briefly for the watcher to finish writing snap2 before simulating shutdown EOF.
-            std::thread::sleep(Duration::from_millis(40));
-            // 4. Emit element_removed (shutdown teardown) and immediately close socket.
-            writeln!(
-                writer,
-                r#"{{"event":"element_removed","element":[1,1],"generation":15}}"#
-            )
-            .unwrap();
-            drop(writer);
-            drop(reader);
-        });
-
-        let code = watch_at(
-            &sock,
-            &file,
-            Duration::from_millis(50),
-            Duration::from_secs(2),
-            || true,
-        );
-        server.join().unwrap();
-        assert_eq!(
-            code,
-            ExitCode::FAILURE,
-            "exits non-zero when compositor closes"
-        );
-        assert_eq!(
-            connects.load(Ordering::SeqCst),
-            1,
-            "one persistent connection"
-        );
-        assert_eq!(
-            requests.load(Ordering::SeqCst),
-            2,
-            "initial subscribe + one coalesced snapshot"
-        );
-        let saved = std::fs::read_to_string(&file).unwrap();
-        assert!(
-            saved.contains(r#""title":"B""#),
-            "coalesced snapshot saved and preserved across shutdown EOF: {saved}"
-        );
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn watch_stops_and_removes_file_when_disabled_before_save() {
-        use std::os::unix::net::UnixListener;
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        };
-
-        let d = tmp("watch-disable");
-        let sock = d.join("shell.sock");
-        let file = d.join("session.json");
-        let listener = UnixListener::bind(&sock).unwrap();
-        let on = Arc::new(AtomicBool::new(true));
-        let on_s = on.clone();
-
-        let server = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut writer = stream.try_clone().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            let _ = reader.read_line(&mut line);
-            writeln!(
-                writer,
-                r#"{{"id":1,"ok":true,"snapshot":{{"outputs":[],"elements":[]}}}}"#
-            )
-            .unwrap();
-            std::thread::sleep(Duration::from_millis(20));
-            on_s.store(false, Ordering::SeqCst);
-            writeln!(
-                writer,
-                r#"{{"event":"output_changed","output":{{"id":1}},"generation":2}}"#
-            )
-            .unwrap();
-            std::thread::sleep(Duration::from_millis(120));
-        });
-
-        let code = watch_at(
-            &sock,
-            &file,
-            Duration::from_millis(30),
-            Duration::from_secs(1),
-            || on.load(Ordering::SeqCst),
-        );
-        server.join().unwrap();
-        assert_eq!(code, ExitCode::SUCCESS);
-        assert!(!file.exists(), "session file removed when disabled");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn watch_gives_up_when_socket_is_absent() {
-        let d = tmp("watch-missing");
-        let sock = d.join("missing.sock");
-        let file = d.join("session.json");
-        let code = watch_at(
-            &sock,
-            &file,
-            Duration::from_millis(5),
-            Duration::from_millis(20),
-            || true,
-        );
-        assert_eq!(code, ExitCode::FAILURE);
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    #[ignore = "measurement; run in release with --ignored --nocapture"]
-    fn bench_watch_idle_hour_cost() {
-        use infynitae_core::geom::{LocalPoint, LocalRect, LocalSize};
-        use infynitae_core::navigation::PersistedCameras;
-        use infynitae_core::output::{OutputDescriptor, OutputKey, Transform};
-        use infynitae_core::snapshot::{
-            InputRegion, SnapshotSurface, SurfaceKey, SurfaceRole, SurfaceTree,
-        };
-        use std::num::NonZeroU64;
-        use std::os::unix::net::UnixListener;
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, AtomicUsize, Ordering},
-        };
-
-        let d = tmp("watch-bench");
-        let sock = d.join("shell.sock");
-        let cfg = d.join("config");
-        let session = d.join("session.json");
-        std::fs::write(&cfg, "SESSION_RESTORE=\"true\"\n").unwrap();
-
-        let woke = Arc::new(AtomicUsize::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
-        let woke_s = woke.clone();
-        let stop_s = stop.clone();
-        let sock_s = sock.clone();
-        let (tx_ready, rx_ready) = std::sync::mpsc::channel::<()>();
-        let srv_thread = std::thread::spawn(move || {
-            let (mut core, _input, shell_port, mut out_tok) =
-                infynitae_core::Core::new(PersistedCameras::default());
-            let desc = OutputDescriptor {
-                key: OutputKey {
-                    device: "bench".into(),
-                    connector: "DP-1".into(),
-                    make: "Bench".into(),
-                    model: "Monitor".into(),
-                    serial: None,
-                },
-                mode: (1920, 1080),
-                transform: Transform::Normal,
-                scale_120: 120,
-                refresh_mhz: 60_000,
-            };
-            let _ = core.output_connected(&mut out_tok, desc).unwrap();
-            for i in 1..=10u64 {
-                let id = core.toplevel_created();
-                let title = format!("Window {i}");
-                let app = format!("app-{i}");
-                let _ = core.toplevel_metadata(id, Some(&title), Some(&app));
-                let unmapped = SurfaceTree {
-                    geometry: LocalRect {
-                        loc: LocalPoint { x: 0, y: 0 },
-                        size: LocalSize { w: 0, h: 0 },
-                    },
-                    surfaces: vec![SnapshotSurface {
-                        key: SurfaceKey::from_raw(NonZeroU64::new(i).unwrap()),
-                        role: SurfaceRole::Root,
-                        size: LocalSize { w: 0, h: 0 },
-                        mapped: false,
-                        input: InputRegion::Infinite,
-                        frame_requested: false,
-                    }],
-                };
-                let _ = core.toplevel_committed(id, unmapped).unwrap();
-                let tree = SurfaceTree {
-                    geometry: LocalRect {
-                        loc: LocalPoint { x: 0, y: 0 },
-                        size: LocalSize { w: 800, h: 600 },
-                    },
-                    surfaces: vec![SnapshotSurface {
-                        key: SurfaceKey::from_raw(NonZeroU64::new(i).unwrap()),
-                        role: SurfaceRole::Root,
-                        size: LocalSize { w: 800, h: 600 },
-                        mapped: true,
-                        input: InputRegion::Infinite,
-                        frame_requested: false,
-                    }],
-                };
-                let _ = core.toplevel_committed(id, tree).unwrap();
-            }
-            let listener = UnixListener::bind(&sock_s).unwrap();
-            let (tx_wake, rx_wake) = std::sync::mpsc::channel::<()>();
-            let mut server = infynitae_ipc::ShellServer::new(
-                shell_port,
-                Arc::new(move || {
-                    woke_s.fetch_add(1, Ordering::Relaxed);
-                    let _ = tx_wake.send(());
-                }),
-            );
-            server.listen(listener, sock_s, Box::new(|_| true));
-            let _ = tx_ready.send(());
-            while !stop_s.load(Ordering::Acquire) {
-                let _ = rx_wake.recv_timeout(Duration::from_millis(5));
-                let _ = server.service(&mut core);
-            }
-        });
-        rx_ready.recv().unwrap();
-
-        // Measure 30 runs of 240 idle polls (1 hour at 15 s interval) with old polling path
-        let mut old_ms = Vec::with_capacity(30);
-        let mut last = None;
-        for _ in 0..30 {
-            let w0 = woke.load(Ordering::Relaxed);
-            let t0 = Instant::now();
-            for id in 1..=240u64 {
-                let text = std::fs::read_to_string(&cfg).ok();
-                assert_ne!(session_restore_from(None, text.as_deref()), Mode::Off);
-                let reply = crate::msg::request_at(&sock, &req(id, "snapshot", []));
-                assert!(save_snapshot_reply(&session, &reply, &mut last));
-            }
-            let dt = t0.elapsed().as_secs_f64() * 1000.0;
-            let dw = woke.load(Ordering::Relaxed) - w0;
-            if old_ms.is_empty() {
-                println!("old 1h (240 polls): server_wakes={dw}, thread_spawns=480");
-            }
-            old_ms.push(dt);
-        }
-        old_ms.sort_by(f64::total_cmp);
-        let med = old_ms[old_ms.len() / 2];
-        let iqr = old_ms[old_ms.len() * 3 / 4] - old_ms[old_ms.len() / 4];
-        println!(
-            "old 1h (240 idle polls, n=30): median={med:.3} ms, IQR={iqr:.3} ms, range={:.3}-{:.3} ms",
-            old_ms[0],
-            old_ms[old_ms.len() - 1]
-        );
-
-        // New subscriber path: connect once, measure wakes/requests over 200 ms idle
-        let (writer, mut reader, initial) =
-            connect_subscribe(&sock, Duration::from_secs(2)).unwrap();
-        let mut last_new = None;
-        assert!(save_snapshot_reply(&session, &initial, &mut last_new));
-        let w_idle0 = woke.load(Ordering::Relaxed);
-        reader
-            .get_ref()
-            .set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
-        let mut buf = String::new();
-        let r = reader.read_line(&mut buf);
-        assert!(r.is_err(), "no events while idle");
-        let w_idle = woke.load(Ordering::Relaxed) - w_idle0;
-        println!("new idle: server_wakes={w_idle}, poll_requests=0, thread_spawns=0");
-        drop(writer);
-        drop(reader);
-
-        stop.store(true, Ordering::Release);
-        srv_thread.join().unwrap();
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
