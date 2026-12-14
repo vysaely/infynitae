@@ -867,7 +867,7 @@ def check_foreign_apps(ui):
 
     rc, out = update_cmd("--with-foreign-apps", timeout=900)
     multilib = sh("grep -q '^\\[multilib\\]' /etc/pacman.conf")[0] == 0
-    pkgs_ok = sh("pacman -Qi bubblewrap fuse2 waydroid flatpak umu-launcher lib32-mesa >/dev/null 2>&1")[0] == 0
+    pkgs_ok = sh("pacman -Qi bubblewrap fuse2 libsm waydroid flatpak umu-launcher lib32-mesa >/dev/null 2>&1")[0] == 0
     bins_ok = all(os.access(f"{BIN}/{b}", os.X_OK) for b in ("infynitae-windows-run", "infynitae-android-run", "infynitae-sandbox-socket", "infynitae-winapp"))
     flathub = "flathub" in sh_out("flatpak remotes --user 2>&1")
     handlers_ok = all(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
@@ -1157,11 +1157,11 @@ def check_add_to_apps(ui):
               bool(made) and not entry and not left, f"made={made} left={left} entry={entry}")
 
         def click_through():
-            # Enter is each page's button (Next, Next, Next, Install, Finish); Space accepts the
-            # licence, whose page takes a moment
+            # each page is a window of its own and gets the focus. Its buttons by their
+            # underlined letters; the licence, whose page takes a moment, is ticked already
             if not installer():
                 return
-            for keys, wait in (("enter", 8), ("space", 3), ("enter", 4), ("enter", 4), ("enter", 20), ("enter", 2)):
+            for keys, wait in (("alt+n", 8), ("alt+n", 4), ("alt+n", 4), ("alt+i", 20), ("alt+f", 2)):
                 ui.chord(keys)
                 time.sleep(wait)
 
