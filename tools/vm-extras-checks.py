@@ -826,8 +826,9 @@ def open_from_launcher(ui, name, opened, timeout=40):
 
 
 def window(text):
-    """The first window whose app id or title contains `text`."""
-    return next((e for e in els() if text in f"{e.get('app_id')} {e.get('title')}".lower()), None)
+    """The first window whose app id or title contains `text`. Not a Files window: its title is
+    the folder it shows, which can have the app's name."""
+    return next((e for e in els() if e.get("app_id") != "infynitae-files" and text in f"{e.get('app_id')} {e.get('title')}".lower()), None)
 
 
 def windows():
@@ -1158,7 +1159,7 @@ def check_add_to_apps(ui):
 
         def click_through():
             # each page is a window of its own and gets the focus. Its buttons by their
-            # underlined letters; the licence, whose page takes a moment, is ticked already
+            # underlined letters; the licence is ticked already (the .msi sets LicenseAccepted=1)
             if not installer():
                 return
             for keys, wait in (("alt+n", 8), ("alt+n", 4), ("alt+n", 4), ("alt+i", 20), ("alt+f", 2)):
@@ -1175,7 +1176,7 @@ def check_add_to_apps(ui):
         icon = icon_m.group(1) if icon_m else ""
         check(g, "Windows (.msi): its installer runs and its programs get entries with icons",
               bool(entry) and bool(manager) and os.path.exists(icon), f"fields={fields} entries={list(texts)} icon={icon} windows={windows()}")
-        listed, win = open_from_launcher(ui, "7-Zip File Manager", lambda: window("7-zip") or window("7z"), 90)
+        listed, win = open_from_launcher(ui, "7-Zip File Manager", lambda: window("7zfm"), 90)
         check(g, "Windows (.msi): the launcher opens the program", listed and bool(win), f"listed={listed} windows={windows()}")
         close_all()
         until(lambda: not find_user_procs(lambda comm, cmd: "7zFM" in cmd or "umu-run" in cmd), 20, 0.5)
@@ -1186,7 +1187,7 @@ def check_add_to_apps(ui):
             check(g, "Windows (.lnk): added, in the same C: drive",
                   bool(l_entry) and l_fields.get("X-Infynitae-Prefix") == prefix, l_fields)
             run_bg(l_fields.get("Exec", "false"))
-            win = until(lambda: window("7-zip") or window("7z"), 90, 0.5)
+            win = until(lambda: window("7zfm"), 90, 0.5)
             check(g, "Windows (.lnk): its entry opens the program", bool(win), windows())
             close_all()
             until(lambda: not find_user_procs(lambda comm, cmd: "7zFM" in cmd or "umu-run" in cmd), 20, 0.5)
