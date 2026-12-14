@@ -183,7 +183,7 @@ expand_without_extras() {
 # Packages belonging to one extra group, one per line.
 extra_group_pkgs() {
     case "$1" in
-        foreign-apps) printf '%s\n' bubblewrap waydroid flatpak umu-launcher ;;
+        foreign-apps) printf '%s\n' bubblewrap fuse2 libsm waydroid flatpak umu-launcher ;;
         *) group_pkgs "$1" ;;
     esac
 }
@@ -442,7 +442,7 @@ wanted_pkgs() {
     want_bluetooth && missing_pkgs bluez bluez-utils
     want_power_profiles && missing_pkgs power-profiles-daemon
     if want_foreign_apps; then
-        missing_pkgs bubblewrap waydroid flatpak
+        missing_pkgs bubblewrap fuse2 libsm waydroid flatpak
         if grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null; then
             missing_pkgs umu-launcher
         else

@@ -476,6 +476,12 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
             if !appimage::is_type2(&file) {
                 return Err(format!("{} is not a type 2 AppImage", name_of(&file)));
             }
+            if appimage::needs_fuse2(&file) && !appimage::has_fuse2() {
+                return Err(format!(
+                    "{} needs libfuse 2 to start: sudo pacman -S fuse2",
+                    name_of(&file)
+                ));
+            }
             make_executable(&file)?;
             let bwrap = env
                 .tool("bwrap")
@@ -538,17 +544,31 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
                 .collect();
             let work = WorkDir::new()?;
-            run(
+            let drive = env.windows_prefixes().join(&prefix);
+            let new_drive = drive.symlink_metadata().is_err();
+            let installed = run(
                 &runner,
                 &["--prefix".as_ref(), prefix.as_ref(), file.as_os_str()],
                 &work,
-            )?;
+            );
             let shortcuts = windows_shortcut_files(&env.windows_shortcuts(), &prefix, ".desktop");
             if shortcuts.is_empty() {
+                // cancelled, failed or no program: without an entry, Files could not remove the
+                // C: drive made for it
+                if new_drive && drive.symlink_metadata().is_ok() {
+                    trash_items(&[drive], Some(&env.data_home))?;
+                }
+                installed?;
                 return Err(format!(
                     "{} finished without putting a program in the apps",
                     name_of(&file)
                 ));
+            }
+            // In a new drive the shortcuts are this installer's, so it did install: Windows
+            // installers also exit non-zero to ask for a restart. In an older drive they may be
+            // from before.
+            if !new_drive {
+                installed?;
             }
             for shortcut in &shortcuts {
                 add_shortcut_icon(env, &prefix, shortcut)?;

@@ -3,6 +3,7 @@
 //! file, so it runs in bubblewrap with no network and nothing of the user's but the file.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -10,6 +11,26 @@ use std::process::{Command, Stdio};
 /// `--appimage-extract`; any other file run with it would simply run.
 pub fn is_type2(file: &Path) -> bool {
     super::head(file).is_some_and(|h| h.starts_with(b"\x7fELF") && h[8..11] == *b"AI\x02")
+}
+
+/// Whether `file`'s runtime loads libfuse 2 to mount itself, as those built before 2023 do; newer
+/// ones carry their own. Without the library such an AppImage can be read but never starts.
+pub fn needs_fuse2(file: &Path) -> bool {
+    const LIBRARY: &[u8] = b"libfuse.so.2";
+    // the runtime comes first and is under 1 MiB; the packed app follows
+    let mut runtime = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(1 << 20).read_to_end(&mut runtime))
+        .is_ok()
+        && runtime.windows(LIBRARY.len()).any(|w| w == LIBRARY)
+}
+
+pub fn has_fuse2() -> bool {
+    // SAFETY: a constant, NUL-terminated name; the handle is closed at once and not used
+    unsafe {
+        let library = libc::dlopen(c"libfuse.so.2".as_ptr(), libc::RTLD_LAZY);
+        !library.is_null() && libc::dlclose(library) == 0
+    }
 }
 
 #[derive(Debug, Default)]

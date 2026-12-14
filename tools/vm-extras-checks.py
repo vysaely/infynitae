@@ -29,6 +29,8 @@ RUN = "/run/user/1000"
 OFFICIAL_7ZIP_MSI = "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi"
 OFFICIAL_NPP_PORTABLE_ZIP = "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip"
 OFFICIAL_PYTHON_EMBED_ZIP = "https://www.python.org/ftp/python/3.13.1/python-3.13.1-embed-amd64.zip"
+OFFICIAL_KEEPASSXC_APPIMAGE = "https://github.com/keepassxreboot/keepassxc/releases/download/2.7.10/KeePassXC-2.7.10-x86_64.AppImage"
+FLATHUB_CALCULATOR_REF = "https://dl.flathub.org/repo/appstream/org.gnome.Calculator.flatpakref"
 OFFICIAL_MARKOR_APK = "https://github.com/gsantner/markor/releases/download/v2026.10.0/net.gsantner.markor-v164-2026.10.0-flavorDefault-release.apk"
 
 KEYS = {
@@ -698,57 +700,63 @@ def check_games(ui):
 
 
 def check_music(ui):
-    mpris_proc = [None]
     def setup():
-        # Minimal MPRIS2 D-Bus player using Gio (python-gobject or gdbus/python)
-        subprocess.run(["pacman", "-S", "--needed", "--noconfirm", "python-gobject"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-        script = r'''
-import gi
-gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
-XML = """
-<node>
-  <interface name='org.mpris.MediaPlayer2'>
-    <property name='Identity' type='s' access='read'/>
-    <property name='DesktopEntry' type='s' access='read'/>
-  </interface>
-  <interface name='org.mpris.MediaPlayer2.Player'>
-    <property name='PlaybackStatus' type='s' access='read'/>
-    <property name='Metadata' type='a{sv}' access='read'/>
-    <property name='Position' type='x' access='read'/>
-    <method name='PlayPause'/>
-  </interface>
-</node>"""
-state = {"status": "Playing"}
-def get_prop(conn, sender, path, iface, prop):
-    if prop == "Identity": return GLib.Variant("s", "VM Player")
-    if prop == "DesktopEntry": return GLib.Variant("s", "vm-player")
-    if prop == "PlaybackStatus": return GLib.Variant("s", state["status"])
-    if prop == "Position": return GLib.Variant("x", 15000000)
-    if prop == "Metadata":
-        return GLib.Variant("a{sv}", {
-            "xesam:title": GLib.Variant("s", "Test Sonata"),
-            "xesam:artist": GLib.Variant("as", ["VM Synth"]),
-            "mpris:length": GLib.Variant("x", 180000000),
-        })
-    return None
-def call_method(conn, sender, path, iface, method, params, inv):
-    if method == "PlayPause":
-        state["status"] = "Paused" if state["status"] == "Playing" else "Playing"
-    inv.return_value(None)
-info = Gio.DBusNodeInfo.new_for_xml(XML)
-def on_bus(conn, name):
-    for iface in info.interfaces:
-        conn.register_object("/org/mpris/MediaPlayer2", iface, call_method, get_prop, None)
-Gio.bus_own_name(Gio.BusType.SESSION, "org.mpris.MediaPlayer2.vmplayer", Gio.BusNameOwnerFlags.NONE, on_bus, None, None)
-GLib.MainLoop().run()
+        # A minimal MPRIS player, built here: the desktop's own build already needs cc and GIO, and
+        # a package from a mirror may be missing (404), which looked like a missing card.
+        src = r'''
+#include <gio/gio.h>
+static const char *status = "Playing";
+static const char XML[] =
+"<node><interface name='org.mpris.MediaPlayer2'>"
+"<property name='Identity' type='s' access='read'/>"
+"<property name='DesktopEntry' type='s' access='read'/></interface>"
+"<interface name='org.mpris.MediaPlayer2.Player'>"
+"<property name='PlaybackStatus' type='s' access='read'/>"
+"<property name='Metadata' type='a{sv}' access='read'/>"
+"<property name='Position' type='x' access='read'/>"
+"<method name='PlayPause'/></interface></node>";
+static GVariant *get(GDBusConnection *c, const char *sender, const char *path, const char *iface,
+                     const char *prop, GError **err, gpointer d) {
+    if (g_str_equal(prop, "Identity")) return g_variant_new_string("VM Player");
+    if (g_str_equal(prop, "DesktopEntry")) return g_variant_new_string("vm-player");
+    if (g_str_equal(prop, "PlaybackStatus")) return g_variant_new_string(status);
+    if (g_str_equal(prop, "Position")) return g_variant_new_int64(15000000);
+    const char *artists[] = {"VM Synth", NULL};
+    GVariantBuilder b;
+    g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&b, "{sv}", "xesam:title", g_variant_new_string("Test Sonata"));
+    g_variant_builder_add(&b, "{sv}", "xesam:artist", g_variant_new_strv(artists, -1));
+    g_variant_builder_add(&b, "{sv}", "mpris:length", g_variant_new_int64(180000000));
+    return g_variant_builder_end(&b);
+}
+static void call(GDBusConnection *c, const char *sender, const char *path, const char *iface,
+                 const char *method, GVariant *args, GDBusMethodInvocation *inv, gpointer d) {
+    status = g_str_equal(status, "Playing") ? "Paused" : "Playing";
+    g_dbus_method_invocation_return_value(inv, NULL);
+}
+static const GDBusInterfaceVTable VTABLE = {call, get, NULL};
+static void on_bus(GDBusConnection *c, const char *name, gpointer d) {
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(XML, NULL);
+    for (int i = 0; info->interfaces[i]; i++)
+        g_dbus_connection_register_object(c, "/org/mpris/MediaPlayer2", info->interfaces[i],
+                                          &VTABLE, NULL, NULL, NULL);
+}
+int main(void) {
+    g_bus_own_name(G_BUS_TYPE_SESSION, "org.mpris.MediaPlayer2.vmplayer", 0, on_bus, NULL, NULL,
+                   NULL, NULL);
+    g_main_loop_run(g_main_loop_new(NULL, FALSE));
+}
 '''
-        open("/tmp/vm-mpris.py", "w").write(script)
-        run_bg("python3 /tmp/vm-mpris.py")
-        until(lambda: "vmplayer" in sh_out("gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ListNames 2>&1"), 8)
+        open("/tmp/vm-mpris.c", "w").write(src)
+        rc, out = sh("cc -o /tmp/vm-mpris /tmp/vm-mpris.c $(pkg-config --cflags --libs gio-2.0)")
+        run_bg("/tmp/vm-mpris")
+        up = until(lambda: "Test Sonata" in sh_out(
+            "gdbus call --session --dest org.mpris.MediaPlayer2.vmplayer"
+            " --object-path /org/mpris/MediaPlayer2 --method org.freedesktop.DBus.Properties.Get"
+            " org.mpris.MediaPlayer2.Player Metadata 2>&1"), 8)
+        check("music", "the test's player answers on the session bus", rc == 0 and up, out[-200:])
     def cleanup():
-        sh("pkill -u tester -f vm-mpris.py || true; rm -f /tmp/vm-mpris.py")
+        sh("pkill -u tester -x vm-mpris; rm -f /tmp/vm-mpris /tmp/vm-mpris.c")
     check_edge_card_extra(ui, "music", "media", "music/playing", setup, 5, cleanup)
 
 
@@ -769,6 +777,94 @@ def check_chat(ui):
     check_edge_card_extra(ui, "chat", "discord/messages", "discord/messages", setup, 10, cleanup, before_open=notify)
 
 
+def files_menu(ui, path, letter):
+    """Files with `path` selected: opens its menu, goes to the row starting with `letter`, Enter.
+    "a" is "Add to apps", "r" is "Remove from apps". Files stays open: it does the work."""
+    close_all()
+    run_bg(f"infynitae-files --select '{path}'")
+    win = until(lambda: next((e for e in els() if e.get("app_id") == "infynitae-files"), None), 10)
+    if win:
+        focus_el(win)
+    time.sleep(1.2)
+    ui.chord("menu")
+    time.sleep(0.5)
+    ui.text(letter, gap=0.05)
+    time.sleep(0.3)
+    ui.chord("enter")
+    time.sleep(0.5)
+    return win
+
+
+def added_entry(path):
+    """(entry file, its fields) of the launcher entry Files made for `path`, or (None, {})."""
+    for entry in glob.glob(f"{HOME}/.local/share/applications/infynitae-added-*.desktop"):
+        fields = dict(l.split("=", 1) for l in open(entry).read().splitlines() if "=" in l)
+        if fields.get("X-Infynitae-File") == path:
+            return entry, fields
+    return None, {}
+
+
+def add_to_apps(ui, path, timeout=20, confirm=False, during=None):
+    files_menu(ui, path, "a")
+    if confirm:
+        ui.chord("enter")  # an AppImage asks first: Enter is "Add"
+    if during:
+        during()
+    until(lambda: added_entry(path)[0], timeout, 0.5)
+    return added_entry(path)
+
+
+def remove_from_apps(ui, path, timeout=20):
+    files_menu(ui, path, "r")
+    return bool(until(lambda: not added_entry(path)[0], timeout, 0.5))
+
+
+def open_from_launcher(ui, name, opened, timeout=40):
+    """Whether the launcher lists `name`, and what `opened` says after Enter on it."""
+    close_all()
+    labels = launcher_labels(edge_boxes(ui, "super+w", name))
+    ui.chord("super+w")
+    time.sleep(0.8)
+    ui.text(name, gap=0.05)
+    time.sleep(0.8)
+    ui.chord("enter")
+    return name in labels, until(opened, timeout, 0.5)
+
+
+def window(text):
+    """The first window whose app id or title contains `text`. Not a Files window: its title is
+    the folder it shows, which can have the app's name."""
+    return next((e for e in els() if e.get("app_id") != "infynitae-files" and text in f"{e.get('app_id')} {e.get('title')}".lower()), None)
+
+
+def windows():
+    return [(e.get("app_id"), e.get("title")) for e in els()]
+
+
+def icon_exists(fields):
+    icon = fields.get("Icon", "")
+    return icon.startswith("/") and os.path.exists(icon) and os.path.getsize(icon) > 0
+
+
+def waydroid_ready(g):
+    """Android's images downloaded and the container running. True when they are."""
+    if sh("grep -q binder /proc/filesystems || modprobe binder_linux 2>/dev/null")[0] != 0:
+        return check(g, "android (waydroid): kernel binder support available", False, "no binderfs / binder_linux in guest kernel")
+    # In a software-rendered QEMU VM (virtio-vga without 3D virgl), Waydroid's default
+    # gbm/mesa EGL fails to boot SurfaceFlinger; set software swiftshader in base props.
+    rc_wi, out_wi = sh(
+        "{ [ -d /var/lib/waydroid/rootfs ] || sudo waydroid init -s VANILLA 2>&1; } "
+        "&& sudo sed -i -e 's/^ro.hardware.gralloc=.*/ro.hardware.gralloc=default/' "
+        "-e 's/^ro.hardware.egl=.*/ro.hardware.egl=swiftshader/' /var/lib/waydroid/waydroid_base.prop "
+        "&& (grep -q '^ro.hardware.gralloc=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.gralloc=default' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
+        "&& (grep -q '^ro.hardware.egl=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.egl=swiftshader' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
+        "&& sudo systemctl enable --now waydroid-container 2>&1",
+        timeout=3600,  # about 1 GB of images from a slow mirror
+    )
+    return check(g, "android (waydroid): waydroid init and container start",
+                 rc_wi == 0 and os.path.isdir("/var/lib/waydroid/rootfs"), out_wi[-200:])
+
+
 def check_foreign_apps(ui):
     g = "foreign-apps"
     check(g, "before install: foreign-apps binaries and handlers absent",
@@ -778,7 +874,7 @@ def check_foreign_apps(ui):
 
     rc, out = update_cmd("--with-foreign-apps", timeout=900)
     multilib = sh("grep -q '^\\[multilib\\]' /etc/pacman.conf")[0] == 0
-    pkgs_ok = sh("pacman -Qi bubblewrap waydroid flatpak umu-launcher lib32-mesa >/dev/null 2>&1")[0] == 0
+    pkgs_ok = sh("pacman -Qi bubblewrap fuse2 libsm waydroid flatpak umu-launcher lib32-mesa >/dev/null 2>&1")[0] == 0
     bins_ok = all(os.access(f"{BIN}/{b}", os.X_OK) for b in ("infynitae-windows-run", "infynitae-android-run", "infynitae-sandbox-socket", "infynitae-winapp"))
     flathub = "flathub" in sh_out("flatpak remotes --user 2>&1")
     handlers_ok = all(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
@@ -870,18 +966,7 @@ def check_foreign_apps(ui):
 
     # --- 2. Portable .exe via Files "Add to apps" + infynitae-windows-run (sandboxed) ---
     if rc_dl2 == 0 and pkgs_ok:
-        close_all()
-        run_bg("infynitae-files --select ~/Apps/NotepadPP/notepad++.exe")
-        f_el = until(lambda: next((e for e in els() if e.get("app_id") == "infynitae-files"), None), 10)
-        if f_el:
-            focus_el(f_el)
-        time.sleep(1.2)
-        # Open context menu via Menu key (works without modifier timing), press 'a' for "Add to apps" and Enter
-        ui.chord("menu")
-        time.sleep(0.5)
-        ui.text("a", gap=0.05)
-        time.sleep(0.3)
-        ui.chord("enter")
+        f_el = files_menu(ui, f"{HOME}/Apps/NotepadPP/notepad++.exe", "a")
         added_npp = until(lambda: glob.glob(f"{HOME}/.local/share/applications/infynitae-added-notepad*.desktop"), 12, 0.3)
         npp_txt = open(added_npp[0]).read() if added_npp else ""
         npp_icon_m = re.search(r"^Icon=(.+)$", npp_txt, re.M)
@@ -914,16 +999,7 @@ def check_foreign_apps(ui):
         until(lambda: not find_user_procs(lambda comm, cmd: "notepad++" in cmd or "umu-run" in cmd), 15, 0.5)
 
         # Remove from apps via Files GUI context menu (Menu -> 'r' -> Remove from apps -> Enter)
-        run_bg("infynitae-files --select ~/Apps/NotepadPP/notepad++.exe")
-        f_el2 = until(lambda: next((e for e in els() if e.get("app_id") == "infynitae-files"), None), 10)
-        if f_el2:
-            focus_el(f_el2)
-        time.sleep(1.2)
-        ui.chord("menu")
-        time.sleep(0.5)
-        ui.text("r", gap=0.05)
-        time.sleep(0.3)
-        ui.chord("enter")
+        files_menu(ui, f"{HOME}/Apps/NotepadPP/notepad++.exe", "r")
         removed_npp = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infynitae-added-notepad*.desktop"), 15, 0.5)
         pfx_path = f"{HOME}/.local/share/infynitae/windows/{npp_pfx_m.group(1)}" if npp_pfx_m else ""
         pfx_gone = bool(npp_pfx_m) and (not os.path.exists(pfx_path))
@@ -935,47 +1011,30 @@ def check_foreign_apps(ui):
 
     # --- 3. Android .apk via Waydroid + infynitae-android-run + Add to apps ---
     if rc_dl3 == 0 and pkgs_ok:
-        binder_ok = sh("grep -q binder /proc/filesystems || modprobe binder_linux 2>/dev/null")[0] == 0
-        if not binder_ok:
-            check(g, "android (waydroid): kernel binder support available", False, "no binderfs / binder_linux in guest kernel")
-        else:
-            # In a software-rendered QEMU VM (virtio-vga without 3D virgl), Waydroid's default
-            # gbm/mesa EGL fails to boot SurfaceFlinger; set software swiftshader in base props.
-            rc_wi, out_wi = sh(
-                "sudo waydroid init -s VANILLA 2>&1 "
-                "&& sudo sed -i -e 's/^ro.hardware.gralloc=.*/ro.hardware.gralloc=default/' "
-                "-e 's/^ro.hardware.egl=.*/ro.hardware.egl=swiftshader/' /var/lib/waydroid/waydroid_base.prop "
-                "&& (grep -q '^ro.hardware.gralloc=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.gralloc=default' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
-                "&& (grep -q '^ro.hardware.egl=' /var/lib/waydroid/waydroid_base.prop || echo 'ro.hardware.egl=swiftshader' | sudo tee -a /var/lib/waydroid/waydroid_base.prop >/dev/null) "
-                "&& sudo systemctl enable --now waydroid-container 2>&1",
-                timeout=3600,  # about 1 GB of images from a slow mirror
-            )
-            check(g, "android (waydroid): waydroid init and container start",
-                  rc_wi == 0 and os.path.isdir("/var/lib/waydroid/rootfs"), out_wi[-200:])
-            if rc_wi == 0:
-                rc_apk, out_apk = sh("infynitae-android-run --record /tmp/vm-apk-pkg ~/Downloads/markor.apk 2>&1", timeout=300)
-                pkg = open("/tmp/vm-apk-pkg").read().strip() if os.path.exists("/tmp/vm-apk-pkg") else ""
-                wd_desktop = until(lambda: glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 20, 0.5)
-                wd_diag = "" if rc_apk == 0 else " log=" + sh_out("tail -n 8 /var/lib/waydroid/waydroid.log 2>&1 || true")[-140:]
-                check(g, "android-run: Markor APK installs, records package and creates launcher entry",
-                      rc_apk == 0 and pkg == "net.gsantner.markor" and bool(wd_desktop),
-                      f"rc={rc_apk} pkg={pkg!r} desktop={wd_desktop} tail={out_apk[-120:]}{wd_diag}")
-                m_win = until(lambda: any("markor" in str(e.get("app_id", "")).lower() or "markor" in str(e.get("title", "")).lower() or "waydroid" in str(e.get("app_id", "")).lower() for e in els()), 25, 0.5)
-                check(g, "android-run: Markor opens window on canvas", bool(m_win),
-                      [(e.get("app_id"), e.get("title")) for e in els()])
-                close_all()
+        if waydroid_ready(g):
+            rc_apk, out_apk = sh("infynitae-android-run --record /tmp/vm-apk-pkg ~/Downloads/markor.apk 2>&1", timeout=300)
+            pkg = open("/tmp/vm-apk-pkg").read().strip() if os.path.exists("/tmp/vm-apk-pkg") else ""
+            wd_desktop = until(lambda: glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 20, 0.5)
+            wd_diag = "" if rc_apk == 0 else " log=" + sh_out("tail -n 8 /var/lib/waydroid/waydroid.log 2>&1 || true")[-140:]
+            check(g, "android-run: Markor APK installs, records package and creates launcher entry",
+                  rc_apk == 0 and pkg == "net.gsantner.markor" and bool(wd_desktop),
+                  f"rc={rc_apk} pkg={pkg!r} desktop={wd_desktop} tail={out_apk[-120:]}{wd_diag}")
+            m_win = until(lambda: any("markor" in str(e.get("app_id", "")).lower() or "markor" in str(e.get("title", "")).lower() or "waydroid" in str(e.get("app_id", "")).lower() for e in els()), 25, 0.5)
+            check(g, "android-run: Markor opens window on canvas", bool(m_win),
+                  [(e.get("app_id"), e.get("title")) for e in els()])
+            close_all()
 
-                # Starting again right after a stop; removing an app that is not there touches nothing
-                rc_again, out_again = sh("waydroid session stop; infynitae-android-run --remove not.installed 2>&1", timeout=200)
-                check(g, "android-run: a stopped session starts again", rc_again == 0, f"rc={rc_again} {out_again[-140:]}")
+            # Starting again right after a stop; removing an app that is not there touches nothing
+            rc_again, out_again = sh("waydroid session stop; infynitae-android-run --remove not.installed 2>&1", timeout=200)
+            check(g, "android-run: a stopped session starts again", rc_again == 0, f"rc={rc_again} {out_again[-140:]}")
 
-                # Uninstall via infynitae-android-run --remove. Waydroid's own removal fails here, so
-                # Android asks: Tab, Tab, Enter is its OK button.
-                run_bg("sleep 12" + "".join(f"; sudo waydroid shell -- input keyevent {k}; sleep 1" for k in ("TAB", "TAB", "ENTER")))
-                rc_arm, out_arm = sh(f"infynitae-android-run --remove {pkg or 'net.gsantner.markor'} 2>&1", timeout=180)
-                wd_gone = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 15, 0.5)
-                check(g, "android-run: --remove uninstalls package and removes launcher entry",
-                      rc_arm == 0 and bool(wd_gone), f"rc={rc_arm} entry_gone={wd_gone} out={out_arm[-140:]}")
+            # Uninstall via infynitae-android-run --remove. Waydroid's own removal fails here, so
+            # Android asks: Tab, Tab, Enter is its OK button.
+            run_bg("sleep 12" + "".join(f"; sudo waydroid shell -- input keyevent {k}; sleep 1" for k in ("TAB", "TAB", "ENTER")))
+            rc_arm, out_arm = sh(f"infynitae-android-run --remove {pkg or 'net.gsantner.markor'} 2>&1", timeout=180)
+            wd_gone = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 15, 0.5)
+            check(g, "android-run: --remove uninstalls package and removes launcher entry",
+                  rc_arm == 0 and bool(wd_gone), f"rc={rc_arm} entry_gone={wd_gone} out={out_arm[-140:]}")
 
     # Reload + compositor restart: single winapp watcher
     sh("infynitae-reload all >/dev/null 2>&1")
@@ -996,6 +1055,175 @@ def check_foreign_apps(ui):
           rc_rm == 0 and not w_left and bins_gone and handlers_gone and mime_clean
           and sh("pacman -Qq umu-launcher waydroid 2>/dev/null")[0] != 0,
           f"rc={rc_rm} w_left={w_left} bins_gone={bins_gone} handlers_gone={handlers_gone} mime_clean={mime_clean} out={out_rm[-140:]}")
+
+
+def check_add_to_apps(ui):
+    """Files "Add to apps" and "Remove from apps" for every kind of file, through its menu; each
+    app is then started from the launcher."""
+    g = "add-to-apps"
+    rc, out = update_cmd("--with-foreign-apps", timeout=900)
+    check(g, "foreign-apps is installed", rc == 0, f"rc={rc} tail={out[-160:]}")
+    apps = f"{HOME}/Apps"
+    sh(f"mkdir -p {apps} ~/Downloads")
+
+    # --- script and program, in a folder with a space ---
+    sh(f"mkdir -p '{apps}/My Tools' && rm -f /tmp/vm-script")
+    script = f"{apps}/My Tools/vmscript.sh"
+    with open(script, "w") as f:
+        f.write("#!/bin/sh\nif [ -t 0 ]; then echo terminal; else echo none; fi > /tmp/vm-script\nsleep 5\n")
+    program = f"{apps}/My Tools/vmprogram"
+    sh(f"cp $(command -v alacritty) '{program}'")
+    subprocess.run(["chown", "tester:tester", script])
+    os.chmod(script, 0o755)
+
+    entry, fields = add_to_apps(ui, script)
+    check(g, "script: added, set to run in a terminal", bool(entry) and fields.get("Terminal") == "true", fields)
+    listed, ran = open_from_launcher(ui, "vmscript", lambda: sh_out("cat /tmp/vm-script 2>/dev/null"))
+    check(g, "script: the launcher starts it in a terminal", listed and ran == "terminal", f"listed={listed} ran={ran!r}")
+    gone = remove_from_apps(ui, script)
+    check(g, "script: removed, the file stays", bool(entry) and gone and os.path.exists(script), f"entry_gone={gone}")
+
+    entry, fields = add_to_apps(ui, program)
+    check(g, "program: added", bool(entry) and fields.get("Terminal") != "true", fields)
+    listed, ran = open_from_launcher(ui, "vmprogram", lambda: window("alacritty") and find_user_procs(lambda comm, cmd: "My Tools/vmprogram" in cmd))
+    check(g, "program: the launcher opens it", listed and bool(ran), f"listed={listed} windows={windows()}")
+    gone = remove_from_apps(ui, program)
+    check(g, "program: removed, the file stays", bool(entry) and gone and os.path.exists(program), f"entry_gone={gone}")
+
+    # --- AppImage, downloaded without the exec bit ---
+    appimage = f"{apps}/KeePassXC.AppImage"
+    rc, out = sh(f"curl -fsSL -o {appimage} '{OFFICIAL_KEEPASSXC_APPIMAGE}' 2>&1", timeout=300)
+    if check(g, "AppImage: downloaded KeePassXC", rc == 0, out):
+        entry, fields = add_to_apps(ui, appimage, 60, confirm=True)
+        check(g, "AppImage: added with its own name and icon",
+              fields.get("Name") == "KeePassXC" and icon_exists(fields), fields)
+        listed, win = open_from_launcher(ui, "KeePassXC", lambda: window("keepassxc"), 60)
+        check(g, "AppImage: the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
+        gone = remove_from_apps(ui, appimage)
+        check(g, "AppImage: removed with its icon, the file stays",
+              bool(entry) and gone and not icon_exists(fields) and os.path.exists(appimage), f"entry_gone={gone}")
+
+    # --- Flatpak: a .flatpakref from Flathub, then the same app as a .flatpak bundle ---
+    app = "org.gnome.Calculator"
+    ref, bundle = f"{HOME}/Downloads/{app}.flatpakref", f"{HOME}/Downloads/calculator.flatpak"
+    installed = lambda: app in sh_out("flatpak list --user --app --columns=application 2>&1").split()
+    rc, out = sh(f"curl -fsSL -o {ref} '{FLATHUB_CALCULATOR_REF}' 2>&1", timeout=60)
+    if check(g, "Flatpak: downloaded the Calculator .flatpakref", rc == 0, out):
+        entry, fields = add_to_apps(ui, ref, 1500)
+        check(g, "Flatpak (.flatpakref): installs the app",
+              fields.get("X-Infynitae-Flatpak") == app and installed(), fields)
+        listed, win = open_from_launcher(ui, "Calculator", lambda: window("calculator"), 60)
+        check(g, "Flatpak (.flatpakref): the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
+        close_all()
+        rc_b, out_b = sh(f"flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo ~/.local/share/flatpak/repo {bundle} {app} stable 2>&1", timeout=300)
+        gone = remove_from_apps(ui, ref, 180)
+        left = sh_out("flatpak list --user --columns=application 2>&1")
+        check(g, "Flatpak (.flatpakref): removes the app and the runtimes nothing else uses",
+              bool(entry) and gone and left == "", f"entry_gone={gone} left={left!r}")
+        if check(g, "Flatpak: made a .flatpak bundle of it", rc_b == 0, out_b):
+            entry, fields = add_to_apps(ui, bundle, 1500)
+            check(g, "Flatpak (.flatpak): installs the app",
+                  fields.get("X-Infynitae-Flatpak") == app and installed(), fields)
+            listed, win = open_from_launcher(ui, "Calculator", lambda: window("calculator"), 60)
+            check(g, "Flatpak (.flatpak): the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
+            gone = remove_from_apps(ui, bundle, 180)
+            check(g, "Flatpak (.flatpak): removes the app", bool(entry) and gone and not installed(), f"entry_gone={gone}")
+
+    # --- Windows installer (.msi), and a shortcut (.lnk) inside its C: drive ---
+    msi = f"{HOME}/Downloads/7z2606-x64.msi"
+    rc, out = sh(f"curl -fsSL -o {msi} '{OFFICIAL_7ZIP_MSI}' 2>&1", timeout=120)
+    if check(g, "Windows: downloaded the 7-Zip .msi", rc == 0, out):
+        drives = f"{HOME}/.local/share/infynitae/windows"
+        before = set(os.listdir(drives)) if os.path.isdir(drives) else set()
+
+        def installer():
+            # the first run also downloads Proton
+            win = until(lambda: window("7-zip"), 900, 2.0)
+            if win:
+                focus_el(win)
+                time.sleep(2.0)
+            return win
+
+        made = []
+
+        def cancel():
+            if not installer():
+                return
+            made.extend(set(os.listdir(drives)) - before)
+            # Escape asks "Are you sure": Tab goes from No to Yes
+            for keys, wait in (("esc", 4), ("tab", 1), ("enter", 5)):
+                ui.chord(keys)
+                time.sleep(wait)
+            if installer():  # "was interrupted": Finish
+                ui.chord("enter")
+            until(lambda: not set(os.listdir(drives)) - before, 60, 0.5)
+
+        entry, _ = add_to_apps(ui, msi, 1, during=cancel)
+        left = set(os.listdir(drives)) - before if os.path.isdir(drives) else set()
+        check(g, "Windows (.msi): a cancelled installer leaves no entry and no C: drive",
+              bool(made) and not entry and not left, f"made={made} left={left} entry={entry}")
+
+        def click_through():
+            # each page is a window of its own and gets the focus. Its buttons by their
+            # underlined letters; the licence is ticked already (the .msi sets LicenseAccepted=1)
+            if not installer():
+                return
+            for keys, wait in (("alt+n", 8), ("alt+n", 4), ("alt+n", 4), ("alt+i", 20), ("alt+f", 2)):
+                ui.chord(keys)
+                time.sleep(wait)
+
+        entry, fields = add_to_apps(ui, msi, 60, during=click_through)
+        prefix = fields.get("X-Infynitae-Prefix", "")
+        drive = f"{HOME}/.local/share/infynitae/windows/{prefix}"
+        own = f"{HOME}/.local/share/applications/infynitae-windows-{prefix}_*.desktop"
+        texts = {p: open(p).read() for p in glob.glob(own)} if prefix else {}
+        manager = next((t for t in texts.values() if "7-Zip File Manager" in t), "")
+        icon_m = re.search(r"^Icon=(.+)$", manager, re.M)
+        icon = icon_m.group(1) if icon_m else ""
+        check(g, "Windows (.msi): its installer runs and its programs get entries with icons",
+              bool(entry) and bool(manager) and os.path.exists(icon), f"fields={fields} entries={list(texts)} icon={icon} windows={windows()}")
+        listed, win = open_from_launcher(ui, "7-Zip File Manager", lambda: window("7zfm"), 90)
+        check(g, "Windows (.msi): the launcher opens the program", listed and bool(win), f"listed={listed} windows={windows()}")
+        close_all()
+        until(lambda: not find_user_procs(lambda comm, cmd: "7zFM" in cmd or "umu-run" in cmd), 20, 0.5)
+
+        links = [p for p in glob.glob(f"{drive}/drive_c/**/*.lnk", recursive=True) if "File Manager" in p] if prefix else []
+        if check(g, "Windows (.lnk): the installer left a shortcut", bool(links), links):
+            l_entry, l_fields = add_to_apps(ui, links[0])
+            check(g, "Windows (.lnk): added, in the same C: drive",
+                  bool(l_entry) and l_fields.get("X-Infynitae-Prefix") == prefix, l_fields)
+            run_bg(l_fields.get("Exec", "false"))
+            win = until(lambda: window("7zfm"), 90, 0.5)
+            check(g, "Windows (.lnk): its entry opens the program", bool(win), windows())
+            close_all()
+            until(lambda: not find_user_procs(lambda comm, cmd: "7zFM" in cmd or "umu-run" in cmd), 20, 0.5)
+            gone = remove_from_apps(ui, links[0])
+            check(g, "Windows (.lnk): removed, the drive stays", bool(l_entry) and gone and os.path.isdir(f"{drive}/drive_c"), f"entry_gone={gone}")
+
+        gone = remove_from_apps(ui, msi, 60)
+        check(g, "Windows (.msi): removed with its programs, icons and C: drive",
+              bool(entry) and gone and not glob.glob(own) and not os.path.exists(icon) and not os.path.exists(drive),
+              f"entry_gone={gone} entries={glob.glob(own)} icon={os.path.exists(icon)} drive={os.path.exists(drive)}")
+
+    # --- Android package ---
+    apk = f"{HOME}/Downloads/markor.apk"
+    rc, out = sh(f"curl -fsSL -o {apk} '{OFFICIAL_MARKOR_APK}' 2>&1", timeout=120)
+    if check(g, "Android: downloaded the Markor .apk", rc == 0, out) and waydroid_ready(g):
+        entry, fields = add_to_apps(ui, apk, 300)
+        check(g, "Android (.apk): installs the app",
+              fields.get("X-Infynitae-Package") == "net.gsantner.markor", fields)
+        listed, win = open_from_launcher(ui, "Markor", lambda: window("markor"), 60)
+        check(g, "Android (.apk): the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
+        # Android asks before it removes: Tab, Tab, Enter is its OK button
+        files_menu(ui, apk, "r")
+        time.sleep(12)
+        for key in ("TAB", "TAB", "ENTER"):
+            sh(f"sudo waydroid shell -- input keyevent {key}")
+            time.sleep(1.0)
+        gone = until(lambda: not added_entry(apk)[0], 120, 0.5)
+        left = glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop")
+        check(g, "Android (.apk): removes the app", bool(entry) and bool(gone) and not left, f"entry_gone={gone} left={left}")
+    close_all()
 
 
 def check_all(ui, skip_core):
@@ -1056,7 +1284,7 @@ def check_all(ui, skip_core):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="recorder,files,viewers,gamemode,games,music,chat,foreign-apps,all")
+    ap.add_argument("--only", default="recorder,files,viewers,gamemode,games,music,chat,foreign-apps,add-to-apps,all")
     ap.add_argument("--skip-core", action="store_true")
     args = ap.parse_args()
     groups = [x.strip() for x in args.only.split(",") if x.strip()]
@@ -1080,6 +1308,7 @@ def main():
             "music": lambda: check_music(ui),
             "chat": lambda: check_chat(ui),
             "foreign-apps": lambda: check_foreign_apps(ui),
+            "add-to-apps": lambda: check_add_to_apps(ui),
         }
         for grp in groups:
             if grp == "all":
