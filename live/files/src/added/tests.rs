@@ -546,6 +546,43 @@ fn a_failing_runner_says_why_and_leaves_no_entry() {
 }
 
 #[test]
+fn a_cancelled_installer_leaves_no_drive_but_an_older_one_stays() {
+    let s = Sandbox::new("msi-cancel");
+    let file = s.file("Tool.msi", b"msi");
+    let drive = s.env.windows_prefixes().join("infynitae-added-tool");
+    s.windows(&format!(
+        "mkdir -p '{}/drive_c'; echo cancelled >&2; exit 66",
+        drive.display()
+    ));
+    assert_eq!(add(&s.env, &file, false).unwrap_err(), "cancelled");
+    assert!(!drive.exists());
+    assert!(s
+        .env
+        .data_home
+        .join("Trash/files/infynitae-added-tool")
+        .exists());
+
+    fs::create_dir_all(&drive).unwrap();
+    assert_eq!(add(&s.env, &file, false).unwrap_err(), "cancelled");
+    assert!(drive.exists());
+}
+
+#[test]
+fn an_installer_that_asks_for_a_restart_counts_as_installed_in_a_new_drive() {
+    let s = Sandbox::new("msi-restart");
+    let file = s.file("Tool.msi", b"msi");
+    let drive = s.env.windows_prefixes().join("infynitae-added-tool");
+    // 194 is what is left of Windows' 3010 in a Unix exit status
+    s.windows(&format!(
+        "mkdir -p '{0}/drive_c' '{1}' && touch '{1}/infynitae-windows-'\"$2\"'_1.desktop'; echo restart >&2; exit 194",
+        drive.display(),
+        s.env.windows_shortcuts().display()
+    ));
+    add(&s.env, &file, false).unwrap();
+    assert_eq!(add(&s.env, &file, false).unwrap_err(), "restart");
+}
+
+#[test]
 fn apk_is_installed_and_removed_through_android() {
     let s = Sandbox::new("apk");
     let file = s.file("app.apk", b"PK");

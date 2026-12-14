@@ -1126,15 +1126,42 @@ def check_add_to_apps(ui):
     msi = f"{HOME}/Downloads/7z2606-x64.msi"
     rc, out = sh(f"curl -fsSL -o {msi} '{OFFICIAL_7ZIP_MSI}' 2>&1", timeout=120)
     if check(g, "Windows: downloaded the 7-Zip .msi", rc == 0, out):
-        def click_through():
-            # The first run also downloads Proton. Then: Next, accept the licence, Next, Next,
-            # Install, Finish
-            win = until(lambda: next((e for e in els() if "7-zip" in str(e.get("title", "")).lower()), None), 900, 2.0)
-            if not win:
+        drives = f"{HOME}/.local/share/infynitae/windows"
+        before = set(os.listdir(drives)) if os.path.isdir(drives) else set()
+
+        def installer():
+            # the first run also downloads Proton
+            win = until(lambda: window("7-zip"), 900, 2.0)
+            if win:
+                focus_el(win)
+                time.sleep(2.0)
+            return win
+
+        made = []
+
+        def cancel():
+            if not installer():
                 return
-            focus_el(win)
-            time.sleep(2.0)
-            for keys, wait in (("alt+n", 2), ("alt+a", 1), ("alt+n", 2), ("alt+n", 2), ("alt+i", 20), ("alt+f", 2)):
+            made.extend(set(os.listdir(drives)) - before)
+            # Escape asks "Are you sure": Tab goes from No to Yes
+            for keys, wait in (("esc", 4), ("tab", 1), ("enter", 5)):
+                ui.chord(keys)
+                time.sleep(wait)
+            if installer():  # "was interrupted": Finish
+                ui.chord("enter")
+            until(lambda: not set(os.listdir(drives)) - before, 60, 0.5)
+
+        entry, _ = add_to_apps(ui, msi, 1, during=cancel)
+        left = set(os.listdir(drives)) - before if os.path.isdir(drives) else set()
+        check(g, "Windows (.msi): a cancelled installer leaves no entry and no C: drive",
+              bool(made) and not entry and not left, f"made={made} left={left} entry={entry}")
+
+        def click_through():
+            # Enter is each page's button (Next, Next, Next, Install, Finish); Space accepts the
+            # licence, whose page takes a moment
+            if not installer():
+                return
+            for keys, wait in (("enter", 8), ("space", 3), ("enter", 4), ("enter", 4), ("enter", 20), ("enter", 2)):
                 ui.chord(keys)
                 time.sleep(wait)
 
