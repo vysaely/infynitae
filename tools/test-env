@@ -360,3 +360,47 @@ sc_check "upgrade" infynitae "infynitae;gtk" "infynitae;gtk"
 rm -f "$sc_bin"
 sc_check "removal" wlr gtk gtk
 echo "ok portal probe: asked again after a rollback, an upgrade and a removal"
+
+# ---- 12. XAUTHORITY scan finds the newest infynitae-xauth-* without spawning ls
+XA_HOME="$TMP/home_xa"
+XA_RUN="$TMP/run_xa"
+XA_BIN="$TMP/xa_bin"
+XA_LOG="$TMP/xa_calls"
+mkdir -p "$XA_HOME" "$XA_RUN" "$XA_BIN"
+cat > "$XA_BIN/ls" <<EOF
+#!/bin/sh
+echo "ls \$*" >> "$XA_LOG"
+exec /usr/bin/ls "\$@"
+EOF
+chmod +x "$XA_BIN/ls"
+: > "$XA_LOG"
+(
+    export HOME="$XA_HOME" XDG_RUNTIME_DIR="$XA_RUN" PATH="$XA_BIN:$PATH"
+    unset XAUTHORITY
+    set +eu
+    . "$ENV_SCRIPT" >/dev/null 2>&1
+)
+if [ -s "$XA_LOG" ]; then
+    echo "FAIL xauth scan (none): spawned $(cat "$XA_LOG")"
+    exit 1
+fi
+touch -d @1000 "$XA_RUN/infynitae-xauth-100-1"
+touch -d @3000 "$XA_RUN/infynitae-xauth-200-2"
+touch -d @2000 "$XA_RUN/infynitae-xauth-300-3"
+: > "$XA_LOG"
+xa_got=$(
+    export HOME="$XA_HOME" XDG_RUNTIME_DIR="$XA_RUN" PATH="$XA_BIN:$PATH"
+    unset XAUTHORITY
+    set +eu
+    . "$ENV_SCRIPT" >/dev/null 2>&1
+    printf '%s' "${XAUTHORITY:-}"
+)
+if [ "$xa_got" != "$XA_RUN/infynitae-xauth-200-2" ]; then
+    echo "FAIL xauth scan (newest): expected $XA_RUN/infynitae-xauth-200-2, got '$xa_got'"
+    exit 1
+fi
+if [ -s "$XA_LOG" ]; then
+    echo "FAIL xauth scan (newest): spawned $(cat "$XA_LOG")"
+    exit 1
+fi
+echo "ok xauth scan: selects newest infynitae-xauth-* without spawning ls"
