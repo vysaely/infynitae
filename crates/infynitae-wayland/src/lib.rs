@@ -56,6 +56,7 @@ mod snapshot;
 mod syncobj;
 pub mod tearing;
 pub mod trust;
+mod unmapped_ping;
 pub mod virtual_input;
 mod wlr_toplevels;
 mod x11_keys;
@@ -620,6 +621,8 @@ pub struct WaylandState {
     pub(crate) current_time: Option<std::time::Duration>,
     /// Windows asked to close, until they go or their client answers a ping (`not_responding`).
     pub(crate) not_responding: not_responding::Watches<smithay::wayland::shell::xdg::ShellClient>,
+    /// Windows configured but not drawn yet, pinged until they are (`unmapped_ping`).
+    pub(crate) unmapped: unmapped_ping::Unmapped,
     /// The config's `EXEC_*` commands, by the index Core's `Effect::Exec` names.
     pub(crate) exec_commands: Vec<String>,
     /// Processes started from shortcuts, to tell the windows the user opened (`launch`).
@@ -991,6 +994,7 @@ impl WaylandState {
             idle_notify: IdleNotifyState::new(display),
             current_time: None,
             not_responding: Default::default(),
+            unmapped: Default::default(),
             exec_commands: Vec::new(),
             launches: launch::Launches::default(),
             live_dir,
@@ -2063,8 +2067,9 @@ impl WaylandState {
     }
 
     /// Asks about each window asked to close that is still there unanswered after its wait
-    /// (`launch.sh not-responding <instance> <element> <name>`). Returns when the next wait ends,
-    /// on the clock of `now`; the backend wakes then.
+    /// (`launch.sh not-responding <instance> <element> <name>`), and pings the windows that have
+    /// not drawn yet (`unmapped_ping`). Returns when the next of either wait ends, on the clock
+    /// of `now`; the backend wakes then.
     pub fn not_responding_check(
         &mut self,
         now: std::time::Duration,
@@ -2084,7 +2089,24 @@ impl WaylandState {
             log_line!("[infynitae] Window {id} ({name}) asked to close is not responding");
             self.spawn_action_args("not-responding", &[&instance, &id, &name]);
         }
-        self.not_responding.deadline()
+        let stage = self.core.stage();
+        let undrawn = self.unmapped.due(now, |e| {
+            stage
+                .state(e)
+                .is_some_and(|s| s != infynitae_core::stage::Lifecycle::Mapped)
+        });
+        for element in undrawn {
+            if let Some(toplevel) = self.window(element).and_then(|w| w.toplevel()) {
+                // an error is a ping the client has not read yet, or a client that went
+                let _ = toplevel
+                    .client()
+                    .send_ping(smithay::utils::SERIAL_COUNTER.next_serial());
+            }
+        }
+        [self.not_responding.deadline(), self.unmapped.deadline()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Physical input occurred: resets the timer to `now` and sends `resumed` to all idled notifications.

@@ -331,6 +331,16 @@ fn appimage_links_out_of_the_image_are_not_followed() {
 }
 
 #[test]
+fn an_old_appimage_runtime_is_known_by_the_library_it_loads() {
+    let s = Sandbox::new("appimage-fuse");
+    let old = s.file("old.AppImage", b"\x7fELF..\0libfuse.so.2\0..");
+    let new = s.file("new.AppImage", b"\x7fELF..\0libfuse: \0..");
+    assert!(appimage::needs_fuse2(&old));
+    assert!(!appimage::needs_fuse2(&new));
+    assert!(!appimage::needs_fuse2(&s.env.home.join("gone.AppImage")));
+}
+
+#[test]
 fn only_a_type_2_appimage_is_run_to_be_read() {
     let s = Sandbox::new("appimage-fake");
     let ran = s.root.join("state/ran");
@@ -533,6 +543,43 @@ fn a_failing_runner_says_why_and_leaves_no_entry() {
     let file = s.file("a.msi", b"msi");
     assert_eq!(add(&s.env, &file, false).unwrap_err(), "no Proton found");
     assert_eq!(s.entries(), 0);
+}
+
+#[test]
+fn a_cancelled_installer_leaves_no_drive_but_an_older_one_stays() {
+    let s = Sandbox::new("msi-cancel");
+    let file = s.file("Tool.msi", b"msi");
+    let drive = s.env.windows_prefixes().join("infynitae-added-tool");
+    s.windows(&format!(
+        "mkdir -p '{}/drive_c'; echo cancelled >&2; exit 66",
+        drive.display()
+    ));
+    assert_eq!(add(&s.env, &file, false).unwrap_err(), "cancelled");
+    assert!(!drive.exists());
+    assert!(s
+        .env
+        .data_home
+        .join("Trash/files/infynitae-added-tool")
+        .exists());
+
+    fs::create_dir_all(&drive).unwrap();
+    assert_eq!(add(&s.env, &file, false).unwrap_err(), "cancelled");
+    assert!(drive.exists());
+}
+
+#[test]
+fn an_installer_that_asks_for_a_restart_counts_as_installed_in_a_new_drive() {
+    let s = Sandbox::new("msi-restart");
+    let file = s.file("Tool.msi", b"msi");
+    let drive = s.env.windows_prefixes().join("infynitae-added-tool");
+    // 194 is what is left of Windows' 3010 in a Unix exit status
+    s.windows(&format!(
+        "mkdir -p '{0}/drive_c' '{1}' && touch '{1}/infynitae-windows-'\"$2\"'_1.desktop'; echo restart >&2; exit 194",
+        drive.display(),
+        s.env.windows_shortcuts().display()
+    ));
+    add(&s.env, &file, false).unwrap();
+    assert_eq!(add(&s.env, &file, false).unwrap_err(), "restart");
 }
 
 #[test]

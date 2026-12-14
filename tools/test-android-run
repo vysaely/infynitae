@@ -183,7 +183,7 @@ status=0; run --remove org.example.notes || status=$?
 check "remove: succeeds" "$status" 0
 check "remove: the session starts through the sandbox socket" "$(grep -c '^sandbox-socket' "$STATE/calls")" 1
 check "remove: asked of Waydroid after Android booted" \
-    "$(grep -A1 'prop get sys.boot_completed' "$STATE/calls" | tail -1)" "waydroid app remove org.example.notes"
+    "$(grep -A2 'prop get sys.boot_completed' "$STATE/calls" | tail -1)" "waydroid app remove org.example.notes"
 check "remove: only that app is gone" "$(cat "$STATE/packages")" org.example.weather
 
 check "remove: Android's own question is not needed" "$(grep -c '^waydroid app intent' "$STATE/calls")" 0
@@ -197,6 +197,8 @@ status=0; run --remove org.example.notes || status=$?
 check "Waydroid cannot remove: succeeds" "$status" 0
 check "Waydroid cannot remove: Android asks about that app" \
     "$(grep '^waydroid app intent' "$STATE/calls")" "waydroid app intent android.intent.action.DELETE package:org.example.notes"
+check "Waydroid cannot remove: Android is woken to show the question" \
+    "$(grep -A1 '^waydroid app intent' "$STATE/calls" | grep -c Unfreeze)" 1
 check "Waydroid cannot remove: only that app is gone" "$(cat "$STATE/packages")" org.example.weather
 
 # the user says no: the app is still listed

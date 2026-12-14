@@ -86,6 +86,10 @@ these by date, e.g. "(owner, 2026-10-24)".
   `_NET_WM_PID` alone, and only inside the session: never the satellite or Xwayland
   (2026-11-22, "infynitae is about freedom"). A window asked to close that is still there after
   5 s without answering a ping is asked about: "<title> is not responding", End or Wait.
+- **A window that has not drawn is pinged** (2026-12-14): 0.25 s after its first configure, then
+  on a doubling wait, seven times in 32 s at most. Waydroid's composer can sleep in a roundtrip
+  until the next event of any kind, and Android hung with no window on screen
+  (`crates/infynitae-wayland/src/unmapped_ping.rs`).
 - **Super+Enter maximizes** (the shipped setting): the window takes the screen's size where it
   covers no other window (2026-11-10). `SUPER_ENTER_ACTION="fit"`, the default of a config
   without the line, makes it the fit toggle of 2026-10-21 (fit the window, again: the view
@@ -129,7 +133,9 @@ these by date, e.g. "(owner, 2026-10-24)".
   gives back today's rule: with strict focus, nothing over empty canvas.
 - **Only windows you opened take focus and move the camera** (2026-10-24, `FOCUS_ON_OPEN` /
   `TELEPORT_ON_OPEN="user"`): windows from your shortcuts, your launcher or a command in the
-  focused terminal; a popup an app opens by itself appears quietly.
+  focused terminal; a popup an app opens by itself appears quietly. Since 2026-12-14 also the
+  window that follows an app's focused window within a second of its closing: each page of a
+  Windows installer is a window of its own.
 - **A task bar's click focuses a window like your own click** (2026-10-25,
   `wlr-foreign-toplevel-management`): only from the bar you are using (it has your pointer or
   keyboard); a program in the background can only ask for attention, like any app.

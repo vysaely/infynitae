@@ -1,8 +1,8 @@
 //! "<app> is not responding" (owner, 2026-11-22): a window asked to close (Super+Shift+C, the
 //! window menu, the window list) gets one `xdg_wm_base.ping` with the request. If it is still
 //! there after [`WAIT`] and its client has not answered the ping, the edge asks whether to end
-//! it (`launch.sh not-responding`). Nothing waits on the app and nothing pings a window that was
-//! not asked to close: the check is a deadline the loop wakes for.
+//! it (`launch.sh not-responding`). Nothing waits on the app: the check is a deadline the loop
+//! wakes for. The only other ping goes to windows that have not drawn yet (`unmapped_ping`).
 //!
 //! An X11 window's ping goes to xwayland-satellite, which answers for itself: a frozen X11 app is
 //! never asked about here; Super+Shift+Delete ends it.

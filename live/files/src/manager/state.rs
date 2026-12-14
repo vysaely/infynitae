@@ -637,6 +637,10 @@ pub struct ManagerState {
     pub xbel_override: Option<PathBuf>,
     /// "Add to apps"; None without a home folder
     pub apps: Option<added::Env>,
+    /// Adds and removes still running: closing would lose their record.
+    apps_running: usize,
+    /// Closing was refused once for them; the next close goes through.
+    close_warned: bool,
     pub bookmarks_path: Option<PathBuf>,
     pub places: Places,
     pub mime_db: Arc<MimeDb>,
@@ -705,6 +709,8 @@ impl ManagerState {
             .map(|h| added::Env::new(h, data_home_override.clone()));
         let state = Self {
             apps,
+            apps_running: 0,
+            close_warned: false,
             home,
             data_home_override,
             xbel_override: None,
@@ -1445,7 +1451,13 @@ impl ManagerState {
             can_undo: false,
             is_error: false,
         });
-        vec![ManagerEffect::AddToApps { file, move_it }]
+        self.start_apps(ManagerEffect::AddToApps { file, move_it })
+    }
+
+    fn start_apps(&mut self, effect: ManagerEffect) -> Vec<ManagerEffect> {
+        self.apps_running += 1;
+        self.close_warned = false;
+        vec![effect]
     }
 
     /// The menu row for a single file that is in the apps, or can be put there.
@@ -1490,6 +1502,7 @@ impl ManagerState {
         file: &Path,
         result: Result<added::Done, String>,
     ) -> Vec<ManagerEffect> {
+        self.apps_running = self.apps_running.saturating_sub(1);
         let mut dirs: Vec<PathBuf> = file.parent().map(Path::to_path_buf).into_iter().collect();
         match result {
             Ok(done) => {
@@ -3036,7 +3049,7 @@ impl ManagerState {
             }
             ContextMenuAction::RemoveFromApps => {
                 match menu.and_then(|m| m.target_paths.into_iter().next()) {
-                    Some(file) => vec![ManagerEffect::RemoveFromApps(file)],
+                    Some(file) => self.start_apps(ManagerEffect::RemoveFromApps(file)),
                     None => Vec::new(),
                 }
             }
@@ -3272,6 +3285,15 @@ impl ManagerState {
                 can_undo: false,
                 is_error: true,
             });
+            return Vec::new();
+        }
+        // an installer that hangs must not keep the window open for good
+        if self.apps_running > 0 && !self.close_warned {
+            self.close_warned = true;
+            self.error_notice(
+                "An app is still being added or removed; close again to leave it unfinished"
+                    .to_string(),
+            );
             return Vec::new();
         }
         self.should_quit = true;
@@ -4314,6 +4336,23 @@ mod tests {
             choose(&mut st, "run.sh", "Remove from apps"),
             ManagerEffect::RemoveFromApps(file),
         );
+    }
+
+    #[test]
+    fn closing_while_an_app_is_added_warns_once() {
+        let env = TestEnv::new("apps-close");
+        let mut st = apps_state(&env, false);
+        let file = env.home.join("run.sh");
+        let _ = choose(&mut st, "run.sh", "Add to apps");
+        assert!(st.request_quit().is_empty());
+        assert!(st.notice.as_ref().unwrap().is_error);
+        assert!(!st.should_quit);
+        assert_only(st.request_quit(), ManagerEffect::Quit);
+
+        let mut st = apps_state(&env, false);
+        let _ = choose(&mut st, "run.sh", "Add to apps");
+        let _ = st.apply_apps_finished(&file, Err("no".to_string()));
+        assert_only(st.request_quit(), ManagerEffect::Quit);
     }
 
     #[test]
