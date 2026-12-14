@@ -16,6 +16,10 @@ infynitae-ipc = { path = "../crates/infynitae-ipc" }
 infynitae-wayland = { path = "../crates/infynitae-wayland" }
 infynitae-edge-apps = { path = "../live/edge-apps" }
 
+# Its own workspace, so the patch in ../Cargo.toml does not reach it
+[patch.crates-io]
+smithay = { path = "../vendor/smithay-0.7.0" }
+
 [[bin]]
 name = "config_line"
 path = "fuzz_targets/config_line.rs"
