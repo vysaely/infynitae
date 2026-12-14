@@ -154,7 +154,7 @@ it is.
 
 | File | What happens | Row shown when |
 |---|---|---|
-| `.AppImage` (type 2) | gets the exec bit; name and icon come from its own `.desktop` and icon, read by running its `--appimage-extract` inside bubblewrap (no network, no home folder); a bar offers **Move and add** (to `~/Applications`) | always (reading needs `bwrap`) |
+| `.AppImage` (type 2) | gets the exec bit; name and icon come from its own `.desktop` and icon, read by running its `--appimage-extract` inside bubblewrap (no network, no home folder); a bar offers **Move and add** (to `~/Applications`) | always (reading needs `bwrap`; one whose runtime loads `libfuse.so.2` is refused without `fuse2`, as it could not start) |
 | `.exe` | name from its version info, icon from its resources (else the file name and a generic icon); runs with `infynitae-windows-run` in a C: drive of its own | `infynitae-windows-run`, `umu-run`, `bwrap` |
 | `.msi` | the installer runs; the shortcuts it makes are the apps, each with the icon of the program it starts (read as `infynitae-winapp` reads it); Remove takes the shortcuts and their icons | as `.exe` |
 | `.lnk` inside such a C: drive | runs in that drive | as `.exe` |

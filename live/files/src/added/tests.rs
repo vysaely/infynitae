@@ -331,6 +331,16 @@ fn appimage_links_out_of_the_image_are_not_followed() {
 }
 
 #[test]
+fn an_old_appimage_runtime_is_known_by_the_library_it_loads() {
+    let s = Sandbox::new("appimage-fuse");
+    let old = s.file("old.AppImage", b"\x7fELF..\0libfuse.so.2\0..");
+    let new = s.file("new.AppImage", b"\x7fELF..\0libfuse: \0..");
+    assert!(appimage::needs_fuse2(&old));
+    assert!(!appimage::needs_fuse2(&new));
+    assert!(!appimage::needs_fuse2(&s.env.home.join("gone.AppImage")));
+}
+
+#[test]
 fn only_a_type_2_appimage_is_run_to_be_read() {
     let s = Sandbox::new("appimage-fake");
     let ran = s.root.join("state/ran");

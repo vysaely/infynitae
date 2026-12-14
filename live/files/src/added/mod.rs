@@ -476,6 +476,12 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
             if !appimage::is_type2(&file) {
                 return Err(format!("{} is not a type 2 AppImage", name_of(&file)));
             }
+            if appimage::needs_fuse2(&file) && !appimage::has_fuse2() {
+                return Err(format!(
+                    "{} needs libfuse 2 to start: sudo pacman -S fuse2",
+                    name_of(&file)
+                ));
+            }
             make_executable(&file)?;
             let bwrap = env
                 .tool("bwrap")

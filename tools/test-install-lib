@@ -306,9 +306,9 @@ printf '#!/bin/sh\nexit 1\n' > "$TMP/nopacman/pacman"
 chmod +x "$TMP/nopacman/pacman"
 foreign_pkgs() {
     PATH="$TMP/nopacman:$PATH" FOREIGN_APPS="$1" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null \
-        | grep -x 'bubblewrap\|waydroid' | tr '\n' ' '
+        | grep -x 'bubblewrap\|fuse2\|waydroid' | tr '\n' ' '
 }
-check "chosen: bubblewrap and waydroid are wanted" "$(foreign_pkgs true)" "bubblewrap waydroid "
+check "chosen: bubblewrap, fuse2 and waydroid are wanted" "$(foreign_pkgs true)" "bubblewrap fuse2 waydroid "
 check "not chosen: neither is" "$(foreign_pkgs false)" ""
 flatpak_pkg() {
     PATH="$TMP/nopacman:$PATH" FOREIGN_APPS="$1" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null \

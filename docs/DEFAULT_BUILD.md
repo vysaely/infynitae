@@ -60,7 +60,7 @@ and builds what it built before. The replay buffer keeps working: the recorder i
 | Steam card | Extra | games | `games` |
 | Music card | Extra | media | `music` |
 | Chat card | Extra | apps | `chat` |
-| Windows and Android programs (`live/windows-run`, `android-run`, `sandbox-socket`, `winapp`; umu-launcher, bubblewrap, waydroid) | Extra | running other systems' apps | `foreign-apps` |
+| Windows and Android programs (`live/windows-run`, `android-run`, `sandbox-socket`, `winapp`; umu-launcher, bubblewrap, fuse2, waydroid) | Extra | running other systems' apps | `foreign-apps` |
 
 ## How an extra stays out
 
