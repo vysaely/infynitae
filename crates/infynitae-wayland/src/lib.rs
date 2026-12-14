@@ -262,6 +262,17 @@ impl ClientData for ClientState {
     fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
 }
 
+/// Per-window border render state: stable element ids for the four sides, plus the last drawn
+/// colour, corner radii, and commit counter (bumped when colour or corner shape changes so the
+/// damage tracker repaints the border).
+#[derive(Debug)]
+pub struct BorderState {
+    pub ids: [smithay::backend::renderer::element::Id; 4],
+    pub color: smithay::backend::renderer::Color32F,
+    pub shape: [f32; 4],
+    pub commit: smithay::backend::renderer::utils::CommitCounter,
+}
+
 /// An element's protocol handle (C2.2: handles stay in the adapter).
 struct ElementHandle {
     id: ElementId,
@@ -575,21 +586,10 @@ pub struct WaylandState {
         std::collections::HashMap<smithay::backend::renderer::element::Id, convert::Rounding>,
     pub border_active: smithay::backend::renderer::Color32F,
     pub border_inactive: smithay::backend::renderer::Color32F,
-    pub border_ids: std::collections::HashMap<
-        infynitae_core::stage::ElementId,
-        [smithay::backend::renderer::element::Id; 4],
-    >,
-    /// Each window's border colour as last drawn, and its commit counter: bumped when the colour
-    /// changes (focus moved), so the damage tracker repaints the border.
-    pub border_commits: std::collections::HashMap<
-        infynitae_core::stage::ElementId,
-        (
-            smithay::backend::renderer::Color32F,
-            smithay::backend::renderer::utils::CommitCounter,
-        ),
-    >,
-    /// Each window's corner radii as its border was last drawn: a change is a new commit.
-    pub border_shapes: std::collections::HashMap<infynitae_core::stage::ElementId, [f32; 4]>,
+    pub border_state: std::collections::HashMap<infynitae_core::stage::ElementId, BorderState>,
+    /// Scratch buffer reused across frames for `convert::output_elements_*` so
+    /// `ProjectionFrame::entries` is not cloned into a fresh `Vec` every frame.
+    pub(crate) frame_entries: Vec<infynitae_core::render::FrameEntry>,
     pub rendered_elements: Vec<infynitae_core::stage::ElementId>,
     pub input_config: InputDeviceConfig,
     pub scaling_filter: ZoomFilter,
@@ -967,10 +967,9 @@ impl WaylandState {
             border_inactive: DEFAULT_BORDER_INACTIVE,
             window_corners: 8.0,
             corners_drawn: false,
-            border_shapes: std::collections::HashMap::new(),
             rounding: std::collections::HashMap::new(),
-            border_ids: std::collections::HashMap::new(),
-            border_commits: std::collections::HashMap::new(),
+            border_state: std::collections::HashMap::new(),
+            frame_entries: Vec::new(),
             rendered_elements: Vec::new(),
             input_config: InputDeviceConfig::default(),
             scaling_filter: ZoomFilter::default(),

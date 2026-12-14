@@ -535,6 +535,31 @@ where
     Ok(out)
 }
 
+/// Physical geometry rectangle for one window's root entry given its `SurfaceTree`.
+fn geometry_rect_for_root(
+    tree: &infynitae_core::snapshot::SurfaceTree,
+    e: &FrameEntry,
+) -> Option<PhysicalRect> {
+    if e.size.w <= 0 || e.size.h <= 0 {
+        return None;
+    }
+    let g = tree.geometry;
+    if g.size.w <= 0 || g.size.h <= 0 {
+        return None;
+    }
+    // physical px per surface px on each axis, as the rect draws it
+    let kx = (e.rect.x1 - e.rect.x0) as f64 / f64::from(e.size.w);
+    let ky = (e.rect.y1 - e.rect.y0) as f64 / f64::from(e.size.h);
+    let x = |v: i32| e.rect.x0 + (f64::from(v) * kx).round() as i64;
+    let y = |v: i32| e.rect.y0 + (f64::from(v) * ky).round() as i64;
+    Some(PhysicalRect {
+        x0: x(g.loc.x),
+        y0: y(g.loc.y),
+        x1: x(g.loc.x + g.size.w),
+        y1: y(g.loc.y + g.size.h),
+    })
+}
+
 /// Each window's geometry in view-space physical px, from its root surface's rect in the frame:
 /// the window's own edges, inside the margins apps leave around them for shadows and resize
 /// handles (Chromium: 16 px left and right, 10 above, 32 below). `None` for a window whose root
@@ -556,42 +581,23 @@ pub fn window_geometry_rects(
             .surfaces
             .iter()
             .any(|s| s.key == e.surface && matches!(s.role, SurfaceRole::Root));
-        if !is_root || e.size.w <= 0 || e.size.h <= 0 {
+        if !is_root {
             continue;
         }
-        let g = tree.geometry;
-        if g.size.w <= 0 || g.size.h <= 0 {
-            continue;
+        if let Some(rect) = geometry_rect_for_root(tree, e) {
+            out.insert(e.element, rect);
         }
-        // physical px per surface px on each axis, as the rect draws it
-        let kx = (e.rect.x1 - e.rect.x0) as f64 / f64::from(e.size.w);
-        let ky = (e.rect.y1 - e.rect.y0) as f64 / f64::from(e.size.h);
-        let x = |v: i32| e.rect.x0 + (f64::from(v) * kx).round() as i64;
-        let y = |v: i32| e.rect.y0 + (f64::from(v) * ky).round() as i64;
-        out.insert(
-            e.element,
-            PhysicalRect {
-                x0: x(g.loc.x),
-                y0: y(g.loc.y),
-                x1: x(g.loc.x + g.size.w),
-                y1: y(g.loc.y + g.size.h),
-            },
-        );
     }
     out
 }
 
-/// Whether `surface` of `element` is cut to the window's geometry: its root and subsurfaces, not
+/// Whether `surface` in `tree` is cut to the window's geometry: its root and subsurfaces, not
 /// its popups (menus open past the window's edges).
-fn clipped_surface(
-    stage: &infynitae_core::stage::Stage,
-    element: infynitae_core::stage::ElementId,
+fn clipped_surface_in_tree(
+    tree: &infynitae_core::snapshot::SurfaceTree,
     surface: infynitae_core::snapshot::SurfaceKey,
 ) -> bool {
     use infynitae_core::snapshot::SurfaceRole;
-    let Some(tree) = stage.tree(element) else {
-        return false;
-    };
     // a subsurface of a popup belongs to the popup
     let mut i = tree.surfaces.iter().position(|s| s.key == surface);
     while let Some(idx) = i {
@@ -876,6 +882,19 @@ where
     output_elements_marked(state, renderer, output, include_cursor, None)
 }
 
+/// Extra capacity for border pieces (up to 4 per distinct window run) so `elements` does not
+/// reallocate mid-frame when borders are on.
+fn border_element_capacity(border_width: i32, entries: &[FrameEntry]) -> usize {
+    if border_width <= 0 || entries.is_empty() {
+        return 0;
+    }
+    let runs = 1 + entries
+        .windows(2)
+        .filter(|w| w[0].element != w[1].element)
+        .count();
+    runs * 4
+}
+
 /// Same as `output_elements_opt`, calling `mark` at each stage when provided.
 pub fn output_elements_marked<R>(
     state: &mut WaylandState,
@@ -888,91 +907,103 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    let frame = state
-        .core
-        .render_list(output)
-        .map_err(|_| RenderOutputError::NoFrame)?;
-    let view = frame.view;
-    let mut entries = frame.entries.clone();
-    let fitted = crate::fitted::fills_the_view(&entries, &view)
-        .filter(|w| state.fit_counts_as_fullscreen(*w, output));
-    state.set_fitted_window(output, fitted);
-    if let Some(window) = fitted {
-        // nothing behind it can show: the window alone, so the GPU has nothing to draw
-        entries.retain(|e| e.element == window);
-    }
-    let layers = state.core.layer_frame(output);
-    let mut elements =
-        Vec::with_capacity(entries.len() + layers.above.len() + layers.below.len() + 4);
-    let timing = mark.is_some();
-    let mut slowest: SlowestSurface = None;
-    mark_phase(&mut mark, "frame list");
-    // A fullscreen tearing game with a locked pointer owns raw mouse deltas; leave any stale
-    // unhidden cursor off the cursor plane so direct scanout can flip asynchronously.
-    let draw_cursor = include_cursor && !(state.tears(output) && state.pointer_locked_on(output));
-    if draw_cursor {
-        cursor_elements(state, renderer, output, view.k, &mut elements)
-            .map_err(RenderOutputError::Renderer)?;
-    }
-    if state.capture_indicator.active(std::time::Instant::now())
-        && !state.capture_mark_hidden(output)
-    {
-        elements.extend(
-            capture_mark_rects(view.size, view.scale)
-                .into_iter()
-                .zip(&state.capture_indicator.ids)
-                .map(|((rect, color), id)| {
-                    OutputElement::Solid(SolidColorRenderElement::new(
-                        id.clone(),
-                        rect,
-                        CommitCounter::default(),
-                        color,
-                        Kind::Unspecified,
-                    ))
-                }),
+    let mut entries = std::mem::take(&mut state.frame_entries);
+    entries.clear();
+    let result = (|| {
+        let view = {
+            let frame = state
+                .core
+                .render_list(output)
+                .map_err(|_| RenderOutputError::NoFrame)?;
+            entries.extend_from_slice(&frame.entries);
+            frame.view
+        };
+        let fitted = crate::fitted::fills_the_view(&entries, &view)
+            .filter(|w| state.fit_counts_as_fullscreen(*w, output));
+        state.set_fitted_window(output, fitted);
+        if let Some(window) = fitted {
+            // nothing behind it can show: the window alone, so the GPU has nothing to draw
+            entries.retain(|e| e.element == window);
+        }
+        let layers = state.core.layer_frame(output);
+        let border_cap = border_element_capacity(state.border_width, &entries);
+        let mut elements = Vec::with_capacity(
+            entries.len() + border_cap + layers.above.len() + layers.below.len() + 4,
         );
-    }
-    mark_phase(&mut mark, "cursor");
-    input_method_popups(state, renderer, &entries, view.k, &mut elements)
+        let timing = mark.is_some();
+        let mut slowest: SlowestSurface = None;
+        mark_phase(&mut mark, "frame list");
+        // A fullscreen tearing game with a locked pointer owns raw mouse deltas; leave any stale
+        // unhidden cursor off the cursor plane so direct scanout can flip asynchronously.
+        let draw_cursor =
+            include_cursor && !(state.tears(output) && state.pointer_locked_on(output));
+        if draw_cursor {
+            cursor_elements(state, renderer, output, view.k, &mut elements)
+                .map_err(RenderOutputError::Renderer)?;
+        }
+        if state.capture_indicator.active(std::time::Instant::now())
+            && !state.capture_mark_hidden(output)
+        {
+            elements.extend(
+                capture_mark_rects(view.size, view.scale)
+                    .into_iter()
+                    .zip(&state.capture_indicator.ids)
+                    .map(|((rect, color), id)| {
+                        OutputElement::Solid(SolidColorRenderElement::new(
+                            id.clone(),
+                            rect,
+                            CommitCounter::default(),
+                            color,
+                            Kind::Unspecified,
+                        ))
+                    }),
+            );
+        }
+        mark_phase(&mut mark, "cursor");
+        input_method_popups(state, renderer, &entries, view.k, &mut elements)
+            .map_err(RenderOutputError::Renderer)?;
+        push_layer_render_elements(
+            renderer,
+            &state.registry,
+            &layers.above,
+            view.k,
+            timing.then_some(&mut slowest),
+            &mut elements,
+        )
         .map_err(RenderOutputError::Renderer)?;
-    push_layer_render_elements(
-        renderer,
-        &state.registry,
-        &layers.above,
-        view.k,
-        timing.then_some(&mut slowest),
-        &mut elements,
-    )
-    .map_err(RenderOutputError::Renderer)?;
-    mark_phase(&mut mark, "layers above");
-    state.rounding.clear();
-    window_elements(
-        state,
-        renderer,
-        &entries,
-        view.k,
-        view.scale,
-        (i64::from(view.size.0), i64::from(view.size.1)),
-        &mut elements,
-        timing.then_some(&mut slowest),
-    )
-    .map_err(RenderOutputError::Renderer)?;
-    mark_phase(&mut mark, "windows");
-    push_layer_render_elements(
-        renderer,
-        &state.registry,
-        &layers.below,
-        view.k,
-        timing.then_some(&mut slowest),
-        &mut elements,
-    )
-    .map_err(RenderOutputError::Renderer)?;
-    drop_empty(&mut elements, view.k);
-    mark_phase(&mut mark, "layers below");
-    if timing {
-        state.note_slowest_surface(slowest);
-    }
-    Ok((elements, view.k))
+        mark_phase(&mut mark, "layers above");
+        state.rounding.clear();
+        window_elements(
+            state,
+            renderer,
+            &entries,
+            view.k,
+            view.scale,
+            (i64::from(view.size.0), i64::from(view.size.1)),
+            &mut elements,
+            timing.then_some(&mut slowest),
+        )
+        .map_err(RenderOutputError::Renderer)?;
+        mark_phase(&mut mark, "windows");
+        push_layer_render_elements(
+            renderer,
+            &state.registry,
+            &layers.below,
+            view.k,
+            timing.then_some(&mut slowest),
+            &mut elements,
+        )
+        .map_err(RenderOutputError::Renderer)?;
+        drop_empty(&mut elements, view.k);
+        mark_phase(&mut mark, "layers below");
+        if timing {
+            state.note_slowest_surface(slowest);
+        }
+        Ok((elements, view.k))
+    })();
+    entries.clear();
+    state.frame_entries = entries;
+    result
 }
 
 /// The windows' elements, front to back: each window's surfaces, cut to its geometry
@@ -992,60 +1023,96 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    let geometry = window_geometry_rects(state.core.stage(), entries);
-    let radii = window_radii(state, entries, &geometry, view);
-    // a window's surfaces are consecutive, front to back (its popups first); its border goes right
-    // behind the last of them: behind its own menus, which may open over its edge, and in front of
-    // the windows behind it
-    let mut current = None;
-    let mut bordered = std::collections::HashSet::new();
-    for entry in entries {
-        let Some(el) = timed(&mut slowest, entry.surface, || {
-            surface_element(renderer, &state.registry, entry)
-        })?
-        else {
-            continue;
-        };
-        let is_clipped = clipped_surface(state.core.stage(), entry.element, entry.surface);
-        let ft = state.is_element_transparent(entry.element);
-        // a fullscreen window is shown whole: its surface is the screen, and a cut one could not
-        // be scanned out
-        let clip_rect = if !state.clip_to_geometry
-            || !is_clipped
-            || state.core.fullscreen_of(entry.element).is_some()
-            || state.fitted_windows.values().any(|&w| w == entry.element)
+    use infynitae_core::snapshot::SurfaceRole;
+    // ProjectionFrame emits each window's surfaces consecutively, front to back (its popups
+    // first); processing one contiguous run at a time avoids per-frame HashMap/HashSet
+    // allocations and repeated per-window lookups.
+    let mut start = 0;
+    while start < entries.len() {
+        let element = entries[start].element;
+        let mut end = start + 1;
+        while end < entries.len() && entries[end].element == element {
+            end += 1;
+        }
+        let run = &entries[start..end];
+        start = end;
+
+        let full_or_fitted = state.core.fullscreen_of(element).is_some()
+            || state.fitted_windows.values().any(|&w| w == element);
+        let ft = state.is_element_transparent(element);
+        let clip_enabled = state.clip_to_geometry && !full_or_fitted;
+        let tree = state.core.stage().tree(element);
+        let root_key = tree.and_then(|t| {
+            t.surfaces
+                .iter()
+                .find(|s| matches!(s.role, SurfaceRole::Root))
+                .map(|s| s.key)
+        });
+        let geom = tree.zip(root_key).and_then(|(t, rk)| {
+            run.iter()
+                .find(|e| e.surface == rk)
+                .and_then(|e| geometry_rect_for_root(t, e))
+        });
+        let round = if state.window_corners > 0.0
+            && state.corners_drawn
+            && !full_or_fitted
+            && let Some(g) = geom
         {
-            None
+            run.iter().find(|e| e.size.w > 0).and_then(|e| {
+                // logical px to output px as this window is drawn (zoom and screen scale together)
+                let scale_k = (e.rect.x1 - e.rect.x0) as f64 / f64::from(e.size.w);
+                let r = crate::corners::corner_radii(
+                    (g.x0, g.y0, g.x1, g.y1),
+                    view,
+                    (f64::from(state.window_corners) * scale_k) as f32,
+                );
+                r.iter().any(|v| *v > 0.0).then_some(r)
+            })
         } else {
-            geometry.get(&entry.element).copied()
+            None
         };
-        let e = CanonicalRect::new_clipped(el, entry.rect, k, clip_rect, ft);
-        if let Some(prev) = current
-            && prev != entry.element
-            && bordered.insert(prev)
-        {
-            border_elements(state, &geometry, &radii, prev, scale, elements);
+        let round_window = round.and_then(|r| geom.map(|g| (r, physical_rect(&g))));
+
+        let mut emitted_any = false;
+        for entry in run {
+            let Some(el) = timed(&mut slowest, entry.surface, || {
+                surface_element(renderer, &state.registry, entry)
+            })?
+            else {
+                continue;
+            };
+            let is_clipped = if root_key == Some(entry.surface) {
+                true
+            } else {
+                tree.is_some_and(|t| clipped_surface_in_tree(t, entry.surface))
+            };
+            // a fullscreen window is shown whole: its surface is the screen, and a cut one could
+            // not be scanned out
+            let clip_rect = if clip_enabled && is_clipped {
+                geom
+            } else {
+                None
+            };
+            let e = CanonicalRect::new_clipped(el, entry.rect, k, clip_rect, ft);
+            // the window's own surfaces are cut to its rounded corners; its popups and menus are not
+            if is_clipped && let Some((r, window)) = round_window {
+                state.rounding.insert(
+                    smithay::backend::renderer::element::Element::id(&e).clone(),
+                    Rounding {
+                        window,
+                        radii: r,
+                        border: None,
+                    },
+                );
+            }
+            elements.push(OutputElement::Surface(e));
+            emitted_any = true;
         }
-        current = Some(entry.element);
-        // the window's own surfaces are cut to its rounded corners; its popups and menus are not
-        if is_clipped
-            && let (Some(r), Some(g)) = (radii.get(&entry.element), geometry.get(&entry.element))
-        {
-            state.rounding.insert(
-                smithay::backend::renderer::element::Element::id(&e).clone(),
-                Rounding {
-                    window: physical_rect(g),
-                    radii: *r,
-                    border: None,
-                },
-            );
+        // border goes right behind the last of the window's surfaces: behind its own menus, which
+        // may open over its edge, and in front of the windows behind it
+        if emitted_any && !full_or_fitted {
+            border_elements(state, geom, round, element, scale, elements);
         }
-        elements.push(OutputElement::Surface(e));
-    }
-    if let Some(last) = current
-        && bordered.insert(last)
-    {
-        border_elements(state, &geometry, &radii, last, scale, elements);
     }
     Ok(())
 }
@@ -1066,43 +1133,6 @@ impl Rounding {
     }
 }
 
-/// Each window's corner radii in output pixels (WINDOW_CORNERS, corners.rs): none for a window
-/// that fills the screen (fullscreen or fitted), and only windows with a round corner are listed.
-fn window_radii(
-    state: &WaylandState,
-    entries: &[FrameEntry],
-    geometry: &std::collections::HashMap<infynitae_core::stage::ElementId, PhysicalRect>,
-    view: (i64, i64),
-) -> std::collections::HashMap<infynitae_core::stage::ElementId, [f32; 4]> {
-    let mut out = std::collections::HashMap::new();
-    if state.window_corners <= 0.0 || !state.corners_drawn {
-        return out;
-    }
-    for e in entries {
-        if out.contains_key(&e.element)
-            || state.core.fullscreen_of(e.element).is_some()
-            || state.fitted_windows.values().any(|w| *w == e.element)
-            || e.size.w <= 0
-        {
-            continue;
-        }
-        let Some(g) = geometry.get(&e.element) else {
-            continue;
-        };
-        // logical px to output px as this window is drawn (zoom and screen scale together)
-        let k = (e.rect.x1 - e.rect.x0) as f64 / f64::from(e.size.w);
-        let r = crate::corners::corner_radii(
-            (g.x0, g.y0, g.x1, g.y1),
-            view,
-            (f64::from(state.window_corners) * k) as f32,
-        );
-        if r.iter().any(|v| *v > 0.0) {
-            out.insert(e.element, r);
-        }
-    }
-    out
-}
-
 fn physical_rect(g: &PhysicalRect) -> Rectangle<i32, Physical> {
     let c = |v: i64| v.clamp(i64::from(i32::MIN / 2), i64::from(i32::MAX / 2)) as i32;
     Rectangle::new(
@@ -1113,11 +1143,11 @@ fn physical_rect(g: &PhysicalRect) -> Rectangle<i32, Physical> {
 
 /// A window's border (BORDER_WIDTH, logical px): four rects just outside its geometry, in the
 /// active colour on the focused window. None for a window that draws its own decorations while
-/// BORDER_IGNORE_CSD is on, or a fullscreen one.
+/// BORDER_IGNORE_CSD is on, or a fullscreen/fitted one (filtered by caller).
 fn border_elements<R>(
     state: &mut WaylandState,
-    geometry: &std::collections::HashMap<infynitae_core::stage::ElementId, PhysicalRect>,
-    radii: &std::collections::HashMap<infynitae_core::stage::ElementId, [f32; 4]>,
+    geom: Option<PhysicalRect>,
+    round: Option<[f32; 4]>,
     element: infynitae_core::stage::ElementId,
     scale: f64,
     out: &mut Vec<OutputElement<R>>,
@@ -1125,14 +1155,10 @@ fn border_elements<R>(
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    if state.border_width <= 0
-        || state.core.fullscreen_of(element).is_some()
-        || state.fitted_windows.values().any(|w| *w == element)
-        || (state.border_ignore_csd && state.is_csd_element(element))
-    {
+    if state.border_width <= 0 || (state.border_ignore_csd && state.is_csd_element(element)) {
         return;
     }
-    let Some(g) = geometry.get(&element).copied() else {
+    let Some(g) = geom else {
         return;
     };
     let w = (f64::from(state.border_width) * scale).round().max(1.0) as i64;
@@ -1141,29 +1167,28 @@ fn border_elements<R>(
     } else {
         state.border_inactive
     };
-    let ids = state
-        .border_ids
-        .entry(element)
-        .or_insert_with(|| std::array::from_fn(|_| Id::new()))
-        .clone();
-    let round = radii.get(&element).copied();
     // a new colour or corner shape is a new commit: without it the damage tracker keeps the old
     // border on screen
     let shape = round.unwrap_or([0.0; 4]);
-    let reshaped = state
-        .border_shapes
-        .insert(element, shape)
-        .is_some_and(|s| s != shape);
-    let commit = {
-        let (last, counter) = state
-            .border_commits
-            .entry(element)
-            .or_insert((color, CommitCounter::default()));
-        if *last != color || reshaped {
-            *last = color;
-            counter.increment();
+    let (ids, commit) = match state.border_state.entry(element) {
+        std::collections::hash_map::Entry::Occupied(mut o) => {
+            let bs = o.get_mut();
+            if bs.color != color || bs.shape != shape {
+                bs.color = color;
+                bs.shape = shape;
+                bs.commit.increment();
+            }
+            (bs.ids.clone(), bs.commit)
         }
-        *counter
+        std::collections::hash_map::Entry::Vacant(v) => {
+            let bs = v.insert(crate::BorderState {
+                ids: std::array::from_fn(|_| Id::new()),
+                color,
+                shape,
+                commit: CommitCounter::default(),
+            });
+            (bs.ids.clone(), bs.commit)
+        }
     };
     // top and bottom span the corners; left and right fit between them. Rounded, the top and
     // bottom also reach in by the radius, so each corner's curve lies inside one piece, which the
@@ -1175,6 +1200,7 @@ fn border_elements<R>(
         (g.x0 - w, g.y0 + reach, g.x0, g.y1 - reach),
         (g.x1, g.y0 + reach, g.x1 + w, g.y1 - reach),
     ];
+    let window = round.map(|_| physical_rect(&g));
     let limit = i64::from(i32::MAX / 2);
     for ((x0, y0, x1, y1), id) in sides.into_iter().zip(ids) {
         let (x0, y0) = (x0.clamp(-limit, limit), y0.clamp(-limit, limit));
@@ -1182,11 +1208,11 @@ fn border_elements<R>(
         if x1 <= x0 || y1 <= y0 {
             continue;
         }
-        if let Some(r) = round {
+        if let (Some(r), Some(win)) = (round, window) {
             state.rounding.insert(
                 id.clone(),
                 Rounding {
-                    window: physical_rect(&g),
+                    window: win,
                     radii: r,
                     border: Some((w as f32, color)),
                 },
@@ -1281,63 +1307,81 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    let (view, mut entries) = {
-        let frame = state
-            .core
-            .render_list(output)
-            .map_err(|_| RenderOutputError::NoFrame)?;
-        (frame.view, frame.entries.clone())
-    };
-    entries.retain(|e| !state.is_element_private(e.element));
-    // a window filling the screen hides what is behind it: a capture need not draw that either
-    // (a private window that fills it was left out above, and then what is behind it shows)
-    if let Some(window) = state.fitted_window(output)
-        && entries.first().is_some_and(|e| e.element == window)
-    {
-        entries.retain(|e| e.element == window);
-    }
-    let mut layers = state.core.layer_frame(output);
-    // a private layer surface (private apps' notifications) is left out as a private window is
-    layers.above.retain(|e| !state.is_layer_private(e.layer));
-    layers.below.retain(|e| !state.is_layer_private(e.layer));
-    let mut elements =
-        Vec::with_capacity(entries.len() + layers.above.len() + layers.below.len() + 2);
-    if include_cursor {
-        cursor_elements(state, renderer, output, view.k, &mut elements)
-            .map_err(RenderOutputError::Renderer)?;
-    }
-    push_layer_render_elements(
-        renderer,
-        &state.registry,
-        &layers.above,
-        view.k,
-        None,
-        &mut elements,
-    )
-    .map_err(RenderOutputError::Renderer)?;
-    state.rounding.clear();
-    window_elements(
-        state,
-        renderer,
-        &entries,
-        view.k,
-        view.scale,
-        (i64::from(view.size.0), i64::from(view.size.1)),
-        &mut elements,
-        None,
-    )
-    .map_err(RenderOutputError::Renderer)?;
-    push_layer_render_elements(
-        renderer,
-        &state.registry,
-        &layers.below,
-        view.k,
-        None,
-        &mut elements,
-    )
-    .map_err(RenderOutputError::Renderer)?;
-    drop_empty(&mut elements, view.k);
-    Ok((elements, view.k))
+    let mut entries = std::mem::take(&mut state.frame_entries);
+    entries.clear();
+    let result = (|| {
+        let view = {
+            let frame = state
+                .core
+                .render_list(output)
+                .map_err(|_| RenderOutputError::NoFrame)?;
+            entries.extend_from_slice(&frame.entries);
+            frame.view
+        };
+        let mut last_elem = None;
+        let mut last_private = false;
+        entries.retain(|e| {
+            if last_elem != Some(e.element) {
+                last_elem = Some(e.element);
+                last_private = state.is_element_private(e.element);
+            }
+            !last_private
+        });
+        // a window filling the screen hides what is behind it: a capture need not draw that either
+        // (a private window that fills it was left out above, and then what is behind it shows)
+        if let Some(window) = state.fitted_window(output)
+            && entries.first().is_some_and(|e| e.element == window)
+        {
+            entries.retain(|e| e.element == window);
+        }
+        let mut layers = state.core.layer_frame(output);
+        // a private layer surface (private apps' notifications) is left out as a private window is
+        layers.above.retain(|e| !state.is_layer_private(e.layer));
+        layers.below.retain(|e| !state.is_layer_private(e.layer));
+        let border_cap = border_element_capacity(state.border_width, &entries);
+        let mut elements = Vec::with_capacity(
+            entries.len() + border_cap + layers.above.len() + layers.below.len() + 2,
+        );
+        if include_cursor {
+            cursor_elements(state, renderer, output, view.k, &mut elements)
+                .map_err(RenderOutputError::Renderer)?;
+        }
+        push_layer_render_elements(
+            renderer,
+            &state.registry,
+            &layers.above,
+            view.k,
+            None,
+            &mut elements,
+        )
+        .map_err(RenderOutputError::Renderer)?;
+        state.rounding.clear();
+        window_elements(
+            state,
+            renderer,
+            &entries,
+            view.k,
+            view.scale,
+            (i64::from(view.size.0), i64::from(view.size.1)),
+            &mut elements,
+            None,
+        )
+        .map_err(RenderOutputError::Renderer)?;
+        push_layer_render_elements(
+            renderer,
+            &state.registry,
+            &layers.below,
+            view.k,
+            None,
+            &mut elements,
+        )
+        .map_err(RenderOutputError::Renderer)?;
+        drop_empty(&mut elements, view.k);
+        Ok((elements, view.k))
+    })();
+    entries.clear();
+    state.frame_entries = entries;
+    result
 }
 
 /// One frame's elements for `output`, front to back: the cursor (when the target draws it),
