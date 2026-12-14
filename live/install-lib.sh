@@ -271,8 +271,7 @@ prune_mimeapps_for() {
             n = split(ids, arr, " ")
             for (i = 1; i <= n; i++) if (arr[i] != "") drop[arr[i]] = 1
         }
-        # index, not !/=/: mawk reads the "/=" as an operator and stops
-        /^\[/ || index($0, "=") == 0 { print; next }
+        /^\[/ || !/=/ { print; next }
         {
             idx = index($0, "=")
             key = substr($0, 1, idx - 1)

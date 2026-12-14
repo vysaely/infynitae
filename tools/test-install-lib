@@ -1109,7 +1109,7 @@ text/plain=org.xfce.mousepad.desktop
 application/x-msi=infynitae-winapp.desktop
 x-scheme-handler/https=firefox.desktop
 EOF
-HOME="$rm_home" XDG_STATE_HOME="$rm_state" REMOVE="recorder files viewers foreign-apps" bash -c '
+HOME="$rm_home" XDG_CONFIG_HOME="$rm_home/.config" XDG_STATE_HOME="$rm_state" REMOVE="recorder files viewers foreign-apps" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     remove_extra_files
 ' >/dev/null 2>&1 || true
