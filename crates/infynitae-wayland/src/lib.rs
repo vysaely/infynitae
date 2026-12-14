@@ -1911,21 +1911,22 @@ impl WaylandState {
 
     /// Whether an element is marked private (omitted/transparent during screencopy, screenshare, RustDesk).
     pub fn is_element_private(&self, element: infynitae_core::stage::ElementId) -> bool {
-        if self.private_elements.contains(&element) {
+        if !self.private_elements.is_empty() && self.private_elements.contains(&element) {
             return true;
         }
+        if self.privacy_apps.is_empty() && self.privacy_titles.is_empty() {
+            return false;
+        }
         if let Some(meta) = self.core.stage().meta(element) {
-            if let Some(app_id) = &meta.app_id {
-                let id_l = app_id.to_lowercase();
-                if self.privacy_apps.iter().any(|p| id_l.contains(p)) {
-                    return true;
-                }
+            if let Some(app_id) = &meta.app_id
+                && any_contains_lowercased(app_id, &self.privacy_apps)
+            {
+                return true;
             }
-            if let Some(title) = &meta.title {
-                let t_l = title.to_lowercase();
-                if self.privacy_titles.iter().any(|t| t_l.contains(t)) {
-                    return true;
-                }
+            if let Some(title) = &meta.title
+                && any_contains_lowercased(title, &self.privacy_titles)
+            {
+                return true;
             }
         }
         false
@@ -2102,20 +2103,18 @@ impl WaylandState {
             return false;
         }
         if let Some(meta) = self.core.stage().meta(element) {
-            if let Some(app_id) = &meta.app_id {
-                let id_l = app_id.to_lowercase();
-                if id_l.contains("wine")
-                    || id_l.ends_with(".exe")
-                    || self.force_transparent_apps.iter().any(|a| id_l.contains(a))
-                {
-                    return true;
-                }
+            if let Some(app_id) = &meta.app_id
+                && (contains_lowercased(app_id, "wine")
+                    || ends_with_ascii_lowercased(app_id.as_bytes(), b".exe")
+                    || any_contains_lowercased(app_id, &self.force_transparent_apps))
+            {
+                return true;
             }
-            if let Some(title) = &meta.title {
-                let t_l = title.to_lowercase();
-                if self.force_transparent_apps.iter().any(|a| t_l.contains(a)) {
-                    return true;
-                }
+            if !self.force_transparent_apps.is_empty()
+                && let Some(title) = &meta.title
+                && any_contains_lowercased(title, &self.force_transparent_apps)
+            {
+                return true;
             }
         }
         false
@@ -3379,5 +3378,187 @@ mod checkout_dir_tests {
         assert!(m.is_poisoned());
         let g = super::lock_unpoisoned(&m);
         assert_eq!(*g, 42);
+    }
+}
+
+/// ASCII substring match comparing `haystack` bytes lowercased against `needle` verbatim
+/// (matching `haystack.to_lowercase().contains(needle)`).
+fn contains_ascii_lowercased(haystack: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    if first.is_ascii_uppercase() {
+        return false;
+    }
+    let Some(limit) = haystack.len().checked_sub(needle.len()) else {
+        return false;
+    };
+    let first_upper = first.to_ascii_uppercase();
+    for i in 0..=limit {
+        let b = haystack[i];
+        if (b == first || b == first_upper)
+            && haystack[i + 1..i + needle.len()]
+                .iter()
+                .zip(rest)
+                .all(|(&hb, &nb)| hb.to_ascii_lowercase() == nb)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `bytes` (valid UTF-8) contains U+0130 (`İ` = `[0xC4, 0xB0]`) or U+212A (`K` =
+/// `[0xE2, 0x84, 0xAA]`), the only non-ASCII scalars whose Unicode lowercase emits ASCII.
+fn has_ascii_lowering_unicode(bytes: &[u8]) -> bool {
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == 0xC4 && bytes.get(i + 1) == Some(&0xB0) {
+            return true;
+        }
+        if b == 0xE2 && bytes.get(i + 1) == Some(&0x84) && bytes.get(i + 2) == Some(&0xAA) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ASCII suffix match comparing `haystack` bytes lowercased against `suffix` verbatim.
+/// Valid for any UTF-8 `haystack` whenever `suffix` contains neither `'i'` nor `'k'` (the only
+/// ASCII letters produced by lowercasing non-ASCII Unicode scalars: U+0130 and U+212A).
+fn ends_with_ascii_lowercased(haystack: &[u8], suffix: &[u8]) -> bool {
+    haystack.len() >= suffix.len()
+        && haystack[haystack.len() - suffix.len()..]
+            .iter()
+            .zip(suffix)
+            .all(|(&hb, &sb)| hb.to_ascii_lowercase() == sb)
+}
+
+/// Equivalent to `haystack.to_lowercase().contains(needle)` without allocating on ASCII needles
+/// (even when `haystack` contains non-ASCII characters like em-dashes in window titles), falling
+/// back to `to_lowercase()` only when a non-ASCII needle or U+0130/U+212A could match.
+fn contains_lowercased(haystack: &str, needle: &str) -> bool {
+    if needle.is_ascii() {
+        if contains_ascii_lowercased(haystack.as_bytes(), needle.as_bytes()) {
+            return true;
+        }
+        if haystack.is_ascii() || !has_ascii_lowering_unicode(haystack.as_bytes()) {
+            return false;
+        }
+    }
+    haystack.to_lowercase().contains(needle)
+}
+
+fn any_contains_lowercased(haystack: &str, needles: &[String]) -> bool {
+    if needles.is_empty() {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    let has_special = !haystack.is_ascii() && has_ascii_lowering_unicode(bytes);
+    let mut lower: Option<String> = None;
+    for needle in needles {
+        if needle.is_ascii() {
+            if contains_ascii_lowercased(bytes, needle.as_bytes()) {
+                return true;
+            }
+            if !has_special {
+                continue;
+            }
+        }
+        let l = lower.get_or_insert_with(|| haystack.to_lowercase());
+        if l.contains(needle.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod case_match_tests {
+    use super::*;
+    use infynitae_core::Core;
+    use infynitae_core::navigation::PersistedCameras;
+    use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn only_dotted_i_and_kelvin_lowercase_from_non_ascii_to_ascii() {
+        let mut special = Vec::new();
+        for c in '\u{80}'..=char::MAX {
+            if c.to_lowercase().any(|lc| lc.is_ascii()) {
+                special.push(c);
+            }
+        }
+        assert_eq!(special, vec!['\u{0130}', '\u{212a}']);
+    }
+
+    #[test]
+    fn contains_lowercased_matches_to_lowercase_contains_across_ascii_and_unicode() {
+        let haystacks = [
+            "",
+            "org.mozilla.firefox",
+            "WineDesktop",
+            "Game.EXE",
+            "Игра.EXE",
+            "Page Title — Mozilla Firefox",
+            "Prİvate Vault",
+            "KeepassXC — Passwords",
+            "Über-Secret",
+            "Σigma",
+            "αβγ",
+        ];
+        let needles = [
+            "",
+            "wine",
+            ".exe",
+            "firefox",
+            "private",
+            "keepass",
+            "password",
+            "über",
+            "σigma",
+            "UPPER",
+            "i\u{307}vate",
+        ];
+        for h in haystacks {
+            let ref_lower = h.to_lowercase();
+            for n in needles {
+                assert_eq!(
+                    contains_lowercased(h, n),
+                    ref_lower.contains(n),
+                    "haystack={h:?} needle={n:?}"
+                );
+            }
+            assert_eq!(
+                ends_with_ascii_lowercased(h.as_bytes(), b".exe"),
+                ref_lower.ends_with(".exe"),
+                "ends_with .exe haystack={h:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn transparent_and_private_match_ascii_unicode_and_wine_rules() {
+        let (mut core, _, _, _) = Core::new(PersistedCameras::default());
+        let w_wine = core.toplevel_created();
+        let _ = core.toplevel_metadata(w_wine, Some("App — Main"), Some("Game.EXE"));
+        let w_priv = core.toplevel_created();
+        let _ = core.toplevel_metadata(w_priv, Some("Keepass — Vault"), Some("org.example.App"));
+        let w_plain = core.toplevel_created();
+        let _ = core.toplevel_metadata(
+            w_plain,
+            Some("Notes — Mozilla Firefox"),
+            Some("org.mozilla.firefox"),
+        );
+        let display: Display<WaylandState> = Display::new().unwrap();
+        let mut state = WaylandState::new(&display.handle(), core);
+        state.wine_transparency = true;
+        state.privacy_apps = vec!["1password".into()];
+        state.privacy_titles = vec!["keepass".into()];
+
+        assert!(state.is_element_transparent(w_wine));
+        assert!(!state.is_element_transparent(w_priv));
+        assert!(!state.is_element_transparent(w_plain));
+        assert!(!state.is_element_private(w_wine));
+        assert!(state.is_element_private(w_priv));
+        assert!(!state.is_element_private(w_plain));
     }
 }
