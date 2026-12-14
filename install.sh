@@ -62,7 +62,7 @@ Add an extra (later too: infynitae-update --with-<extra>):
   --with-music         the edge's music card
   --with-chat          the edge's chat card
   --with-foreign-apps  Windows programs (.exe, .msi), Android apps (.apk) and Flatpak apps, each in
-                       a sandbox (umu-launcher, bubblewrap, fuse2, waydroid, flatpak with Flathub;
+                       a sandbox (umu-launcher, bubblewrap, fuse2, libsm, waydroid, flatpak with Flathub;
                        turns on --gaming). Android needs
                        `sudo waydroid init` once afterwards: it downloads Android (~1 GB)
   --with-all           every extra above
