@@ -356,7 +356,13 @@ if [ -n "$XDG_RUNTIME_DIR" ]; then
     if [ -f "$XDG_RUNTIME_DIR/infynitae-xauth" ]; then
         LATEST_XAUTH="$XDG_RUNTIME_DIR/infynitae-xauth"
     else
-        LATEST_XAUTH=$(ls -t "$XDG_RUNTIME_DIR"/infynitae-xauth-* 2>/dev/null | head -1)
+        for _infy_xa in "$XDG_RUNTIME_DIR"/infynitae-xauth-*; do
+            [ -f "$_infy_xa" ] || continue
+            if [ -z "$LATEST_XAUTH" ] || [ "$_infy_xa" -nt "$LATEST_XAUTH" ]; then
+                LATEST_XAUTH="$_infy_xa"
+            fi
+        done
+        unset _infy_xa
     fi
 fi
 

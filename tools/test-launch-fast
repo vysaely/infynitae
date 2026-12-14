@@ -82,4 +82,67 @@ env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" DISPLAY=
 check "GAME_QUIET=\"True\" holds notifications during a game" \
     "$([ -e "$RUN/infynitae/game-quiet" ] && echo held || echo shown)" held
 
+# config.sh syntax check stamp: warm presses skip sh -n while edits, rollbacks and path switches re-check
+SH_BIN="$TMP/sh_bin"
+SH_LOG="$TMP/sh_calls"
+mkdir -p "$SH_BIN"
+cat > "$SH_BIN/sh" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SH_LOG"
+/bin/sh "\$@"
+rc=\$?
+# an edit made while the check runs
+if [ -e "$TMP/edit-during-check" ]; then
+    rm "$TMP/edit-during-check"
+    printf 'GOOD="edited"\nBROKEN=(\n' > "\$2"
+    touch -d @6000 "\$2"
+fi
+exit \$rc
+EOF
+chmod +x "$SH_BIN/sh"
+cfg_load() {
+    env -i HOME="$HOMEDIR" PATH="$SH_BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" CONFIG_FILE="$1" \
+        /bin/sh -eu -c '. "'"$REPO_DIR"'/live/config.sh"; printf "%s" "${GOOD:-}"'
+}
+sh_n_count() { grep -c '^-n ' "$SH_LOG" 2>/dev/null || true; }
+CFG_A="$HOMEDIR/.config/infynitae/config"
+CFG_B="$TMP/other.conf"
+printf 'GOOD="v1"\n' > "$CFG_A"
+touch -d @2000 "$CFG_A"
+: > "$SH_LOG"
+check "config.sh cold check loads value" "$(cfg_load "$CFG_A")" "v1"
+check "config.sh cold check runs sh -n once" "$(sh_n_count)" 1
+: > "$SH_LOG"
+check "config.sh warm hit loads value" "$(cfg_load "$CFG_A")" "v1"
+check "config.sh warm hit skips sh -n" "$(sh_n_count)" 0
+printf 'GOOD="v2"\nBROKEN=(\n' > "$CFG_A"
+touch -d @3000 "$CFG_A"
+: > "$SH_LOG"
+check "config.sh edit to broken syntax falls back safely" "$(cfg_load "$CFG_A")" "v2"
+check "config.sh edit re-runs sh -n" "$([ "$(sh_n_count)" -ge 1 ] && echo yes || echo no)" yes
+printf 'GOOD="v3"\n' > "$CFG_A"
+touch -d @2000 "$CFG_A"
+cfg_load "$CFG_A" >/dev/null
+printf 'GOOD="old_bad"\nBROKEN=(\n' > "$CFG_A"
+touch -d @1000 "$CFG_A"
+: > "$SH_LOG"
+check "config.sh rollback to older broken file falls back safely" "$(cfg_load "$CFG_A")" "old_bad"
+check "config.sh rollback re-runs sh -n" "$([ "$(sh_n_count)" -ge 1 ] && echo yes || echo no)" yes
+printf 'GOOD="clean"\n' > "$CFG_A"
+touch -d @2000 "$CFG_A"
+cfg_load "$CFG_A" >/dev/null
+printf 'GOOD="other_bad"\nBROKEN=(\n' > "$CFG_B"
+touch -d @2000 "$CFG_B"
+: > "$SH_LOG"
+check "config.sh different path with same mtime falls back safely" "$(cfg_load "$CFG_B")" "other_bad"
+check "config.sh different path re-runs sh -n" "$([ "$(sh_n_count)" -ge 1 ] && echo yes || echo no)" yes
+
+printf 'GOOD="before"\n' > "$CFG_A"
+touch -d @5000 "$CFG_A"
+: > "$TMP/edit-during-check"
+cfg_load "$CFG_A" >/dev/null 2>&1 || true
+: > "$SH_LOG"
+check "config.sh edit during the check is checked next time" "$(cfg_load "$CFG_A" 2>/dev/null)" "edited"
+check "config.sh leaves no half-made stamp" "$(ls "$RUN"/infynitae-config-ok.* 2>/dev/null | wc -l)" 0
+
 exit $fail

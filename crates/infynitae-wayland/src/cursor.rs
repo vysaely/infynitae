@@ -7,7 +7,7 @@
 //! The geometry of what is drawn (the client's surface at its hotspot, the arrow's rects) is
 //! `convert`'s (INV-COORD-4); this module keeps what the client asked for.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -61,6 +61,7 @@ pub(crate) struct CursorFrame {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedCursor {
     pub(crate) frames: Vec<CursorFrame>,
+    total_delay_ms: u64,
 }
 
 impl LoadedCursor {
@@ -69,7 +70,11 @@ impl LoadedCursor {
             !frames.is_empty(),
             "LoadedCursor must have at least one frame"
         );
-        LoadedCursor { frames }
+        let total_delay_ms = frames.iter().map(|f| f.delay_ms as u64).sum();
+        LoadedCursor {
+            frames,
+            total_delay_ms,
+        }
     }
 
     pub(crate) fn is_animated(&self) -> bool {
@@ -77,7 +82,7 @@ impl LoadedCursor {
     }
 
     pub(crate) fn total_delay_ms(&self) -> u64 {
-        self.frames.iter().map(|f| f.delay_ms as u64).sum()
+        self.total_delay_ms
     }
 
     #[cfg(test)]
@@ -372,7 +377,10 @@ pub(crate) struct CursorThemeManager {
     theme_name: String,
     size: u32,
     search_paths: Vec<PathBuf>,
-    cache: HashMap<(String, u32), Option<LoadedCursor>>,
+    /// Loaded cursors cached by `(name, target_size)`, with the most recently used entry kept at
+    /// index 0. Hot per-frame and event-loop lookups match index 0 by `&str` without hashing,
+    /// allocating a `String`, or cloning the frame `Vec`.
+    cache: Vec<(String, u32, Option<LoadedCursor>)>,
 }
 
 impl CursorThemeManager {
@@ -385,7 +393,7 @@ impl CursorThemeManager {
             theme_name: theme_name.to_string(),
             size,
             search_paths,
-            cache: HashMap::new(),
+            cache: Vec::new(),
         }
     }
 
@@ -397,36 +405,62 @@ impl CursorThemeManager {
         &self.theme_name
     }
 
-    pub(crate) fn get_or_load(&mut self, name: &str, target_size: u32) -> Option<LoadedCursor> {
-        let key = (name.to_string(), target_size);
-        if let Some(cached) = self.cache.get(&key) {
-            return cached.clone();
+    pub(crate) fn get_or_load_ref(
+        &mut self,
+        name: &str,
+        target_size: u32,
+    ) -> Option<&LoadedCursor> {
+        if let Some(idx) = self
+            .cache
+            .iter()
+            .position(|(n, s, _)| *s == target_size && n == name)
+        {
+            if idx != 0 {
+                self.cache.swap(0, idx);
+            }
+            return self.cache[0].2.as_ref();
         }
-
-        let loaded = self.load_uncached(name, target_size);
-        self.cache.insert(key, loaded.clone());
-        loaded
+        let loaded = Self::load_uncached(&self.theme_name, &self.search_paths, name, target_size);
+        self.cache.push((name.to_string(), target_size, loaded));
+        let last = self.cache.len() - 1;
+        if last != 0 {
+            self.cache.swap(0, last);
+        }
+        self.cache[0].2.as_ref()
     }
 
-    fn load_uncached(&self, name: &str, target_size: u32) -> Option<LoadedCursor> {
+    #[cfg(test)]
+    pub(crate) fn get_or_load(&mut self, name: &str, target_size: u32) -> Option<LoadedCursor> {
+        self.get_or_load_ref(name, target_size).cloned()
+    }
+
+    fn load_uncached(
+        theme_name: &str,
+        search_paths: &[PathBuf],
+        name: &str,
+        target_size: u32,
+    ) -> Option<LoadedCursor> {
         // 1. Try requested name
-        if let Some(cur) = self.try_load_name(name, target_size) {
+        if let Some(cur) = Self::try_load_name(theme_name, search_paths, name, target_size) {
             return Some(cur);
         }
 
         // 2. Try aliases for requested name
         for &alias in cursor_aliases(name) {
-            if let Some(cur) = self.try_load_name(alias, target_size) {
+            if let Some(cur) = Self::try_load_name(theme_name, search_paths, alias, target_size) {
                 return Some(cur);
             }
         }
 
         // 3. Fall back to "default", then "left_ptr"
         if name != "default" && name != "left_ptr" {
-            if let Some(cur) = self.try_load_name("default", target_size) {
+            if let Some(cur) = Self::try_load_name(theme_name, search_paths, "default", target_size)
+            {
                 return Some(cur);
             }
-            if let Some(cur) = self.try_load_name("left_ptr", target_size) {
+            if let Some(cur) =
+                Self::try_load_name(theme_name, search_paths, "left_ptr", target_size)
+            {
                 return Some(cur);
             }
         }
@@ -434,19 +468,26 @@ impl CursorThemeManager {
         None
     }
 
-    fn try_load_name(&self, icon_name: &str, target_size: u32) -> Option<LoadedCursor> {
+    fn try_load_name(
+        theme_name: &str,
+        search_paths: &[PathBuf],
+        icon_name: &str,
+        target_size: u32,
+    ) -> Option<LoadedCursor> {
         let mut visited = HashSet::new();
 
         // 1. Check in our search paths for theme_name
-        if let Some(path) = self.find_icon_in_theme(&self.theme_name, icon_name, &mut visited)
+        if let Some(path) =
+            Self::find_icon_in_theme(search_paths, theme_name, icon_name, &mut visited)
             && let Some(cur) = Self::load_file(&path, target_size)
         {
             return Some(cur);
         }
 
         // 2. Try default theme fallback if primary is different
-        if self.theme_name != "default"
-            && let Some(path) = self.find_icon_in_theme("default", icon_name, &mut visited)
+        if theme_name != "default"
+            && let Some(path) =
+                Self::find_icon_in_theme(search_paths, "default", icon_name, &mut visited)
             && let Some(cur) = Self::load_file(&path, target_size)
         {
             return Some(cur);
@@ -456,7 +497,7 @@ impl CursorThemeManager {
     }
 
     fn find_icon_in_theme(
-        &self,
+        search_paths: &[PathBuf],
         theme: &str,
         icon_name: &str,
         visited: &mut HashSet<String>,
@@ -466,7 +507,7 @@ impl CursorThemeManager {
         }
 
         let mut inherits: Vec<String> = Vec::new();
-        for search_dir in &self.search_paths {
+        for search_dir in search_paths {
             let theme_dir = search_dir.join(theme);
             if theme_dir.is_dir() {
                 let icon_path = theme_dir.join("cursors").join(icon_name);
@@ -481,12 +522,15 @@ impl CursorThemeManager {
 
         if !inherits.is_empty() {
             for parent in &inherits {
-                if let Some(path) = self.find_icon_in_theme(parent, icon_name, visited) {
+                if let Some(path) =
+                    Self::find_icon_in_theme(search_paths, parent, icon_name, visited)
+                {
                     return Some(path);
                 }
             }
         } else if theme != "default"
-            && let Some(path) = self.find_icon_in_theme("default", icon_name, visited)
+            && let Some(path) =
+                Self::find_icon_in_theme(search_paths, "default", icon_name, visited)
         {
             return Some(path);
         }
@@ -685,21 +729,14 @@ impl WaylandState {
             .unwrap_or(24)
     }
 
-    pub(crate) fn cursor_image(&self, name: &str, target_size: u32) -> Option<LoadedImage> {
+    pub(crate) fn cursor_image_for_scale(&self, name: &str, scale: f64) -> Option<LoadedImage> {
         let now = self
             .current_time
             .unwrap_or_else(crate::presentation_clock_now);
-        self.cursor_image_at(name, target_size, now)
-    }
-
-    pub(crate) fn cursor_image_at(
-        &self,
-        name: &str,
-        target_size: u32,
-        now: std::time::Duration,
-    ) -> Option<LoadedImage> {
         let mut guard = self.cursor_theme.lock().unwrap_or_else(|e| e.into_inner());
-        let cursor = guard.as_mut()?.get_or_load(name, target_size)?;
+        let mgr = guard.as_mut()?;
+        let target_size = (f64::from(mgr.size()) * scale).round().max(1.0) as u32;
+        let cursor = mgr.get_or_load_ref(name, target_size)?;
         let elapsed = now.saturating_sub(self.cursor_epoch);
         cursor.frame_at(elapsed).cloned()
     }
@@ -738,10 +775,10 @@ impl WaylandState {
             }
             _ => 1.0,
         };
-        let target_size = (f64::from(self.cursor_size()) * scale).round().max(1.0) as u32;
         let mut guard = self.cursor_theme.lock().unwrap_or_else(|e| e.into_inner());
         let mgr = guard.as_mut()?;
-        let cursor = mgr.get_or_load(icon_name, target_size)?;
+        let target_size = (f64::from(mgr.size()) * scale).round().max(1.0) as u32;
+        let cursor = mgr.get_or_load_ref(icon_name, target_size)?;
         let elapsed = now.saturating_sub(self.cursor_epoch);
         cursor.animation_due(elapsed)
     }
@@ -1315,5 +1352,47 @@ mod tests {
             None,
             "hidden cursor has no animation due"
         );
+    }
+
+    #[test]
+    fn get_or_load_ref_caches_multiple_sizes_and_negative_hits() {
+        let tmp = TestTempDir::new("cache_multi_size");
+        let cursors_dir = tmp.path().join("t").join("cursors");
+        std::fs::create_dir_all(&cursors_dir).unwrap();
+        let px16 = vec![0xAAu8; 16 * 16 * 4];
+        let px32 = vec![0xBBu8; 32 * 32 * 4];
+        let data = make_xcursor_file(&[
+            (16, 16, 16, (1, 1), 0, &px16),
+            (32, 32, 32, (2, 2), 0, &px32),
+        ]);
+        let path = cursors_dir.join("default");
+        std::fs::write(&path, data).unwrap();
+
+        let mut mgr =
+            CursorThemeManager::with_search_paths("t", 16, vec![tmp.path().to_path_buf()]);
+        let w16 = mgr.get_or_load_ref("default", 16).unwrap().frames[0]
+            .image
+            .width;
+        let w32 = mgr.get_or_load_ref("default", 32).unwrap().frames[0]
+            .image
+            .width;
+        assert_eq!((w16, w32), (16, 32));
+        // Delete file on disk: cached hits for both sizes still return the loaded cursors.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            mgr.get_or_load_ref("default", 16).unwrap().frames[0]
+                .image
+                .width,
+            16
+        );
+        assert_eq!(
+            mgr.get_or_load_ref("default", 32).unwrap().frames[0]
+                .image
+                .width,
+            32
+        );
+        // Uncached missing size records a negative hit.
+        assert!(mgr.get_or_load_ref("default", 48).is_none());
+        assert!(mgr.get_or_load_ref("default", 48).is_none());
     }
 }

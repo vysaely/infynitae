@@ -30,19 +30,20 @@ if [ -x "$USER_SCRIPT" ]; then
     exec "$USER_SCRIPT" "$ACTION"
 fi
 
-# The terminal: TERMINAL from the config, else the first installed (kitty, alacritty, foot…)
+# The terminal: TERMINAL from the config, else the first installed (kitty, alacritty, foot…).
+# Assigns TERM_CMD directly so Super+Q / Super+E do not fork a command-substitution subshell.
 resolve_terminal() {
-    if [ -n "$TERMINAL" ] && [ "$TERMINAL" != "auto" ]; then
-        echo "$TERMINAL"
+    if [ -n "${TERMINAL:-}" ] && [ "$TERMINAL" != "auto" ]; then
+        TERM_CMD="$TERMINAL"
         return
     fi
     for t in kitty alacritty foot wezterm ghostty konsole xfce4-terminal gnome-terminal urxvt xterm; do
         if command -v "$t" >/dev/null 2>&1; then
-            echo "$t"
+            TERM_CMD="$t"
             return
         fi
     done
-    echo ""
+    TERM_CMD=""
 }
 
 # Resolve TERMINAL lazily only inside actions that spawn a terminal (avoid subshell + PATH scan on every shortcut).
@@ -77,7 +78,7 @@ case "$ACTION" in
     terminal)
         # Super+Q: Terminal emulator (auto-detects kitty, alacritty, foot, or uses $TERMINAL);
         # with a command and its arguments (xdg-terminal-exec): that command in it
-        TERM_CMD=$(resolve_terminal)
+        resolve_terminal
         if [ -n "$TERM_CMD" ] && [ $# -gt 1 ]; then
             shift
             exec $TERM_CMD -e "$@"
@@ -169,7 +170,7 @@ GM_ARGS
                 done
                 for m in btop htop top; do
                     if command -v "$m" >/dev/null 2>&1; then
-                        TERM_CMD=$(resolve_terminal)
+                        resolve_terminal
                         [ -n "$TERM_CMD" ] && exec $TERM_CMD -e "$m"
                     fi
                 done
@@ -182,17 +183,21 @@ GM_ARGS
         ;;
     file-manager|files)
         # Super+E: File explorer (configurable via ~/.config/infynitae/config)
-        TERM_CMD=$(resolve_terminal)
         FM="${FILE_MANAGER:-auto}"
         case "$FM" in
             auto|"")
                 if command -v infynitae-files >/dev/null 2>&1; then
                     exec infynitae-files
-                elif command -v yazi >/dev/null 2>&1 && [ -n "$TERM_CMD" ]; then
-                    exec $TERM_CMD -e yazi
-                elif command -v lf >/dev/null 2>&1 && [ -n "$TERM_CMD" ]; then
-                    exec $TERM_CMD -e lf
-                elif command -v thunar >/dev/null 2>&1; then
+                fi
+                if command -v yazi >/dev/null 2>&1; then
+                    resolve_terminal
+                    [ -n "$TERM_CMD" ] && exec $TERM_CMD -e yazi
+                fi
+                if command -v lf >/dev/null 2>&1; then
+                    [ -n "$TERM_CMD" ] || resolve_terminal
+                    [ -n "$TERM_CMD" ] && exec $TERM_CMD -e lf
+                fi
+                if command -v thunar >/dev/null 2>&1; then
                     exec thunar
                 elif command -v nemo >/dev/null 2>&1; then
                     exec nemo
@@ -200,19 +205,25 @@ GM_ARGS
                     exec dolphin --new-window
                 elif command -v pcmanfm-qt >/dev/null 2>&1; then
                     exec pcmanfm-qt
-                elif [ -n "$TERM_CMD" ]; then
-                    exec $TERM_CMD -e sh -c "ls -la; exec \$SHELL"
                 else
-                    notify_err "No file manager installed" "Run infynitae-update or set FILE_MANAGER in config."
+                    [ -n "$TERM_CMD" ] || resolve_terminal
+                    if [ -n "$TERM_CMD" ]; then
+                        exec $TERM_CMD -e sh -c "ls -la; exec \$SHELL"
+                    else
+                        notify_err "No file manager installed" "Run infynitae-update or set FILE_MANAGER in config."
+                    fi
                 fi
                 ;;
             yazi)
+                resolve_terminal
                 [ -n "$TERM_CMD" ] && exec $TERM_CMD -e yazi
                 ;;
             lf)
+                resolve_terminal
                 [ -n "$TERM_CMD" ] && exec $TERM_CMD -e lf
                 ;;
             ranger)
+                resolve_terminal
                 [ -n "$TERM_CMD" ] && exec $TERM_CMD -e ranger
                 ;;
             dolphin)

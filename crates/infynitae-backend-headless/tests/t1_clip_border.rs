@@ -356,3 +356,97 @@ fn the_accent_draws_the_focused_border_and_border_active_does_not() {
     assert_eq!(both_b.len(), 4);
     assert!(both_b.iter().all(|b| b.4 == win_color));
 }
+
+#[test]
+fn border_state_is_cleared_when_toplevel_is_destroyed() {
+    let mut r = Rig::x8();
+    r.ls.state.border_width = 1;
+    r.ls.state.window_corners = 8.0;
+    r.ls.state.corners_drawn = true;
+    let w_id = *r.ls.state.core().stage().mapped_elements().last().unwrap();
+    let _ = frame(&mut r);
+    assert!(
+        r.ls.state.border_state.contains_key(&w_id),
+        "border state recorded after drawing"
+    );
+
+    let w_idx =
+        r.ls.probe
+            .surfaces
+            .iter()
+            .position(|s| s.label == "W")
+            .unwrap();
+    r.ls.probe.destroy_toplevel(w_idx);
+    r.ls.pump();
+    assert!(
+        !r.ls.state.border_state.contains_key(&w_id),
+        "border state removed when toplevel is destroyed"
+    );
+}
+
+#[test]
+fn multi_window_borders_rounding_and_commit_counters() {
+    let mut r = Rig::x8();
+    // Add a second mapped toplevel (W2) with a subsurface so we exercise multiple contiguous runs.
+    let qh = r.ls.qh.clone();
+    let w2 = r.ls.probe.toplevel(&qh, "W2", (400, 300), 10);
+    r.ls.pump();
+    let _sub =
+        r.ls.probe
+            .subsurface(&qh, "S2", w2, (20, 20), (80, 60), false);
+    r.ls.probe.surfaces[w2].wl.commit();
+    r.ls.pump();
+    r.frame();
+
+    r.ls.state.border_width = 1;
+    r.ls.state.window_corners = 8.0;
+    r.ls.state.corners_drawn = true;
+    let o = r.ls.output();
+    let mut renderer = PixmanRenderer::new().expect("pixman");
+
+    let mapped: Vec<_> = r.ls.state.core().stage().mapped_elements().to_vec();
+    assert_eq!(mapped.len(), 2);
+    let w_back = mapped[0];
+    let w_front = mapped[1];
+    infynitae_backend_headless::set_focus(&mut r.ls.state, &mut r.ls.input, Some(w_front)).unwrap();
+
+    let (els1, _) = convert::output_elements(&mut r.ls.state, &mut renderer, o).expect("frame 1");
+    // Expected front-to-back order: W2 (2 surfaces) -> W2 border (4 solids) -> W (1 surface) -> W border (4 solids)
+    let kinds: Vec<char> = els1
+        .iter()
+        .map(|e| match e {
+            OutputElement::Surface(_) => 'S',
+            OutputElement::Solid(_) => 'B',
+            _ => 'C',
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!['S', 'S', 'B', 'B', 'B', 'B', 'S', 'B', 'B', 'B', 'B']
+    );
+    // All 3 window surfaces + 8 border pieces are rounded.
+    assert_eq!(r.ls.state.rounding.len(), 11);
+
+    let c1_front = r.ls.state.border_state[&w_front].commit;
+    let c1_back = r.ls.state.border_state[&w_back].commit;
+    let ids1_front = r.ls.state.border_state[&w_front].ids.clone();
+
+    // Unchanged second frame keeps IDs and commit counter identical.
+    let _ = convert::output_elements(&mut r.ls.state, &mut renderer, o).expect("frame 2");
+    assert_eq!(r.ls.state.border_state[&w_front].commit, c1_front);
+    assert_eq!(r.ls.state.border_state[&w_back].commit, c1_back);
+    assert_eq!(r.ls.state.border_state[&w_front].ids, ids1_front);
+
+    // Changing focus bumps commit counter on both the newly focused and unfocused windows.
+    infynitae_backend_headless::set_focus(&mut r.ls.state, &mut r.ls.input, Some(w_back)).unwrap();
+    let _ = convert::output_elements(&mut r.ls.state, &mut renderer, o).expect("frame 3");
+    assert_ne!(r.ls.state.border_state[&w_front].commit, c1_front);
+    assert_ne!(r.ls.state.border_state[&w_back].commit, c1_back);
+    let c3_front = r.ls.state.border_state[&w_front].commit;
+
+    // Changing corner radius bumps commit counter too.
+    r.ls.state.window_corners = 0.0;
+    let _ = convert::output_elements(&mut r.ls.state, &mut renderer, o).expect("frame 4");
+    assert_ne!(r.ls.state.border_state[&w_front].commit, c3_front);
+    assert!(r.ls.state.rounding.is_empty());
+}

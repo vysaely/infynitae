@@ -790,8 +790,7 @@ impl XdgShellHandler for WaylandState {
         self.elements
             .retain(|e| e.window.toplevel() != Some(&surface));
         for id in gone {
-            self.border_ids.remove(&id);
-            self.border_commits.remove(&id);
+            self.border_state.remove(&id);
             self.list_toplevel(id, false);
             let effects = self.core.toplevel_destroyed(id);
             self.apply(&effects);

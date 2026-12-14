@@ -112,6 +112,47 @@ run_action files "" FILE_MANAGER="auto"
 check "FILE_MANAGER=auto prefers infynitae-files" "$(grep -c '^infynitae-files:' "$LOG" 2>/dev/null || true)" 1
 rm -f "$BIN/infynitae-files" "$BIN/thunar"
 
+# 2c. Lazy resolve_terminal: yazi uses terminal when available, falls through to thunar without one,
+# explicit FILE_MANAGER=yazi and system-monitor btop resolve terminal without a subshell
+FM_ONLY="$TMP/fm-only"
+mkdir -p "$FM_ONLY"
+for cmd in sh rm mv touch; do
+    p=$(command -v "$cmd" 2>/dev/null || true)
+    [ -n "$p" ] && ln -sf "$p" "$FM_ONLY/$cmd"
+done
+cp "$BIN/systemctl" "$FM_ONLY/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$FM_ONLY/yazi"
+printf '#!/bin/sh\nprintf "thunar: %%s\\n" "$*" >> "$CALL_LOG"\n' > "$FM_ONLY/thunar"
+chmod +x "$FM_ONLY/yazi" "$FM_ONLY/thunar"
+: > "$LOG"
+env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
+    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 FILE_MANAGER="auto" TERMINAL="auto" \
+    sh "$REPO_DIR/live/launch.sh" files >/dev/null 2>&1 || true
+check "FILE_MANAGER=auto with yazi and no terminal falls through to thunar" \
+    "$(grep -c '^thunar:' "$LOG" 2>/dev/null || true)" 1
+printf '#!/bin/sh\nprintf "kitty: %%s\\n" "$*" >> "$CALL_LOG"\n' > "$FM_ONLY/kitty"
+chmod +x "$FM_ONLY/kitty"
+: > "$LOG"
+env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
+    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 FILE_MANAGER="auto" TERMINAL="auto" \
+    sh "$REPO_DIR/live/launch.sh" files >/dev/null 2>&1 || true
+check "FILE_MANAGER=auto with yazi and kitty launches kitty -e yazi" \
+    "$(cat "$LOG" 2>/dev/null || true)" "kitty: -e yazi"
+: > "$LOG"
+env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
+    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 FILE_MANAGER="yazi" TERMINAL="auto" \
+    sh "$REPO_DIR/live/launch.sh" files >/dev/null 2>&1 || true
+check "FILE_MANAGER=yazi resolves terminal and launches kitty -e yazi" \
+    "$(cat "$LOG" 2>/dev/null || true)" "kitty: -e yazi"
+printf '#!/bin/sh\nexit 0\n' > "$FM_ONLY/btop"
+chmod +x "$FM_ONLY/btop"
+: > "$LOG"
+env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
+    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 SYSTEM_MONITOR="auto" TERMINAL="auto" \
+    sh "$REPO_DIR/live/launch.sh" system-monitor >/dev/null 2>&1 || true
+check "system-monitor btop fallback resolves terminal and launches kitty -e btop" \
+    "$(cat "$LOG" 2>/dev/null || true)" "kitty: -e btop"
+
 # 3. Launcher configured as command with spaces/flags
 : > "$LOG"
 run_action apps "" LAUNCHER="\"$TMP/space dir/my-launcher\" --drun"

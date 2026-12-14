@@ -5,10 +5,217 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use infynitae_core::Core;
-use infynitae_core::output::Transform;
+use infynitae_core::output::{OutputId, OutputModel, Transform};
 use infynitae_core::stage::{ElementId, Lifecycle};
 
 use crate::json::Value;
+
+#[derive(Clone, Debug, PartialEq)]
+struct RawOutput {
+    id: u64,
+    name: String,
+    make: String,
+    model: String,
+    phys: (u32, u32),
+    scale: f64,
+    transform: Transform,
+    refresh_mhz: u32,
+    arrangement: (f64, f64),
+    camera: Option<((i64, i64), f64)>,
+    presenting: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct RawElement {
+    id: u64,
+    state: u8,
+    anchor: Option<(i64, i64)>,
+    size: Option<(i32, i32)>,
+    maximized: Option<((i64, i64), (i32, i32))>,
+    title: Option<String>,
+    app_id: Option<String>,
+    fullscreen: Option<u64>,
+    attention: bool,
+    minimized: bool,
+    on_top: bool,
+}
+
+fn lifecycle_tag(state: Option<Lifecycle>) -> u8 {
+    match state {
+        Some(Lifecycle::Mapped) => 2,
+        Some(Lifecycle::Unmapped) => 1,
+        _ => 0,
+    }
+}
+
+fn camera_of(core: &Core, id: OutputId) -> Option<((i64, i64), f64)> {
+    let c = core.cameras().camera_for_output(id)?;
+    let p = core.cameras().center(c)?;
+    let z = core.cameras().zoom(c)?;
+    Some(((p.x, p.y), z))
+}
+
+impl RawOutput {
+    fn of(core: &Core, o: &OutputModel) -> Self {
+        RawOutput {
+            id: o.id.get(),
+            name: o.key.connector.clone(),
+            make: o.key.make.clone(),
+            model: o.key.model.clone(),
+            phys: o.phys,
+            scale: o.scale,
+            transform: o.transform,
+            refresh_mhz: o.refresh_mhz,
+            arrangement: o.arrangement,
+            camera: camera_of(core, o.id),
+            presenting: core.presentation(o.id).map(|e| e.get().get()),
+        }
+    }
+
+    fn matches(&self, core: &Core, o: &OutputModel) -> bool {
+        let cam_eq = match (self.camera, camera_of(core, o.id)) {
+            (None, None) => true,
+            (Some((p0, z0)), Some((p1, z1))) => p0 == p1 && z0.to_bits() == z1.to_bits(),
+            _ => false,
+        };
+        self.id == o.id.get()
+            && self.phys == o.phys
+            && self.scale.to_bits() == o.scale.to_bits()
+            && self.transform == o.transform
+            && self.refresh_mhz == o.refresh_mhz
+            && self.arrangement.0.to_bits() == o.arrangement.0.to_bits()
+            && self.arrangement.1.to_bits() == o.arrangement.1.to_bits()
+            && self.presenting == core.presentation(o.id).map(|e| e.get().get())
+            && cam_eq
+            && self.name == o.key.connector
+            && self.make == o.key.make
+            && self.model == o.key.model
+    }
+
+    fn to_value(&self, instance: u64) -> Value {
+        let q = (1u64 << 16) as f64;
+        let camera = self.camera.map(|((x, y), zoom)| {
+            Value::obj([
+                ("center", pair(x as f64 / q, y as f64 / q)),
+                ("zoom", zoom.into()),
+            ])
+        });
+        let presenting = self.presenting.map(|e| element_ref(instance, e));
+        Value::obj([
+            ("id", self.id.into()),
+            ("name", self.name.as_str().into()),
+            ("make", self.make.as_str().into()),
+            ("model", self.model.as_str().into()),
+            ("mode", pair(self.phys.0 as f64, self.phys.1 as f64)),
+            ("scale", self.scale.into()),
+            ("transform", transform_name(self.transform).into()),
+            ("refresh_mhz", u64::from(self.refresh_mhz).into()),
+            ("position", pair(self.arrangement.0, self.arrangement.1)),
+            ("camera", camera.unwrap_or(Value::Null)),
+            ("presenting", presenting.unwrap_or(Value::Null)),
+        ])
+    }
+}
+
+impl RawElement {
+    fn of(core: &Core, id: ElementId) -> Self {
+        let stage = core.stage();
+        let meta = stage.meta(id);
+        RawElement {
+            id: id.get().get(),
+            state: lifecycle_tag(stage.state(id)),
+            anchor: stage.anchor(id).map(|a| (a.x, a.y)),
+            size: stage
+                .tree(id)
+                .map(|t| (t.geometry.size.w, t.geometry.size.h)),
+            maximized: stage
+                .saved_floating(id)
+                .map(|(a, s)| ((a.x, a.y), (s.w, s.h))),
+            title: meta.and_then(|m| m.title.clone()),
+            app_id: meta.and_then(|m| m.app_id.clone()),
+            fullscreen: core.fullscreen_of(id).map(|f| f.output.get()),
+            attention: core.focus().attention().contains(&id),
+            minimized: stage.is_minimized(id),
+            on_top: stage.is_above(id),
+        }
+    }
+
+    fn matches(&self, core: &Core, id: ElementId) -> bool {
+        let stage = core.stage();
+        if self.id != id.get().get()
+            || self.state != lifecycle_tag(stage.state(id))
+            || self.anchor != stage.anchor(id).map(|a| (a.x, a.y))
+            || self.size
+                != stage
+                    .tree(id)
+                    .map(|t| (t.geometry.size.w, t.geometry.size.h))
+            || self.maximized
+                != stage
+                    .saved_floating(id)
+                    .map(|(a, s)| ((a.x, a.y), (s.w, s.h)))
+            || self.fullscreen != core.fullscreen_of(id).map(|f| f.output.get())
+            || self.attention != core.focus().attention().contains(&id)
+            || self.minimized != stage.is_minimized(id)
+            || self.on_top != stage.is_above(id)
+        {
+            return false;
+        }
+        let meta = stage.meta(id);
+        self.title.as_deref() == meta.and_then(|m| m.title.as_deref())
+            && self.app_id.as_deref() == meta.and_then(|m| m.app_id.as_deref())
+    }
+
+    fn to_value(&self, instance: u64) -> Value {
+        let state = match self.state {
+            2 => "mapped",
+            1 => "unmapped",
+            _ => "pending",
+        };
+        Value::obj([
+            ("id", element_ref(instance, self.id)),
+            ("state", state.into()),
+            (
+                "anchor",
+                self.anchor
+                    .map_or(Value::Null, |(x, y)| pair(x as f64, y as f64)),
+            ),
+            (
+                "size",
+                self.size
+                    .map_or(Value::Null, |(w, h)| pair(f64::from(w), f64::from(h))),
+            ),
+            // maximized by Super+Enter: the place and size it had before (session restore)
+            (
+                "maximized",
+                self.maximized.map_or(Value::Null, |((x, y), (w, h))| {
+                    Value::obj([
+                        ("anchor", pair(x as f64, y as f64)),
+                        ("size", pair(f64::from(w), f64::from(h))),
+                    ])
+                }),
+            ),
+            (
+                "title",
+                self.title.as_deref().map_or(Value::Null, Into::into),
+            ),
+            (
+                "app_id",
+                self.app_id.as_deref().map_or(Value::Null, Into::into),
+            ),
+            (
+                "fullscreen",
+                self.fullscreen.map_or(Value::Null, Into::into),
+            ),
+            // the window wants attention (opened without the focus, or its activation was refused):
+            // the edge marks its tile, Super+Tab goes to it first (owner, 2026-10-31)
+            ("attention", self.attention.into()),
+            // minimized by its app's button: hidden until picked from the list (2026-11-07)
+            ("minimized", self.minimized.into()),
+            // kept on top of normal windows (`Stage` `above`), following camera pans
+            ("on_top", self.on_top.into()),
+        ])
+    }
+}
 
 /// One copy of what the shell may know. Elements are bottom to top (Stage z-order).
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +228,8 @@ pub struct Model {
     /// The session is locked (`ext-session-lock`), as the compositor says; the sleep lock asks
     /// this instead of looking for a process name (M1, owner 2026-10-31).
     pub locked: bool,
+    raw_outputs: Vec<RawOutput>,
+    raw_elements: Vec<RawElement>,
 }
 
 /// An element as the shell names it: `[instance, element]` (D-B4, INV-STAGE-3).
@@ -49,46 +258,24 @@ impl Model {
     /// The current copy. Allocates; it runs outside Core, only for a shell that asked for it.
     pub fn of(core: &Core) -> Model {
         let instance = core.stage().instance().get();
-        let q = (1u64 << 16) as f64;
-        let outputs = core
+        let raw_outputs: Vec<RawOutput> = core
             .outputs()
             .iter()
-            .map(|o| {
-                let camera = core.cameras().camera_for_output(o.id).and_then(|c| {
-                    Some(Value::obj([
-                        (
-                            "center",
-                            core.cameras()
-                                .center(c)
-                                .map(|p| pair(p.x as f64 / q, p.y as f64 / q))?,
-                        ),
-                        ("zoom", core.cameras().zoom(c)?.into()),
-                    ]))
-                });
-                let presenting = core
-                    .presentation(o.id)
-                    .map(|e| element_ref(instance, e.get().get()));
-                let v = Value::obj([
-                    ("id", o.id.get().into()),
-                    ("name", o.key.connector.as_str().into()),
-                    ("make", o.key.make.as_str().into()),
-                    ("model", o.key.model.as_str().into()),
-                    ("mode", pair(o.phys.0 as f64, o.phys.1 as f64)),
-                    ("scale", o.scale.into()),
-                    ("transform", transform_name(o.transform).into()),
-                    ("refresh_mhz", u64::from(o.refresh_mhz).into()),
-                    ("position", pair(o.arrangement.0, o.arrangement.1)),
-                    ("camera", camera.unwrap_or(Value::Null)),
-                    ("presenting", presenting.unwrap_or(Value::Null)),
-                ]);
-                (o.id.get(), v)
-            })
+            .map(|o| RawOutput::of(core, o))
             .collect();
-        let elements = core
+        let outputs = raw_outputs
+            .iter()
+            .map(|o| (o.id, o.to_value(instance)))
+            .collect();
+        let raw_elements: Vec<RawElement> = core
             .stage()
             .z_order()
             .iter()
-            .map(|&id| (id.get().get(), element(core, instance, id)))
+            .map(|&id| RawElement::of(core, id))
+            .collect();
+        let elements = raw_elements
+            .iter()
+            .map(|e| (e.id, e.to_value(instance)))
             .collect();
         Model {
             instance,
@@ -102,7 +289,51 @@ impl Model {
                 .map(|e| e.get().get())
                 .collect(),
             locked: false,
+            raw_outputs,
+            raw_elements,
         }
+    }
+
+    /// Zero-allocation check whether `core` and `locked` still match this cached snapshot verbatim.
+    /// When true, `Model::of(core).with_locked(locked)` would produce zero diff events.
+    pub(crate) fn matches(&self, core: &Core, locked: bool) -> bool {
+        if self.locked != locked
+            || self.instance != core.stage().instance().get()
+            || self.focus != core.focus().target().map(|e| e.get().get())
+        {
+            return false;
+        }
+        let attn = core.focus().attention();
+        if self.attention.len() != attn.len()
+            || !self
+                .attention
+                .iter()
+                .zip(attn)
+                .all(|(&a, b)| a == b.get().get())
+        {
+            return false;
+        }
+        let outs = core.outputs();
+        if self.raw_outputs.len() != outs.len()
+            || !self
+                .raw_outputs
+                .iter()
+                .zip(outs)
+                .all(|(r, o)| r.matches(core, o))
+        {
+            return false;
+        }
+        let z = core.stage().z_order();
+        if self.raw_elements.len() != z.len()
+            || !self
+                .raw_elements
+                .iter()
+                .zip(z)
+                .all(|(r, &id)| r.matches(core, id))
+        {
+            return false;
+        }
+        true
     }
 
     /// The copy with the session's lock state, which the adapter holds (not Core).
@@ -193,64 +424,6 @@ impl Model {
         }
         ev
     }
-}
-
-fn element(core: &Core, instance: u64, id: ElementId) -> Value {
-    let stage = core.stage();
-    let state = match stage.state(id) {
-        Some(Lifecycle::Mapped) => "mapped",
-        Some(Lifecycle::Unmapped) => "unmapped",
-        _ => "pending",
-    };
-    let meta = stage.meta(id);
-    Value::obj([
-        ("id", element_ref(instance, id.get().get())),
-        ("state", state.into()),
-        (
-            "anchor",
-            stage
-                .anchor(id)
-                .map_or(Value::Null, |a| pair(a.x as f64, a.y as f64)),
-        ),
-        (
-            "size",
-            stage.tree(id).map_or(Value::Null, |t| {
-                pair(f64::from(t.geometry.size.w), f64::from(t.geometry.size.h))
-            }),
-        ),
-        // maximized by Super+Enter: the place and size it had before (session restore)
-        (
-            "maximized",
-            stage.saved_floating(id).map_or(Value::Null, |(a, s)| {
-                Value::obj([
-                    ("anchor", pair(a.x as f64, a.y as f64)),
-                    ("size", pair(f64::from(s.w), f64::from(s.h))),
-                ])
-            }),
-        ),
-        (
-            "title",
-            meta.and_then(|m| m.title.as_deref())
-                .map_or(Value::Null, Into::into),
-        ),
-        (
-            "app_id",
-            meta.and_then(|m| m.app_id.as_deref())
-                .map_or(Value::Null, Into::into),
-        ),
-        (
-            "fullscreen",
-            core.fullscreen_of(id)
-                .map_or(Value::Null, |f| f.output.get().into()),
-        ),
-        // the window wants attention (opened without the focus, or its activation was refused):
-        // the edge marks its tile, Super+Tab goes to it first (owner, 2026-10-31)
-        ("attention", core.focus().attention().contains(&id).into()),
-        // minimized by its app's button: hidden until picked from the list (2026-11-07)
-        ("minimized", stage.is_minimized(id).into()),
-        // kept on top of normal windows (`Stage` `above`), following camera pans
-        ("on_top", stage.is_above(id).into()),
-    ])
 }
 
 /// Event emitted when a client or shortcut opens the window menu for `id` at output-logical `pos`.
@@ -426,5 +599,154 @@ mod tests {
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].get("event"), Some(&Value::Str("lock".into())));
         assert_eq!(ev[0].get("locked"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn matches_detects_every_shell_visible_change() {
+        use infynitae_core::geom::{LocalPoint, LocalRect, LocalSize};
+        use infynitae_core::output::{OutputDescriptor, OutputKey};
+        use infynitae_core::snapshot::{
+            InputRegion, SnapshotSurface, SurfaceKey, SurfaceRole, SurfaceTree,
+        };
+        use infynitae_core::{NavigateTo, ShellCommand, ShellStream};
+
+        let make_tree = |k: u64, w: i32, h: i32, mapped: bool| SurfaceTree {
+            geometry: LocalRect {
+                loc: LocalPoint::default(),
+                size: LocalSize { w, h },
+            },
+            surfaces: vec![SnapshotSurface {
+                key: SurfaceKey::from_raw(std::num::NonZeroU64::new(k).unwrap()),
+                role: SurfaceRole::Root,
+                size: if mapped {
+                    LocalSize { w, h }
+                } else {
+                    LocalSize::default()
+                },
+                mapped,
+                input: InputRegion::Infinite,
+                frame_requested: false,
+            }],
+        };
+
+        let (mut core, mut input, mut shell, mut tok) = Core::new(PersistedCameras::default());
+        let (out, _) = core
+            .output_connected(
+                &mut tok,
+                OutputDescriptor {
+                    key: OutputKey {
+                        device: "d".into(),
+                        connector: "DP-1".into(),
+                        make: "M".into(),
+                        model: "X".into(),
+                        serial: None,
+                    },
+                    mode: (1920, 1080),
+                    transform: Transform::Normal,
+                    scale_120: 120,
+                    refresh_mhz: 60_000,
+                },
+            )
+            .unwrap();
+        let w1 = core.toplevel_created();
+        let _ = core.toplevel_metadata(w1, Some("One"), Some("app.one"));
+        let _ = core
+            .toplevel_committed(w1, make_tree(1, 400, 300, false))
+            .unwrap();
+        let _ = core
+            .toplevel_committed(w1, make_tree(1, 400, 300, true))
+            .unwrap();
+        let w2 = core.toplevel_created();
+        let _ = core.toplevel_metadata(w2, Some("Two"), Some("app.two"));
+        let _ = core
+            .toplevel_committed(w2, make_tree(2, 400, 300, false))
+            .unwrap();
+        let _ = core
+            .toplevel_committed(w2, make_tree(2, 400, 300, true))
+            .unwrap();
+
+        let snap = |core: &Core| Model::of(core);
+        assert!(snap(&core).matches(&core, false));
+        assert!(!snap(&core).matches(&core, true), "lock state");
+
+        let m = snap(&core);
+        let _ = core.toplevel_metadata(w1, Some("One-edited"), Some("app.one"));
+        assert!(!m.matches(&core, false), "title change");
+
+        let m = snap(&core);
+        let _ = core.toplevel_metadata(w1, Some("One-edited"), Some("app.other"));
+        assert!(!m.matches(&core, false), "app_id change");
+
+        let m = snap(&core);
+        let _ = core
+            .toplevel_committed(w1, make_tree(1, 500, 350, true))
+            .unwrap();
+        assert!(!m.matches(&core, false), "size change");
+
+        let eref = |core: &Core, element: ElementId| infynitae_core::stage::ElementRef {
+            instance: core.stage().instance(),
+            element,
+        };
+        let r1 = eref(&core, w1);
+        let r2 = eref(&core, w2);
+
+        let m = snap(&core);
+        let _ = core
+            .shell_command(
+                &mut shell,
+                ShellCommand::MoveElement {
+                    element: r1,
+                    to: (100.0, 200.0),
+                    stream: ShellStream::Atomic,
+                },
+            )
+            .unwrap();
+        assert!(!m.matches(&core, false), "anchor change");
+
+        let m = snap(&core);
+        let _ = core
+            .shell_command(
+                &mut shell,
+                ShellCommand::Navigate {
+                    output: out,
+                    to: NavigateTo::Canvas(300.0, 400.0),
+                    zoom: Some(1.5),
+                    stream: ShellStream::Atomic,
+                },
+            )
+            .unwrap();
+        assert!(!m.matches(&core, false), "camera change");
+
+        let m = snap(&core);
+        let _ = core
+            .shell_command(&mut shell, ShellCommand::Focus { element: r1 })
+            .unwrap();
+        assert!(!m.matches(&core, false), "focus/stacking change");
+
+        let m = snap(&core);
+        let _ = core.set_focus(&mut input, Some(w2));
+        assert!(!m.matches(&core, false), "focus change");
+
+        let m = snap(&core);
+        let _ = core
+            .shell_command(
+                &mut shell,
+                ShellCommand::KeepOnTop {
+                    element: r1,
+                    on: Some(true),
+                },
+            )
+            .unwrap();
+        assert!(!m.matches(&core, false), "on_top change");
+
+        let m = snap(&core);
+        let _ = core
+            .shell_command(&mut shell, ShellCommand::MinimizeElement { element: r2 })
+            .unwrap();
+        assert!(!m.matches(&core, false), "minimized change");
+
+        let m = snap(&core);
+        let _ = core.toplevel_destroyed(w2);
+        assert!(!m.matches(&core, false), "element removed");
     }
 }

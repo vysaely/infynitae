@@ -12,9 +12,45 @@ INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
 _infy_layout="${XKB_DEFAULT_LAYOUT:-}" _infy_options="${XKB_DEFAULT_OPTIONS:-}"
 _infy_config="${CONFIG_FILE:-$HOME/.config/infynitae/config}"
 if [ -f "$_infy_config" ]; then
-    if sh -n "$_infy_config" 2>/dev/null; then
+    # Remember a clean syntax check in the runtime dir with the config's mtime, so warm
+    # Super+key presses skip spawning `sh -n` while any edit, rollback or path change re-checks.
+    _infy_cfg_ok=0
+    _infy_cfg_stamp=""
+    case "$_infy_config" in
+        /*)
+            if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
+                _infy_cfg_stamp="$XDG_RUNTIME_DIR/infynitae-config-ok"
+                if [ -r "$_infy_cfg_stamp" ] \
+                    && ! [ "$_infy_config" -nt "$_infy_cfg_stamp" ] \
+                    && ! [ "$_infy_config" -ot "$_infy_cfg_stamp" ]; then
+                    _infy_cfg_seen=""
+                    IFS= read -r _infy_cfg_seen < "$_infy_cfg_stamp" 2>/dev/null || _infy_cfg_seen=""
+                    if [ "$_infy_cfg_seen" = "$_infy_config" ]; then
+                        _infy_cfg_ok=1
+                    fi
+                fi
+            fi
+            ;;
+    esac
+    # the mtime is taken before the check: an edit made while it runs is newer and re-checks
+    _infy_cfg_new=""
+    if [ "$_infy_cfg_ok" = 0 ] && [ -n "$_infy_cfg_stamp" ]; then
+        _infy_cfg_new="$_infy_cfg_stamp.$$"
+        if ! { printf '%s\n' "$_infy_config" > "$_infy_cfg_new" \
+            && touch -r "$_infy_config" "$_infy_cfg_new"; } 2>/dev/null; then
+            rm -f "$_infy_cfg_new" 2>/dev/null || true
+            _infy_cfg_new=""
+        fi
+    fi
+    if [ "$_infy_cfg_ok" = 1 ]; then
+        . "$_infy_config"
+    elif sh -n "$_infy_config" 2>/dev/null; then
+        [ -z "$_infy_cfg_new" ] || mv -f "$_infy_cfg_new" "$_infy_cfg_stamp" 2>/dev/null || true
         . "$_infy_config"
     else
+        if [ -n "$_infy_cfg_stamp" ]; then
+            rm -f "$_infy_cfg_stamp.$$" "$_infy_cfg_stamp" 2>/dev/null || true
+        fi
         # a line the shell cannot read would end the script loading it (and the session with it):
         # only the settings that read on their own load, the others keep their defaults
         # (live/config-check names them in a notification)
@@ -30,6 +66,7 @@ if [ -f "$_infy_config" ]; then
         done < "$_infy_config"
         unset _infy_line
     fi
+    unset _infy_cfg_ok _infy_cfg_stamp _infy_cfg_seen _infy_cfg_new
 fi
 unset _infy_config
 # A switch is on for 1, true, yes or on in any case, as the compositor reads it (parse_bool in
