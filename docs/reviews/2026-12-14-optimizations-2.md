@@ -38,6 +38,34 @@ Combined per-frame `output_elements` comparison (`a402b4c` vs `HEAD`, release `p
 - `output_elements_screencopy` (empty privacy): **37.023 us/frame** (IQR 0.051) -> **23.130 us/frame** (IQR 0.047), **-13.893 us (-37.5%)**
 - `output_elements_screencopy` (2+2 privacy): **39.353 us/frame** (IQR 1.085) -> **24.866 us/frame** (IQR 0.055), **-14.487 us (-36.8%)**
 
+### Measured again by the reviewer
+
+The tables here are the author's. The reviewer measured base and branch again with separately built
+binaries, alternating, 5 rounds of n=40 (shell paths: an own script, n=60 alternating). Median of the
+5 medians:
+
+| Path | Old | New | Change |
+|---|---|---|---|
+| warm `env.sh` | 3.698 ms | 2.524 ms | -31.7% |
+| warm `launch.sh apps` | 4.923 ms | 3.725 ms | -24.3% |
+| warm `launch.sh terminal` | 5.288 ms | 3.735 ms | -29.4% |
+| warm `launch.sh file-manager` | 5.298 ms | 3.701 ms | -30.1% |
+| `output_elements`, static cursor | 33.822 us | 23.432 us | -30.7% |
+| `output_elements`, animated cursor | 33.416 us | 23.334 us | -30.2% |
+| `output_elements_screencopy`, no private windows | 37.127 us | 22.837 us | -38.5% |
+| `output_elements_screencopy`, 2+2 private | 39.416 us | 24.763 us | -37.2% |
+| `is_element_transparent`, 60 calls | 4.112 us | 1.251 us | -69.6% |
+| `is_element_private`, 60 calls | 5.824 us | 5.254 us | -9.8% |
+| `registry.surface`, 180 surfaces | 3.997 us | 0.961 us | -76.0% |
+| `state.window`, 60 windows | 0.426 us | 0.217 us | -49.1% |
+| `cursor_animation_due`, 12 frames | 123.954 ns | 9.755 ns | -92.1% |
+| `ShellServer::service`, unchanged | 9.721 us | 0.673 us | -93.1% |
+
+Started programs (`strace`): `env.sh` 2 -> 1, each shortcut 3 -> 2. The author's old numbers for
+`registry.surface` at 180 surfaces (5.750 us) and `state.window` at 60 windows (0.612 us) were too high.
+When the state did change, `ShellServer::refresh` now compares first and then rebuilds as before: at most
+the 0.7 us of a full comparison is added (from the code, not measured).
+
 ---
 
 ## 1. Wallpaper buffer (`live/wallpaper/infynitae-wallpaper.c`)
@@ -230,9 +258,19 @@ Benchmarked in release (`nice -n 19`) with:
 
 ---
 
-## Checks that need a live session
+## Checks in a live session (VM, 2026-12-14, `cfc62de`)
 
-1. **Warm `Super+key` under the real compositor**: press `Super+A`, `Super+Return`, `Super+E`, then edit `~/.config/infynitae/config` with a syntax error and verify the next `Super+key` reports the syntax error immediately rather than using a stale stamp.
-2. **XWayland `XAUTHORITY` on a live session**: verify X11 apps open both with `XWAYLAND=true` (existing `infynitae-xauth-*`) and after an `xwayland-satellite` restart creating a newer `infynitae-xauth-*` file.
-3. **Live DRM rendering with rounded corners, borders, and animated Xcursor**: hover a loading window (`wait`/`progress` cursor, e.g. Adwaita 60-frame cursor), move focus between windows with `WINDOW_CORNERS > 0` and `BORDER_WIDTH=1`, close windows, and run OBS/portal screencopy with `PRIVACY_APPS` / `PRIVACY_TITLES` set (including windows with em-dashes in their titles) to verify no visual artifacts or private-window leaks.
-4. **Wallpaper on real GPU reset**: if wallpaper SHM release is ever pursued later via a Smithay patch, test GPU reset recovery (amdgpu reset or `recover_renderer`) with both a normal wallpaper and a deleted/temporary file before shipping.
+1. **Warm `Super+key`**: passed. Super+E and Super+A open Files and the panel. With a syntax error in
+   the config the next shortcut showed "Config: 1 line(s) skipped, defaults used" and the stamp was
+   gone; it came back with the repaired config.
+2. **X11 apps**: passed. An X11 window opened before and after `xwayland-satellite` was killed and
+   restarted. The restart kept its xauth file, so choosing a newer one is covered by `tools/test-env` only.
+3. **Rendering**: 14 px corners and a 1 px border draw cleanly, focus moves and windows close without
+   leftovers. With `PRIVACY_TITLES="secret"` the window "Notes — secret page" was on the real screen
+   and missing from both a `grim` capture and a portal screenshot. **Not checked live**: an animated
+   cursor (tests only) and OBS.
+4. **Wallpaper after a GPU reset**: does not apply, nothing was changed there.
+
+The live checks of the first pass (`2026-12-14-optimization-proof.md`) ran in the same session: wallpaper
+under pan, scale, mode and connector changes, portal restart, and the portal stamp after a rollback
+passed. `rustdesk.service` was **not** checked with the real service: RustDesk is not installed in the VM.
