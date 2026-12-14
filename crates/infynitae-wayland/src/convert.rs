@@ -1725,8 +1725,7 @@ where
                 CursorImageStatus::Named(icon) => icon.name(),
                 _ => "default",
             };
-            let target_size = (f64::from(state.cursor_size()) * scale).round().max(1.0) as u32;
-            let loaded = state.cursor_image(icon_name, target_size);
+            let loaded = state.cursor_image_for_scale(icon_name, scale);
             if let Some(img) = loaded {
                 let x0 = px(p.0) - img.xhot;
                 let y0 = px(p.1) - img.yhot;
