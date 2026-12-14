@@ -924,8 +924,13 @@ print(res.unpack()[0])
             # Verify concrete effects of key settings:
             portal_cs = sh_out("gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance color-scheme 2>&1")
             check("settings", "COLOR_SCHEME=prefer-light updates Settings portal (2)", "uint32 2" in portal_cs, portal_cs)
+            # the tonal scheme set above builds its own accent from ACCENT; "yours" uses it as it is
+            sh("infynitae-settings set THEME_SCHEME yours && infynitae-reload settings", timeout=60)
+            time.sleep(1.5)
             portal_ac = sh_out("gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance accent-color 2>&1")
             check("settings", "ACCENT=#ff6600 updates Settings portal accent-color", "(1.0, 0.4" in portal_ac, portal_ac)
+            sh("infynitae-settings set THEME_SCHEME tonal && infynitae-reload settings", timeout=60)
+            time.sleep(1.5)
             gtk3_ini = sh_out("cat ~/.config/gtk-3.0/settings.ini 2>/dev/null || true")
             check("settings", "FONT_NAME/FONT_SIZE/CURSOR_SIZE synced to GTK3",
                   "DejaVu Sans 11" in gtk3_ini and "gtk-cursor-theme-size=32" in gtk3_ini,

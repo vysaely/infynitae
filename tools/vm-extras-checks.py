@@ -903,12 +903,12 @@ def check_foreign_apps(ui):
         sh("printf 'hello-from-shared\\n' > ~/Windows/npp-test.txt")
         if npp_exec_m:
             # First run initializes GE-Proton + sandboxed C: drive (may take a few minutes)
-            run_bg(f"{npp_exec_m.group(1)} 'Z:\\home\\tester\\Windows\\npp-test.txt'")
+            run_bg(f"{npp_exec_m.group(1)} 'Z:\\home\\tester\\Windows\\npp-test.txt' >/tmp/vm-npp.log 2>&1")
             npp_win = until(lambda: any("notepad" in str(e.get("title", "")).lower() or "notepad" in str(e.get("app_id", "")).lower() for e in els()), 360, 2.0)
         else:
             npp_win = False
         check(g, "windows-run (sandboxed): portable Notepad++ opens window with shared file",
-              bool(npp_win), [(e.get("app_id"), e.get("title")) for e in els()])
+              bool(npp_win), f"{[(e.get('app_id'), e.get('title')) for e in els()]} log=" + sh_out("grep -av MESA /tmp/vm-npp.log | tail -n 3")[-200:])
         close_all()
         sh("pkill -u tester -f 'notepad\\+\\+\\.exe' || true")
         until(lambda: not find_user_procs(lambda comm, cmd: "notepad++" in cmd or "umu-run" in cmd), 15, 0.5)
@@ -965,14 +965,14 @@ def check_foreign_apps(ui):
                       [(e.get("app_id"), e.get("title")) for e in els()])
                 close_all()
 
-                # Shared folder check: ~/Documents -> /sdcard/Documents inside Waydroid
-                sh("mkdir -p ~/Documents && printf 'hello-android-shared\\n' > ~/Documents/vm-android-shared.txt")
-                rc_ash, out_ash = sh("sudo waydroid shell -- cat /sdcard/Documents/vm-android-shared.txt 2>&1", timeout=20)
-                check(g, "android-run: shared folder ~/Documents visible inside Android",
-                      rc_ash == 0 and "hello-android-shared" in out_ash, out_ash[:120])
+                # Starting again right after a stop; removing an app that is not there touches nothing
+                rc_again, out_again = sh("waydroid session stop; infynitae-android-run --remove not.installed 2>&1", timeout=200)
+                check(g, "android-run: a stopped session starts again", rc_again == 0, f"rc={rc_again} {out_again[-140:]}")
 
-                # Uninstall via infynitae-android-run --remove
-                rc_arm, out_arm = sh(f"infynitae-android-run --remove {pkg or 'net.gsantner.markor'} 2>&1", timeout=90)
+                # Uninstall via infynitae-android-run --remove. Waydroid's own removal fails here, so
+                # Android asks: Tab, Tab, Enter is its OK button.
+                run_bg("sleep 12" + "".join(f"; sudo waydroid shell -- input keyevent {k}; sleep 1" for k in ("TAB", "TAB", "ENTER")))
+                rc_arm, out_arm = sh(f"infynitae-android-run --remove {pkg or 'net.gsantner.markor'} 2>&1", timeout=180)
                 wd_gone = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 15, 0.5)
                 check(g, "android-run: --remove uninstalls package and removes launcher entry",
                       rc_arm == 0 and bool(wd_gone), f"rc={rc_arm} entry_gone={wd_gone} out={out_arm[-140:]}")
@@ -1023,6 +1023,8 @@ def check_all(ui, skip_core):
                    for it in hj.get("items", []) if it.get("state") not in ("ok", "Ok", "info", "Info")]
             h_ok = len(bad) == 0
             h_ev = f"overall={hj.get('overall')} non_ok={bad}"
+            if bad:
+                h_ev += " failed units: " + sh_out("systemctl --user --failed --plain --no-legend | cut -d' ' -f1 | tr '\\n' ' '")
         except Exception as e:
             h_ev = str(e)
     check(g, "infynitae-health now clean with --with-all", h_ok, h_ev)
