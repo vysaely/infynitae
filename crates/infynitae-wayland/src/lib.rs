@@ -1889,8 +1889,13 @@ impl WaylandState {
     }
 
     /// The protocol handle of an element (render oracles and later increments).
+    /// `elements` is pushed in monotonic `ElementId` order and `retain`ed on destroy, so it stays
+    /// strictly ascending by `ElementId`.
     pub fn window(&self, id: ElementId) -> Option<&Window> {
-        self.elements.iter().find(|e| e.id == id).map(|e| &e.window)
+        self.elements
+            .binary_search_by_key(&id, |e| e.id)
+            .ok()
+            .map(|i| &self.elements[i].window)
     }
 
     /// The root `wl_surface` of a window, whether native Wayland (XDG) or XWayland (X11).

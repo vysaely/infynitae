@@ -1151,3 +1151,72 @@ fn premap_maximize_configures_maximized_even_when_zoomed() {
     );
     assert_eq!(last_size(&r, a), Some(usable(&r)));
 }
+
+#[test]
+fn window_and_registry_binary_search_survive_churn() {
+    let mut r = rig(a_1080());
+    let mut opened = Vec::new();
+    for _ in 0..6 {
+        let (idx, id) = map(&mut r, "W", (300, 200));
+        let root_key =
+            r.ls.state
+                .core()
+                .stage()
+                .tree(id)
+                .expect("tree")
+                .surfaces
+                .iter()
+                .find(|s| matches!(s.role, infynitae_core::snapshot::SurfaceRole::Root))
+                .expect("root")
+                .key;
+        opened.push((idx, id, root_key));
+    }
+
+    // Destroy first, middle, and last windows to create gaps in both elements and registry.
+    let mut dead = Vec::new();
+    for drop_i in [0, 3, 5] {
+        let (idx, id, key) = opened[drop_i];
+        r.ls.probe.destroy_toplevel(idx);
+        r.ls.probe.surfaces[idx].wl.destroy();
+        r.ls.pump();
+        dead.push((id, key));
+    }
+    // Open two more windows after the gaps.
+    for _ in 0..2 {
+        let (idx, id) = map(&mut r, "W2", (300, 200));
+        let root_key =
+            r.ls.state
+                .core()
+                .stage()
+                .tree(id)
+                .expect("tree")
+                .surfaces
+                .iter()
+                .find(|s| matches!(s.role, infynitae_core::snapshot::SurfaceRole::Root))
+                .expect("root")
+                .key;
+        opened.push((idx, id, root_key));
+    }
+
+    let live_ids: Vec<_> = r.ls.state.elements().collect();
+    assert!(
+        live_ids.windows(2).all(|w| w[0] < w[1]),
+        "elements remain strictly ascending"
+    );
+    for (id, key) in &dead {
+        assert!(r.ls.state.window(*id).is_none());
+        assert!(r.ls.state.registry().surface(*key).is_none());
+    }
+    for &(_, id, key) in &opened {
+        if dead.iter().any(|(d, _)| *d == id) {
+            continue;
+        }
+        let win_surf = r.ls.state.window_surface(id).expect("live window surface");
+        let reg_surf =
+            r.ls.state
+                .registry()
+                .surface(key)
+                .expect("live registry surface");
+        assert_eq!(&win_surf, reg_surf);
+    }
+}

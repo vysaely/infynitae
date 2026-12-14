@@ -23,8 +23,13 @@ impl SurfaceRegistry {
         key
     }
 
+    /// Looks up a registered surface by key. Keys are minted monotonically and `remove` preserves
+    /// order, so `entries` is strictly ascending by `SurfaceKey`.
     pub fn surface(&self, key: SurfaceKey) -> Option<&WlSurface> {
-        self.entries.iter().find(|(k, _)| *k == key).map(|(_, s)| s)
+        self.entries
+            .binary_search_by_key(&key, |(k, _)| *k)
+            .ok()
+            .map(|i| &self.entries[i].1)
     }
 
     pub fn key(&self, surface: &WlSurface) -> Option<SurfaceKey> {
