@@ -687,12 +687,11 @@ def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, data_hit, c
 def check_games(ui):
     def setup():
         steam = f"{HOME}/.local/share/Steam/steamapps"
-        os.makedirs(steam, exist_ok=True)
+        sh(f"mkdir -p {steam}")  # as the user: umu later writes beside it
         with open(f"{steam}/libraryfolders.vdf", "w") as f:
             f.write(f'"libraryfolders"\n{{\n\t"0"\n\t{{\n\t\t"path"\t\t"{HOME}/.local/share/Steam"\n\t\t"apps"\n\t\t{{\n\t\t\t"440"\t\t"1"\n\t\t}}\n\t}}\n}}\n')
         with open(f"{steam}/appmanifest_440.acf", "w") as f:
             f.write('"AppState"\n{\n\t"appid"\t\t"440"\n\t"name"\t\t"Team Fortress 2"\n\t"StateFlags"\t\t"4"\n\t"LastPlayed"\t\t"1733000000"\n}\n')
-        sh(f"chown -R tester:tester {HOME}/.local/share/Steam")
     def cleanup():
         sh("rm -rf ~/.local/share/Steam")
     check_edge_card_extra(ui, "games", "steam/games", "steam/games", setup, 0, cleanup)
