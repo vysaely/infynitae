@@ -96,7 +96,7 @@ Compiled the real `infynitae-portal` binary (207 KB, `chmod 644` so `env.sh` can
 
 ### Action taken
 
-**Fixed** in commit `c9556f3`. `live/env.sh` now caches `1|<path>` or `0|<path>` in `$XDG_RUNTIME_DIR/infynitae-portal-screencast` with its mtime matched to `$HOME/.local/bin/infynitae-portal` via `touch -r` (written atomically via temp file + `mv -f` on miss only). Warm calls check `[ -f ]`, `! [ -nt ]`, `! [ -ot ]`, and `read` (all shell builtins, zero forks; `/bin/sh` compares nanosecond timestamps, verified 20/20 on rapid overwrites). Any rollback (older mtime), upgrade (newer mtime), removal (`[ -f ]` false), or `HOME` change (path mismatch) re-probes immediately even when the compositor still exports `INFYNITAE_PORTAL_HAS_SCREENCAST=1`.
+**Fixed** in commit `c9556f3`. `live/env.sh` now caches `1|<path>` or `0|<path>` in `$XDG_RUNTIME_DIR/infynitae-portal-has` with its mtime matched to `$HOME/.local/bin/infynitae-portal` via `touch -r` (written atomically via temp file + `mv -f` on miss only). Warm calls check `[ -f ]`, `! [ -nt ]`, `! [ -ot ]`, and `read` (all shell builtins, zero forks; `/bin/sh` compares nanosecond timestamps, verified 20/20 on rapid overwrites). Any rollback (older mtime), upgrade (newer mtime), removal (`[ -f ]` false), or `HOME` change (path mismatch) re-probes immediately even when the compositor still exports `INFYNITAE_PORTAL_HAS_SCREENCAST=1`.
 
 Regression test added as section 11 in `tools/test-env`:
 - Before fix: `FAIL rollback: stale INFYNITAE_PORTAL_HAS_SCREENCAST=1 kept org.freedesktop.impl.portal.Screenshot=infynitae`
@@ -104,6 +104,21 @@ Regression test added as section 11 in `tools/test-env`:
 - Post-fix benchmark (50 alternating runs):
   - Positive hit vs old: 4.444 ms (IQR 0.313 ms) -> **3.601 ms** (IQR 0.241 ms), delta **-0.843 ms (-19.0%)** (within 0.029 ms of `#273`'s stale env check)
   - Negative hit (older portal) vs old: 4.408 ms (IQR 0.215 ms) -> **3.572 ms** (IQR 0.147 ms), delta **-0.836 ms (-19.0%)**
+
+### Follow-up in review: Settings and FileChooser had the same fault
+
+Their answers were exported too, and "no" was kept as well: installing a portal or Files that
+brings them changed nothing until logout. One stamp, `$XDG_RUNTIME_DIR/infynitae-portal-has`
+(`<names> |<path>`), now holds all three answers; nothing is exported. The test covers the three
+interfaces across first start, rollback, upgrade and removal, and fails on `af795f0`.
+
+Warm `Super+key`, 60 alternating runs, separate `HOME` and runtime dir per version (bubblewrap):
+
+| `live/env.sh` | median | IQR |
+|---|---|---|
+| `d497f2a` (before #273) | 5.117 ms | 0.117 ms |
+| `af795f0` (stale answers) | 4.300 ms | 0.073 ms |
+| one stamp | 4.359 ms | 0.088 ms |
 
 ---
 
@@ -317,7 +332,7 @@ These could not be verified without a live compositor, Wayland display, real `xd
    - *Expected*: Portal calls succeed before and immediately after `xdg-desktop-portal` restarts (no `AccessDenied` on the first call after restart); direct calls from non-portal clients still return `org.freedesktop.DBus.Error.AccessDenied`.
 
 3. **Portal screencast stamp cache across live rollback and reload (`live/env.sh`)**
-   - *Steps*: In the VM session, verify `$XDG_RUNTIME_DIR/infynitae-portal-screencast` exists and contains `1|<home>/.local/bin/infynitae-portal`. Replace `~/.local/bin/infynitae-portal` with an older-mtime stub lacking `infynitae-screencast` (simulating `infynitae-update --rollback`), run `infynitae-reload portal`, then press a `Super+key` shortcut (`live/launch.sh`).
+   - *Steps*: In the VM session, verify `$XDG_RUNTIME_DIR/infynitae-portal-has` exists and contains ` screencast Settings FileChooser |<home>/.local/bin/infynitae-portal`. Replace `~/.local/bin/infynitae-portal` with an older-mtime stub lacking `infynitae-screencast` (simulating `infynitae-update --rollback`), run `infynitae-reload portal`, then press a `Super+key` shortcut (`live/launch.sh`).
    - *Expected*: `~/.config/xdg-desktop-portal/infynitae-portals.conf` switches to `org.freedesktop.impl.portal.Screenshot=wlr` and `default=gtk;wlr` after `infynitae-reload portal` AND stays `wlr` after subsequent `Super+key` presses (even though the compositor inherited `INFYNITAE_PORTAL_HAS_SCREENCAST=1` at login). Restoring the real portal binary and running `infynitae-reload portal` switches it back to `infynitae` and `default=gtk`.
 
 4. **Background `rustdesk.service` restart with real systemd, polkit, and autostart (`live/session.sh`)**

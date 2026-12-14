@@ -451,7 +451,8 @@ static void render_output(struct wallpaper_output *out) {
 
     cairo_destroy(cr);
     cairo_surface_destroy(cairo_surf);
-    /* We never write into shm_data again: unmap it now so full-screen SHM pages are not pinned. */
+    /* We never write into shm_data again: unmap it. The compositor's mapping
+     * keeps the pages while the buffer lives, so this saves page tables, not the pixels' RAM. */
     munmap(out->shm_data, out->shm_size);
     out->shm_data = NULL;
     out->shm_size = 0;
