@@ -1,0 +1,299 @@
+#!/bin/sh
+# Verifies infynitae-record-stream uses copy_with_damage after the first frame so an idle screen
+# triggers zero compositor readbacks while raw frames keep flowing at the target FPS.
+set -eu
+
+REPO_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-test-record-stream.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+fail=0
+check() {
+    name="$1"
+    got="$2"
+    want="$3"
+    if [ "$got" = "$want" ]; then
+        echo "ok   $name"
+    else
+        echo "FAIL $name: got '$got', want '$want'"
+        fail=1
+    fi
+}
+
+check_ge() {
+    name="$1"
+    got="$2"
+    min="$3"
+    if [ "$got" -ge "$min" ] 2>/dev/null; then
+        echo "ok   $name ($got >= $min)"
+    else
+        echo "FAIL $name: got '$got', want >= $min"
+        fail=1
+    fi
+}
+
+# Build the real infynitae-record-stream binary
+gcc -O2 -Wall -Wextra \
+    "$REPO_DIR/live/record/infynitae-record-stream.c" \
+    "$REPO_DIR/live/record/wlr-screencopy-protocol.c" \
+    -o "$TMP/infynitae-record-stream" \
+    $(pkg-config --cflags --libs wayland-client) -pthread -lrt
+
+# Generate server-side protocol header for the mock wlr-screencopy v3 server
+wayland-scanner server-header \
+    "$REPO_DIR/live/record/wlr-screencopy-unstable-v1.xml" \
+    "$TMP/wlr-screencopy-server.h"
+
+cat > "$TMP/mock_server.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <unistd.h>
+#include <poll.h>
+#include <time.h>
+#include <wayland-server.h>
+#include "wlr-screencopy-server.h"
+
+#define TEST_W 16
+#define TEST_H 16
+#define TEST_STRIDE (TEST_W * 4)
+
+typedef struct {
+    struct wl_resource *frame;
+    struct wl_resource *buffer;
+} ParkedFrame;
+
+static int copy_calls = 0;
+static int copy_with_damage_calls = 0;
+static ParkedFrame parked = { NULL, NULL };
+static bool damage_sent = false;
+static uint32_t current_pixel = 0x11223344u;
+
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void fill_and_ready(struct wl_resource *frame, struct wl_resource *buffer, bool send_damage) {
+    struct wl_shm_buffer *shm = wl_shm_buffer_get(buffer);
+    if (shm) {
+        wl_shm_buffer_begin_access(shm);
+        uint32_t *px = wl_shm_buffer_get_data(shm);
+        int count = TEST_W * TEST_H;
+        for (int i = 0; i < count; i++) {
+            px[i] = current_pixel;
+        }
+        wl_shm_buffer_end_access(shm);
+    }
+    zwlr_screencopy_frame_v1_send_flags(frame, 0);
+    if (send_damage) {
+        zwlr_screencopy_frame_v1_send_damage(frame, 0, 0, TEST_W, TEST_H);
+    }
+    zwlr_screencopy_frame_v1_send_ready(frame, 0, 1, 0);
+}
+
+static void frame_copy(struct wl_client *client, struct wl_resource *resource,
+                       struct wl_resource *buffer) {
+    (void)client;
+    copy_calls++;
+    fill_and_ready(resource, buffer, false);
+}
+
+static void frame_copy_with_damage(struct wl_client *client, struct wl_resource *resource,
+                                   struct wl_resource *buffer) {
+    (void)client;
+    copy_with_damage_calls++;
+    /* Park until damage occurs (matches compositor's ScreencopyState::defer on a still screen) */
+    parked.frame = resource;
+    parked.buffer = buffer;
+}
+
+static void frame_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    if (parked.frame == resource) {
+        parked.frame = NULL;
+        parked.buffer = NULL;
+    }
+    wl_resource_destroy(resource);
+}
+
+static const struct zwlr_screencopy_frame_v1_interface frame_impl = {
+    .copy = frame_copy,
+    .destroy = frame_destroy,
+    .copy_with_damage = frame_copy_with_damage,
+};
+
+static void frame_resource_destroy(struct wl_resource *resource) {
+    if (parked.frame == resource) {
+        parked.frame = NULL;
+        parked.buffer = NULL;
+    }
+}
+
+static void manager_capture_output(struct wl_client *client, struct wl_resource *resource,
+                                   uint32_t id, int32_t overlay_cursor,
+                                   struct wl_resource *output) {
+    (void)overlay_cursor;
+    (void)output;
+    struct wl_resource *frame = wl_resource_create(
+        client, &zwlr_screencopy_frame_v1_interface, wl_resource_get_version(resource), id
+    );
+    wl_resource_set_implementation(frame, &frame_impl, NULL, frame_resource_destroy);
+    zwlr_screencopy_frame_v1_send_buffer(
+        frame, WL_SHM_FORMAT_XRGB8888, TEST_W, TEST_H, TEST_STRIDE
+    );
+    if (wl_resource_get_version(resource) >= 3) {
+        zwlr_screencopy_frame_v1_send_buffer_done(frame);
+    }
+}
+
+static void manager_capture_output_region(struct wl_client *client, struct wl_resource *resource,
+                                          uint32_t id, int32_t overlay_cursor,
+                                          struct wl_resource *output,
+                                          int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)x; (void)y; (void)w; (void)h;
+    manager_capture_output(client, resource, id, overlay_cursor, output);
+}
+
+static void manager_destroy(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    wl_resource_destroy(resource);
+}
+
+static const struct zwlr_screencopy_manager_v1_interface manager_impl = {
+    .capture_output = manager_capture_output,
+    .capture_output_region = manager_capture_output_region,
+    .destroy = manager_destroy,
+};
+
+static void bind_manager(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    (void)data;
+    struct wl_resource *res = wl_resource_create(
+        client, &zwlr_screencopy_manager_v1_interface, version < 3 ? version : 3, id
+    );
+    wl_resource_set_implementation(res, &manager_impl, NULL, NULL);
+}
+
+static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    (void)data;
+    struct wl_resource *res = wl_resource_create(client, &wl_output_interface, version < 1 ? version : 1, id);
+    wl_output_send_mode(res, WL_OUTPUT_MODE_CURRENT, TEST_W, TEST_H, 60000);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) return 2;
+    const char *sock_name = argv[1];
+    const char *stats_path = argv[2];
+    int run_ms = atoi(argv[3]);
+
+    struct wl_display *display = wl_display_create();
+    if (!display) return 1;
+    wl_display_init_shm(display);
+    wl_global_create(display, &wl_output_interface, 1, NULL, bind_output);
+    wl_global_create(display, &zwlr_screencopy_manager_v1_interface, 3, NULL, bind_manager);
+    if (wl_display_add_socket(display, sock_name) < 0) return 1;
+
+    struct wl_event_loop *loop = wl_display_get_event_loop(display);
+    int loop_fd = wl_event_loop_get_fd(loop);
+    int64_t start = now_ms();
+    int64_t damage_at = start + run_ms / 2;
+    int64_t end_at = start + run_ms;
+
+    while (now_ms() < end_at) {
+        wl_display_flush_clients(display);
+        int64_t now = now_ms();
+        if (!damage_sent && parked.frame && now >= damage_at) {
+            damage_sent = true;
+            current_pixel = 0x55667788u;
+            struct wl_resource *f = parked.frame;
+            struct wl_resource *b = parked.buffer;
+            parked.frame = NULL;
+            parked.buffer = NULL;
+            fill_and_ready(f, b, true);
+            wl_display_flush_clients(display);
+        }
+        struct pollfd pfd = { .fd = loop_fd, .events = POLLIN };
+        int wait = (int)(end_at - now);
+        if (wait > 20) wait = 20;
+        if (wait < 1) wait = 1;
+        if (poll(&pfd, 1, wait) > 0) {
+            wl_event_loop_dispatch(loop, 0);
+        }
+    }
+    wl_display_flush_clients(display);
+
+    FILE *f = fopen(stats_path, "w");
+    if (f) {
+        fprintf(f, "COPY=%d\nCOPY_WITH_DAMAGE=%d\n", copy_calls, copy_with_damage_calls);
+        fclose(f);
+    }
+    wl_display_destroy(display);
+    return 0;
+}
+EOF
+
+gcc -O2 -Wall -Wextra -I"$TMP" \
+    "$TMP/mock_server.c" \
+    "$REPO_DIR/live/record/wlr-screencopy-protocol.c" \
+    -o "$TMP/mock_server" \
+    $(pkg-config --cflags --libs wayland-server)
+
+export XDG_RUNTIME_DIR="$TMP/run"
+mkdir -p "$XDG_RUNTIME_DIR"
+export WAYLAND_DISPLAY="wayland-test-stream"
+
+# 1. --info mode
+"$TMP/mock_server" "$WAYLAND_DISPLAY" "$TMP/info.stats" 400 &
+srv=$!
+i=0
+while [ "$i" -lt 30 ] && [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
+    sleep 0.02
+    i=$((i + 1))
+done
+info_out=$("$TMP/infynitae-record-stream" --info)
+wait "$srv" || true
+check "--info reports output geometry" "$(printf '%s\n' "$info_out" | grep -E '^(WIDTH|HEIGHT|STRIDE)=' | tr '\n' ' ')" "WIDTH=16 HEIGHT=16 STRIDE=64 "
+
+# 2. Live streaming at 30 FPS for 600ms with one damage event at 300ms
+"$TMP/mock_server" "$WAYLAND_DISPLAY" "$TMP/stream.stats" 600 &
+srv=$!
+i=0
+while [ "$i" -lt 30 ] && [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
+    sleep 0.02
+    i=$((i + 1))
+done
+"$TMP/infynitae-record-stream" --fps 30 > "$TMP/frames.raw" 2>"$TMP/stream.err" || true
+wait "$srv" || true
+
+. "$TMP/stream.stats"
+check "only the first frame uses plain copy" "$COPY" "1"
+check "subsequent captures use copy_with_damage (2 captures: initial park + post-damage park)" "$COPY_WITH_DAMAGE" "2"
+
+# Inspect raw frames (16*16*4 = 1024 bytes per frame)
+analysis=$(python3 - "$TMP/frames.raw" <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+frame_sz = 16 * 16 * 4
+n = len(data) // frame_sz
+rem = len(data) % frame_sz
+first_px = struct.unpack_from("<I", data, 0)[0] if n >= 1 else 0
+last_px = struct.unpack_from("<I", data, (n - 1) * frame_sz)[0] if n >= 1 else 0
+print(f"{n} {rem} {first_px:#010x} {last_px:#010x}")
+PY
+)
+set -- $analysis
+nframes=$1
+rem=$2
+first_px=$3
+last_px=$4
+
+check_ge "idle screen still emits paced raw frames for ffmpeg" "$nframes" 10
+check "emitted raw stream is whole frames (no partial frame)" "$rem" "0"
+check "first frame carries initial pixel value" "$first_px" "0x11223344"
+check "last frame reflects damage update" "$last_px" "0x55667788"
+
+exit $fail

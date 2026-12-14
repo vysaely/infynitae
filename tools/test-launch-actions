@@ -467,6 +467,31 @@ rm "$HOMEDIR/.local/bin/infynitae-tasks"
 check "  not installed: the first other one found" "$(monitor SYSTEM_MONITOR=infynitae)" "missioncenter"
 rm "$BIN/missioncenter"
 
+# Recorder shortcuts: when ~/.local/bin/infynitae-recorder is absent, do not run the checkout script;
+# notify plainly instead. Also FILE_MANAGER pointing to a removed binary falls back to infynitae-files.
+rm -f "$HOMEDIR/.local/bin/infynitae-recorder"
+: > "$LOG"
+cat << 'EOF' > "$BIN/notify-send"
+#!/bin/sh
+echo "notify: $*" >> "$CALL_LOG"
+EOF
+chmod +x "$BIN/notify-send"
+run_action save-replay "" || true
+check "save-replay without installed recorder notifies instead of running checkout" \
+    "$(grep -c 'Screen recording is not installed' "$LOG" || true)" "1"
+: > "$LOG"
+printf '#!/bin/sh\necho infynitae-files >> "$CALL_LOG"\n' > "$BIN/infynitae-files"
+chmod +x "$BIN/infynitae-files"
+run_action file-manager "" FILE_MANAGER=removed-fm-xyz
+check "file-manager falls back to infynitae-files when configured manager is missing" \
+    "$(cat "$LOG")" "infynitae-files"
+: > "$LOG"
+printf '#!/bin/sh\necho "my-own-fm $FM_MODE" >> "$CALL_LOG"\n' > "$BIN/my-own-fm"
+chmod +x "$BIN/my-own-fm"
+run_action file-manager "" FILE_MANAGER="FM_MODE=wide my-own-fm"
+check "FILE_MANAGER with a VAR=value in front runs that file manager" "$(cat "$LOG")" "my-own-fm wide"
+rm -f "$BIN/infynitae-files" "$BIN/notify-send" "$BIN/my-own-fm"
+
 # live/xdg-open must not block callers capturing stdout/stderr when gio spawns a long-lived GUI app
 XO_BIN="$TMP/xo-bin"
 mkdir -p "$XO_BIN"

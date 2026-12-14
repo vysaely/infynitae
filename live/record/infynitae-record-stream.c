@@ -14,11 +14,11 @@
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#include <sys/time.h>
 
 #include <wayland-client.h>
 #include "wlr-screencopy-protocol.h"
@@ -48,15 +48,20 @@ typedef struct {
     size_t shm_size[2];
     struct wl_buffer *wl_buffer[2];
     int current_buf;
+    /* index (0 or 1) of the latest completed frame, or -1 before the first frame arrives */
+    int last_ready;
 
     bool running;
-    /* the bound zwlr_screencopy_manager_v1 version (buffer_done is v3) */
+    bool frame_pending;
+    struct zwlr_screencopy_frame_v1 *pending_frame;
+    /* the bound zwlr_screencopy_manager_v1 version (copy_with_damage is v2, buffer_done is v3) */
     uint32_t manager_version;
     /* this frame's buffer is chosen: the compositor sends one `buffer` event per format it
        offers, and a frame may be copied only once (the protocol's already_used error) */
     bool have_buffer;
     int target_fps;
-    struct timespec last_frame_time;
+    int64_t next_emit_ns;
+    int64_t retry_after_ns;
 
     int pipe_fd;
 } RecorderState;
@@ -109,7 +114,62 @@ static int create_shm_buffer(RecorderState *s, int idx, size_t size) {
     return 0;
 }
 
+static int64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
 static void request_frame(RecorderState *s);
+
+static void issue_copy(RecorderState *s, struct zwlr_screencopy_frame_v1 *frame) {
+    /* First frame uses immediate copy so ffmpeg gets pixels right away; later frames wait
+       for compositor damage so an idle screen costs zero framebuffer readbacks. */
+    if (s->last_ready >= 0 && s->manager_version >= 2) {
+        zwlr_screencopy_frame_v1_copy_with_damage(frame, s->wl_buffer[s->current_buf]);
+    } else {
+        zwlr_screencopy_frame_v1_copy(frame, s->wl_buffer[s->current_buf]);
+    }
+}
+
+static bool write_buffer(RecorderState *s, int idx) {
+    if (s->pipe_fd < 0 || idx < 0 || !s->shm_data[idx]) {
+        return true;
+    }
+    size_t row_bytes = (size_t)s->width * 4;
+    if ((size_t)s->stride == row_bytes) {
+        /* stride matches row width: write directly without row stripping */
+        size_t bytes_to_write = row_bytes * (size_t)s->height;
+        ssize_t written = 0;
+        char *buf = (char *)s->shm_data[idx];
+        while (written < (ssize_t)bytes_to_write) {
+            ssize_t n = write(s->pipe_fd, buf + written, bytes_to_write - written);
+            if (n <= 0) {
+                if (errno == EINTR) continue;
+                s->running = false;
+                return false;
+            }
+            written += n;
+        }
+    } else {
+        // Stride has driver padding (common on laptops 1366x768, Steam Deck, custom ultrawide):
+        // Write row-by-row stripping padding so FFmpeg receives clean unskewed rawvideo
+        for (int y = 0; y < s->height && s->running; y++) {
+            char *row = (char *)s->shm_data[idx] + (size_t)y * s->stride;
+            ssize_t written = 0;
+            while (written < (ssize_t)row_bytes) {
+                ssize_t n = write(s->pipe_fd, row + written, row_bytes - written);
+                if (n <= 0) {
+                    if (errno == EINTR) continue;
+                    s->running = false;
+                    return false;
+                }
+                written += n;
+            }
+        }
+    }
+    return s->running;
+}
 
 static void frame_buffer(void *data, struct zwlr_screencopy_frame_v1 *frame,
                          uint32_t format, uint32_t width, uint32_t height, uint32_t stride) {
@@ -141,6 +201,8 @@ static void frame_buffer(void *data, struct zwlr_screencopy_frame_v1 *frame,
         fprintf(stderr, "[infynitae-record] Output geometry changed (%dx%d -> %ux%u). Exiting to allow supervisor restart.\n",
                 s->initial_width, s->initial_height, width, height);
         s->running = false;
+        s->pending_frame = NULL;
+        s->frame_pending = false;
         zwlr_screencopy_frame_v1_destroy(frame);
         return;
     }
@@ -151,18 +213,21 @@ static void frame_buffer(void *data, struct zwlr_screencopy_frame_v1 *frame,
     s->stride = (int)stride;
 
     size_t size = (size_t)stride * height;
-    if (s->shm_size[s->current_buf] != size) {
+    if (s->shm_size[0] != size || s->shm_size[1] != size) {
         if (create_shm_buffer(s, 0, size) < 0 || create_shm_buffer(s, 1, size) < 0) {
             fprintf(stderr, "[infynitae-record] Failed to allocate screencopy shared-memory buffers.\n");
             s->running = false;
+            s->pending_frame = NULL;
+            s->frame_pending = false;
             zwlr_screencopy_frame_v1_destroy(frame);
             return;
         }
+        s->last_ready = -1;
     }
 
     /* from v3 the copy waits for buffer_done, the end of the list of formats */
     if (s->manager_version < 3) {
-        zwlr_screencopy_frame_v1_copy(frame, s->wl_buffer[s->current_buf]);
+        issue_copy(s, frame);
     }
 }
 
@@ -175,78 +240,19 @@ static void frame_ready(void *data, struct zwlr_screencopy_frame_v1 *frame,
     (void)tv_sec_hi; (void)tv_sec_lo; (void)tv_nsec;
     RecorderState *s = (RecorderState *)data;
 
-    if (s->pipe_fd >= 0 && s->shm_data[s->current_buf]) {
-        size_t row_bytes = (size_t)s->width * 4;
-        if ((size_t)s->stride == row_bytes) {
-            /* stride matches row width: write directly without row stripping */
-            size_t bytes_to_write = row_bytes * (size_t)s->height;
-            ssize_t written = 0;
-            char *buf = (char *)s->shm_data[s->current_buf];
-            while (written < (ssize_t)bytes_to_write) {
-                ssize_t n = write(s->pipe_fd, buf + written, bytes_to_write - written);
-                if (n <= 0) {
-                    if (errno == EINTR) continue;
-                    s->running = false;
-                    break;
-                }
-                written += n;
-            }
-        } else {
-            // Stride has driver padding (common on laptops 1366x768, Steam Deck, custom ultrawide):
-            // Write row-by-row stripping padding so FFmpeg receives clean unskewed rawvideo
-            for (int y = 0; y < s->height && s->running; y++) {
-                char *row = (char *)s->shm_data[s->current_buf] + (size_t)y * s->stride;
-                ssize_t written = 0;
-                while (written < (ssize_t)row_bytes) {
-                    ssize_t n = write(s->pipe_fd, row + written, row_bytes - written);
-                    if (n <= 0) {
-                        if (errno == EINTR) continue;
-                        s->running = false;
-                        break;
-                    }
-                    written += n;
-                }
-            }
-        }
-    }
-
     zwlr_screencopy_frame_v1_destroy(frame);
+    s->pending_frame = NULL;
+    s->frame_pending = false;
+    s->last_ready = s->current_buf;
     s->current_buf = 1 - s->current_buf;
-
-    if (!s->running) return;
-
-    // 2. Rate pacing: Calculate time until next frame deadline
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    long min_interval_ns = 1000000000L / s->target_fps;
-
-    if (s->last_frame_time.tv_sec != 0) {
-        long elapsed_ns = (now.tv_sec - s->last_frame_time.tv_sec) * 1000000000L + (now.tv_nsec - s->last_frame_time.tv_nsec);
-        // Leave 2ms headroom so the compositor has the capture request queued before vsync
-        long sleep_ns = min_interval_ns - elapsed_ns - 2000000L;
-        if (sleep_ns > 0) {
-            struct timespec ts = {
-                .tv_sec = sleep_ns / 1000000000L,
-                .tv_nsec = sleep_ns % 1000000000L
-            };
-            nanosleep(&ts, NULL);
-        }
-    }
-
-    clock_gettime(CLOCK_MONOTONIC, &s->last_frame_time);
-
-    if (s->running) {
-        request_frame(s);
-    }
 }
 
 static void frame_failed(void *data, struct zwlr_screencopy_frame_v1 *frame) {
     RecorderState *s = (RecorderState *)data;
     zwlr_screencopy_frame_v1_destroy(frame);
-    if (s->running) {
-        usleep(16000);
-        request_frame(s);
-    }
+    s->pending_frame = NULL;
+    s->frame_pending = false;
+    s->retry_after_ns = now_ns() + 16000000LL;
 }
 
 static void frame_damage(void *data, struct zwlr_screencopy_frame_v1 *frame,
@@ -263,9 +269,11 @@ static void frame_buffer_done(void *data, struct zwlr_screencopy_frame_v1 *frame
     RecorderState *s = (RecorderState *)data;
     /* every format is offered: copy once into the buffer made for the first */
     if (s->have_buffer && s->running && s->wl_buffer[s->current_buf]) {
-        zwlr_screencopy_frame_v1_copy(frame, s->wl_buffer[s->current_buf]);
+        issue_copy(s, frame);
     } else {
         zwlr_screencopy_frame_v1_destroy(frame);
+        s->pending_frame = NULL;
+        s->frame_pending = false;
         s->running = false;
     }
 }
@@ -281,11 +289,13 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
 };
 
 static void request_frame(RecorderState *s) {
-    if (!s->manager || !s->output) return;
+    if (!s->manager || !s->output || s->frame_pending) return;
     s->have_buffer = false;
     struct zwlr_screencopy_frame_v1 *frame = zwlr_screencopy_manager_v1_capture_output(
         s->manager, 1 /* cursor */, s->output
     );
+    s->pending_frame = frame;
+    s->frame_pending = true;
     zwlr_screencopy_frame_v1_add_listener(frame, &frame_listener, s);
     wl_display_flush(s->display);
 }
@@ -333,6 +343,7 @@ int main(int argc, char **argv) {
     memset(&state, 0, sizeof(state));
     state.shm_fd[0] = -1;
     state.shm_fd[1] = -1;
+    state.last_ready = -1;
     state.pipe_fd = STDOUT_FILENO;
     state.target_fps = DEFAULT_FPS;
     state.running = true;
@@ -374,7 +385,103 @@ int main(int argc, char **argv) {
 
     request_frame(&state);
 
-    while (state.running && wl_display_dispatch(state.display) != -1) {
+    int64_t interval_ns = 1000000000LL / state.target_fps;
+    int wl_fd = wl_display_get_fd(state.display);
+
+    while (state.running) {
+        if (wl_display_dispatch_pending(state.display) == -1) {
+            break;
+        }
+        if (!state.running) {
+            break;
+        }
+
+        int64_t now = now_ns();
+        if (!state.frame_pending && state.last_ready < 0 && now >= state.retry_after_ns) {
+            request_frame(&state);
+        }
+
+        if (state.last_ready >= 0) {
+            if (state.next_emit_ns == 0) {
+                state.next_emit_ns = now;
+            }
+            if (now >= state.next_emit_ns) {
+                if (!write_buffer(&state, state.last_ready)) {
+                    break;
+                }
+                now = now_ns();
+                state.next_emit_ns += interval_ns;
+                if (state.next_emit_ns < now - 2 * interval_ns) {
+                    state.next_emit_ns = now + interval_ns;
+                }
+                if (!state.frame_pending && state.running && now >= state.retry_after_ns) {
+                    request_frame(&state);
+                }
+            }
+        }
+
+        if (!state.running) {
+            break;
+        }
+
+        bool reading;
+        while (!(reading = wl_display_prepare_read(state.display) == 0)) {
+            if (wl_display_dispatch_pending(state.display) == -1) {
+                break;
+            }
+        }
+        if (!reading) {
+            break;
+        }
+        if (!state.running) {
+            wl_display_cancel_read(state.display);
+            break;
+        }
+
+        short events = POLLIN;
+        if (wl_display_flush(state.display) == -1) {
+            if (errno == EAGAIN) {
+                events |= POLLOUT;
+            } else {
+                wl_display_cancel_read(state.display);
+                break;
+            }
+        }
+
+        int64_t wait_ns = 50000000LL;
+        now = now_ns();
+        if (state.last_ready >= 0) {
+            int64_t rem_ns = state.next_emit_ns - now;
+            wait_ns = rem_ns > 0 ? rem_ns : 0;
+            if (wait_ns > 100000000LL) wait_ns = 100000000LL;
+        } else if (!state.frame_pending && state.retry_after_ns > now) {
+            wait_ns = state.retry_after_ns - now;
+            if (wait_ns > 50000000LL) wait_ns = 50000000LL;
+        }
+
+        struct timespec ts = {
+            .tv_sec = (time_t)(wait_ns / 1000000000LL),
+            .tv_nsec = (long)(wait_ns % 1000000000LL),
+        };
+        struct pollfd pfd = { .fd = wl_fd, .events = events };
+        int ret = ppoll(&pfd, 1, &ts, NULL);
+        if (ret > 0 && (pfd.revents & POLLIN)) {
+            if (wl_display_read_events(state.display) == -1) {
+                break;
+            }
+        } else {
+            wl_display_cancel_read(state.display);
+            if (ret < 0 && errno != EINTR) {
+                break;
+            }
+            if (ret > 0 && (pfd.revents & (POLLERR | POLLHUP))) {
+                break;
+            }
+        }
+    }
+
+    if (state.pending_frame) {
+        zwlr_screencopy_frame_v1_destroy(state.pending_frame);
     }
 
     for (int i = 0; i < 2; i++) {

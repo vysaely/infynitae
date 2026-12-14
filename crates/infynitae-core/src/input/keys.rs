@@ -699,7 +699,8 @@ mod tests {
 
     /// The System window's Shortcuts page keeps its own list of these actions with their default
     /// chords (`live/settings/src/pages/keys.rs`, one `bind("BIND_<action>", name, &[chords])`
-    /// each). This reads that file and fails when it names an action or a chord this module does
+    /// each, or `bind_needs` with the programs the action needs after the chords). This reads that
+    /// file and fails when it names an action or a chord this module does
     /// not have (audit U12).
     #[test]
     fn shortcuts_page_list_matches_the_built_in_chords() {
@@ -707,6 +708,7 @@ mod tests {
         let mut listed = Vec::new();
         for call in page
             .split("bind(")
+            .flat_map(|c| c.split("bind_needs("))
             .filter(|c| c.trim_start().starts_with("\"BIND_"))
         {
             let call = &call[..call.find(']').expect("each bind call ends with its chords")];

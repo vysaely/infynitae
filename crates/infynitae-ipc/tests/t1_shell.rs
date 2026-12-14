@@ -374,9 +374,12 @@ fn subscribers_get_ordered_events_and_resync_by_snapshot() {
         &mut core,
         &format!(r#"{{"id":2,"cmd":"navigate","output":{o},"to":{{"canvas":[10,10]}}}}"#),
     );
+    // both: when one refresh covers the window and the navigation, the output's event comes first
     let events = sub.read_until(&mut server, &mut core, |g| {
-        g.iter()
-            .any(|e| e.get("event").and_then(Value::as_str) == Some("output_changed"))
+        ["element_added", "output_changed"].iter().all(|name| {
+            g.iter()
+                .any(|e| e.get("event").and_then(Value::as_str) == Some(*name))
+        })
     });
     let names: Vec<&str> = events
         .iter()

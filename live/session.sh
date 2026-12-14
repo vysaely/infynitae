@@ -383,9 +383,10 @@ esac
 
 # 6f2. Windows apps in one folder: shortcuts their installers put in the prefix's Start menu show
 # in the launcher (infynitae-winapp watch, docs/WINDOWS_APPS.md; it ends at once on a PC with
-# neither umu-run nor the folder)
+# neither umu-run nor the folder). Replace any watcher left from a previous compositor start.
 WINAPP_BIN=$(infy_bin infynitae-winapp || true)
 if [ -n "$WINAPP_BIN" ]; then
+    pkill -u "$(id -u)" -f 'infynitae-winapp watch' 2>/dev/null || true
     "$WINAPP_BIN" watch >/dev/null 2>&1 &
 fi
 

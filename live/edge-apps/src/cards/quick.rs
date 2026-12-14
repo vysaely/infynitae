@@ -117,7 +117,7 @@ pub fn parse_osk(out: &str) -> Option<bool> {
 
 const RT: &str = "${XDG_RUNTIME_DIR:-/tmp}/infynitae";
 
-fn has_program(path_env: &str, name: &str) -> bool {
+pub(crate) fn has_program(path_env: &str, name: &str) -> bool {
     std::env::split_paths(path_env).any(|dir| {
         let p = dir.join(name);
         if !p.is_file() {

@@ -28,21 +28,32 @@ s="$STATE"
 echo "waydroid $*" >> "$s/calls"
 case "$1 ${2:-}" in
     "status ") if [ -f "$s/running" ]; then printf 'Session:\tRUNNING\n'; else printf 'Session:\tSTOPPED\n'; fi ;;
-    "session start") echo "$WAYLAND_DISPLAY" > "$s/display"; : > "$s/running"; echo 2 > "$s/booting" ;;
-    "session stop") rm -f "$s/running" "$s/booting" "$s/prop.sys.boot_completed" ;;
+    # while the stopped session still owns its D-Bus name, a new one ends at once
+    "session start") [ ! -f "$s/ending" ] || exit 0; echo "$WAYLAND_DISPLAY" > "$s/display"; : > "$s/running"; echo 2 > "$s/booting" ;;
+    "session stop") rm -f "$s/running" "$s/booting" "$s/prop.sys.boot_completed"; echo 2 > "$s/ending" ;;
     "prop get")
         # Android finishes booting a moment after the session runs: here, at the second question
         if [ "$3" = sys.boot_completed ] && [ -f "$s/booting" ]; then
             n=$(($(cat "$s/booting") - 1))
             if [ "$n" -eq 0 ]; then rm "$s/booting"; echo 1 > "$s/prop.sys.boot_completed"; else echo "$n" > "$s/booting"; fi
         fi
-        cat "$s/prop.$3" 2>/dev/null ;;
+        # before that every property reads as empty
+        [ -f "$s/booting" ] || cat "$s/prop.$3" 2>/dev/null ;;
     "prop set") echo "$4" > "$s/prop.$3" ;;
     # while Android boots, the user's apps are not listed yet
-    "app list") [ -f "$s/booting" ] || while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n' "$p" "$p"; done < "$s/packages" ;;
-    "app install") cat "$s/installs" >> "$s/packages"; sort -u -o "$s/packages" "$s/packages" ;;
+    "app list")
+        # an install ends after `app install` has returned: here, at the second question
+        if [ -f "$s/installing" ]; then
+            if [ -f "$s/asked" ]; then cat "$s/installs" >> "$s/packages"; sort -u -o "$s/packages" "$s/packages"; rm "$s/installing"; else : > "$s/asked"; fi
+        fi
+        [ -f "$s/booting" ] || while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n' "$p" "$p"; done < "$s/packages" ;;
+    "app install") : > "$s/installing" ;;
+    # Android refuses to start an app it still compiles, and Waydroid reports nothing
+    "app launch") if [ -f "$s/compiling" ]; then rm "$s/compiling"; else echo "$3" > "$s/window"; fi ;;
     # Waydroid exits 0 also when Android refused (seen in a VM: "Failed with code: -3")
     "app remove") [ -f "$s/refuse" ] || { grep -vx "$3" "$s/packages" > "$s/left"; mv "$s/left" "$s/packages"; } ;;
+    # Android's uninstall question: the user says yes unless the test left a "no"
+    "app intent") [ -f "$s/no" ] || { grep -vx "${4#package:}" "$s/packages" > "$s/left"; mv "$s/left" "$s/packages"; } ;;
 esac
 EOF
 cat > "$BIN/infynitae-sandbox-socket" <<'EOF'
@@ -56,6 +67,23 @@ cat > "$BIN/notify-send" <<'EOF'
 shift 2
 echo "$*" >> "$STATE/notes"
 EOF
+cat > "$BIN/infynitae" <<'EOF'
+#!/bin/sh
+[ ! -f "$STATE/window" ] || printf '{"windows":[{"app_id":"waydroid.%s"}]}\n' "$(cat "$STATE/window")"
+EOF
+cat > "$BIN/busctl" <<'EOF'
+#!/bin/sh
+echo "busctl $*" >> "$STATE/calls"
+case "$*" in
+    # free at the second question after a stop
+    *"NameHasOwner s id.waydro.Session")
+        if [ -f "$STATE/ending" ]; then
+            n=$(($(cat "$STATE/ending") - 1))
+            if [ "$n" -eq 0 ]; then rm "$STATE/ending"; else echo "$n" > "$STATE/ending"; echo "b true"; exit 0; fi
+        fi
+        echo "b false" ;;
+esac
+EOF
 chmod +x "$BIN"/*
 export STATE XDG_RUNTIME_DIR="$TMP/run" WAYLAND_DISPLAY=wayland-1
 APK="$TMP/Notes.apk"
@@ -63,7 +91,7 @@ APK="$TMP/Notes.apk"
 
 # the script's functions, with the folder `waydroid init` makes in the test's folder
 run() {
-    (PATH="$BIN:/usr/bin:/bin"; . "$REPO_DIR/live/android-run"; WAYDROID_ROOTFS="$TMP/rootfs"; main "$@") 2>/dev/null
+    (PATH="$BIN:/usr/bin:/bin"; . "$REPO_DIR/live/android-run"; WAYDROID_ROOTFS="$TMP/rootfs"; INSTALL_WAIT=3; REMOVE_WAIT=2; main "$@") 2>/dev/null
 }
 reset() { rm -f "$STATE"/*; : > "$STATE/packages"; : > "$STATE/installs"; }
 
@@ -97,7 +125,17 @@ check "window mode on" "$(cat "$STATE/prop.persist.waydroid.multi_windows")" tru
 check "the session restarts once for window mode" "$(grep -c '^waydroid session stop$' "$STATE/calls")" 1
 check "the file is installed" "$(grep -c "^waydroid app install $APK$" "$STATE/calls")" 1
 check "the new app opens, not the old one" "$(sed -n 's/^waydroid app launch //p' "$STATE/calls")" org.example.notes
+check "Android is woken before the install" \
+    "$(grep -B1 '^waydroid app install' "$STATE/calls" | head -1 | sed 's/.* //')" Unfreeze
 check "first app: no note" "$(cat "$STATE/notes" 2>/dev/null)" ""
+
+# session stopped, window mode on since an earlier start: no second start
+reset
+echo true > "$STATE/prop.persist.waydroid.multi_windows"
+echo org.example.notes > "$STATE/installs"
+status=0; run "$APK" || status=$?
+check "later start: succeeds" "$status" 0
+check "later start: the session is not restarted" "$(grep -c '^waydroid session stop$' "$STATE/calls")" 0
 
 # --record: the new package's name for the caller
 reset
@@ -108,6 +146,17 @@ echo org.example.notes > "$STATE/installs"
 status=0; run --record "$TMP/record" "$APK" || status=$?
 check "record: succeeds" "$status" 0
 check "record: names the new package" "$(cat "$TMP/record")" org.example.notes
+
+# Android refuses the first launch: asked again until the window is there
+reset
+: > "$STATE/running"; : > "$STATE/compiling"
+echo 1 > "$STATE/prop.sys.boot_completed"
+echo true > "$STATE/prop.persist.waydroid.multi_windows"
+echo org.example.notes > "$STATE/installs"
+status=0; run "$APK" || status=$?
+check "refused launch: succeeds" "$status" 0
+check "refused launch: launched again" "$(grep -c '^waydroid app launch org.example.notes$' "$STATE/calls")" 2
+check "refused launch: the window is there" "$(cat "$STATE/window")" org.example.notes
 
 # running, window mode on: an app installed before (Waydroid shows no new package)
 reset
@@ -137,9 +186,22 @@ check "remove: asked of Waydroid after Android booted" \
     "$(grep -A1 'prop get sys.boot_completed' "$STATE/calls" | tail -1)" "waydroid app remove org.example.notes"
 check "remove: only that app is gone" "$(cat "$STATE/packages")" org.example.weather
 
-# Android refuses and Waydroid exits 0: the app is still listed
+check "remove: Android's own question is not needed" "$(grep -c '^waydroid app intent' "$STATE/calls")" 0
+
+# Waydroid's removal fails and exits 0: Android's own question does it
 reset
 : > "$STATE/running"; : > "$STATE/refuse"
+echo 1 > "$STATE/prop.sys.boot_completed"
+printf 'org.example.notes\norg.example.weather\n' > "$STATE/packages"
+status=0; run --remove org.example.notes || status=$?
+check "Waydroid cannot remove: succeeds" "$status" 0
+check "Waydroid cannot remove: Android asks about that app" \
+    "$(grep '^waydroid app intent' "$STATE/calls")" "waydroid app intent android.intent.action.DELETE package:org.example.notes"
+check "Waydroid cannot remove: only that app is gone" "$(cat "$STATE/packages")" org.example.weather
+
+# the user says no: the app is still listed
+reset
+: > "$STATE/running"; : > "$STATE/refuse"; : > "$STATE/no"
 echo 1 > "$STATE/prop.sys.boot_completed"
 echo org.example.notes > "$STATE/packages"
 status=0; run --remove org.example.notes || status=$?

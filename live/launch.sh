@@ -219,7 +219,16 @@ GM_ARGS
                 exec dolphin --new-window
                 ;;
             *)
-                exec sh -c "$FM"
+                # the command itself, after any VAR=value words
+                fm_cmd=$(eval "set -- $FM; while :; do case \"\$1\" in [A-Za-z_]*=*) shift ;; *) break ;; esac; done; printf '%s' \"\$1\"" 2>/dev/null || true)
+                if [ -n "$fm_cmd" ] && command -v "$fm_cmd" >/dev/null 2>&1; then
+                    exec sh -c "$FM"
+                elif command -v infynitae-files >/dev/null 2>&1; then
+                    exec infynitae-files
+                else
+                    notify_err "File manager not found" "$FM is not installed; set FILE_MANAGER in config."
+                    exit 1
+                fi
                 ;;
         esac
         ;;
@@ -786,44 +795,62 @@ GM_ARGS
         # Super+Alt+C: the replay saved as a clip (its length: REPLAY_BUFFER_MINUTES)
         if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
             exec "$HOME/.local/bin/infynitae-recorder" save-replay
-        elif [ -x "$INFYNITAE_DIR/live/record/infynitae-recorder" ]; then
-            exec "$INFYNITAE_DIR/live/record/infynitae-recorder" save-replay
+        elif command -v infynitae-recorder >/dev/null 2>&1; then
+            exec infynitae-recorder save-replay
+        else
+            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            exit 1
         fi
         ;;
     record-toggle|toggle-record)
         # Super+Alt+P (Super+Alt+R too): a recording started or stopped
         if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
             exec "$HOME/.local/bin/infynitae-recorder" record-toggle
-        elif [ -x "$INFYNITAE_DIR/live/record/infynitae-recorder" ]; then
-            exec "$INFYNITAE_DIR/live/record/infynitae-recorder" record-toggle
+        elif command -v infynitae-recorder >/dev/null 2>&1; then
+            exec infynitae-recorder record-toggle
+        else
+            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            exit 1
         fi
         ;;
     record-start)
         if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
             exec "$HOME/.local/bin/infynitae-recorder" record-start
-        elif [ -x "$INFYNITAE_DIR/live/record/infynitae-recorder" ]; then
-            exec "$INFYNITAE_DIR/live/record/infynitae-recorder" record-start
+        elif command -v infynitae-recorder >/dev/null 2>&1; then
+            exec infynitae-recorder record-start
+        else
+            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            exit 1
         fi
         ;;
     record-stop)
         if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
             exec "$HOME/.local/bin/infynitae-recorder" record-stop
-        elif [ -x "$INFYNITAE_DIR/live/record/infynitae-recorder" ]; then
-            exec "$INFYNITAE_DIR/live/record/infynitae-recorder" record-stop
+        elif command -v infynitae-recorder >/dev/null 2>&1; then
+            exec infynitae-recorder record-stop
+        else
+            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            exit 1
         fi
         ;;
     replay-start)
         if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
             exec "$HOME/.local/bin/infynitae-recorder" replay-start
-        elif [ -x "$INFYNITAE_DIR/live/record/infynitae-recorder" ]; then
-            exec "$INFYNITAE_DIR/live/record/infynitae-recorder" replay-start
+        elif command -v infynitae-recorder >/dev/null 2>&1; then
+            exec infynitae-recorder replay-start
+        else
+            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            exit 1
         fi
         ;;
     replay-supervisor|record-supervisor)
         if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
             exec "$HOME/.local/bin/infynitae-recorder" supervisor
-        elif [ -x "$INFYNITAE_DIR/live/record/infynitae-recorder" ]; then
-            exec "$INFYNITAE_DIR/live/record/infynitae-recorder" supervisor
+        elif command -v infynitae-recorder >/dev/null 2>&1; then
+            exec infynitae-recorder supervisor
+        else
+            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            exit 1
         fi
         ;;
     *)

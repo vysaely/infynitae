@@ -223,6 +223,24 @@ stop autorotate" ] || fail "autorotate: calls were $(cat "$parts/calls")"
 ) || exit 1
 echo "ok reload parts: battery-limit, autorotate, and portal on a routing change"
 
+# ---- Recorder reload: never falls back to checkout live/record/infynitae-recorder when not installed
+sed -n '/^reload_recorder() {/,/^}/p' "$here/live/infynitae-reload" > "$parts/fn_reload_recorder"
+(
+    LIVE="$here/live" BIN_DIR="$parts/emptybin" ENABLE_REPLAY_BUFFER="true"
+    XDG_RUNTIME_DIR="$parts/rt" XDG_CACHE_HOME="$parts/cache"
+    mkdir -p "$BIN_DIR" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME"
+    . "$parts/fn_first"
+    . "$parts/fn_reload_recorder"
+    infy_on() { [ "$1" = "true" ]; }
+    stop_helper() { :; }
+    stop_matching() { :; }
+    spawn() { echo "spawn $*" >> "$parts/rec_calls"; }
+    : > "$parts/rec_calls"
+    out=$(reload_recorder)
+    [ ! -s "$parts/rec_calls" ] || { echo "FAIL reload_recorder spawned checkout recorder: $(cat "$parts/rec_calls")"; exit 1; }
+) || exit 1
+echo "ok reload_recorder does not fall back to checkout when recorder is not installed"
+
 # ---- Wallpaper reload: empty WALLPAPER (autodetect default) must still restart the wallpaper
 # daemon, and infynitae-reload must find and harden it while running on infynitae.previous.
 sed -n '/^reload_wallpaper() {/,/^}/p' "$here/live/infynitae-reload" > "$parts/fn_reload_wallpaper"

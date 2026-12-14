@@ -25,14 +25,16 @@ cd "$REPO_DIR"
 . "$REPO_DIR/live/install-lib.sh"
 
 MODE="update"
-# extras added now (--with-music, --with-all; live/packages-extra.txt); none is ever removed
+# extras added (--with-music, --with-all) or removed (--without-music, --without-all)
 ADD=""
-USAGE="Usage: infynitae-update [--rollback] [--with-<extra>…] [--with-all]
+REMOVE=""
+USAGE="Usage: infynitae-update [--rollback] [--with-<extra>…] [--with-all] [--without-<extra>…] [--without-all]
 The extras: $(extra_groups | paste -sd ' ') (docs/DEFAULT_BUILD.md)"
 for arg in "$@"; do
     case "$arg" in
         --rollback) MODE="rollback" ;;
         --with-*) ADD="$ADD ${arg#--with-}" ;;
+        --without-*) REMOVE="$REMOVE ${arg#--without-}" ;;
         -h|--help)
             echo "$USAGE"
             exit 0
@@ -134,6 +136,7 @@ expand_extras || exit 2
 # Windows and Android programs, added now: their packages too (an install from before the extras
 # keeps the choice it made about those)
 case " $ADD " in *" foreign-apps "* | *" all "*) FOREIGN_APPS=true ;; esac
+expand_without_extras || exit 2
 # the first update of an install from before the extras were saved records the ones it has
 save_install_choices
 echo "==> Your password, once (new packages, system files)"
@@ -208,11 +211,31 @@ if [ -d ".git" ]; then
     fi
 fi
 
+if [ -n "$REMOVE" ]; then
+    stop_removed_extras
+    remove_extra_files "$HOME/.local/bin"
+fi
+
 # 2. Packages added since: the required ones, the optional parts not left out at install and the
 #    hardware parts chosen then (install-choices). Installed onto the current package lists:
 #    when a package is gone from them, the system needs an update first (sudo pacman -Syu),
 #    which is the user's to start. Graphics drivers: infynitae-drivers.
 if command -v pacman >/dev/null 2>&1; then
+    [ -n "$REMOVE" ] && remove_extra_pkgs
+    # Windows programs need [multilib] (umu-launcher) and 32-bit drivers, as install.sh --with-foreign-apps does
+    if want_foreign_apps; then
+        case " $ADD " in
+            *" foreign-apps "* | *" all "*)
+                bash "$REPO_DIR/live/setup-drivers.sh" --gaming
+                ;;
+            *)
+                if ! grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null \
+                    && [ -n "$(missing_pkgs umu-launcher)" ]; then
+                    bash "$REPO_DIR/live/setup-drivers.sh" --gaming
+                fi
+                ;;
+        esac
+    fi
     mapfile -t NEW_PKGS < <(wanted_pkgs)
     if [ ${#NEW_PKGS[@]} -gt 0 ]; then
         echo "==> Installing: ${NEW_PKGS[*]}"
@@ -220,6 +243,7 @@ if command -v pacman >/dev/null 2>&1; then
             echo "==> Could not install ${NEW_PKGS[*]}: run sudo pacman -Syu, then infynitae-update again." >&2
             exit 1
         }
+        record_installed_pkgs "${NEW_PKGS[@]}"
     fi
     enable_hw_services
     rustup toolchain install || rustup show >/dev/null || { echo "==> The Rust toolchain could not be installed (see the error above; a folder from a run with sudo: sudo chown -R $USER: ~/.rustup ~/.cargo)" >&2; exit 1; }
@@ -291,7 +315,10 @@ fi
 
 if compositor_running; then
     echo "==> Restarting the helpers (windows stay open)..."
-    "$HOME/.local/bin/infynitae-reload" settings wallpaper edge portal polkit || true
+    RELOAD_PARTS="settings wallpaper edge portal polkit"
+    case " $ADD " in *" foreign-apps "* | *" all "*) RELOAD_PARTS="$RELOAD_PARTS winapps" ;; esac
+    # shellcheck disable=SC2086
+    "$HOME/.local/bin/infynitae-reload" $RELOAD_PARTS || true
     echo "    The replay recorder keeps running; infynitae-reload recorder restarts it (clears its buffer)."
 fi
 

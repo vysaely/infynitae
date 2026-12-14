@@ -981,4 +981,237 @@ check "install_default_apps sets mailto default to thunderbird.desktop" \
 check "no unstubbed systemctl call escaped to default PATH" \
     "$([ -s "$TMP/guard-systemctl.calls" ] && echo yes || echo no)" "no"
 
+# 18. infynitae-winapp.desktop handles application/vnd.microsoft.portable-executable too,
+# and update.sh --with-foreign-apps runs setup-drivers.sh --gaming (enabling multilib + 32-bit
+# drivers before wanted_pkgs) and reloads winapps in a running session.
+check "infynitae-winapp.desktop lists application/vnd.microsoft.portable-executable" \
+    "$(grep -c 'application/vnd\.microsoft\.portable-executable' "$REPO_DIR/live/winapp/infynitae-winapp.desktop" || true)" "1"
+
+fa_repo="$TMP/fa-repo"
+fa_home="$TMP/fa-home"
+fa_state="$TMP/fa-state"
+fa_bin="$TMP/fa-bin"
+mkdir -p "$fa_repo/live/applications" "$fa_repo/live/winapp" "$fa_repo/live/file-manager" "$fa_repo/config" "$fa_repo/target/release" \
+    "$fa_home/.local/bin" "$fa_state/infynitae" "$fa_bin"
+: > "$fa_repo/Cargo.toml"
+cp "$REPO_DIR/update.sh" "$fa_repo/update.sh"
+cp "$REPO_DIR/live/install-lib.sh" "$fa_repo/live/install-lib.sh"
+cp "$REPO_DIR/live/packages.txt" "$REPO_DIR/live/packages-optional.txt" "$REPO_DIR/live/packages-extra.txt" "$fa_repo/live/"
+cp "$REPO_DIR/live/file-manager/infynitae-format-drive.desktop" "$fa_repo/live/file-manager/"
+cp "$REPO_DIR/live/99-infynitae-memory.conf" "$fa_repo/live/"
+cp "$REPO_DIR/config/config" "$fa_repo/config/config"
+cp "$REPO_DIR/live/winapp/infynitae-winapp.desktop" "$fa_repo/live/winapp/"
+cp "$REPO_DIR/live/applications/"*.desktop "$fa_repo/live/applications/"
+printf 'comp\n' > "$fa_repo/target/release/infynitae"
+printf 'WITH=""\nFOREIGN_APPS=false\nDISK_GUARD=false\n' > "$fa_state/infynitae/install-choices"
+cat > "$fa_repo/live/setup-drivers.sh" <<EOF
+#!/bin/sh
+printf 'setup-drivers %s\n' "\$*" >> "$TMP/fa.calls"
+EOF
+cat > "$fa_repo/live/build-satellite.sh" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cp "$fa_repo/live/build-satellite.sh" "$fa_repo/live/build-helpers.sh"
+cat > "$fa_bin/sudo" <<'EOF'
+#!/bin/sh
+case "$1" in
+    -v|-k|-n|install|chmod|sysctl|modprobe|usermod|udevadm|systemctl) exit 0 ;;
+esac
+"$@"
+EOF
+cat > "$fa_bin/pacman" <<EOF
+#!/bin/sh
+if [ "\$1" = "-Qi" ]; then exit 0; fi
+printf 'pacman %s\n' "\$*" >> "$TMP/fa.calls"
+exit 0
+EOF
+cat > "$fa_bin/cargo" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$fa_bin/rustup" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$fa_bin/flatpak" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$fa_bin/systemctl" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+cat > "$fa_home/.local/bin/infynitae-reload" <<EOF
+#!/bin/sh
+printf 'reload %s\n' "\$*" >> "$TMP/fa.calls"
+EOF
+chmod +x "$fa_repo/live/setup-drivers.sh" "$fa_repo/live/build-satellite.sh" "$fa_repo/live/build-helpers.sh" \
+    "$fa_bin/"* "$fa_home/.local/bin/infynitae-reload"
+# Fake running compositor so update.sh triggers helper reload
+cat > "$TMP/fa-comp" <<'EOF'
+#!/bin/sh
+trap 'exit 0' TERM
+sleep 30 &
+wait $!
+EOF
+chmod +x "$TMP/fa-comp"
+cp "$TMP/fa-comp" "$TMP/infynitae"
+"$TMP/infynitae" &
+fa_cpid=$!
+i=0
+while [ ! -d "/proc/$fa_cpid" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+mkdir -p "$fa_home/.local/state/infynitae"
+printf '%s\n' "$fa_cpid" > "$fa_home/.local/state/infynitae/compositor.pid"
+: > "$TMP/fa.calls"
+HOME="$fa_home" XDG_STATE_HOME="$fa_state" CARGO_TARGET_DIR="$fa_repo/target" PATH="$fa_bin:$PATH" \
+    bash "$fa_repo/update.sh" --with-foreign-apps >/dev/null 2>&1 || true
+kill "$fa_cpid" 2>/dev/null || true
+wait "$fa_cpid" 2>/dev/null || true
+check "update.sh --with-foreign-apps runs setup-drivers.sh --gaming" \
+    "$(grep -cx 'setup-drivers --gaming' "$TMP/fa.calls" || true)" "1"
+check "update.sh --with-foreign-apps reloads winapps in a running session" \
+    "$(grep -c 'reload .*winapps' "$TMP/fa.calls" || true)" "1"
+
+# 19. Removing extras (--without-<extra>, --without-all): validates names, removes scripts/binaries/
+# desktop handlers/stale mimeapps, preserves shared pacman deps, and updates install-choices.
+check "infynitae-update --help lists --without-<extra>" \
+    "$(HOME="$TMP/ex-home" bash "$REPO_DIR/update.sh" --help | grep -c -- '--without-' || true)" "1"
+check "--without-musik: refused" \
+    "$(REMOVE="musik" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; expand_without_extras 2>/dev/null || echo refused')" "refused"
+check "expand_without_extras subtracts removed groups from WITH" "$(WITH="recorder files music foreign-apps" REMOVE="recorder foreign-apps" FOREIGN_APPS=true bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    expand_without_extras
+    echo "$WITH|$FOREIGN_APPS"')" "files music|false"
+check "expand_without_extras all clears WITH and FOREIGN_APPS" "$(WITH="recorder files music foreign-apps" REMOVE="all" FOREIGN_APPS=true bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    expand_without_extras
+    echo "[$WITH]|$FOREIGN_APPS"')" "[]|false"
+
+# remove_extra_files deletes binaries/scripts/handlers and prunes stale mimeapps without harming user entries
+rm_home="$TMP/rm-home"
+rm_state="$TMP/rm-state"
+mkdir -p "$rm_home/.local/bin" "$rm_home/.local/share/applications" "$rm_home/.config" "$rm_state/infynitae"
+for b in infynitae-recorder infynitae-record-stream infynitae-record-stream.previous \
+    infynitae-windows-run infynitae-android-run infynitae-sandbox-socket infynitae-winapp infynitae-files; do
+    printf '#!/bin/sh\n' > "$rm_home/.local/bin/$b"
+    chmod +x "$rm_home/.local/bin/$b"
+done
+for d in infynitae-windows-run.desktop infynitae-android-run.desktop infynitae-winapp.desktop infynitae-files.desktop; do
+    printf '[Desktop Entry]\nName=x\n' > "$rm_home/.local/share/applications/$d"
+done
+: > "$rm_state/infynitae/winapp-default"
+cat > "$rm_home/.config/mimeapps.list" <<'EOF'
+[Default Applications]
+inode/directory=thunar.desktop
+application/zip=xarchiver.desktop
+text/plain=org.xfce.mousepad.desktop
+application/x-msi=infynitae-winapp.desktop
+x-scheme-handler/https=firefox.desktop
+EOF
+HOME="$rm_home" XDG_CONFIG_HOME="$rm_home/.config" XDG_STATE_HOME="$rm_state" REMOVE="recorder files viewers foreign-apps" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    remove_extra_files
+' >/dev/null 2>&1 || true
+check "remove_extra_files removes recorder and foreign-apps bins/scripts" \
+    "$(for b in infynitae-recorder infynitae-record-stream infynitae-record-stream.previous infynitae-windows-run infynitae-android-run infynitae-sandbox-socket infynitae-winapp; do [ -e "$rm_home/.local/bin/$b" ] && echo "$b"; done | tr '\n' ' ')" ""
+check "remove_extra_files keeps core infynitae-files binary and desktop" \
+    "$([ -x "$rm_home/.local/bin/infynitae-files" ] && [ -f "$rm_home/.local/share/applications/infynitae-files.desktop" ] && echo ok || echo gone)" "ok"
+check "remove_extra_files removes foreign-apps desktop handlers and winapp-default" \
+    "$(for p in "$rm_home/.local/share/applications/infynitae-winapp.desktop" "$rm_home/.local/share/applications/infynitae-windows-run.desktop" "$rm_home/.local/share/applications/infynitae-android-run.desktop" "$rm_state/infynitae/winapp-default"; do [ -e "$p" ] && echo "$p"; done)" ""
+check "remove_extra_files prunes removed extras from mimeapps and keeps firefox" \
+    "$(grep -v '^\[Default Applications\]$' "$rm_home/.config/mimeapps.list" | grep . | tr '\n' ' ')" \
+    "x-scheme-handler/https=firefox.desktop "
+
+# removable_extra_pkgs keeps packages still required by installed non-removed packages (e.g. ffmpeg needed by mpv)
+rp_bin="$TMP/rp-bin"
+mkdir -p "$rp_bin"
+cat > "$rp_bin/pacman" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-Qi" ]; then
+    case "$2" in
+        ffmpeg)
+            printf 'Name            : ffmpeg\nRequired By     : mpv\n'
+            exit 0
+            ;;
+        gpu-screen-recorder)
+            printf 'Name            : gpu-screen-recorder\nRequired By     : None\n'
+            exit 0
+            ;;
+        thunar)
+            printf 'Name            : thunar\nRequired By     : thunar-archive-plugin\n'
+            exit 0
+            ;;
+        thunar-archive-plugin)
+            printf 'Name            : thunar-archive-plugin\nRequired By     : None\n'
+            exit 0
+            ;;
+    esac
+    exit 1
+fi
+exit 1
+EOF
+chmod +x "$rp_bin/pacman"
+rp_state="$TMP/rp-state"
+mkdir -p "$rp_state/infynitae"
+printf '%s\n' ffmpeg gpu-screen-recorder thunar thunar-archive-plugin > "$rp_state/infynitae/installed-packages"
+check "removable_extra_pkgs keeps ffmpeg when required by mpv, removes gpu-screen-recorder" \
+    "$(PATH="$rp_bin:$PATH" XDG_STATE_HOME="$rp_state" WITH="viewers" REMOVE="recorder" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | tr '\n' ' ')" \
+    "gpu-screen-recorder "
+check "removable_extra_pkgs removes thunar and thunar-archive-plugin together" \
+    "$(PATH="$rp_bin:$PATH" XDG_STATE_HOME="$rp_state" WITH="" REMOVE="files" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' ')" \
+    "thunar thunar-archive-plugin "
+
+# stop_removed_extras with PID files that now name other programs: those keep running, the recorder's own stop
+st_run="$TMP/st-run"
+mkdir -p "$st_run"
+cp "$(command -v sleep)" "$TMP/someone-elses-program"
+cp "$(command -v sleep)" "$TMP/infynitae-record-stream"
+"$TMP/someone-elses-program" 60 & st_other=$!
+"$TMP/infynitae-record-stream" 60 & st_stream=$!
+echo "$st_other" > "$st_run/infynitae-recorder-supervisor.pid"
+echo "$st_other" > "$st_run/infynitae-replay.pid"
+echo "$st_other" > "$st_run/infynitae-recording.pid"
+XDG_RUNTIME_DIR="$st_run" REMOVE=recorder bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; stop_removed_extras' >/dev/null 2>&1
+check "stop_removed_extras leaves a program that took over a PID of the recorder" \
+    "$(kill -0 "$st_other" 2>/dev/null && echo runs)" "runs"
+st_rc=0
+wait "$st_stream" 2>/dev/null || st_rc=$?
+check "stop_removed_extras stops infynitae-record-stream" "$st_rc" "143"
+kill "$st_other" 2>/dev/null || true
+
+# one fake pacman where every package is installed and nothing needs it: only the keep list and the record decide
+rp_all="$TMP/rp-all"
+mkdir -p "$rp_all"
+cat > "$rp_all/pacman" <<'EOF'
+#!/bin/sh
+[ "$1" = "-Qi" ] || exit 1
+printf 'Name            : %s\nRequired By     : None\n' "$2"
+EOF
+chmod +x "$rp_all/pacman"
+removable_all() { # with, remove, state home
+    PATH="$rp_all:$PATH" XDG_STATE_HOME="$3" WITH="$1" REMOVE="$2" \
+        bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' '
+}
+rp_live="$TMP/rp-live"
+mkdir -p "$rp_live/live" "$TMP/rp-live-state/infynitae"
+cp "$REPO_DIR/live/install-lib.sh" "$rp_live/live/"
+printf '# a comment naming alone\nneeded\nalso-needed\n' > "$rp_live/live/packages.txt"
+printf 'opt shared-a shared-b\n' > "$rp_live/live/packages-optional.txt"
+printf 'one needed shared-a shared-b other alone\ntwo other\n' > "$rp_live/live/packages-extra.txt"
+printf '%s\n' needed shared-a shared-b other alone > "$TMP/rp-live-state/infynitae/installed-packages"
+check "removable_extra_pkgs keeps what the system, an optional part or another extra lists" \
+    "$(PATH="$rp_all:$PATH" XDG_STATE_HOME="$TMP/rp-live-state" WITH="two" REMOVE="one" \
+        bash -c '. "'"$rp_live"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' ')" "alone "
+mkdir -p "$TMP/rp-none" "$TMP/rp-some/infynitae"
+echo waydroid > "$TMP/rp-some/infynitae/installed-packages"
+check "removable_extra_pkgs keeps every package when there is no record of who installed it" \
+    "$(removable_all "" foreign-apps "$TMP/rp-none")" ""
+check "removable_extra_pkgs gives only the packages Infynitae installed" \
+    "$(removable_all "" foreign-apps "$TMP/rp-some")" "waydroid "
+check "record_installed_pkgs keeps each package once, forget_installed_pkgs drops them" \
+    "$(XDG_STATE_HOME="$TMP/rp-rec" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"
+        record_installed_pkgs a b; record_installed_pkgs b c; tr "\n" " " < "$INSTALLED_PKGS"
+        forget_installed_pkgs a c; tr "\n" " " < "$INSTALLED_PKGS"' 2>/dev/null)" "a b c b "
+
 exit $fail

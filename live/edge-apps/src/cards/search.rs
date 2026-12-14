@@ -20,7 +20,7 @@ use infynitae_settings::config::parse_config;
 use infynitae_settings::pages::{self, Page};
 use std::any::Any;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -120,6 +120,8 @@ pub struct SearchData {
     clips: Vec<Entry>,
     recordings: Vec<Entry>,
     recent: Vec<Entry>,
+    /// program names from settings `needs` that are currently executable on PATH
+    programs: HashSet<String>,
 }
 
 pub struct SearchSource {
@@ -176,6 +178,18 @@ impl SearchSource {
         };
         let in_folder = |key: &str| folder(key).map_or_else(Vec::new, |d| files_newest_first(&d));
         let clip = self.clipboard.read();
+        let path_env = self
+            .clipboard
+            .path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+        let mut programs = HashSet::new();
+        for &prog in settings_needed_programs() {
+            if crate::cards::quick::has_program(&path_env, prog) {
+                programs.insert(prog.to_string());
+            }
+        }
         SearchData {
             clipboard: clip
                 .items
@@ -196,6 +210,7 @@ impl SearchSource {
             clips: in_folder("CLIPS_DIR"),
             recordings: in_folder("RECORDINGS_DIR"),
             recent: parse_xbel(&read(&self.recent_file), home),
+            programs,
         }
     }
 }
@@ -322,6 +337,7 @@ fn parse_xbel(text: &str, home: Option<&Path>) -> Vec<Entry> {
 struct SettingRow {
     name: &'static str,
     page: Page,
+    needs: &'static [&'static str],
     lower: String,
 }
 
@@ -333,9 +349,26 @@ fn indexed_settings_rows() -> &'static [SettingRow] {
             .map(|r| SettingRow {
                 name: r.name,
                 page: r.page,
+                needs: r.needs,
                 lower: r.name.to_lowercase(),
             })
             .collect()
+    })
+}
+
+/// The distinct program names named in any settings row's `needs`.
+fn settings_needed_programs() -> &'static [&'static str] {
+    static NEEDED: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NEEDED.get_or_init(|| {
+        let mut names = Vec::new();
+        for row in indexed_settings_rows() {
+            for &prog in row.needs {
+                if !names.contains(&prog) {
+                    names.push(prog);
+                }
+            }
+        }
+        names
     })
 }
 
@@ -583,9 +616,23 @@ impl ResultsCard {
             }
         }
         groups.push((Kind::Windows, windows));
+        groups.push((Kind::Settings, self.settings_matches()));
+        groups.extend(self.read_kinds());
+        groups.retain(|(_, items)| !items.is_empty());
+        self.found = groups;
+    }
 
+    fn settings_matches(&self) -> Vec<Item> {
+        let terms = &self.terms;
         let mut settings: Vec<Item> = Vec::with_capacity(PER_KIND);
         for row in indexed_settings_rows() {
+            if !row
+                .needs
+                .iter()
+                .all(|n| self.data.as_ref().is_some_and(|d| d.programs.contains(*n)))
+            {
+                continue;
+            }
             if all_in(&row.lower, terms) {
                 settings.push(Item {
                     name: row.name.to_string(),
@@ -597,11 +644,7 @@ impl ResultsCard {
                 }
             }
         }
-        groups.push((Kind::Settings, settings));
-
-        groups.extend(self.read_kinds());
-        groups.retain(|(_, items)| !items.is_empty());
-        self.found = groups;
+        settings
     }
 
     /// The kinds read from disk or plocate, matched against `terms` (not empty).
@@ -671,15 +714,23 @@ impl Card for ResultsCard {
         } else {
             return false;
         }
-        // no Cx here: the windows and settings found at the last keystroke stay as they were
+        // no Cx here: the windows found at the last keystroke stay as they were; settings refresh
+        // once SearchData brings the PATH program set.
         if self.terms.is_empty() {
             return false;
         }
-        self.found
-            .retain(|(k, _)| matches!(k, Kind::Windows | Kind::Settings));
-        let mut read = self.read_kinds();
-        read.retain(|(_, items)| !items.is_empty());
-        self.found.extend(read);
+        let windows = self
+            .found
+            .iter()
+            .find(|(k, _)| *k == Kind::Windows)
+            .map(|(_, items)| items.clone())
+            .unwrap_or_default();
+        let mut groups = Vec::new();
+        groups.push((Kind::Windows, windows));
+        groups.push((Kind::Settings, self.settings_matches()));
+        groups.extend(self.read_kinds());
+        groups.retain(|(_, items)| !items.is_empty());
+        self.found = groups;
         true
     }
 
@@ -909,19 +960,79 @@ mod tests {
                 Action::ClosePanel
             ]
         );
-        // every page's table is in the index: the first row of each
+        // every page's table is in the index: the first row of each (when its programs exist)
+        let all_programs = SearchData {
+            programs: settings_needed_programs()
+                .iter()
+                .map(|p| (*p).to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let mut c_all = open_card(all_programs, &cx);
         for page in Page::ALL {
             let Some(row) = pages::rows_of(page).next() else {
                 continue;
             };
-            type_q(&mut c, row.name, &cx);
+            type_q(&mut c_all, row.name, &cx);
             assert!(
-                c.found[0].1.iter().any(|i| i.note == page.title()),
+                c_all.found[0].1.iter().any(|i| i.note == page.title()),
                 "{}: {:?}",
                 row.name,
-                shown(&c)
+                shown(&c_all)
             );
         }
+    }
+
+    #[test]
+    fn settings_rows_needing_missing_programs_are_hidden() {
+        let th = theme();
+        let cx = test_cx(&th);
+        let mut c = open_card(SearchData::default(), &cx);
+        type_q(&mut c, "Game mode", &cx);
+        assert!(
+            shown(&c).is_empty(),
+            "Game mode should be hidden without gamemoded: {:?}",
+            shown(&c)
+        );
+        type_q(&mut c, "Replay keeps", &cx);
+        assert!(
+            shown(&c).is_empty(),
+            "Replay keeps should be hidden without infynitae-recorder: {:?}",
+            shown(&c)
+        );
+
+        // SearchSource reads PATH: rows appear once their binaries are executable on PATH
+        let dir = temp_dir("needs-path");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for prog in ["gamemoded", "infynitae-recorder"] {
+            let p = bin.join(prog);
+            std::fs::write(&p, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let mut src = SearchSource {
+            home: Some(dir.clone()),
+            config: dir.join("config"),
+            defaults: dir.join("defaults"),
+            recent_file: dir.join("recent.xbel"),
+            clipboard: clipboard::ClipboardSource {
+                path: Some(bin.into_os_string()),
+            },
+        };
+        let data = src.read();
+        let mut c2 = open_card(data, &cx);
+        type_q(&mut c2, "Game mode", &cx);
+        assert_eq!(shown(&c2), [("Settings", vec!["Game mode"])]);
+        type_q(&mut c2, "Replay keeps", &cx);
+        assert_eq!(shown(&c2), [("Settings", vec!["Replay keeps the last"])]);
+        // REPLAY_STORAGE also requires gpu-screen-recorder
+        type_q(&mut c2, "Replay kept in", &cx);
+        assert!(shown(&c2).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -937,6 +1048,7 @@ mod tests {
             clips: vec![file("Clip 2026-11-20 push.mkv", "")],
             recordings: vec![file("push-ups.mkv", "")],
             recent: vec![file("push.md", "~/Documents")],
+            ..Default::default()
         };
         let mut c = open_card(data, &cx);
         type_q(&mut c, "push", &cx);
@@ -1090,6 +1202,7 @@ mod tests {
             clips: vec![file("find-clip.mkv", "")],
             recordings: vec![file("find-rec.mp4", "")],
             recent: vec![file("find-recent.txt", "")],
+            ..Default::default()
         };
         let mut c = open_card(data, &cx);
         type_q(&mut c, "find", &cx);
@@ -1271,6 +1384,7 @@ mod tests {
             clips: many("clip"),
             recordings: many("recording"),
             recent: many("recent"),
+            ..Default::default()
         };
         assert!(!sh.apply("apps", "search", &data as &dyn Any));
         let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 800).unwrap();

@@ -241,6 +241,7 @@ mapfile -t PKGS < <(wanted_pkgs)
 if [ ${#PKGS[@]} -gt 0 ]; then
     echo "==> Installing ${#PKGS[@]} packages: ${PKGS[*]}"
     pacman_run -S --needed "${PKGS[@]}"
+    record_installed_pkgs "${PKGS[@]}"
 fi
 enable_hw_services
 save_install_choices

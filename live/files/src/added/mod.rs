@@ -12,6 +12,7 @@ mod version;
 
 use crate::desktop::{exec_arg, slug};
 use crate::manager::launch::{find_executable, system_search_dirs};
+use crate::manager::trash::trash_items;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -736,7 +737,8 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
     let work = WorkDir::new()?;
     if let Some(package) = field(&text, PACKAGE_KEY).and_then(id) {
         // the runner starts the session and checks the app is gone: Waydroid's `app remove`
-        // does neither and exits 0 when Android refused
+        // does neither and exits 0 when Android refused. It can wait for the user's answer to
+        // Android's uninstall question
         let android = env.tool("infynitae-android-run")?;
         run(&android, &["--remove".as_ref(), package.as_ref()], &work)?;
     }
@@ -767,13 +769,26 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
             &work,
         )?;
     }
-    // only an installer's shortcuts: a portable program's own drive may be shared with others
-    if kind_of(file) == Some(Kind::Msi) {
-        if let Some(prefix) = field(&text, PREFIX_KEY).and_then(id) {
+    if let Some(prefix) = field(&text, PREFIX_KEY).and_then(id) {
+        let pfx_dir = env.windows_prefixes().join(&prefix);
+        let shared = env
+            .records()
+            .into_iter()
+            .any(|(p, t)| p != entry && field(&t, PREFIX_KEY) == Some(prefix.as_str()));
+        // Remove a dedicated sandbox drive (infynitae-added-*) only when the file itself is not
+        // inside it and no other added entry still shares that prefix.
+        let own_prefix = prefix.starts_with(PREFIX) && !file.starts_with(&pfx_dir) && !shared;
+        if kind_of(file) == Some(Kind::Msi) || own_prefix {
             let entries = windows_shortcut_files(&env.windows_shortcuts(), &prefix, ".desktop");
             let icons = windows_shortcut_files(&env.icons(), &prefix, ".png");
             for path in entries.iter().chain(&icons) {
                 delete(path)?;
+            }
+        }
+        if own_prefix {
+            // the drive also holds the program's settings and saves: the Trash can give them back
+            if pfx_dir.symlink_metadata().is_ok() {
+                trash_items(std::slice::from_ref(&pfx_dir), Some(&env.data_home))?;
             }
         }
     }

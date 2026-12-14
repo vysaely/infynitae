@@ -233,22 +233,54 @@ reload_wallpaper() {
     echo "wallpaper: restarted"
 }
 
+# a PID from the recorder's PID files, which can outlive it, that still belongs to it
+recorder_pid() {
+    case "$1" in '' | 0 | 1 | *[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'infynitae-record|gpu-screen-recorder|ffmpeg'
+}
+
 reload_recorder() {
-    r=$(first "$BIN_DIR/infynitae-recorder" "$LIVE/record/infynitae-recorder")
+    # Only start when the recorder extra is installed in ~/.local/bin (never fall back to checkout)
+    r=$(first "$BIN_DIR/infynitae-recorder")
     RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/infynitae-runtime-$(id -u)}"
+    CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}"
     sup="$RUNTIME_DIR/infynitae-recorder-supervisor.pid"
+    rpid_file="$RUNTIME_DIR/infynitae-replay.pid"
     if [ -f "$sup" ]; then
-        # the supervisor's TERM trap also stops its encoder
-        kill -TERM "$(cat "$sup")" 2>/dev/null || true
-        sleep 0.5
+        sup_pid=$(cat "$sup" 2>/dev/null || true)
+        if recorder_pid "$sup_pid"; then
+            # the supervisor's TERM trap stops its replay process group cleanly
+            kill -TERM "$sup_pid" 2>/dev/null || true
+            _i=0
+            while [ "$_i" -lt 25 ] && recorder_pid "$sup_pid"; do
+                sleep 0.1
+                _i=$((_i + 1))
+            done
+            ! recorder_pid "$sup_pid" || kill -KILL "$sup_pid" 2>/dev/null || true
+        fi
     fi
-    stop_helper infynitae-record-stream
-    # its ffmpeg encoder can outlive both; it is the one writing into the replay dir
+    stop_matching infynitae-recorder supervisor
+    stop_matching infynitae-recorder replay-start
+    if [ -f "$rpid_file" ]; then
+        rpid=$(cat "$rpid_file" 2>/dev/null || true)
+        if recorder_pid "$rpid"; then
+            kill -TERM -"$rpid" "$rpid" 2>/dev/null || true
+        fi
+    fi
+    # Only stop infynitae-record-stream globally when no continuous recording is running
+    if [ ! -f "$RUNTIME_DIR/infynitae-recording.pid" ]; then
+        stop_helper infynitae-record-stream
+    fi
+    # Stray replay encoders across tmpfs, /dev/shm and disk cache
     pkill -u "$(id -u)" -f "^ffmpeg .*${RUNTIME_DIR}/infynitae-replay/chunk" 2>/dev/null || true
     pkill -u "$(id -u)" -f "^ffmpeg .*/dev/shm/infynitae-replay/chunk" 2>/dev/null || true
+    pkill -u "$(id -u)" -f "^ffmpeg .*${CACHE_DIR}/infynitae-replay/chunk" 2>/dev/null || true
+    rm -f "$sup" "$rpid_file"
     if [ -n "$r" ] && infy_on "${ENABLE_REPLAY_BUFFER:-false}"; then
         spawn "$r" supervisor
         echo "recorder: restarted"
+    elif [ -z "$r" ]; then
+        echo "recorder: not installed"
     else
         echo "recorder: stopped (ENABLE_REPLAY_BUFFER is off)"
     fi

@@ -131,9 +131,9 @@ fn read_config(state: &mut State, procs: &[crate::procs::Proc]) -> Result<(), St
         .collect();
     let text = std::fs::read_to_string(&defaults)
         .map_err(|e| format!("Could not read {}: {e}", defaults.display()))?;
-    // the Display page shows OUTPUT_SCALE with each screen
+    // the Display page shows OUTPUT_SCALE with each screen; hidden table rows stay hidden
     let file_keys = file_entries(&text, |k| {
-        k != screens::SCALE_KEY && !shown.iter().any(|r| r.key == k)
+        k != screens::SCALE_KEY && settings::shown_file_key(k, &cfg)
     });
     state.set_config(cfg, shown, file_keys, procs);
     Ok(())

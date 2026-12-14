@@ -66,9 +66,9 @@ if [ "$SEGMENT_WRAP" -lt 6 ]; then
     SEGMENT_WRAP=6
 fi
 
-# Ensure Wayland display is resolved
+# Ensure Wayland display is resolved (and re-resolved if a compositor restart left a stale name)
 resolve_wayland_display() {
-    if [ -z "$WAYLAND_DISPLAY" ] && [ -n "$XDG_RUNTIME_DIR" ]; then
+    if [ -n "$XDG_RUNTIME_DIR" ] && { [ -z "$WAYLAND_DISPLAY" ] || [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; }; then
         for wsock in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
             if [ -S "$wsock" ]; then
                 export WAYLAND_DISPLAY="${wsock##*/}"
@@ -436,23 +436,68 @@ start_replay_engine() {
         "$REPLAY_DIR/chunk%03d.mkv"
 }
 
+stop_replay_pgid() {
+    rpid="$1"
+    case "$rpid" in
+        ''|0|1|*[!0-9]*) return 0 ;;
+    esac
+    if [ "$rpid" != "$$" ]; then
+        kill -TERM -"$rpid" "$rpid" 2>/dev/null || true
+        _i=0
+        while [ "$_i" -lt 20 ] && { kill -0 -"$rpid" 2>/dev/null || kill -0 "$rpid" 2>/dev/null; }; do
+            sleep 0.1
+            _i=$((_i + 1))
+        done
+        kill -KILL -"$rpid" "$rpid" 2>/dev/null || true
+    fi
+}
+
+# a supervisor's PID file can outlive it: the PID counts only while it is still a recorder
+is_recorder_pid() {
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q infynitae-recorder
+}
+
 supervisor_loop() {
+    # Replace any previous supervisor (e.g. after a compositor restart) so only one runs
+    if [ -f "$SUPERVISOR_PID_FILE" ]; then
+        old_sup=$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null || true)
+        case "$old_sup" in
+            ''|0|1|*[!0-9]*) ;;
+            *)
+                if [ "$old_sup" != "$$" ] && is_recorder_pid "$old_sup"; then
+                    kill -TERM "$old_sup" 2>/dev/null || true
+                    _w=0
+                    while [ "$_w" -lt 30 ] && is_recorder_pid "$old_sup"; do
+                        sleep 0.1
+                        _w=$((_w + 1))
+                    done
+                    ! is_recorder_pid "$old_sup" || kill -KILL "$old_sup" 2>/dev/null || true
+                fi
+                ;;
+        esac
+    fi
     echo $$ > "$SUPERVISOR_PID_FILE"
     echo "[infynitae-recorder] Replay supervisor started (PID $$)"
+    ENGINE_PID=""
 
-    # Trap clean session termination
-    # the encoder at the end of the engine's pipeline outlives the engine: stop it by its output dir
-    trap 'kill $(cat "$REPLAY_PID_FILE" 2>/dev/null) 2>/dev/null || true; pkill -P $$ 2>/dev/null || true; pkill -f "$STREAM_BIN" 2>/dev/null || true; pkill -f "^ffmpeg .*$REPLAY_DIR/chunk" 2>/dev/null || true; rm -f "$SUPERVISOR_PID_FILE" "$REPLAY_PID_FILE"; exit 0' TERM INT HUP
+    # Trap clean session termination: stop only this supervisor's replay process group so an
+    # active continuous recording is never interrupted.
+    trap 'stop_replay_pgid "$ENGINE_PID"; [ "$(cat "$REPLAY_PID_FILE" 2>/dev/null || true)" = "$ENGINE_PID" ] && rm -f "$REPLAY_PID_FILE"; [ "$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null || true)" = "$$" ] && rm -f "$SUPERVISOR_PID_FILE"; exit 0' TERM INT HUP
 
     while true; do
-        # Start replay engine in background; its errors stay visible (helpers.log): a failure
-        # hidden here kept the buffer empty for hours, restarted every second (2026-10-25)
+        # Start replay engine in its own session/process group so stopping it cleanly stops
+        # gpu-screen-recorder, infynitae-record-stream and ffmpeg regardless of REPLAY_DIR.
         started=$(date +%s)
-        start_replay_engine >/dev/null &
+        if [ -z "${INFYNITAE_RECORDER_FUNCTIONS:-}" ] && [ -x "$0" ] && command -v setsid >/dev/null 2>&1; then
+            setsid "$0" replay-start >/dev/null &
+        else
+            start_replay_engine >/dev/null &
+        fi
         ENGINE_PID=$!
         echo $ENGINE_PID > "$REPLAY_PID_FILE"
 
         wait $ENGINE_PID || true
+        stop_replay_pgid "$ENGINE_PID"
         # gpu-screen-recorder that dies within 10 s three times running (a driver it cannot use):
         # the compositor's capture for the rest of the session
         if [ "$(cat "$RUNTIME_DIR/infynitae-replay-engine" 2>/dev/null)" = gsr ] \
@@ -662,10 +707,14 @@ case "$1" in
         else
             echo "Supervisor: stopped"
         fi
-        if [ -f "$REPLAY_PID_FILE" ] && kill -0 $(cat "$REPLAY_PID_FILE") 2>/dev/null; then
-            COUNT=$(command ls "$REPLAY_DIR"/chunk*.mkv 2>/dev/null | wc -l)
-            BUFFERED_MIN=$((COUNT * SEGMENT_SECS / 60))
-            echo "Replay buffer: running (~${BUFFERED_MIN} min buffered, $COUNT chunks in $REPLAY_DIR)"
+        if [ -f "$REPLAY_PID_FILE" ] && kill -0 "$(cat "$REPLAY_PID_FILE" 2>/dev/null)" 2>/dev/null; then
+            if [ "$(cat "$RUNTIME_DIR/infynitae-replay-engine" 2>/dev/null)" = "gsr" ]; then
+                echo "Replay buffer: running (gpu-screen-recorder, ${REPLAY_MINUTES} min)"
+            else
+                COUNT=$(command ls "$REPLAY_DIR"/chunk*.mkv 2>/dev/null | wc -l)
+                BUFFERED_MIN=$((COUNT * SEGMENT_SECS / 60))
+                echo "Replay buffer: running (~${BUFFERED_MIN} min buffered, $COUNT chunks in $REPLAY_DIR)"
+            fi
         else
             echo "Replay buffer: stopped"
         fi
