@@ -89,7 +89,15 @@ mkdir -p "$SH_BIN"
 cat > "$SH_BIN/sh" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$SH_LOG"
-exec /bin/sh "\$@"
+/bin/sh "\$@"
+rc=\$?
+# an edit made while the check runs
+if [ -e "$TMP/edit-during-check" ]; then
+    rm "$TMP/edit-during-check"
+    printf 'GOOD="edited"\nBROKEN=(\n' > "\$2"
+    touch -d @6000 "\$2"
+fi
+exit \$rc
 EOF
 chmod +x "$SH_BIN/sh"
 cfg_load() {
@@ -128,5 +136,13 @@ touch -d @2000 "$CFG_B"
 : > "$SH_LOG"
 check "config.sh different path with same mtime falls back safely" "$(cfg_load "$CFG_B")" "other_bad"
 check "config.sh different path re-runs sh -n" "$([ "$(sh_n_count)" -ge 1 ] && echo yes || echo no)" yes
+
+printf 'GOOD="before"\n' > "$CFG_A"
+touch -d @5000 "$CFG_A"
+: > "$TMP/edit-during-check"
+cfg_load "$CFG_A" >/dev/null 2>&1 || true
+: > "$SH_LOG"
+check "config.sh edit during the check is checked next time" "$(cfg_load "$CFG_A" 2>/dev/null)" "edited"
+check "config.sh leaves no half-made stamp" "$(ls "$RUN"/infynitae-config-ok.* 2>/dev/null | wc -l)" 0
 
 exit $fail

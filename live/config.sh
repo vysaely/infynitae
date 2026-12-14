@@ -32,20 +32,24 @@ if [ -f "$_infy_config" ]; then
             fi
             ;;
     esac
+    # the mtime is taken before the check: an edit made while it runs is newer and re-checks
+    _infy_cfg_new=""
+    if [ "$_infy_cfg_ok" = 0 ] && [ -n "$_infy_cfg_stamp" ]; then
+        _infy_cfg_new="$_infy_cfg_stamp.$$"
+        if ! { printf '%s\n' "$_infy_config" > "$_infy_cfg_new" \
+            && touch -r "$_infy_config" "$_infy_cfg_new"; } 2>/dev/null; then
+            rm -f "$_infy_cfg_new" 2>/dev/null || true
+            _infy_cfg_new=""
+        fi
+    fi
     if [ "$_infy_cfg_ok" = 1 ]; then
         . "$_infy_config"
     elif sh -n "$_infy_config" 2>/dev/null; then
-        if [ -n "$_infy_cfg_stamp" ]; then
-            if ! { printf '%s\n' "$_infy_config" > "$_infy_cfg_stamp.$$" \
-                && touch -r "$_infy_config" "$_infy_cfg_stamp.$$" \
-                && mv -f "$_infy_cfg_stamp.$$" "$_infy_cfg_stamp"; } 2>/dev/null; then
-                rm -f "$_infy_cfg_stamp.$$" 2>/dev/null || true
-            fi
-        fi
+        [ -z "$_infy_cfg_new" ] || mv -f "$_infy_cfg_new" "$_infy_cfg_stamp" 2>/dev/null || true
         . "$_infy_config"
     else
         if [ -n "$_infy_cfg_stamp" ]; then
-            rm -f "$_infy_cfg_stamp" 2>/dev/null || true
+            rm -f "$_infy_cfg_stamp.$$" "$_infy_cfg_stamp" 2>/dev/null || true
         fi
         # a line the shell cannot read would end the script loading it (and the session with it):
         # only the settings that read on their own load, the others keep their defaults
@@ -62,7 +66,7 @@ if [ -f "$_infy_config" ]; then
         done < "$_infy_config"
         unset _infy_line
     fi
-    unset _infy_cfg_ok _infy_cfg_stamp _infy_cfg_seen
+    unset _infy_cfg_ok _infy_cfg_stamp _infy_cfg_seen _infy_cfg_new
 fi
 unset _infy_config
 # A switch is on for 1, true, yes or on in any case, as the compositor reads it (parse_bool in

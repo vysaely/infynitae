@@ -13,7 +13,7 @@ Every measurement ran with `nice -n 19`, `env -u WAYLAND_DISPLAY -u DISPLAY -u D
 | 2b. `live/env.sh`: find newest `infynitae-xauth-*` in shell (`1a85fce`) | `env.sh` (no xauth): 3.753 ms (IQR 0.119, n=60), spawns `ls -t` and `head -1` | `env.sh` (no xauth): 2.793 ms (IQR 0.081, n=60, -25.6%), 0 child execs | **done** | Uses a shell glob and `-nt` loop instead of `ls -t \| head -1`. |
 | 2c. `live/launch.sh`: resolve terminal in-shell and lazily for `file-manager` (`0600c2f`) | `launch.sh terminal`: 4.799 ms (IQR 0.127, n=60); `file-manager`: 4.781 ms (IQR 0.134) | `launch.sh terminal`: 4.432 ms (IQR 0.087, -7.6%); `file-manager`: 4.388 ms (IQR 0.082, -8.2%) | **done** | Removes the `$(resolve_terminal)` subshell fork on `terminal` and skips terminal lookup completely when a GUI file manager exists. |
 | 2d. Remaining pure-shell blocks in `env.sh` / `config.sh` | `config-renames`: 0.228 ms; `_infy_put x2`: 0.123 ms; `command -v` x2: 0.039 ms; `. config/config`: 0.324 ms (n=200 inner loop) | Unchanged | **not worth it** | Zero child processes remain on any warm `Super+key` path. Further caching risks stale config values for tenths of a millisecond. |
-| 3a. `crates/infynitae/src/restore.rs`: `infynitae restore watch` (`6f4ed7f`) | 240 watcher wakes/h, 960 compositor wakes/h, 480 server thread spawns/h; 22.150 ms/h (IQR 1.036, n=30) | 0 watcher wakes/h, 0 compositor wakes/h, 0 thread spawns/h while idle | **done** | Keeps one subscribed `shell.sock` connection, sleeps in `read_line` with no timeout while idle, coalesces session-affecting events for 15 s, and exits on EOF without overwriting `session.json`. |
+| 3a. `crates/infynitae/src/restore.rs`: `infynitae restore watch` subscribes instead of asking every 15 s | 240 watcher wakes/h, 960 compositor wakes/h; 22.150 ms CPU/h (IQR 1.036, n=30), only with `SESSION_RESTORE` on (off by default) | 0 while idle | **reverted** | See section 3a. |
 | 3b. All other timers/polls in `crates/` and `live/` | See section 3 table (0/h idle for most; 60/h for `infynitae-tasks --sample`) | Unchanged | **not worth it** | Either 0/h while idle, require `/proc` polling with no kernel event (`infynitae-tasks --sample`), or sit in excluded components (lock screen, replay recorder). |
 | 4a. `infynitae-wayland`: zero-alloc `is_element_transparent` and `is_element_private` (`496d33a`) | `is_element_transparent` (60 calls): 4.154 us (IQR 0.019, n=40); `is_element_private` (60 calls, 2+2): 6.021 us (IQR 0.023); `output_elements`: 34.429 us (IQR 0.338) | `is_element_transparent`: 1.221 us (IQR 0.008, -70.6%); `is_element_private`: 5.207 us (IQR 0.023, -13.5%); `output_elements`: 30.704 us (IQR 0.340, -10.8%) | **done** | Avoids per-call `app_id.to_lowercase()` and `title.to_lowercase()` heap allocations on ASCII needles (including non-ASCII window titles with em-dashes). |
 | 4b. `infynitae-wayland`: per-run `window_elements`, reusable `frame_entries`, merged `border_state` (`886f96a`) | `output_elements`: 30.704 us (IQR 0.340, n=40); `output_elements_screencopy` (2+2 priv): 35.791 us (IQR 0.585) | `output_elements`: 23.606 us (IQR 0.072, -23.1%); `screencopy` (2+2 priv): 24.824 us (IQR 0.085, -30.6%) | **done** | Removes `frame.entries.clone()`, `geometry`/`radii` HashMaps, `bordered` HashSet, mid-frame `elements` reallocations, duplicate per-surface lookups, and fixes `border_shapes` leaking on `toplevel_destroyed`. |
@@ -99,7 +99,7 @@ Every external process started on a warm `Super+key` invocation (`XKB_DEFAULT_LA
 
 ### 2a. `live/config.sh`: cache `sh -n` syntax check by mtime stamp (`63346b5`)
 
-- **Change**: Before spawning `sh -n "$INFYNITAE_CONFIG"`, check `$XDG_RUNTIME_DIR/infynitae-config-ok` (a regular file matching the user config's mtime via `! [ "$f" -nt "$stamp" ] && ! [ "$f" -ot "$stamp" ]` and containing the exact path `"$INFYNITAE_CONFIG"`). On a miss, run `sh -n`; if syntax is valid, atomically write the path to a temp file, `touch -r "$INFYNITAE_CONFIG"`, and `mv -f` onto the stamp. On syntax error, remove any stale stamp so invalid edits are never cached.
+- **Change**: Before spawning `sh -n "$INFYNITAE_CONFIG"`, check `$XDG_RUNTIME_DIR/infynitae-config-ok` (a regular file matching the user config's mtime via `! [ "$f" -nt "$stamp" ] && ! [ "$f" -ot "$stamp" ]` and containing the exact path `"$INFYNITAE_CONFIG"`). On a miss, write the path to a temp file and give it the config's mtime, then run `sh -n`; if the syntax is valid, `mv -f` the temp file onto the stamp, else remove both. The mtime is taken before the check because an edit made while `sh -n` runs would otherwise count as checked (the first version did that; `tools/test-launch-fast` now tests it).
 - **Measurements** (n=60 alternating, `nice -n 19`, isolated `HOME`/`XDG_RUNTIME_DIR`):
   - Warm `config.sh`: **3.065 ms** (IQR 0.053, 3.002-3.373) -> **1.903 ms** (IQR 0.042, 1.848-2.260), **-1.162 ms (-37.9%)**
   - Warm `env.sh`: **3.991 ms** (IQR 0.089, 3.906-4.774) -> **2.791 ms** (IQR 0.088, 2.702-3.172), **-1.200 ms (-30.1%)**
@@ -140,7 +140,7 @@ Every timer and polling loop across `crates/`, `live/**/*.rs`, `live/**/*.c`, an
 
 | Location (`file:line`) | Interval | Idle wakes / hour | Cost / hour | Replaceable by existing event? | Verdict |
 |---|---|---|---|---|---|
-| `crates/infynitae/src/restore.rs` (`watch`, formerly 15 s sleep) | 15 s | **240 -> 0** (plus **960 -> 0** compositor wakes, **480 -> 0** IPC threads) | **22.150 ms -> 0 ms** (IQR 1.036, n=30) | **Yes** (`shell.sock` `subscribe`) | **done** (`6f4ed7f`) |
+| `crates/infynitae/src/restore.rs` (`watch`, only with `SESSION_RESTORE` on) | 15 s | 240 (plus 960 compositor wakes, 480 IPC threads) | 22.150 ms (IQR 1.036, n=30) | Yes (`shell.sock` `subscribe`) | **reverted** (section 3a) |
 | `live/tasks/src/history.rs:20,325` (`infynitae-tasks --sample`) | 60 s | 60 | Reads `/proc` stat + `/sys/class/kfd` GPU accounting once/min | No (Linux has no event for per-process cumulative CPU/GPU time) | **not worth it** (necessary) |
 | `crates/infynitae-backend-drm/src/lib.rs:1267` & `winit/src/lib.rs:359` (`last_config_check`) | 250 ms throttle | 0 while idle | 0 ms while idle (does not arm event-loop timeout; runs `stat` only on active wake-ups) | No (`rustix` in workspace lacks `fs`/inotify feature; `#![deny(unsafe_code)]`) | **not worth it** (0 idle wakes) |
 | `crates/infynitae-wayland/src/idle_inhibit.rs:71` & `drm/src/lib.rs:206,226,578` | 45 s while logind inhibits past `SCREENS_OFF_MIN` | 0 while active; 1 query 5 s before timeout; 80 while inhibited past timeout | 0 ms while active; `busctl` thread only while logind holds idle inhibit past timeout | Compositor has no D-Bus crate (uses `busctl` off-thread) | **not worth it** (0 wakes in active/normal idle) |
@@ -152,17 +152,13 @@ Every timer and polling loop across `crates/`, `live/**/*.rs`, `live/**/*.c`, an
 | `live/record/infynitae-record-stream.c:467`, `live/record/infynitae-recorder` | Capture FPS / `wait` | Supervisor 0/h; stream active at FPS | Out of scope | Do not touch replay recorder's "always on" | **not touched** |
 | `live/bus-watch/infynitae-bus-watch.c`, `live/portal/{infynitae-portal.c,screencast.c}`, `live/polkit/infynitae-polkit.c`, `live/wallpaper/infynitae-wallpaper.c`, `live/winapp/src/watch.rs`, `live/infynitae-supervise`, `live/autorotate` | Event-driven (`poll`/`epoll`/inotify/`wait`) | 0 | 0 ms | Already event-driven | **not worth it** (0 idle wakes) |
 
-### 3a. `crates/infynitae/src/restore.rs`: `infynitae restore watch` (`6f4ed7f`)
+### 3a. `infynitae restore watch`: tried and reverted
 
-- **Change**: Replaced the 15 s polling loop (which read config, opened a new Unix socket to `shell.sock`, sent `snapshot`, spawned two server I/O threads, woke the compositor four times, and tore down the socket every 15 s even when nothing changed) with one persistent `subscribe` connection to `shell.sock`. While idle, `watch_at` blocks in `read_line` with `read_timeout(None)` (zero wake-ups). When a session-affecting event arrives (`output_added`, `output_removed`, `output_changed`, `element_added`, `element_removed`, `element_changed`, `stacking`), it arms a 15 s coalescing deadline while continuing to drain events so the server's outbound queue cannot fill, then requests one `snapshot` on the same socket and writes `session.json` if its text changed. On socket EOF, it exits without saving so a closing session never overwrites the last good file.
-- **Measurement** (`cargo test --release -p infynitae --bin infynitae bench_watch_idle_hour_cost -- --ignored --nocapture`, real `ShellServer` with 10 mapped windows, n=30 runs of 240 idle polls = 1 hour):
-  - Old 1 h idle polling: median **22.150 ms** (IQR 1.036 ms, range 21.392-25.451 ms), **240** watcher wakes/h, **960** compositor wakes/h, **480** server thread spawns/h.
-  - New idle subscriber: **0** watcher wakes/h, **0** compositor wakes/h, **0** poll requests/h, **0** thread spawns/h.
-- **Inputs where old and new differ**:
-  1. User edits `~/.config/infynitae/config` to `SESSION_RESTORE=off` while the desktop is completely idle: old removed `session.json` and exited within 15 s; new checks `SESSION_RESTORE` at startup and on the next session-affecting event (and `infynitae restore restore` checks `SESSION_RESTORE` again at next startup, so a disabled session is never restored).
-  2. Compositor exits while `watch` is running: old took up to 4 x 15 s = 60 s to give up; new exits immediately on socket EOF without saving.
-  3. Startup race before `shell.sock` exists: unchanged — retries `connect_subscribe` up to 4 times at 15 s intervals (1 minute window).
-- **Tests**: Three unit tests added to `crates/infynitae/src/restore.rs` (`watch_subscribes_sleeps_when_idle_coalesces_events_and_keeps_snapshot_on_eof`, `watch_stops_and_removes_file_when_disabled_before_save`, `watch_gives_up_when_socket_is_absent`). All 48 tests in `infynitae` pass (`35` unit + `1` shell + `12` shutdown).
+A version that kept one `subscribe` connection open instead of asking every 15 s was written (`6f4ed7f`) and taken out again in review:
+
+- It saves 22 ms of CPU per idle hour, and only with `SESSION_RESTORE` on, which is off by default.
+- While windows move or the camera pans, the compositor sends it every change (up to one batch per 8 ms). The cost of reading those was not measured.
+- One reply slower than 2 s ended the saving for the rest of the session; the version that asks every 15 s gives up after four misses in a row.
 
 ---
 
@@ -224,7 +220,7 @@ Benchmarked in release (`nice -n 19`) with:
 
 ### 4e. Zero-allocation unchanged check in `ShellServer::refresh` (`3c6eaa8`)
 
-- **Find**: With any subscriber connected (`infynitae-edge`, and now `infynitae restore watch`), `ShellServer::service` (`crates/infynitae-ipc/src/server.rs:257-265`) runs `refresh` every 8 ms while events arrive (mouse moves, video frames, games). Each unchanged refresh built a full JSON `Model::of(core)` (~30 heap allocations per window) and ran `BTreeMap`/`BTreeSet` diffs in `events_to` only to emit zero events.
+- **Find**: With any subscriber connected (`infynitae-edge`), `ShellServer::service` (`crates/infynitae-ipc/src/server.rs:257-265`) runs `refresh` every 8 ms while events arrive (mouse moves, video frames, games). Each unchanged refresh built a full JSON `Model::of(core)` (~30 heap allocations per window) and ran `BTreeMap`/`BTreeSet` diffs in `events_to` only to emit zero events.
 - **Change**: Stored typed `RawOutput` and `RawElement` snapshots inside `Model` as the single source of truth for `to_value`, and added a zero-allocation `Model::matches(core, locked)` check in `ShellServer::refresh` that skips `Model::of` and `events_to` whenever every shell-visible field matches verbatim (comparing floats by `to_bits()`). Pending window/desktop menu events still run after the check.
 - **Measurement** (`t1_shell::bench_service_unchanged_with_subscriber`, release, n=40 runs of 500 calls, 20 mapped windows, 1 subscriber):
   - Old: **9.660 us/call** (IQR 0.387, 9.444-10.510)
@@ -238,9 +234,5 @@ Benchmarked in release (`nice -n 19`) with:
 
 1. **Warm `Super+key` under the real compositor**: press `Super+A`, `Super+Return`, `Super+E`, then edit `~/.config/infynitae/config` with a syntax error and verify the next `Super+key` reports the syntax error immediately rather than using a stale stamp.
 2. **XWayland `XAUTHORITY` on a live session**: verify X11 apps open both with `XWAYLAND=true` (existing `infynitae-xauth-*`) and after an `xwayland-satellite` restart creating a newer `infynitae-xauth-*` file.
-3. **`infynitae restore watch` idle and active behaviour**:
-   - Leave an active session idle for 2+ minutes with `strace -p <pid>` or `powertop` and confirm 0 wake-ups from `infynitae restore watch`.
-   - Open/move a window, wait 15 s, and confirm `~/.local/state/infynitae/session.json` updates once.
-   - Restart or exit the session and confirm `session.json` still holds the windows that were open before teardown (not an empty list).
-4. **Live DRM rendering with rounded corners, borders, and animated Xcursor**: hover a loading window (`wait`/`progress` cursor, e.g. Adwaita 60-frame cursor), move focus between windows with `WINDOW_CORNERS > 0` and `BORDER_WIDTH=1`, close windows, and run OBS/portal screencopy with `PRIVACY_APPS` / `PRIVACY_TITLES` set (including windows with em-dashes in their titles) to verify no visual artifacts or private-window leaks.
-5. **Wallpaper on real GPU reset**: if wallpaper SHM release is ever pursued later via a Smithay patch, test GPU reset recovery (amdgpu reset or `recover_renderer`) with both a normal wallpaper and a deleted/temporary file before shipping.
+3. **Live DRM rendering with rounded corners, borders, and animated Xcursor**: hover a loading window (`wait`/`progress` cursor, e.g. Adwaita 60-frame cursor), move focus between windows with `WINDOW_CORNERS > 0` and `BORDER_WIDTH=1`, close windows, and run OBS/portal screencopy with `PRIVACY_APPS` / `PRIVACY_TITLES` set (including windows with em-dashes in their titles) to verify no visual artifacts or private-window leaks.
+4. **Wallpaper on real GPU reset**: if wallpaper SHM release is ever pursued later via a Smithay patch, test GPU reset recovery (amdgpu reset or `recover_renderer`) with both a normal wallpaper and a deleted/temporary file before shipping.
