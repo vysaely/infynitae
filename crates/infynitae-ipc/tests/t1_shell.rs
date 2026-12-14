@@ -1291,3 +1291,48 @@ fn clipboard_answers_the_adapters_history_and_passes_its_asks_on() {
         );
     }
 }
+
+#[test]
+#[ignore = "measurement; run in release with --ignored --nocapture"]
+fn bench_service_unchanged_with_subscriber() {
+    let (mut core, mut server, _o) = setup();
+    for i in 1..=20u64 {
+        let id = core.toplevel_created();
+        let _ = core.toplevel_metadata(
+            id,
+            Some(&format!("Infynitae Compositor Notes — Window {i}")),
+            Some(&format!("org.example.app{i}")),
+        );
+        let _ = core
+            .toplevel_committed(id, win(i, 640, 480, false))
+            .unwrap();
+        let _ = core.toplevel_committed(id, win(i, 640, 480, true)).unwrap();
+    }
+    let mut shell = connect(&mut server);
+    let sub = shell.reply(&mut server, &mut core, r#"{"id":1,"cmd":"subscribe"}"#);
+    assert_eq!(sub.get("ok"), Some(&Value::Bool(true)));
+
+    const RUNS: usize = 40;
+    const BATCH: usize = 500;
+    for _ in 0..3 {
+        for _ in 0..BATCH {
+            std::hint::black_box(server.service(&mut core).changed);
+        }
+    }
+    let mut samples = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        let t0 = Instant::now();
+        for _ in 0..BATCH {
+            std::hint::black_box(server.service(&mut core).changed);
+        }
+        samples.push(t0.elapsed().as_secs_f64() * 1e6 / (BATCH as f64));
+    }
+    samples.sort_by(f64::total_cmp);
+    let med = samples[RUNS / 2];
+    let iqr = samples[RUNS * 3 / 4] - samples[RUNS / 4];
+    println!(
+        "ShellServer::service unchanged (20 windows, 1 subscriber) n={RUNS} median={med:.3} us/call IQR={iqr:.3} us/call range={:.3}-{:.3} us/call",
+        samples[0],
+        samples[RUNS - 1]
+    );
+}

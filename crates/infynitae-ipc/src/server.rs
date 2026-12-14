@@ -368,32 +368,38 @@ impl ShellServer {
         if !self.refresh_every.is_zero() {
             self.next_refresh = Some(Instant::now() + self.refresh_every);
         }
-        let next = Model::of(core).with_locked(self.locked);
-        match &self.model {
-            None => {}
-            Some(old) => {
-                let events = old.events_to(&next);
-                if !events.is_empty() {
-                    self.generation += 1;
-                    let lines: Vec<String> = events
-                        .into_iter()
-                        .map(|e| protocol::event_line(e, self.generation))
-                        .collect();
-                    let subscribers: Vec<u64> = self
-                        .conns
-                        .iter()
-                        .filter(|c| c.subscribed)
-                        .map(|c| c.id)
-                        .collect();
-                    for id in subscribers {
-                        for line in &lines {
-                            self.send(id, line.clone(), core, done);
+        let unchanged = self
+            .model
+            .as_ref()
+            .is_some_and(|old| old.matches(core, self.locked));
+        if !unchanged {
+            let next = Model::of(core).with_locked(self.locked);
+            match &self.model {
+                None => {}
+                Some(old) => {
+                    let events = old.events_to(&next);
+                    if !events.is_empty() {
+                        self.generation += 1;
+                        let lines: Vec<String> = events
+                            .into_iter()
+                            .map(|e| protocol::event_line(e, self.generation))
+                            .collect();
+                        let subscribers: Vec<u64> = self
+                            .conns
+                            .iter()
+                            .filter(|c| c.subscribed)
+                            .map(|c| c.id)
+                            .collect();
+                        for id in subscribers {
+                            for line in &lines {
+                                self.send(id, line.clone(), core, done);
+                            }
                         }
                     }
                 }
             }
+            self.model = Some(next);
         }
-        self.model = Some(next);
         if let Some((id, pos, output)) = core.take_window_menu_with_output() {
             let ev = crate::model::window_menu_event(core, id, pos, output);
             self.generation += 1;
