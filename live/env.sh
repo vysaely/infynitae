@@ -95,20 +95,18 @@ fi
 # when XKB_DEFAULT_LAYOUT is unset or empty in ~/.config/infynitae/config)
 if [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then
     if command -v localectl >/dev/null 2>&1; then
-        _SYS_LCTL=$(localectl status 2>/dev/null || true)
-        _SYS_LAYOUT=$(printf '%s\n' "$_SYS_LCTL" | awk '/X11 Layout:/ {print $3; exit}')
+        _SYS_LAYOUT=$(localectl status 2>/dev/null | awk '/X11 Layout:/ {print $3}')
         if [ -n "$_SYS_LAYOUT" ] && [ "$_SYS_LAYOUT" != "n/a" ]; then
             export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
         fi
-        _SYS_VARIANT=$(printf '%s\n' "$_SYS_LCTL" | awk '/X11 Variant:/ {print $3; exit}')
+        _SYS_VARIANT=$(localectl status 2>/dev/null | awk '/X11 Variant:/ {print $3}')
         if [ -n "$_SYS_VARIANT" ] && [ "$_SYS_VARIANT" != "n/a" ]; then
             export XKB_DEFAULT_VARIANT="$_SYS_VARIANT"
         fi
-        _SYS_OPTIONS=$(printf '%s\n' "$_SYS_LCTL" | awk -F': ' '/X11 Options:/ {print $2; exit}')
+        _SYS_OPTIONS=$(localectl status 2>/dev/null | awk -F': ' '/X11 Options:/ {print $2}')
         if [ -n "$_SYS_OPTIONS" ] && [ "$_SYS_OPTIONS" != "n/a" ]; then
             export XKB_DEFAULT_OPTIONS="$_SYS_OPTIONS"
         fi
-        unset _SYS_LCTL
     elif [ -f /etc/vconsole.conf ]; then
         _SYS_LAYOUT=$(grep -E '^KEYMAP=' /etc/vconsole.conf 2>/dev/null | cut -d= -f2 | tr -d '"')
         if [ -n "$_SYS_LAYOUT" ]; then
