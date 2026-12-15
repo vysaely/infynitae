@@ -1,7 +1,8 @@
 #%PAM-1.0
 auth        include     system-auth
-# the password store for apps (gnome-keyring) opens with your password; skipped when not installed
+# the password store for apps opens with your password; skipped when not installed or not running
 -auth       optional    pam_gnome_keyring.so
+-auth       optional    pam_exec.so expose_authtok quiet /usr/local/bin/infynitae-keyring pam-unlock
 account     include     system-auth
 password    include     system-auth
 session     include     system-auth

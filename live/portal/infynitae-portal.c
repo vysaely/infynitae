@@ -943,7 +943,6 @@ static void ss_method_call(GDBusConnection *connection, const gchar *sender,
                                                        G_BUS_NAME_WATCHER_FLAGS_NONE, NULL,
                                                        ss_sender_vanished, NULL, NULL);
         ss_inhibitors = g_list_prepend(ss_inhibitors, in);
-        g_print("[infynitae-portal] ScreenSaver: %s keeps the screens on (cookie %u)\n", app, in->cookie);
         g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", in->cookie));
     } else if (g_strcmp0(method_name, "UnInhibit") == 0) {
         guint32 cookie = 0;

@@ -300,6 +300,9 @@ if [ -x "$PORTAL_BIN" ] && [ "$_infy_portal_up" = false ]; then
                 && [ "$_infy_c" = "infynitae-porta" ]; then
                 exit 0
             fi
+            if [ -f "$PORTAL_LOG" ] && [ "$(wc -c < "$PORTAL_LOG" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+                mv -f "$PORTAL_LOG" "$PORTAL_LOG.old" 2>/dev/null || true
+            fi
             if command -v setpriv >/dev/null 2>&1; then
                 setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 9>&- &
             else
@@ -308,6 +311,9 @@ if [ -x "$PORTAL_BIN" ] && [ "$_infy_portal_up" = false ]; then
             echo $! > "$_infy_portal_pid" 2>/dev/null
         ) 9>"$_infy_portal_lock" 2>/dev/null
     else
+        if [ -f "$PORTAL_LOG" ] && [ "$(wc -c < "$PORTAL_LOG" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+            mv -f "$PORTAL_LOG" "$PORTAL_LOG.old" 2>/dev/null || true
+        fi
         if command -v setpriv >/dev/null 2>&1; then
             setpriv --no-new-privs --inh-caps=-all "$PORTAL_BIN" >> "$PORTAL_LOG" 2>&1 &
         else
