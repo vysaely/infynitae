@@ -140,11 +140,7 @@ impl Server {
         };
         if let Some(s) = sync {
             if !map.contains_key(s) && map.len() >= MAX_SYNC_IDS {
-                if let Some(oldest) = map
-                    .iter()
-                    .min_by_key(|(_, v)| **v)
-                    .map(|(k, _)| k.clone())
-                {
+                if let Some(oldest) = map.iter().min_by_key(|(_, v)| **v).map(|(k, _)| k.clone()) {
                     map.remove(&oldest);
                 }
             }
