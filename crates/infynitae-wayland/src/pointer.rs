@@ -268,19 +268,31 @@ impl WaylandState {
     /// with absolute motion withheld (CS2 menus, 2026-11-28, after #182 removed it). Nothing
     /// reaches the client: the constraint no longer exists.
     pub(crate) fn drop_constraints_smithay_destroyed(&mut self) {
+        let active = self.core.constraint().map(|c| c.surface);
+        let has_pending = !self.core.pending_constraints().is_empty();
+        if active.is_none() && !has_pending {
+            return;
+        }
+        let ptr = self.pointer_handle();
+        if !has_pending {
+            // Fast path (99% of gaming frames): single active lock/confinement, zero Vec alloc.
+            if let Some(surface) = active
+                && let Some(s) = self.registry.surface(surface)
+                && !with_pointer_constraint(s, &ptr, |c| c.is_some())
+            {
+                let _ = self.core.destroy_pointer_constraint(surface);
+            }
+            return;
+        }
         let mut surfaces = Vec::new();
-        if let Some(c) = self.core.constraint() {
-            surfaces.push(c.surface);
+        if let Some(surface) = active {
+            surfaces.push(surface);
         }
         for c in self.core.pending_constraints() {
             if !surfaces.contains(&c.surface) {
                 surfaces.push(c.surface);
             }
         }
-        if surfaces.is_empty() {
-            return;
-        }
-        let ptr = self.pointer_handle();
         for surface in surfaces {
             let Some(s) = self.registry.surface(surface) else {
                 continue;
