@@ -50,18 +50,19 @@ pub fn is_opaque(format: smithay::backend::allocator::Fourcc) -> bool {
     )
 }
 
-/// Whether any rectangle in a surface's opaque region covers the entire surface.
+/// Whether any `(x, y, w, h)` rectangle in a surface's opaque region covers `(0, 0, width, height)`.
 pub(crate) fn opaque_regions_cover_surface(
-    size: smithay::utils::Size<i32, smithay::utils::Logical>,
-    regions: &[smithay::utils::Rectangle<i32, smithay::utils::Logical>],
+    width: i32,
+    height: i32,
+    regions: impl IntoIterator<Item = (i32, i32, i32, i32)>,
 ) -> bool {
-    size.w > 0
-        && size.h > 0
-        && regions.iter().any(|r| {
-            r.loc.x <= 0
-                && r.loc.y <= 0
-                && i64::from(r.loc.x) + i64::from(r.size.w) >= i64::from(size.w)
-                && i64::from(r.loc.y) + i64::from(r.size.h) >= i64::from(size.h)
+    width > 0
+        && height > 0
+        && regions.into_iter().any(|(x, y, w, h)| {
+            x <= 0
+                && y <= 0
+                && i64::from(x) + i64::from(w) >= i64::from(width)
+                && i64::from(y) + i64::from(h) >= i64::from(height)
         })
 }
 
@@ -127,7 +128,13 @@ impl WaylandState {
             }
             let size = state.surface_size()?;
             let regions = state.opaque_regions()?;
-            Some(opaque_regions_cover_surface(size, regions))
+            Some(opaque_regions_cover_surface(
+                size.w,
+                size.h,
+                regions
+                    .iter()
+                    .map(|r| (r.loc.x, r.loc.y, r.size.w, r.size.h)),
+            ))
         })
         .unwrap_or(false)
     }
@@ -170,21 +177,16 @@ mod tests {
 
     #[test]
     fn opaque_region_must_cover_full_surface() {
-        use smithay::utils::{Logical, Rectangle, Size};
-        let full: Size<i32, Logical> = (1920, 1080).into();
-        let exact = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        let oversize = Rectangle::new((-10, -10).into(), (2000, 1200).into());
-        let partial = Rectangle::new((0, 0).into(), (1920, 1079).into());
-        let inset = Rectangle::new((1, 0).into(), (1919, 1080).into());
+        let exact = (0, 0, 1920, 1080);
+        let oversize = (-10, -10, 2000, 1200);
+        let partial = (0, 0, 1920, 1079);
+        let inset = (1, 0, 1919, 1080);
 
-        assert!(super::opaque_regions_cover_surface(full, &[exact]));
-        assert!(super::opaque_regions_cover_surface(full, &[oversize]));
-        assert!(!super::opaque_regions_cover_surface(full, &[partial]));
-        assert!(!super::opaque_regions_cover_surface(full, &[inset]));
-        assert!(!super::opaque_regions_cover_surface(full, &[]));
-        assert!(!super::opaque_regions_cover_surface(
-            (0, 1080).into(),
-            &[exact]
-        ));
+        assert!(super::opaque_regions_cover_surface(1920, 1080, [exact]));
+        assert!(super::opaque_regions_cover_surface(1920, 1080, [oversize]));
+        assert!(!super::opaque_regions_cover_surface(1920, 1080, [partial]));
+        assert!(!super::opaque_regions_cover_surface(1920, 1080, [inset]));
+        assert!(!super::opaque_regions_cover_surface(1920, 1080, []));
+        assert!(!super::opaque_regions_cover_surface(0, 1080, [exact]));
     }
 }
