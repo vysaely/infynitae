@@ -385,6 +385,7 @@ struct FrameSlot {
     output: output::OutputId,
     frame: render::ProjectionFrame,
     current: bool,
+    stage_gen: u64,
 }
 
 /// O's lattice reference `R_O` (OBJ-12, F-LATTICE-1 as amended by C12.F14) and the `k_O` and
@@ -2109,10 +2110,16 @@ impl Core {
         let reference = false;
         #[cfg(test)]
         let reference = self.scale_reference;
+        let element_move = matches!(
+            self.input.interaction,
+            input::interaction::Interaction::ElementMove { pan: None, .. }
+        );
         let full = reference
-            || self
-                .scale_sweep
-                .needs_full_pass(continuous_kind.is_some(), is_client_response);
+            || self.scale_sweep.needs_full_pass(
+                continuous_kind.is_some(),
+                is_client_response,
+                element_move,
+            );
         let mapped = |e| self.stage.state(e) == Some(stage::Lifecycle::Mapped);
         // an output change touches every element; otherwise the marks say which elements this
         // batch's stimulus touched (C12.F13). A full re-evaluation asked for by a device limit or
@@ -2127,6 +2134,7 @@ impl Core {
             visit.retain(|&e| mapped(e));
         }
         let mut closed = false;
+        let mut any_held = false;
         #[cfg(test)]
         if full {
             self.scale_passes.0 += 1;
@@ -2224,8 +2232,9 @@ impl Core {
                 });
             }
             closed |= !scale_state.epoch.open;
+            any_held |= scale_state.presentation_hold || scale_state.epoch.open;
         }
-        self.scale_sweep.evaluated(full, closed, visit);
+        self.scale_sweep.evaluated(full, closed, any_held, visit);
         fx
     }
 
@@ -2345,14 +2354,19 @@ impl Core {
                         entries: Vec::new(),
                     },
                     current: false,
+                    stage_gen: 0,
                 });
                 self.frames.len() - 1
             }
         };
         let stage = &self.stage;
+        let stage_gen = stage.render_generation();
         let slot = &mut self.frames[i];
-        slot.frame.rebuild(view, stage);
-        slot.current = true;
+        if !slot.current || slot.frame.view != view || slot.stage_gen != stage_gen {
+            slot.frame.rebuild(view, stage);
+            slot.current = true;
+            slot.stage_gen = stage_gen;
+        }
         Ok(&self.frames[i].frame)
     }
 
@@ -2389,19 +2403,25 @@ impl Core {
     }
 
     /// Routes an output logical point `(output, p)` through `output`'s layer surfaces and
-    /// `ProjectionFrame` (F-HIT-1, F-UNPROJECT-1), returning the hit target (if any) and the
-    /// Canvas position (or layer-local position when `origin` is `(0, 0)`). Shared by the seat
-    /// pointer and tablet tools.
-    pub fn route_point(
+    /// `ProjectionFrame` (F-HIT-1, F-UNPROJECT-1), returning
+    /// `(target, location, hovered_element, over_above_layer)`.
+    /// `hovered_element` is `Some(element)` only when a canvas window is under the pointer;
+    /// `over_above_layer` is `true` only when an overlay/top layer (not background/bottom) was hit.
+    pub(crate) fn route_point_with_element(
         &mut self,
         output: output::OutputId,
         p: (f64, f64),
-    ) -> Option<(Option<protocol::PointerTarget>, geom::CanvasPos)> {
+    ) -> Option<(
+        Option<protocol::PointerTarget>,
+        geom::CanvasPos,
+        Option<stage::ElementId>,
+        bool,
+    )> {
         let pt = geom::OutputLogicalPoint { x: p.0, y: p.1 };
         // L3: overlay and top surfaces first, then the Canvas, then bottom and background. A layer
         // surface's events are in its own surface-local frame: origin 0, the location the position
         // in it, so no camera zoom ever scales them.
-        let layer_target = |h: layer::LayerHit| {
+        let layer_target = |h: layer::LayerHit, above: bool| {
             (
                 Some(protocol::PointerTarget {
                     surface: h.surface,
@@ -2411,17 +2431,19 @@ impl Core {
                     x: h.local.x,
                     y: h.local.y,
                 },
+                None,
+                above,
             )
         };
         if let Some(h) = self.layer_hit(output, p, true) {
-            return Some(layer_target(h));
+            return Some(layer_target(h, true));
         }
         let hit = self.hit_test(output, pt);
         let view = self.current_frame(output)?.view;
         if hit.is_none()
             && let Some(h) = self.layer_hit(output, p, false)
         {
-            return Some(layer_target(h));
+            return Some(layer_target(h, false));
         }
         Some(match hit {
             Some(h) => (
@@ -2433,9 +2455,24 @@ impl Core {
                     x: h.origin.x * geom::Q16_ONE + h.local.x,
                     y: h.origin.y * geom::Q16_ONE + h.local.y,
                 },
+                Some(h.element),
+                false,
             ),
-            None => (None, view.unproject(pt)),
+            None => (None, view.unproject(pt), None, false),
         })
+    }
+
+    /// Routes an output logical point `(output, p)` through `output`'s layer surfaces and
+    /// `ProjectionFrame` (F-HIT-1, F-UNPROJECT-1), returning the hit target (if any) and the
+    /// Canvas position (or layer-local position when `origin` is `(0, 0)`). Shared by the seat
+    /// pointer and tablet tools.
+    pub fn route_point(
+        &mut self,
+        output: output::OutputId,
+        p: (f64, f64),
+    ) -> Option<(Option<protocol::PointerTarget>, geom::CanvasPos)> {
+        self.route_point_with_element(output, p)
+            .map(|(t, pos, _, _)| (t, pos))
     }
 
     /// Unprojects `p` (output logical px) through `output`'s view into Canvas coordinates (or

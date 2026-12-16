@@ -87,30 +87,27 @@ impl Core {
                         p: cur_p,
                     } = self.pointer
                 {
-                    // over a panel or overlay no window is under the pointer: coming back to the
-                    // window counts as a crossing again (finding 2)
-                    if self.layer_hit(cur_o, cur_p, true).is_some() {
-                        self.hover_seen = None;
-                    } else {
-                        let pt = crate::geom::OutputLogicalPoint {
-                            x: cur_p.0,
-                            y: cur_p.1,
-                        };
-                        // only a crossing moves the focus, not every motion: Super+Tab's window
-                        // stays when the mouse is nudged (owner, 2026-11-01)
-                        let under = self.hit_test(cur_o, pt).map(|hit| hit.element);
-                        if under != self.hover_seen {
+                    // Single pass: route once for both hover-focus and motion delivery.
+                    if let Some((target, location, under, over_above_layer)) =
+                        self.route_point_with_element(cur_o, cur_p)
+                    {
+                        // over a panel or overlay no window is under the pointer: coming back
+                        // counts as a crossing again (finding 2)
+                        if over_above_layer {
+                            self.hover_seen = None;
+                        } else if under != self.hover_seen {
                             self.hover_seen = under;
-                            let target = self.focus.target();
+                            let focus_target = self.focus.target();
                             // a clicked panel holding the keyboard gives it back when the pointer
                             // crosses into a window, also the one focused before it (finding 2)
-                            let takes_back_from_panel =
-                                under.is_some() && under == target && self.focus.layer_on_demand();
-                            if under.is_some() && under != target
+                            let takes_back_from_panel = under.is_some()
+                                && under == focus_target
+                                && self.focus.layer_on_demand();
+                            if under.is_some() && under != focus_target
                                 || takes_back_from_panel
                                 || under.is_none()
                                     && self.focus_follows_mouse_strict
-                                    && target.is_some()
+                                    && focus_target.is_some()
                             {
                                 out.extend(self.focus.hover_focus(under, time_us));
                                 // a pointer lock or confine the newly focused window asked for
@@ -118,6 +115,21 @@ impl Core {
                                 out.extend(self.reconcile_constraints());
                             }
                         }
+                        out.extend([
+                            Effect::PointerMotion {
+                                target,
+                                location,
+                                time_ms: ms(time_us),
+                            },
+                            Effect::PointerRelative {
+                                target,
+                                delta,
+                                delta_unaccel,
+                                time_us,
+                            },
+                            Effect::PointerFrame,
+                        ]);
+                        return;
                     }
                 }
                 self.routed_motion(delta, delta_unaccel, time_us, out);
