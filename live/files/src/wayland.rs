@@ -105,6 +105,7 @@ struct App {
     scale_120: u32,
     configured: bool,
     dirty: bool,
+    frame_pending: bool,
 
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -119,6 +120,7 @@ struct App {
 
     modifiers: Modifiers,
     hover_pos: Option<(f64, f64)>,
+    last_hover_rect: Option<ui::Rect>,
     tooltip: ui::TooltipTimer,
     last_click: Option<LastClick>,
     hits: LayoutHits,
@@ -256,6 +258,7 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
         scale_120: 120,
         configured: false,
         dirty: true,
+        frame_pending: false,
         seat,
         keyboard: None,
         pointer: None,
@@ -268,6 +271,7 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
         last_cursor: None,
         modifiers: Modifiers::default(),
         hover_pos: None,
+        last_hover_rect: None,
         tooltip: ui::TooltipTimer::default(),
         last_click: None,
         hits: LayoutHits::default(),
@@ -287,7 +291,7 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
         if app.tooltip.poll(Instant::now()) {
             app.dirty = true;
         }
-        if app.configured && app.dirty {
+        if app.configured && app.dirty && !app.frame_pending {
             app.draw();
         }
         let timeout = app.tooltip.remaining(Instant::now());
@@ -442,16 +446,22 @@ impl App {
 
         let sx = phys_w as f64 / lw as f64;
         let sy = phys_h as f64 / lh as f64;
+        let need = (stride as usize) * (phys_h as usize);
+        if canvas.len() < need {
+            return;
+        }
+        canvas[..need].fill(0);
 
         let hits = {
-            let tmp = vec![0u8; (stride as usize) * (phys_h as usize)];
-            let Ok(mut surf) = cairo::ImageSurface::create_for_data(
-                tmp,
-                cairo::Format::ARgb32,
-                phys_w as i32,
-                phys_h as i32,
-                stride,
-            ) else {
+            let Ok(surf) = (unsafe {
+                cairo::ImageSurface::create_for_data_unsafe(
+                    canvas.as_mut_ptr(),
+                    cairo::Format::ARgb32,
+                    phys_w as i32,
+                    phys_h as i32,
+                    stride,
+                )
+            }) else {
                 return;
             };
             let hits = {
@@ -475,13 +485,13 @@ impl App {
                 hits
             };
             surf.flush();
-            if let Ok(data) = surf.data() {
-                let n = canvas.len().min(data.len());
-                canvas[..n].copy_from_slice(&data[..n]);
-            }
             hits
         };
         self.hits = hits;
+        self.last_hover_rect = self
+            .hover_pos
+            .and_then(|(x, y)| self.hits.hit_test(x, y))
+            .map(|h| h.rect);
 
         let wl_surf = self.window.wl_surface();
         if let Some(ref vp) = self.viewport {
@@ -491,6 +501,8 @@ impl App {
         }
         wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
         if buffer.attach_to(wl_surf).is_ok() {
+            wl_surf.frame(&self.qh, wl_surf.clone());
+            self.frame_pending = true;
             wl_surf.commit();
         }
         self.dirty = false;
@@ -941,6 +953,7 @@ impl CompositorHandler for App {
         _surface: &wl_surface::WlSurface,
         _time: u32,
     ) {
+        self.frame_pending = false;
     }
 
     fn surface_enter(
@@ -1000,6 +1013,7 @@ impl WindowHandler for App {
         self.width = new_w;
         self.height = new_h;
         self.configured = true;
+        self.frame_pending = false;
         self.dirty = true;
     }
 }
@@ -1166,11 +1180,16 @@ impl PointerHandler for App {
                 PointerEventKind::Enter { serial } => {
                     self.pointer_enter_serial = serial;
                     self.hover_pos = Some(ev.position);
+                    self.last_hover_rect = self
+                        .hits
+                        .hit_test(ev.position.0, ev.position.1)
+                        .map(|h| h.rect);
                     self.update_cursor();
                     self.dirty = true;
                 }
                 PointerEventKind::Leave { .. } => {
                     self.hover_pos = None;
+                    self.last_hover_rect = None;
                     self.last_cursor = None;
                     self.tooltip.clear();
                     if let Some(menu) = self.state.context_menu.as_mut() {
@@ -1181,24 +1200,28 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover_pos = Some(ev.position);
+                    let hit = self.hits.hit_test(ev.position.0, ev.position.1);
+                    let new_hover_rect = hit.map(|h| h.rect);
+                    let mut changed = new_hover_rect != self.last_hover_rect;
+                    self.last_hover_rect = new_hover_rect;
+                    let tip_was_visible = self.tooltip.visible().is_some();
                     if let Some(menu) = self.state.context_menu.as_mut() {
+                        let prev_hov = menu.hovered;
+                        let prev_sel = menu.selected;
                         menu.selected = None;
-                        menu.hovered = match self
-                            .hits
-                            .hit_test(ev.position.0, ev.position.1)
-                            .map(|h| &h.action)
-                        {
+                        menu.hovered = match hit.map(|h| &h.action) {
                             Some(HitAction::ContextItem(idx, _)) => Some(*idx),
                             _ => None,
                         };
+                        if menu.hovered != prev_hov || menu.selected != prev_sel {
+                            changed = true;
+                        }
                         self.tooltip.clear();
                     } else if self.state.open_menu.is_some() {
+                        let prev_hov = self.state.open_menu_hovered;
+                        let prev_sel = self.state.open_menu_selected;
                         self.state.open_menu_selected = None;
-                        self.state.open_menu_hovered = match self
-                            .hits
-                            .hit_test(ev.position.0, ev.position.1)
-                            .map(|h| &h.action)
-                        {
+                        self.state.open_menu_hovered = match hit.map(|h| &h.action) {
                             Some(HitAction::FilterItem(idx)) => Some(*idx),
                             Some(HitAction::ChoiceMenuItem(ci, opt_id)) => self
                                 .state
@@ -1207,6 +1230,11 @@ impl PointerHandler for App {
                                 .and_then(|c| c.options.iter().position(|o| &o.id == opt_id)),
                             _ => None,
                         };
+                        if self.state.open_menu_hovered != prev_hov
+                            || self.state.open_menu_selected != prev_sel
+                        {
+                            changed = true;
+                        }
                         self.tooltip.clear();
                     } else {
                         let tip = self
@@ -1218,8 +1246,13 @@ impl PointerHandler for App {
                             .copied();
                         self.tooltip.hover(tip, Instant::now());
                     }
+                    if self.tooltip.visible().is_some() != tip_was_visible {
+                        changed = true;
+                    }
                     self.update_cursor();
-                    self.dirty = true;
+                    if changed {
+                        self.dirty = true;
+                    }
                 }
                 PointerEventKind::Press { button, serial, .. } => {
                     self.hover_pos = Some(ev.position);
