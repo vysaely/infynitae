@@ -500,7 +500,7 @@ impl PaneState {
 
     pub fn rebuild_visible(&mut self) {
         let q = self.search_input.as_str().trim().to_ascii_lowercase();
-        let prev_selected_paths: Vec<PathBuf> = self
+        let prev_selected_paths: std::collections::HashSet<PathBuf> = self
             .selected
             .iter()
             .filter_map(|&vi| self.visible_entry(vi))
@@ -529,10 +529,12 @@ impl PaneState {
         }
 
         self.selected.clear();
-        for (vi, &ri) in self.visible.iter().enumerate() {
-            if let Some(entry) = self.active_entries().get(ri) {
-                if prev_selected_paths.contains(&entry.path) {
-                    self.selected.insert(vi);
+        if !prev_selected_paths.is_empty() {
+            for (vi, &ri) in self.visible.iter().enumerate() {
+                if let Some(entry) = self.active_entries().get(ri) {
+                    if prev_selected_paths.contains(&entry.path) {
+                        self.selected.insert(vi);
+                    }
                 }
             }
         }

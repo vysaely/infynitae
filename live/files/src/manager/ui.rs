@@ -1928,43 +1928,50 @@ fn draw_pane(
             let thumb_box_y = tile_r.y + 8.0;
 
             let mut drew_thumb = false;
-            if !entry.is_dir {
-                let mime = state.mime_db.guess_mime(&entry.display_name);
-                if state.mime_db.is_previewable_image(&mime) {
-                    let mtime = entry.modified_secs.unwrap_or(0);
-                    match state.thumbs.peek(&entry.path, mtime) {
-                        Some(Some(thumb)) if thumb.width > 0 && thumb.height > 0 => {
-                            let stride = (thumb.width as i32) * 4;
-                            if let Ok(surf) = cairo::ImageSurface::create_for_data(
-                                thumb.bgra.clone(),
+            if !entry.is_dir && state.mime_db.is_previewable_image(&entry.mime) {
+                let mtime = entry.modified_secs.unwrap_or(0);
+                match state.thumbs.peek(&entry.path, mtime) {
+                    Some(Some(thumb))
+                        if thumb.width > 0
+                            && thumb.height > 0
+                            && thumb.bgra.len()
+                                >= (thumb.width as usize) * (thumb.height as usize) * 4 =>
+                    {
+                        let stride = (thumb.width as i32) * 4;
+                        // SAFETY: `thumb.bgra` stays borrowed and immutable for the lifetime of `surf`,
+                        // and Cairo only reads from `surf` as a paint source before `surf` is dropped.
+                        if let Ok(surf) = unsafe {
+                            cairo::ImageSurface::create_for_data_unsafe(
+                                thumb.bgra.as_ptr() as *mut u8,
                                 cairo::Format::ARgb32,
                                 thumb.width as i32,
                                 thumb.height as i32,
                                 stride,
-                            ) {
-                                let scale = (thumb_box_w / thumb.width as f64)
-                                    .min(thumb_box_h / thumb.height as f64)
-                                    .min(1.0);
-                                let dw = thumb.width as f64 * scale;
-                                let dh = thumb.height as f64 * scale;
-                                let ix = thumb_box_x + (thumb_box_w - dw) * 0.5;
-                                let iy = thumb_box_y + (thumb_box_h - dh) * 0.5;
-                                let _ = cr.save();
-                                draw::round_rect(cr, ix, iy, dw, dh, look.small_radius.min(4.0));
-                                cr.clip();
-                                cr.translate(ix, iy);
-                                cr.scale(scale, scale);
-                                let _ = cr.set_source_surface(&surf, 0.0, 0.0);
-                                let _ = cr.paint_with_alpha(row_alpha);
-                                let _ = cr.restore();
-                                drew_thumb = true;
-                            }
+                            )
+                        } {
+                            let scale = (thumb_box_w / thumb.width as f64)
+                                .min(thumb_box_h / thumb.height as f64)
+                                .min(1.0);
+                            let dw = thumb.width as f64 * scale;
+                            let dh = thumb.height as f64 * scale;
+                            let ix = thumb_box_x + (thumb_box_w - dw) * 0.5;
+                            let iy = thumb_box_y + (thumb_box_h - dh) * 0.5;
+                            let _ = cr.save();
+                            draw::round_rect(cr, ix, iy, dw, dh, look.small_radius.min(4.0));
+                            cr.clip();
+                            cr.translate(ix, iy);
+                            cr.scale(scale, scale);
+                            let _ = cr.set_source_surface(&surf, 0.0, 0.0);
+                            let _ = cr.paint_with_alpha(row_alpha);
+                            let _ = cr.restore();
+                            drop(surf);
+                            drew_thumb = true;
                         }
-                        None => {
-                            hits.missing_thumbs.push((entry.path.clone(), mtime));
-                        }
-                        _ => {}
                     }
+                    None => {
+                        hits.missing_thumbs.push((entry.path.clone(), mtime));
+                    }
+                    _ => {}
                 }
             }
 
