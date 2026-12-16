@@ -29,6 +29,9 @@
 #define OBJECT_PATH "/org/freedesktop/portal/desktop"
 #define INTERFACE_NAME "org.freedesktop.impl.portal.GlobalShortcuts"
 
+#define MAX_GS_SESSIONS 64
+#define MAX_GS_SHORTCUTS 128
+
 #define PORTAL_MOD_SHIFT (1 << 0)
 #define PORTAL_MOD_CTRL  (1 << 1)
 #define PORTAL_MOD_ALT   (1 << 2)
@@ -531,6 +534,11 @@ static void handle_method_call(GDBusConnection *connection,
                                GVariant *parameters,
                                GDBusMethodInvocation *invocation,
                                gpointer user_data) {
+    if (!from_portal(connection, sender)) {
+        g_dbus_method_invocation_return_dbus_error(invocation, "org.freedesktop.DBus.Error.AccessDenied",
+                                                   "only xdg-desktop-portal may call this");
+        return;
+    }
     if (g_strcmp0(interface_name, INTERFACE_NAME) == 0) {
         if (g_strcmp0(method_name, "CreateSession") == 0) {
             const gchar *handle = NULL;
@@ -541,6 +549,13 @@ static void handle_method_call(GDBusConnection *connection,
 
             SessionEntry *sess = find_session(session_handle);
             if (!sess) {
+                if (g_list_length(sessions) >= MAX_GS_SESSIONS) {
+                    if (options) g_variant_unref(options);
+                    g_dbus_method_invocation_return_dbus_error(
+                        invocation, "org.freedesktop.DBus.Error.LimitsExceeded",
+                        "too many global shortcut sessions");
+                    return;
+                }
                 sess = g_new0(SessionEntry, 1);
                 sess->session_handle = g_strdup(session_handle);
                 sess->app_id = g_strdup(app_id);
@@ -580,6 +595,14 @@ static void handle_method_call(GDBusConnection *connection,
 
             SessionEntry *sess = find_session(session_handle);
             if (!sess) {
+                if (g_list_length(sessions) >= MAX_GS_SESSIONS) {
+                    if (shortcuts_v) g_variant_unref(shortcuts_v);
+                    if (options) g_variant_unref(options);
+                    g_dbus_method_invocation_return_dbus_error(
+                        invocation, "org.freedesktop.DBus.Error.LimitsExceeded",
+                        "too many global shortcut sessions");
+                    return;
+                }
                 sess = g_new0(SessionEntry, 1);
                 sess->session_handle = g_strdup(session_handle);
                 sess->app_id = g_strdup("unknown");
@@ -597,8 +620,14 @@ static void handle_method_call(GDBusConnection *connection,
             g_variant_iter_init(&iter, shortcuts_v);
             const gchar *sc_id = NULL;
             GVariant *sc_opts = NULL;
+            guint bound_count = 0;
 
             while (g_variant_iter_next(&iter, "(&s@a{sv})", &sc_id, &sc_opts)) {
+                if (bound_count >= MAX_GS_SHORTCUTS) {
+                    g_variant_unref(sc_opts);
+                    break;
+                }
+                bound_count++;
                 ShortcutEntry *sc = g_new0(ShortcutEntry, 1);
                 sc->id = g_strdup(sc_id);
 
@@ -837,6 +866,8 @@ static void setup_socket_listener(void) {
  * idle-inhibit protocol instead.
  */
 #define SS_BUS_NAME "org.freedesktop.ScreenSaver"
+#define MAX_SS_INHIBITORS 64
+#define MAX_SS_PER_SENDER 16
 
 typedef struct {
     guint32 cookie;
@@ -901,7 +932,7 @@ static int ss_logind_inhibit(const char *who, const char *why) {
         system, "org.freedesktop.login1", "/org/freedesktop/login1",
         "org.freedesktop.login1.Manager", "Inhibit",
         g_variant_new("(ssss)", "idle", who, why, "block"), G_VARIANT_TYPE("(h)"),
-        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &fds, NULL, &err);
+        G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &fds, NULL, &err);
     g_object_unref(system);
     if (!reply) {
         g_printerr("[infynitae-portal] ScreenSaver: logind refused: %s\n", err ? err->message : "?");
@@ -924,6 +955,18 @@ static void ss_method_call(GDBusConnection *connection, const gchar *sender,
     (void)interface_name;
     (void)user_data;
     if (g_strcmp0(method_name, "Inhibit") == 0) {
+        guint total = 0, from_sender = 0;
+        for (GList *l = ss_inhibitors; l; l = l->next) {
+            SsInhibitor *in = l->data;
+            total++;
+            if (g_strcmp0(in->sender, sender) == 0) from_sender++;
+        }
+        if (total >= MAX_SS_INHIBITORS || from_sender >= MAX_SS_PER_SENDER) {
+            g_dbus_method_invocation_return_dbus_error(
+                invocation, "org.freedesktop.DBus.Error.LimitsExceeded",
+                "too many active idle inhibitors");
+            return;
+        }
         const char *app = NULL, *reason = NULL;
         g_variant_get(parameters, "(&s&s)", &app, &reason);
         char *who = g_strdup_printf("%s (ScreenSaver)", (app && *app) ? app : sender);

@@ -20,6 +20,7 @@ use zbus::{OwnedVariant, Variant};
 
 pub const NAME: &str = "org.freedesktop.Notifications";
 pub const PATH: &str = "/org/freedesktop/Notifications";
+const MAX_SYNC_IDS: usize = 256;
 
 struct Server {
     tx: Sender<Incoming>,
@@ -138,6 +139,11 @@ impl Server {
             }
         };
         if let Some(s) = sync {
+            if !map.contains_key(s) && map.len() >= MAX_SYNC_IDS {
+                if let Some(oldest) = map.iter().min_by_key(|(_, v)| **v).map(|(k, _)| k.clone()) {
+                    map.remove(&oldest);
+                }
+            }
             map.insert(s.to_string(), id);
         }
         id
@@ -395,5 +401,23 @@ mod tests {
         assert_eq!(s.id_for(0, Some("volume")), 2, "the same tag, the same id");
         assert_eq!(s.id_for(9, None), 9, "replaces_id wins");
         assert_eq!(s.id_for(0, None), 3);
+    }
+
+    #[test]
+    fn sync_ids_map_is_bounded() {
+        let (tx, _rx) = smithay_client_toolkit::reexports::calloop::channel::channel();
+        let s = Server {
+            tx,
+            next: AtomicU32::new(1),
+            sync_ids: Mutex::new(HashMap::new()),
+        };
+        for i in 0..(MAX_SYNC_IDS + 20) {
+            let tag = format!("tag-{i}");
+            let _ = s.id_for(0, Some(&tag));
+        }
+        let map = s.sync_ids.lock().unwrap();
+        assert_eq!(map.len(), MAX_SYNC_IDS);
+        assert!(!map.contains_key("tag-0"), "oldest tag evicted");
+        assert!(map.contains_key(&format!("tag-{}", MAX_SYNC_IDS + 19)));
     }
 }

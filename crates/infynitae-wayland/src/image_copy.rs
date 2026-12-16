@@ -426,7 +426,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, FrameData> for WaylandState {
                         s.output_name(output_id)
                     ),
                 });
-                crate::lock_unpoisoned(&state.screencopy.pending).push(PendingFrame {
+                state.screencopy.enqueue_pending(PendingFrame {
                     frame: CaptureFrame::Ext(frame.clone()),
                     output_id,
                     buffer,

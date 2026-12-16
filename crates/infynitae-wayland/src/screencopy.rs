@@ -25,6 +25,9 @@ use crate::WaylandState;
 /// Cap on capture requests parked on an unchanged screen so a buggy client cannot leak unboundedly.
 pub const MAX_WAITING_FRAMES: usize = 64;
 
+/// Cap on queued capture requests awaiting the next render so a spamming client cannot exhaust memory.
+pub const MAX_PENDING_FRAMES: usize = 64;
+
 /// Who a capture is for, across its frames: an ext-image-copy session, or a wlr-screencopy
 /// client capturing one output (and region) with damage.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -210,6 +213,17 @@ impl ScreencopyState {
         }
     }
 
+    /// Queues a capture request for the next render, failing it immediately if [`MAX_PENDING_FRAMES`]
+    /// are already queued.
+    pub fn enqueue_pending(&self, frame: PendingFrame) {
+        let mut pending = crate::lock_unpoisoned(&self.pending);
+        if pending.len() < MAX_PENDING_FRAMES {
+            pending.push(frame);
+        } else {
+            frame.fail_stopped();
+        }
+    }
+
     /// The screen `output_id` redraws: its waiting captures look again.
     pub fn wake_waiting(&self, output_id: OutputId) {
         let mut waiting = crate::lock_unpoisoned(&self.waiting);
@@ -217,7 +231,12 @@ impl ScreencopyState {
         let mut i = 0;
         while i < waiting.len() {
             if waiting[i].output_id == output_id {
-                pending.push(waiting.swap_remove(i));
+                let frame = waiting.swap_remove(i);
+                if pending.len() < MAX_PENDING_FRAMES {
+                    pending.push(frame);
+                } else {
+                    frame.fail_stopped();
+                }
             } else {
                 i += 1;
             }
@@ -495,7 +514,7 @@ fn queue_copy(
         format!("screen {} (wlr-screencopy)", s.output_name(output_id))
     });
     let consumer = with_damage.then(|| Consumer::Client(client.id(), output_id, data.region));
-    crate::lock_unpoisoned(&state.screencopy.pending).push(PendingFrame {
+    state.screencopy.enqueue_pending(PendingFrame {
         frame: CaptureFrame::Wlr(frame.clone()),
         output_id,
         buffer,
