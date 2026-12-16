@@ -1415,16 +1415,21 @@ pub(crate) fn draw_preview_content(cr: &Context, look: &Look, preview: &PreviewC
         } => {
             let box_h = 132.0;
             draw_preview_box_frame(cr, look, x, y, cw, box_h);
-            if image.thumb_w > 0 && image.thumb_h > 0 {
+            if image.thumb_w > 0
+                && image.thumb_h > 0
+                && image.bgra.len() >= (image.thumb_w as usize) * (image.thumb_h as usize) * 4
+            {
                 let stride = (image.thumb_w as i32) * 4;
-                let data = image.bgra.clone();
-                if let Ok(surf) = cairo::ImageSurface::create_for_data(
-                    data,
-                    cairo::Format::ARgb32,
-                    image.thumb_w as i32,
-                    image.thumb_h as i32,
-                    stride,
-                ) {
+                // SAFETY: `image.bgra` stays borrowed and immutable for the lifetime of `surf`.
+                if let Ok(surf) = unsafe {
+                    cairo::ImageSurface::create_for_data_unsafe(
+                        image.bgra.as_ptr() as *mut u8,
+                        cairo::Format::ARgb32,
+                        image.thumb_w as i32,
+                        image.thumb_h as i32,
+                        stride,
+                    )
+                } {
                     let inner_w = cw - 4.0;
                     let inner_h = box_h - 4.0;
                     let scale = (inner_w / image.thumb_w as f64)

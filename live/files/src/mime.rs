@@ -15,14 +15,29 @@ struct GlobRule {
 
 #[derive(Clone, Debug, Default)]
 pub struct MimeDb {
-    /// Exact suffix map (e.g. "png" -> (weight, "image/png")) for O(1) common lookups.
+    /// Case-insensitive single-extension map (e.g. "png" -> (weight, "image/png")).
     ext_map: HashMap<String, (u32, String)>,
-    /// General glob rules (compound suffixes like `*.tar.gz`, wildcards, or case-sensitive globs).
+    /// Case-sensitive single-extension map (e.g. "C" -> (weight, "text/x-c++src")).
+    ext_cs_map: HashMap<String, (u32, String)>,
+    /// Case-insensitive compound-extension map (e.g. "tar.gz" -> (weight, "application/x-compressed-tar")).
+    multi_ext_map: HashMap<String, (u32, String)>,
+    /// Case-insensitive exact filename map (e.g. "makefile" -> (weight, "text/x-makefile")).
+    exact_ci_map: HashMap<String, (u32, String)>,
+    /// Case-sensitive exact filename map (e.g. "Makefile" -> (weight, "text/x-makefile")).
+    exact_cs_map: HashMap<String, (u32, String)>,
+    /// Remaining general wildcard/char-class glob rules (pre-lowercased when `!case_sensitive`).
     complex_globs: Vec<GlobRule>,
     /// Alias -> canonical MIME type.
     aliases: HashMap<String, String>,
     /// Child MIME -> parent MIME types (from `/usr/share/mime/subclasses`).
     subclasses: HashMap<String, Vec<String>>,
+}
+
+fn insert_best(map: &mut HashMap<String, (u32, String)>, key: String, weight: u32, mime: String) {
+    let replace = map.get(&key).is_none_or(|(old_w, _)| weight > *old_w);
+    if replace {
+        map.insert(key, (weight, mime));
+    }
 }
 
 impl MimeDb {
@@ -82,26 +97,52 @@ impl MimeDb {
             let case_sensitive = flags.split(',').any(|f| f == "cs");
             let mime_lower = mime.to_ascii_lowercase();
 
-            if !case_sensitive {
-                if let Some(ext) = pat.strip_prefix("*.") {
-                    if !ext.is_empty() && !ext.contains(['*', '?', '[', ']', '.']) {
-                        let key = ext.to_ascii_lowercase();
-                        let replace = db
-                            .ext_map
-                            .get(&key)
-                            .is_none_or(|(old_w, _)| weight > *old_w);
-                        if replace {
-                            db.ext_map.insert(key, (weight, mime_lower));
+            if let Some(ext) = pat.strip_prefix("*.") {
+                if !ext.is_empty() && !ext.contains(['*', '?', '[', ']']) {
+                    if !ext.contains('.') {
+                        if case_sensitive {
+                            insert_best(&mut db.ext_cs_map, ext.to_string(), weight, mime_lower);
+                        } else {
+                            insert_best(
+                                &mut db.ext_map,
+                                ext.to_ascii_lowercase(),
+                                weight,
+                                mime_lower,
+                            );
                         }
+                        continue;
+                    } else if !case_sensitive {
+                        insert_best(
+                            &mut db.multi_ext_map,
+                            ext.to_ascii_lowercase(),
+                            weight,
+                            mime_lower,
+                        );
                         continue;
                     }
                 }
+            } else if !pat.contains(['*', '?', '[', ']']) {
+                if case_sensitive {
+                    insert_best(&mut db.exact_cs_map, pat.to_string(), weight, mime_lower);
+                } else {
+                    insert_best(
+                        &mut db.exact_ci_map,
+                        pat.to_ascii_lowercase(),
+                        weight,
+                        mime_lower,
+                    );
+                }
+                continue;
             }
 
             db.complex_globs.push(GlobRule {
                 weight,
                 mime: mime_lower,
-                pattern: pat.to_string(),
+                pattern: if case_sensitive {
+                    pat.to_string()
+                } else {
+                    pat.to_ascii_lowercase()
+                },
                 case_sensitive,
             });
         }
@@ -122,29 +163,73 @@ impl MimeDb {
     /// Guesses a file's MIME type from its filename using `globs2`, with built-in common
     /// fallbacks when `/usr/share/mime/globs2` is absent in minimal test environments.
     pub fn guess_mime(&self, filename: &str) -> String {
+        #[inline]
+        fn consider<'a>(
+            best: &mut Option<(u32, usize, &'a str)>,
+            w: u32,
+            pat_len: usize,
+            mime: &'a str,
+        ) {
+            if best.is_none_or(|b| (w, pat_len) > (b.0, b.1)) {
+                *best = Some((w, pat_len, mime));
+            }
+        }
+
         let lower = filename.to_ascii_lowercase();
         let mut best: Option<(u32, usize, &str)> = None;
 
-        for rule in &self.complex_globs {
-            let matched = if rule.case_sensitive {
-                glob_match(&rule.pattern, filename)
-            } else {
-                glob_match(&rule.pattern.to_ascii_lowercase(), &lower)
-            };
-            if matched {
-                let score = (rule.weight, rule.pattern.len(), rule.mime.as_str());
-                if best.is_none_or(|b| (score.0, score.1) > (b.0, b.1)) {
-                    best = Some(score);
+        if let Some((w, mime)) = self.exact_cs_map.get(filename) {
+            consider(&mut best, *w, filename.len(), mime.as_str());
+        }
+        if let Some((w, mime)) = self.exact_ci_map.get(&lower) {
+            consider(&mut best, *w, lower.len(), mime.as_str());
+        }
+
+        if let Some((_, ext_cs)) = filename.rsplit_once('.') {
+            if let Some((w, mime)) = self.ext_cs_map.get(ext_cs) {
+                consider(&mut best, *w, ext_cs.len() + 2, mime.as_str());
+            }
+        }
+        if let Some((_, ext)) = lower.rsplit_once('.') {
+            if let Some((w, mime)) = self.ext_map.get(ext) {
+                consider(&mut best, *w, ext.len() + 2, mime.as_str());
+            }
+        }
+        if !self.multi_ext_map.is_empty() {
+            // Check compound suffixes like `*.tar.gz` at each dot before the last dot.
+            let bytes = lower.as_bytes();
+            let last_dot = bytes.iter().rposition(|&b| b == b'.');
+            if let Some(ld) = last_dot {
+                for (idx, &b) in bytes[..ld].iter().enumerate() {
+                    if b == b'.' {
+                        let suffix = &lower[idx + 1..];
+                        if let Some((w, mime)) = self.multi_ext_map.get(suffix) {
+                            consider(&mut best, *w, suffix.len() + 2, mime.as_str());
+                        }
+                    }
                 }
             }
         }
 
-        if let Some((_, ext)) = lower.rsplit_once('.') {
-            if let Some((w, mime)) = self.ext_map.get(ext) {
-                let pat_len = ext.len() + 2;
-                if best.is_none_or(|b| (*w, pat_len) > (b.0, b.1)) {
-                    best = Some((*w, pat_len, mime.as_str()));
+        for rule in &self.complex_globs {
+            // Sorted by (weight DESC, pattern.len() DESC): once a rule cannot beat `best`, stop.
+            if let Some((bw, bl, _)) = best {
+                if rule.weight < bw || (rule.weight == bw && rule.pattern.len() <= bl) {
+                    break;
                 }
+            }
+            let matched = if rule.case_sensitive {
+                glob_match(&rule.pattern, filename)
+            } else {
+                glob_match(&rule.pattern, &lower)
+            };
+            if matched {
+                consider(
+                    &mut best,
+                    rule.weight,
+                    rule.pattern.len(),
+                    rule.mime.as_str(),
+                );
             }
         }
 
@@ -232,9 +317,98 @@ fn matches_direct(mime: &str, pattern: &str) -> bool {
 
 /// Case-sensitive glob matcher supporting `*`, `?`, and `[abc]` / `[a-z]` / `[!a]` character classes.
 pub fn glob_match(pattern: &str, text: &str) -> bool {
+    if pattern.is_ascii() && text.is_ascii() {
+        return glob_match_bytes(pattern.as_bytes(), text.as_bytes());
+    }
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
     glob_match_slice(&p, &t)
+}
+
+fn glob_match_bytes(p: &[u8], t: &[u8]) -> bool {
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+
+    while ti < t.len() {
+        if pi < p.len() {
+            match p[pi] {
+                b'*' => {
+                    star_pi = Some(pi);
+                    star_ti = ti;
+                    pi += 1;
+                    continue;
+                }
+                b'?' => {
+                    pi += 1;
+                    ti += 1;
+                    continue;
+                }
+                b'[' => {
+                    if let Some((matched, next_pi)) = match_char_class_bytes(&p[pi..], t[ti]) {
+                        if matched {
+                            pi += next_pi;
+                            ti += 1;
+                            continue;
+                        }
+                    } else if p[pi] == t[ti] {
+                        pi += 1;
+                        ti += 1;
+                        continue;
+                    }
+                }
+                c if c == t[ti] => {
+                    pi += 1;
+                    ti += 1;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn match_char_class_bytes(p: &[u8], ch: u8) -> Option<(bool, usize)> {
+    let mut i = 1;
+    if i >= p.len() {
+        return None;
+    }
+    let negated = p[i] == b'!' || p[i] == b'^';
+    if negated {
+        i += 1;
+    }
+    let mut matched = false;
+    let mut first = true;
+    while i < p.len() {
+        if p[i] == b']' && !first {
+            return Some((if negated { !matched } else { matched }, i + 1));
+        }
+        first = false;
+        if i + 2 < p.len() && p[i + 1] == b'-' && p[i + 2] != b']' {
+            if ch >= p[i] && ch <= p[i + 2] {
+                matched = true;
+            }
+            i += 3;
+        } else {
+            if ch == p[i] {
+                matched = true;
+            }
+            i += 1;
+        }
+    }
+    None
 }
 
 fn glob_match_slice(p: &[char], t: &[char]) -> bool {
