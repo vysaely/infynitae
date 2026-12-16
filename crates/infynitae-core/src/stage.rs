@@ -422,14 +422,14 @@ impl Stage {
             }
             _ => false,
         };
-        if layout_unchanged {
-            r.tree = tree;
-            return Ok(());
-        }
         r.layout.compute(tree.as_ref());
-        r.extent = tree.as_ref().and_then(|t| r.layout.extent(t));
+        if !layout_unchanged {
+            r.extent = tree.as_ref().and_then(|t| r.layout.extent(t));
+        }
         r.tree = tree;
-        self.render_generation = self.render_generation.wrapping_add(1);
+        if !layout_unchanged {
+            self.render_generation = self.render_generation.wrapping_add(1);
+        }
         Ok(())
     }
 
