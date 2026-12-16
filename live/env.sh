@@ -431,7 +431,6 @@ _infy_env_stamp="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/infyni
 _infy_env_old=""
 [ -r "$_infy_env_stamp" ] && read -r _infy_env_old < "$_infy_env_stamp" 2>/dev/null
 if [ "$_infy_env_old" != "$_infy_env_key" ]; then
-_infy_env_pushed=0
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd \
         PATH \
@@ -456,9 +455,9 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         QT_WAYLAND_DISABLE_WINDOWDECORATION \
         QT_WAYLAND_RECONNECT \
         GTK_USE_PORTAL \
-        GDK_DEBUG 2>/dev/null && _infy_env_pushed=1
+        GDK_DEBUG 2>/dev/null || true
 fi
-if [ "$_infy_env_pushed" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+if command -v systemctl >/dev/null 2>&1; then
     systemctl --user import-environment \
         PATH \
         WAYLAND_DISPLAY \
@@ -485,6 +484,5 @@ if [ "$_infy_env_pushed" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
         GDK_DEBUG 2>/dev/null || true
 fi
 printf '%s\n' "$_infy_env_key" > "$_infy_env_stamp" 2>/dev/null
-unset _infy_env_pushed
 fi
 unset _infy_env_key _infy_env_stamp _infy_env_old
