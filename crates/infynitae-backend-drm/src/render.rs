@@ -319,6 +319,27 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             data.scaling_filter,
         );
         turn.mark("smooth wrap");
+        // Per-surface linux-dmabuf feedback: prefer this screen's exact primary-plane scanout
+        // formats while a window is fullscreen here, and revert to render-only feedback on exit.
+        let exclusive = if locked {
+            None
+        } else {
+            data.state.exclusive_window(id)
+        };
+        if data.screens[i].scanout_feedback_window != exclusive {
+            if let Some(prev) = data.screens[i].scanout_feedback_window.take()
+                && !data.screens.iter().any(|other| {
+                    other.id != id && data.state.exclusive_window(other.id) == Some(prev)
+                })
+            {
+                data.state.set_window_dmabuf_feedback(prev, None);
+            }
+            if let Some(next) = exclusive {
+                data.state
+                    .set_window_dmabuf_feedback(next, data.screens[i].scanout_feedback.as_ref());
+                data.screens[i].scanout_feedback_window = Some(next);
+            }
+        }
         // VRR auto: on while this screen shows a fullscreen window
         let want_vrr = data.screens[i]
             .vrr_mode

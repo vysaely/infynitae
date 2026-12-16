@@ -50,6 +50,21 @@ pub fn is_opaque(format: smithay::backend::allocator::Fourcc) -> bool {
     )
 }
 
+/// Whether any rectangle in a surface's opaque region covers the entire surface.
+pub(crate) fn opaque_regions_cover_surface(
+    size: smithay::utils::Size<i32, smithay::utils::Logical>,
+    regions: &[smithay::utils::Rectangle<i32, smithay::utils::Logical>],
+) -> bool {
+    size.w > 0
+        && size.h > 0
+        && regions.iter().any(|r| {
+            r.loc.x <= 0
+                && r.loc.y <= 0
+                && i64::from(r.loc.x) + i64::from(r.size.w) >= i64::from(size.w)
+                && i64::from(r.loc.y) + i64::from(r.size.h) >= i64::from(size.h)
+        })
+}
+
 #[derive(Debug)]
 pub struct Fitted {
     pub enabled: bool,
@@ -79,13 +94,16 @@ impl WaylandState {
         self.fitted.enabled
             && !self.is_locked()
             && !self.is_element_transparent(window)
-            && self.window_has_no_alpha(window)
+            && self.window_is_opaque(window)
     }
 
-    /// Whether the window's buffer, on the GPU or in shared memory, has no alpha channel.
-    fn window_has_no_alpha(&self, window: ElementId) -> bool {
-        if let Some(format) = self.window_buffer_format(window) {
-            return is_opaque(format.code);
+    /// Whether the window's buffer has no alpha channel, or its surface declares an opaque region
+    /// covering the full surface (common for AR24/AB24 Vulkan/SDL/Chromium apps).
+    fn window_is_opaque(&self, window: ElementId) -> bool {
+        if let Some(format) = self.window_buffer_format(window)
+            && is_opaque(format.code)
+        {
+            return true;
         }
         let Some(surface) = self.window_surface(window) else {
             return false;
@@ -97,13 +115,19 @@ impl WaylandState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let buffer = state.buffer()?;
-            smithay::wayland::shm::with_buffer_contents(buffer, |_, _, data| {
+            let shm_opaque = smithay::wayland::shm::with_buffer_contents(buffer, |_, _, data| {
                 data.format
                     == smithay::reexports::wayland_server::protocol::wl_shm::Format::Xrgb8888
                     || data.format
                         == smithay::reexports::wayland_server::protocol::wl_shm::Format::Xbgr8888
             })
-            .ok()
+            .unwrap_or(false);
+            if shm_opaque {
+                return Some(true);
+            }
+            let size = state.surface_size()?;
+            let regions = state.opaque_regions()?;
+            Some(opaque_regions_cover_surface(size, regions))
         })
         .unwrap_or(false)
     }
@@ -142,5 +166,25 @@ mod tests {
         assert!(super::is_opaque(F::Xbgr2101010));
         assert!(!super::is_opaque(F::Argb8888));
         assert!(!super::is_opaque(F::Abgr2101010));
+    }
+
+    #[test]
+    fn opaque_region_must_cover_full_surface() {
+        use smithay::utils::{Logical, Rectangle, Size};
+        let full: Size<i32, Logical> = (1920, 1080).into();
+        let exact = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        let oversize = Rectangle::new((-10, -10).into(), (2000, 1200).into());
+        let partial = Rectangle::new((0, 0).into(), (1920, 1079).into());
+        let inset = Rectangle::new((1, 0).into(), (1919, 1080).into());
+
+        assert!(super::opaque_regions_cover_surface(full, &[exact]));
+        assert!(super::opaque_regions_cover_surface(full, &[oversize]));
+        assert!(!super::opaque_regions_cover_surface(full, &[partial]));
+        assert!(!super::opaque_regions_cover_surface(full, &[inset]));
+        assert!(!super::opaque_regions_cover_surface(full, &[]));
+        assert!(!super::opaque_regions_cover_surface(
+            (0, 1080).into(),
+            &[exact]
+        ));
     }
 }

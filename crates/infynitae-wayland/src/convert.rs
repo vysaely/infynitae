@@ -985,15 +985,17 @@ where
         )
         .map_err(RenderOutputError::Renderer)?;
         mark_phase(&mut mark, "windows");
-        push_layer_render_elements(
-            renderer,
-            &state.registry,
-            &layers.below,
-            view.k,
-            timing.then_some(&mut slowest),
-            &mut elements,
-        )
-        .map_err(RenderOutputError::Renderer)?;
+        if fitted.is_none() {
+            push_layer_render_elements(
+                renderer,
+                &state.registry,
+                &layers.below,
+                view.k,
+                timing.then_some(&mut slowest),
+                &mut elements,
+            )
+            .map_err(RenderOutputError::Renderer)?;
+        }
         drop_empty(&mut elements, view.k);
         mark_phase(&mut mark, "layers below");
         if timing {
@@ -1329,9 +1331,10 @@ where
         });
         // a window filling the screen hides what is behind it: a capture need not draw that either
         // (a private window that fills it was left out above, and then what is behind it shows)
-        if let Some(window) = state.fitted_window(output)
-            && entries.first().is_some_and(|e| e.element == window)
-        {
+        let fitted_hides_below = state
+            .fitted_window(output)
+            .is_some_and(|w| entries.first().is_some_and(|e| e.element == w));
+        if fitted_hides_below && let Some(window) = state.fitted_window(output) {
             entries.retain(|e| e.element == window);
         }
         let mut layers = state.core.layer_frame(output);
@@ -1367,15 +1370,17 @@ where
             None,
         )
         .map_err(RenderOutputError::Renderer)?;
-        push_layer_render_elements(
-            renderer,
-            &state.registry,
-            &layers.below,
-            view.k,
-            None,
-            &mut elements,
-        )
-        .map_err(RenderOutputError::Renderer)?;
+        if !fitted_hides_below {
+            push_layer_render_elements(
+                renderer,
+                &state.registry,
+                &layers.below,
+                view.k,
+                None,
+                &mut elements,
+            )
+            .map_err(RenderOutputError::Renderer)?;
+        }
         drop_empty(&mut elements, view.k);
         Ok((elements, view.k))
     })();

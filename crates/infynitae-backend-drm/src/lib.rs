@@ -345,6 +345,10 @@ struct Screen {
     /// The last logged (fullscreen shown, its buffer scanned out) pair: a change is logged, so
     /// the log says whether a game's frames reach the screen as they are or are composited.
     scanout_logged: Option<(bool, bool)>,
+    /// Per-screen dmabuf feedback preferring this screen's primary-plane scanout formats.
+    scanout_feedback: Option<smithay::wayland::dmabuf::DmabufFeedback>,
+    /// Fullscreen/fitted window that last received `scanout_feedback` on this screen.
+    scanout_feedback_window: Option<infynitae_core::stage::ElementId>,
 }
 
 /// DRM per-screen gamma ramp state.
