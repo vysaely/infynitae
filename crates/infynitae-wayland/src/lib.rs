@@ -541,6 +541,9 @@ pub struct WaylandState {
     /// Frames waiting for the GPU to finish them, for the backend (`take_frame_waits`); `None`:
     /// this backend does not wait.
     frame_waits: Option<Vec<handlers::FrameWait>>,
+    /// Per-client and total cap on active `FrameWait` blockers.
+    frame_wait_budget:
+        handlers::FrameWaitBudget<smithay::reexports::wayland_server::backend::ClientId>,
     /// The formats clients may allocate (`set_dmabuf_device_formats`).
     dmabuf_formats: Vec<smithay::backend::allocator::Format>,
     /// Those the screens can show as they are (`add_dmabuf_scanout_formats`).
@@ -953,6 +956,7 @@ impl WaylandState {
             constraint_logged: [None; 2],
             dmabuf_main_dev: None,
             frame_waits: None,
+            frame_wait_budget: handlers::FrameWaitBudget::default(),
             dmabuf_formats: Vec::new(),
             dmabuf_scanout_formats: Vec::new(),
             dmabuf_render_feedback: None,
@@ -1095,6 +1099,7 @@ impl WaylandState {
     /// A frame of `client` is finished: what waited for it is applied.
     pub fn frame_ready(&mut self, client: &smithay::reexports::wayland_server::Client) {
         use smithay::wayland::compositor::CompositorHandler;
+        self.frame_wait_budget.release(&client.id());
         let dh = self.dh.clone();
         self.client_compositor_state(client)
             .blocker_cleared(self, &dh);
