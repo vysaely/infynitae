@@ -417,6 +417,7 @@ impl Stage {
                             && a.role == b.role
                             && a.size == b.size
                             && a.mapped == b.mapped
+                            && a.input == b.input
                     })
             }
             _ => false,
