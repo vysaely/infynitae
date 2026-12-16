@@ -507,9 +507,19 @@ pub fn run_manager_window(
     })
     .ok();
 
+    let seat_state = SeatState::new(&globals, &qh);
+    // SCTK only calls `SeatHandler::new_seat` for hot-plugged seats; seats already present in the
+    // registry when `SeatState::new` runs must be bound here so clipboard & DnD `wl_data_device` work.
+    let seat = seat_state.seats().next();
+    let data_device = seat.as_ref().and_then(|s| {
+        data_device_mgr
+            .as_ref()
+            .map(|ddm| ddm.get_data_device(&qh, s))
+    });
+
     let mut app = ManagerApp {
         registry_state: RegistryState::new(&globals),
-        seat_state: SeatState::new(&globals, &qh),
+        seat_state,
         output_state: OutputState::new(&globals, &qh),
         _compositor: compositor,
         shm,
@@ -526,11 +536,11 @@ pub fn run_manager_window(
         scale_120: 120,
         configured: false,
         dirty: true,
-        seat: None,
+        seat,
         keyboard: None,
         pointer: None,
         cursor_device: None,
-        data_device: None,
+        data_device,
         copy_source: None,
         clipboard_payload: ClipboardPayload::Text(String::new()),
         drag_source: None,
@@ -1744,6 +1754,14 @@ impl SeatHandler for ManagerApp {
         seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
+        if self.seat.is_none() {
+            if self.data_device.is_none() {
+                if let Some(ref ddm) = self.data_device_mgr {
+                    self.data_device = Some(ddm.get_data_device(qh, &seat));
+                }
+            }
+            self.seat = Some(seat.clone());
+        }
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             if let Ok(kbd) = self.seat_state.get_keyboard(qh, &seat, None) {
                 self.keyboard = Some(kbd);
