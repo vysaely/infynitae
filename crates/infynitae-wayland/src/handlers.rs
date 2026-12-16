@@ -592,6 +592,51 @@ impl smithay::wayland::compositor::Blocker for FrameBlocker {
 }
 
 /// A client hands over a frame as it submits it, while the GPU may still be drawing it (owner,
+/// Per-client and total caps on in-flight explicit-sync / dmabuf `FrameWait` blockers so a
+/// broken client committing unsignaled fences cannot accumulate unbounded calloop sources or FDs.
+pub(crate) const MAX_FRAME_WAITS_PER_CLIENT: usize = 32;
+pub(crate) const MAX_FRAME_WAITS_TOTAL: usize = 256;
+
+pub(crate) struct FrameWaitBudget<K> {
+    per_client: std::collections::HashMap<K, usize>,
+    total: usize,
+}
+
+impl<K> Default for FrameWaitBudget<K> {
+    fn default() -> Self {
+        Self {
+            per_client: std::collections::HashMap::new(),
+            total: 0,
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash> FrameWaitBudget<K> {
+    pub(crate) fn try_reserve(&mut self, client: K) -> bool {
+        if self.total >= MAX_FRAME_WAITS_TOTAL {
+            return false;
+        }
+        let count = self.per_client.entry(client).or_insert(0);
+        if *count >= MAX_FRAME_WAITS_PER_CLIENT {
+            return false;
+        }
+        *count += 1;
+        self.total += 1;
+        true
+    }
+
+    pub(crate) fn release(&mut self, client: &K) {
+        if let Some(count) = self.per_client.get_mut(client) {
+            if *count <= 1 {
+                self.per_client.remove(client);
+            } else {
+                *count -= 1;
+            }
+            self.total = self.total.saturating_sub(1);
+        }
+    }
+}
+
 /// 2026-11-01: games lost frames at full FPS). Drawing with it would stall on the GPU and miss the
 /// refresh, so the commit waits for it and the window shows its previous frame meanwhile. A frame
 /// with an acquire point (explicit sync) waits for that point: its buffer may carry no fence.
@@ -634,6 +679,9 @@ fn wait_for_frame(
     let (Some(done), Some(client)) = (done, surface.client()) else {
         return;
     };
+    if !state.frame_wait_budget.try_reserve(client.id()) {
+        return;
+    }
     let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     smithay::wayland::compositor::add_blocker(surface, FrameBlocker(ready.clone()));
     if let Some(waits) = state.frame_waits.as_mut() {
@@ -1930,5 +1978,36 @@ mod tests {
         state.clear_orphaned_selections();
         assert_eq!(state.selection_owners[0], None);
         assert_eq!(state.selection_sources[0], None);
+    }
+
+    #[test]
+    fn frame_wait_budget_enforces_per_client_and_total_caps() {
+        let mut budget = FrameWaitBudget::<u64>::default();
+        for _ in 0..MAX_FRAME_WAITS_PER_CLIENT {
+            assert!(budget.try_reserve(1));
+        }
+        // 33rd wait for the same client is rejected.
+        assert!(!budget.try_reserve(1));
+        // Another client can still reserve.
+        assert!(budget.try_reserve(2));
+
+        // Releasing frees a slot for client 1 and cleans up empty entries.
+        budget.release(&1);
+        assert!(budget.try_reserve(1));
+        budget.release(&2);
+        assert!(!budget.per_client.contains_key(&2));
+
+        // Total cap across clients.
+        let mut total_budget = FrameWaitBudget::<u64>::default();
+        let mut reserved = 0usize;
+        for client in 0..((MAX_FRAME_WAITS_TOTAL / MAX_FRAME_WAITS_PER_CLIENT) + 2) as u64 {
+            for _ in 0..MAX_FRAME_WAITS_PER_CLIENT {
+                if total_budget.try_reserve(client) {
+                    reserved += 1;
+                }
+            }
+        }
+        assert_eq!(reserved, MAX_FRAME_WAITS_TOTAL);
+        assert!(!total_budget.try_reserve(9999));
     }
 }
