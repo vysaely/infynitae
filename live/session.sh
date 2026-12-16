@@ -141,11 +141,8 @@ fi
 DESKTOP_OOM=""
 read -r DESKTOP_OOM < /proc/self/oom_score_adj 2>/dev/null || true
 
-# 2. Synchronize Wayland & D-Bus environment for Portals, PipeWire, and screensharing
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY XAUTHORITY 2>/dev/null || true
-fi
-systemctl --user start infynitae-shutdown-guard.service 2>/dev/null || true
+# 2. Wayland & D-Bus environment was already synced by env.sh above; start shutdown-guard without blocking wallpaper/edge
+systemctl --user start --no-block infynitae-shutdown-guard.service 2>/dev/null || true
 # a compositor restart (Ctrl+Alt+Backspace after an update) ends the wlroots portal, and systemd
 # starts it again before the new display exists: three failures in a second, then it gives up for the
 # session, and screenshots and remote desktop through the portal stop working (2026-11-15: 64 times

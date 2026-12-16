@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
-use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{
@@ -82,6 +82,7 @@ struct OverlaySurface {
     logical_w: u32,
     logical_h: u32,
     dirty: bool,
+    frame_pending: bool,
 }
 
 struct PendingKey {
@@ -103,6 +104,7 @@ struct OutputEntry {
     scale: f64,
     windows_px: Vec<Rect>,
     frozen: Option<cairo::ImageSurface>,
+    frozen_scaled: Option<(u32, u32, cairo::ImageSurface)>,
     overlay: Option<OverlaySurface>,
 }
 
@@ -354,7 +356,7 @@ impl App {
         )
     }
 
-    fn redraw_dirty_overlays(&mut self) -> Result<(), String> {
+    fn redraw_dirty_overlays(&mut self, qh: &QueueHandle<Self>) -> Result<(), String> {
         // Compute current drag rectangle & which output should carry the "W x H" badge.
         let drag_logical = self.drag.filter(|d| d.dragged).map(|d| d.rect());
         let label_info = drag_logical.map(|sel| {
@@ -384,7 +386,7 @@ impl App {
             let Some(ov) = out.overlay.as_mut() else {
                 continue;
             };
-            if !ov.configured || !ov.dirty {
+            if !ov.configured || !ov.dirty || ov.frame_pending {
                 continue;
             }
             ov.dirty = false;
@@ -426,30 +428,35 @@ impl App {
                 None
             };
 
-            let frozen_scaled;
             let frozen_ref = match out.frozen.as_ref() {
                 Some(f) if f.width() == buf_w as i32 && f.height() == buf_h as i32 => Some(f),
                 Some(f) => {
-                    let s = cairo::ImageSurface::create(
-                        cairo::Format::ARgb32,
-                        buf_w as i32,
-                        buf_h as i32,
-                    )
-                    .map_err(|e| format!("cairo surface failed: {e}"))?;
-                    let cr = cairo::Context::new(&s)
-                        .map_err(|e| format!("cairo context failed: {e}"))?;
-                    cr.set_operator(cairo::Operator::Source);
-                    cr.scale(
-                        buf_w as f64 / f.width().max(1) as f64,
-                        buf_h as f64 / f.height().max(1) as f64,
+                    let needs_rebuild = !matches!(
+                        out.frozen_scaled.as_ref(),
+                        Some((cw, ch, _)) if *cw == buf_w && *ch == buf_h
                     );
-                    cr.set_source_surface(f, 0.0, 0.0)
-                        .map_err(|e| format!("cairo source failed: {e}"))?;
-                    cr.paint().map_err(|e| format!("cairo paint failed: {e}"))?;
-                    drop(cr);
-                    s.flush();
-                    frozen_scaled = s;
-                    Some(&frozen_scaled)
+                    if needs_rebuild {
+                        let s = cairo::ImageSurface::create(
+                            cairo::Format::ARgb32,
+                            buf_w as i32,
+                            buf_h as i32,
+                        )
+                        .map_err(|e| format!("cairo surface failed: {e}"))?;
+                        let cr = cairo::Context::new(&s)
+                            .map_err(|e| format!("cairo context failed: {e}"))?;
+                        cr.set_operator(cairo::Operator::Source);
+                        cr.scale(
+                            buf_w as f64 / f.width().max(1) as f64,
+                            buf_h as f64 / f.height().max(1) as f64,
+                        );
+                        cr.set_source_surface(f, 0.0, 0.0)
+                            .map_err(|e| format!("cairo source failed: {e}"))?;
+                        cr.paint().map_err(|e| format!("cairo paint failed: {e}"))?;
+                        drop(cr);
+                        s.flush();
+                        out.frozen_scaled = Some((buf_w, buf_h, s));
+                    }
+                    out.frozen_scaled.as_ref().map(|(_, _, s)| s)
                 }
                 None => None,
             };
@@ -462,6 +469,9 @@ impl App {
 
             let scale = if use_viewporter { out.scale } else { 1.0 };
             let look = &self.look;
+            let surf = ov.layer.wl_surface().clone();
+            surf.frame(qh, FrameCallbackData(surf.clone()));
+            ov.frame_pending = true;
             present(ov, buf_w, buf_h, |surface| {
                 render_overlay(
                     surface,
@@ -692,6 +702,7 @@ fn create_overlay(
         logical_w: app.outputs[idx].logical_w,
         logical_h: app.outputs[idx].logical_h,
         dirty: true,
+        frame_pending: false,
     });
     Ok(())
 }
@@ -1014,6 +1025,7 @@ fn run_wayland_with_conn(
             scale,
             windows_px: Vec::new(),
             frozen: None,
+            frozen_scaled: None,
             overlay: None,
         });
     }
@@ -1057,6 +1069,7 @@ fn run_wayland_with_conn(
                         logical_w: app.outputs[idx].logical_w,
                         logical_h: app.outputs[idx].logical_h,
                         dirty: false,
+                        frame_pending: false,
                     });
                 }
                 let _ = queue.roundtrip(&mut app);
@@ -1116,7 +1129,7 @@ fn run_wayland_with_conn(
     app.mark_all_dirty();
 
     while app.accepted.is_none() && !app.cancelled {
-        app.redraw_dirty_overlays()?;
+        app.redraw_dirty_overlays(&qh)?;
         queue
             .blocking_dispatch(&mut app)
             .map_err(|e| format!("wayland dispatch failed: {e}"))?;
@@ -1461,7 +1474,19 @@ impl CompositorHandler for App {
     ) {
     }
 
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if let Some(idx) = self.find_output_by_surface(surface) {
+            if let Some(ov) = self.outputs[idx].overlay.as_mut() {
+                ov.frame_pending = false;
+            }
+        }
+    }
 
     fn surface_enter(
         &mut self,
@@ -1544,6 +1569,7 @@ impl LayerShellHandler for App {
             ov.logical_w = out.logical_w;
             ov.logical_h = out.logical_h;
             ov.configured = true;
+            ov.frame_pending = false;
             ov.dirty = true;
         }
     }
@@ -1790,8 +1816,19 @@ impl PointerHandler for App {
                     self.pointer_local_px = (ox, oy);
                     let bounds = self.virtual_bounds();
                     if let Some(drag) = &mut self.drag {
+                        let prev = drag.dragged.then(|| drag.rect());
                         drag.update(gx, gy, bounds);
-                        self.mark_all_dirty();
+                        let next = drag.dragged.then(|| drag.rect());
+                        for (i, o) in self.outputs.iter_mut().enumerate() {
+                            let r = o.logical_rect();
+                            let hit_prev = prev.is_some_and(|p| p.intersect(r).is_some());
+                            let hit_next = next.is_some_and(|n| n.intersect(r).is_some());
+                            if i == out_idx || hit_prev || hit_next {
+                                if let Some(ov) = o.overlay.as_mut() {
+                                    ov.dirty = true;
+                                }
+                            }
+                        }
                     } else {
                         self.update_hover();
                     }
@@ -2027,6 +2064,7 @@ mod tests {
         layers: HashMap<u32, LayerInfo>,
         surface_to_layer: HashMap<u32, u32>,
         pending_buf: HashMap<u32, Option<u32>>,
+        pending_frame_cbs: HashMap<u32, Vec<u32>>,
         shm_pools: HashMap<u32, ShmPoolInfo>,
         shm_bufs: HashMap<u32, ShmBufInfo>,
         focused_surface: Option<u32>,
@@ -2645,8 +2683,26 @@ mod tests {
                                     .pending_buf
                                     .insert(obj_id, (bid != 0).then_some(bid));
                             }
+                            3 => {
+                                // wl_surface.frame(callback: new_id<wl_callback>)
+                                let cb_id = Self::read_u32(body, &mut off);
+                                shared
+                                    .0
+                                    .lock()
+                                    .unwrap()
+                                    .pending_frame_cbs
+                                    .entry(obj_id)
+                                    .or_default()
+                                    .push(cb_id);
+                            }
                             6 => {
                                 let mut st = shared.0.lock().unwrap();
+                                if let Some(cbs) = st.pending_frame_cbs.remove(&obj_id) {
+                                    for cb_id in cbs {
+                                        out_bytes.extend(Self::msg(cb_id, 0, &0u32.to_ne_bytes()));
+                                        out_bytes.extend(Self::msg(1, 1, &cb_id.to_ne_bytes()));
+                                    }
+                                }
                                 let buf_id = st.pending_buf.get(&obj_id).copied().flatten();
                                 if let Some(bid) = buf_id {
                                     if let Some(buf) = st.shm_bufs.get(&bid).copied() {

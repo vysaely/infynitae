@@ -30,6 +30,7 @@ IFS=$old_ifs
 
 seen=" "
 listed=""
+set --
 IFS=:
 for dir in $dirs; do
     IFS=$old_ifs
@@ -39,50 +40,77 @@ for dir in $dirs; do
         name=${f##*/}
         case "$seen" in *" $name "*) continue ;; esac
         seen="$seen$name "
-        # the [Desktop Entry] group's keys, unlocalised
-        cmd=$(awk -v desktops="$desktops" '
-            /^\[/ { group = $0; next }
-            group != "[Desktop Entry]" { next }
-            /^[A-Za-z0-9-]+=/ {
-                k = substr($0, 1, index($0, "=") - 1); v = substr($0, index($0, "=") + 1)
-                if (!(k in kv)) kv[k] = v
-            }
-            function shown(list,    n, i, a) {
-                n = split(list, a, ";")
-                for (i = 1; i <= n; i++) if (a[i] != "" && index(desktops, ":" tolower(a[i]) ":")) return 1
-                return 0
-            }
-            END {
-                if (("Type" in kv) && kv["Type"] != "Application") exit
-                if (tolower(kv["Hidden"]) == "true" || tolower(kv["X-GNOME-Autostart-enabled"]) == "false") exit
-                if (("OnlyShowIn" in kv) && !shown(tolower(kv["OnlyShowIn"]))) exit
-                if (("NotShowIn" in kv) && shown(tolower(kv["NotShowIn"]))) exit
-                e = kv["Exec"]
-                gsub(/ ?%[fFuUdDnNickvm]/, "", e)
-                gsub(/%%/, "%", e)
-                if (e == "") exit
-                print (("TryExec" in kv) ? kv["TryExec"] : "") "\t" e
-            }' "$f")
-        [ -n "$cmd" ] || continue
-        try=${cmd%%"	"*}
-        exec_line=${cmd#*"	"}
-        if [ -n "$try" ]; then
-            case "$try" in
-                /*) [ -x "$try" ] || continue ;;
-                *) command -v "$try" >/dev/null 2>&1 || continue ;;
-            esac
-        fi
-        listed="$listed$f: $exec_line
-"
-        if $dry; then
-            printf '%s\n' "$exec_line"
-        else
-            sh -c "$exec_line" >/dev/null 2>&1 &
-        fi
+        set -- "$@" "$f"
     done
     IFS=:
 done
 IFS=$old_ifs
+
+if [ "$#" -gt 0 ]; then
+    # Parse all non-shadowed .desktop files in a single awk invocation (instead of one fork per file).
+    parsed=$(awk -v desktops="$desktops" '
+        function shown(list,    n, i, a) {
+            n = split(list, a, ";")
+            for (i = 1; i <= n; i++) if (a[i] != "" && index(desktops, ":" tolower(a[i]) ":")) return 1
+            return 0
+        }
+        function emit(fname,    e) {
+            if (fname == "") return
+            if (("Type" in kv) && kv["Type"] != "Application") return
+            if (tolower(kv["Hidden"]) == "true" || tolower(kv["X-GNOME-Autostart-enabled"]) == "false") return
+            if (("OnlyShowIn" in kv) && !shown(tolower(kv["OnlyShowIn"]))) return
+            if (("NotShowIn" in kv) && shown(tolower(kv["NotShowIn"]))) return
+            e = kv["Exec"]
+            gsub(/ ?%[fFuUdDnNickvm]/, "", e)
+            gsub(/%%/, "%", e)
+            if (e == "") return
+            print fname "\t" (("TryExec" in kv) ? kv["TryExec"] : "") "\t" e
+        }
+        FNR == 1 {
+            if (cur != "") emit(cur)
+            cur = FILENAME
+            delete kv
+            group = ""
+        }
+        /^\[/ { group = $0; next }
+        group != "[Desktop Entry]" { next }
+        /^[A-Za-z0-9-]+=/ {
+            k = substr($0, 1, index($0, "=") - 1); v = substr($0, index($0, "=") + 1)
+            if (!(k in kv)) kv[k] = v
+        }
+        END {
+            if (cur != "") emit(cur)
+        }' "$@")
+
+    if [ -n "$parsed" ]; then
+        _tab=$(printf '\t')
+        _nl='
+'
+        _old_ifs=$IFS
+        IFS=$_nl
+        for _row in $parsed; do
+            IFS=$_old_ifs
+            f=${_row%%"$_tab"*}
+            _rest=${_row#*"$_tab"}
+            try=${_rest%%"$_tab"*}
+            exec_line=${_rest#*"$_tab"}
+            if [ -n "$try" ]; then
+                case "$try" in
+                    /*) [ -x "$try" ] || { IFS=$_nl; continue; } ;;
+                    *) command -v "$try" >/dev/null 2>&1 || { IFS=$_nl; continue; } ;;
+                esac
+            fi
+            listed="$listed$f: $exec_line$_nl"
+            if $dry; then
+                printf '%s\n' "$exec_line"
+            else
+                sh -c "$exec_line" >/dev/null 2>&1 &
+            fi
+            IFS=$_nl
+        done
+        IFS=$_old_ifs
+    fi
+fi
 
 $dry && exit 0
 for _r in "$(dirname "$0")/journal.sh" "$INFYNITAE_DIR/live/journal.sh"; do

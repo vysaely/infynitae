@@ -86,7 +86,7 @@ fi
 
 # 5b. Route libseat to systemd-logind if systemd is active (avoids seatd conflicts and raw input hacks)
 if [ -z "$LIBSEAT_BACKEND" ]; then
-    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-logind 2>/dev/null; then
+    if [ -d /run/systemd/seats ] || [ -d /run/systemd/system ] || { command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-logind 2>/dev/null; }; then
         export LIBSEAT_BACKEND="logind"
     fi
 fi
@@ -95,23 +95,52 @@ fi
 # when XKB_DEFAULT_LAYOUT is unset or empty in ~/.config/infynitae/config)
 if [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then
     if command -v localectl >/dev/null 2>&1; then
-        _SYS_LAYOUT=$(localectl status 2>/dev/null | awk '/X11 Layout:/ {print $3}')
-        if [ -n "$_SYS_LAYOUT" ] && [ "$_SYS_LAYOUT" != "n/a" ]; then
-            export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
+        _SYS_LAYOUT="" _SYS_VARIANT="" _SYS_OPTIONS=""
+        _lc_out=$(localectl status 2>/dev/null || true)
+        if [ -n "$_lc_out" ]; then
+            _old_ifs=$IFS
+            IFS='
+'
+            for _lc_line in $_lc_out; do
+                case "$_lc_line" in
+                    *"X11 Layout:"*)
+                        _v=${_lc_line#*X11 Layout:}
+                        _v=${_v#"${_v%%[! 	]*}"}
+                        _v=${_v%%[ 	]*}
+                        [ -n "$_v" ] && [ "$_v" != "n/a" ] && _SYS_LAYOUT="$_v"
+                        ;;
+                    *"X11 Variant:"*)
+                        _v=${_lc_line#*X11 Variant:}
+                        _v=${_v#"${_v%%[! 	]*}"}
+                        _v=${_v%%[ 	]*}
+                        [ -n "$_v" ] && [ "$_v" != "n/a" ] && _SYS_VARIANT="$_v"
+                        ;;
+                    *"X11 Options:"*)
+                        _v=${_lc_line#*X11 Options:}
+                        _v=${_v#"${_v%%[! 	]*}"}
+                        [ -n "$_v" ] && [ "$_v" != "n/a" ] && _SYS_OPTIONS="$_v"
+                        ;;
+                esac
+            done
+            IFS=$_old_ifs
         fi
-        _SYS_VARIANT=$(localectl status 2>/dev/null | awk '/X11 Variant:/ {print $3}')
-        if [ -n "$_SYS_VARIANT" ] && [ "$_SYS_VARIANT" != "n/a" ]; then
-            export XKB_DEFAULT_VARIANT="$_SYS_VARIANT"
-        fi
-        _SYS_OPTIONS=$(localectl status 2>/dev/null | awk -F': ' '/X11 Options:/ {print $2}')
-        if [ -n "$_SYS_OPTIONS" ] && [ "$_SYS_OPTIONS" != "n/a" ]; then
-            export XKB_DEFAULT_OPTIONS="$_SYS_OPTIONS"
-        fi
-    elif [ -f /etc/vconsole.conf ]; then
-        _SYS_LAYOUT=$(grep -E '^KEYMAP=' /etc/vconsole.conf 2>/dev/null | cut -d= -f2 | tr -d '"')
-        if [ -n "$_SYS_LAYOUT" ]; then
-            export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
-        fi
+        [ -n "$_SYS_LAYOUT" ] && export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
+        [ -n "$_SYS_VARIANT" ] && export XKB_DEFAULT_VARIANT="$_SYS_VARIANT"
+        [ -n "$_SYS_OPTIONS" ] && export XKB_DEFAULT_OPTIONS="$_SYS_OPTIONS"
+        unset _lc_out _lc_line _v _old_ifs _SYS_LAYOUT _SYS_VARIANT _SYS_OPTIONS
+    elif [ -r /etc/vconsole.conf ]; then
+        while IFS= read -r _vc_line; do
+            case "$_vc_line" in
+                KEYMAP=*)
+                    _SYS_LAYOUT=${_vc_line#KEYMAP=}
+                    _SYS_LAYOUT=${_SYS_LAYOUT#\"}
+                    _SYS_LAYOUT=${_SYS_LAYOUT%\"}
+                    [ -n "$_SYS_LAYOUT" ] && export XKB_DEFAULT_LAYOUT="$_SYS_LAYOUT"
+                    break
+                    ;;
+            esac
+        done < /etc/vconsole.conf
+        unset _vc_line _SYS_LAYOUT
     fi
 fi
 

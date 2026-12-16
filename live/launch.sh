@@ -479,7 +479,18 @@ GM_ARGS
         # Volume Up: PipeWire wpctl / PulseAudio pactl / amixer + synchronous OSD
         if command -v wpctl >/dev/null 2>&1; then
             wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+
-            VOL=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{print int($2 * 100)}')
+            _wv=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)
+            _w=${_wv#Volume: }; _w=${_w%% *}
+            VOL=""
+            case "$_w" in
+                [0-9]*.[0-9]*)
+                    _whole=${_w%%.*}
+                    _frac=${_w#*.}00
+                    _frac=${_frac%"${_frac#??}"}
+                    _frac=${_frac#0}
+                    VOL=$(( ${_whole:-0} * 100 + ${_frac:-0} ))
+                    ;;
+            esac
             if [ -n "$VOL" ] && command -v notify-send >/dev/null 2>&1; then
                 notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -h "int:value:$VOL" -t 1200 "Volume: ${VOL}%"
             fi
@@ -500,7 +511,18 @@ GM_ARGS
         # Volume Down: PipeWire wpctl / PulseAudio pactl / amixer + synchronous OSD
         if command -v wpctl >/dev/null 2>&1; then
             wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%-
-            VOL=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{print int($2 * 100)}')
+            _wv=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)
+            _w=${_wv#Volume: }; _w=${_w%% *}
+            VOL=""
+            case "$_w" in
+                [0-9]*.[0-9]*)
+                    _whole=${_w%%.*}
+                    _frac=${_w#*.}00
+                    _frac=${_frac%"${_frac#??}"}
+                    _frac=${_frac#0}
+                    VOL=$(( ${_whole:-0} * 100 + ${_frac:-0} ))
+                    ;;
+            esac
             if [ -n "$VOL" ] && command -v notify-send >/dev/null 2>&1; then
                 notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -h "int:value:$VOL" -t 1200 "Volume: ${VOL}%"
             fi
@@ -521,13 +543,26 @@ GM_ARGS
         # Volume Mute: PipeWire wpctl / PulseAudio pactl / amixer + synchronous OSD
         if command -v wpctl >/dev/null 2>&1; then
             wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
-            MUTED=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | grep -i MUTED)
-            if [ -n "$MUTED" ]; then
-                MSG="Muted"
-            else
-                VOL=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{print int($2 * 100)}')
-                MSG="Unmuted (${VOL}%)"
-            fi
+            _wv=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)
+            case "$_wv" in
+                *MUTED*|*muted*)
+                    MSG="Muted"
+                    ;;
+                *)
+                    _w=${_wv#Volume: }; _w=${_w%% *}
+                    VOL=""
+                    case "$_w" in
+                        [0-9]*.[0-9]*)
+                            _whole=${_w%%.*}
+                            _frac=${_w#*.}00
+                            _frac=${_frac%"${_frac#??}"}
+                            _frac=${_frac#0}
+                            VOL=$(( ${_whole:-0} * 100 + ${_frac:-0} ))
+                            ;;
+                    esac
+                    MSG="Unmuted (${VOL}%)"
+                    ;;
+            esac
             if command -v notify-send >/dev/null 2>&1; then
                 notify-send -a "Audio" -h string:x-canonical-private-synchronous:volume -t 1200 "$MSG"
             fi
@@ -559,14 +594,17 @@ GM_ARGS
     brightness-up)
         # Brightness Up: brightnessctl / light / sysfs kernel fallback (Steam Deck, Handhelds, Laptops)
         if command -v brightnessctl >/dev/null 2>&1; then
-            brightnessctl set +5% >/dev/null 2>&1
-            CUR=$(brightnessctl get 2>/dev/null)
-            MAX=$(brightnessctl max 2>/dev/null)
-            if [ -n "$CUR" ] && [ -n "$MAX" ] && [ "$MAX" -gt 0 ]; then
-                PCT=$((CUR * 100 / MAX))
-                if command -v notify-send >/dev/null 2>&1; then
-                    notify-send -a "Display" -h string:x-canonical-private-synchronous:brightness -h "int:value:$PCT" -t 1200 "Brightness: ${PCT}%"
-                fi
+            _b=$(brightnessctl -m set +5% 2>/dev/null || true)
+            _p=${_b#*,*,*,}; _p=${_p%%,*}
+            PCT=""
+            case "$_p" in [0-9]*%) PCT=${_p%\%} ;; esac
+            if [ -z "$PCT" ]; then
+                CUR=$(brightnessctl get 2>/dev/null)
+                MAX=$(brightnessctl max 2>/dev/null)
+                [ -n "$CUR" ] && [ -n "$MAX" ] && [ "$MAX" -gt 0 ] && PCT=$((CUR * 100 / MAX))
+            fi
+            if [ -n "$PCT" ] && command -v notify-send >/dev/null 2>&1; then
+                notify-send -a "Display" -h string:x-canonical-private-synchronous:brightness -h "int:value:$PCT" -t 1200 "Brightness: ${PCT}%"
             fi
         elif command -v light >/dev/null 2>&1; then
             light -A 5
@@ -577,8 +615,8 @@ GM_ARGS
         else
             for b in /sys/class/backlight/*; do
                 if [ -w "$b/brightness" ] && [ -f "$b/max_brightness" ]; then
-                    CUR=$(cat "$b/brightness" 2>/dev/null || echo 0)
-                    MAX=$(cat "$b/max_brightness" 2>/dev/null || echo 0)
+                    read -r CUR < "$b/brightness" 2>/dev/null || CUR=0
+                    read -r MAX < "$b/max_brightness" 2>/dev/null || MAX=0
                     [ "$MAX" -gt 0 ] 2>/dev/null || continue
                     STEP=$((MAX / 20))
                     [ "$STEP" -lt 1 ] && STEP=1
@@ -597,14 +635,17 @@ GM_ARGS
     brightness-down)
         # Brightness Down: brightnessctl / light / sysfs kernel fallback (Steam Deck, Handhelds, Laptops)
         if command -v brightnessctl >/dev/null 2>&1; then
-            brightnessctl set 5%- >/dev/null 2>&1
-            CUR=$(brightnessctl get 2>/dev/null)
-            MAX=$(brightnessctl max 2>/dev/null)
-            if [ -n "$CUR" ] && [ -n "$MAX" ] && [ "$MAX" -gt 0 ]; then
-                PCT=$((CUR * 100 / MAX))
-                if command -v notify-send >/dev/null 2>&1; then
-                    notify-send -a "Display" -h string:x-canonical-private-synchronous:brightness -h "int:value:$PCT" -t 1200 "Brightness: ${PCT}%"
-                fi
+            _b=$(brightnessctl -m set 5%- 2>/dev/null || true)
+            _p=${_b#*,*,*,}; _p=${_p%%,*}
+            PCT=""
+            case "$_p" in [0-9]*%) PCT=${_p%\%} ;; esac
+            if [ -z "$PCT" ]; then
+                CUR=$(brightnessctl get 2>/dev/null)
+                MAX=$(brightnessctl max 2>/dev/null)
+                [ -n "$CUR" ] && [ -n "$MAX" ] && [ "$MAX" -gt 0 ] && PCT=$((CUR * 100 / MAX))
+            fi
+            if [ -n "$PCT" ] && command -v notify-send >/dev/null 2>&1; then
+                notify-send -a "Display" -h string:x-canonical-private-synchronous:brightness -h "int:value:$PCT" -t 1200 "Brightness: ${PCT}%"
             fi
         elif command -v light >/dev/null 2>&1; then
             light -U 5
@@ -615,8 +656,8 @@ GM_ARGS
         else
             for b in /sys/class/backlight/*; do
                 if [ -w "$b/brightness" ] && [ -f "$b/max_brightness" ]; then
-                    CUR=$(cat "$b/brightness" 2>/dev/null || echo 0)
-                    MAX=$(cat "$b/max_brightness" 2>/dev/null || echo 0)
+                    read -r CUR < "$b/brightness" 2>/dev/null || CUR=0
+                    read -r MAX < "$b/max_brightness" 2>/dev/null || MAX=0
                     [ "$MAX" -gt 0 ] 2>/dev/null || continue
                     STEP=$((MAX / 20))
                     [ "$STEP" -lt 1 ] && STEP=1
@@ -688,10 +729,10 @@ GM_ARGS
     clipboard-history)
         # Super+V: Clipboard history picker (the edge's clipboard panel, or MENU_PICKER / fuzzel)
         # over the compositor's own history; with a compositor from before it, cliphist's
+        if edge_on && [ -z "${MENU_PICKER:-}" ]; then
+            exec "$EDGE_BIN" clipboard
+        fi
         if LIST=$("$INFYNITAE_BIN" msg clipboard 2>/dev/null); then
-            if edge_on && [ -z "${MENU_PICKER:-}" ]; then
-                exec "$EDGE_BIN" clipboard
-            fi
             PICKER="${MENU_PICKER:-fuzzel --dmenu}"
             # a line is "[pinned:]id<TAB>text"; Escape selects nothing and leaves the clipboard
             PICK=$(printf '%s\n' "$LIST" | $PICKER)
@@ -699,9 +740,6 @@ GM_ARGS
             ID=${ID#pinned:}
             [ -n "$PICK" ] && exec "$INFYNITAE_BIN" msg clipboard use "$ID"
         elif command -v cliphist >/dev/null 2>&1; then
-            if edge_on && [ -z "${MENU_PICKER:-}" ]; then
-                exec "$EDGE_BIN" clipboard
-            fi
             PICKER="${MENU_PICKER:-fuzzel --dmenu}"
             # Escape in the picker selects nothing: the clipboard is left as it was
             PICK=$(cliphist list | $PICKER)

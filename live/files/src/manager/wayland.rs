@@ -266,6 +266,7 @@ struct ManagerApp {
     scale_120: u32,
     configured: bool,
     dirty: bool,
+    frame_pending: bool,
 
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -286,6 +287,7 @@ struct ManagerApp {
 
     modifiers: Modifiers,
     hover_pos: Option<(f64, f64)>,
+    last_hover_rect: Option<crate::ui::Rect>,
     tooltip: crate::ui::TooltipTimer,
     last_click: Option<LastClick>,
     hits: ManagerLayoutHits,
@@ -536,6 +538,7 @@ pub fn run_manager_window(
         scale_120: 120,
         configured: false,
         dirty: true,
+        frame_pending: false,
         seat,
         keyboard: None,
         pointer: None,
@@ -554,6 +557,7 @@ pub fn run_manager_window(
         last_cursor: None,
         modifiers: Modifiers::default(),
         hover_pos: None,
+        last_hover_rect: None,
         tooltip: crate::ui::TooltipTimer::default(),
         last_click: None,
         hits: ManagerLayoutHits::default(),
@@ -588,7 +592,7 @@ pub fn run_manager_window(
         if app.tooltip.poll(Instant::now()) {
             app.dirty = true;
         }
-        if app.configured && app.dirty {
+        if app.configured && app.dirty && !app.frame_pending {
             app.draw();
         }
         let now = Instant::now();
@@ -1062,16 +1066,22 @@ impl ManagerApp {
 
         let sx = phys_w as f64 / lw as f64;
         let sy = phys_h as f64 / lh as f64;
+        let need = (stride as usize) * (phys_h as usize);
+        if canvas.len() < need {
+            return;
+        }
+        canvas[..need].fill(0);
 
         let hits = {
-            let tmp = vec![0u8; (stride as usize) * (phys_h as usize)];
-            let Ok(mut surf) = cairo::ImageSurface::create_for_data(
-                tmp,
-                cairo::Format::ARgb32,
-                phys_w as i32,
-                phys_h as i32,
-                stride,
-            ) else {
+            let Ok(surf) = (unsafe {
+                cairo::ImageSurface::create_for_data_unsafe(
+                    canvas.as_mut_ptr(),
+                    cairo::Format::ARgb32,
+                    phys_w as i32,
+                    phys_h as i32,
+                    stride,
+                )
+            }) else {
                 return;
             };
             let hits = {
@@ -1098,10 +1108,6 @@ impl ManagerApp {
                 hits
             };
             surf.flush();
-            if let Ok(data) = surf.data() {
-                let n = canvas.len().min(data.len());
-                canvas[..n].copy_from_slice(&data[..n]);
-            }
             hits
         };
         self.state.current_tab_mut().left.grid_cols = hits.left_grid_cols.max(1);
@@ -1114,6 +1120,10 @@ impl ManagerApp {
             }
         }
         self.hits = hits;
+        self.last_hover_rect = self
+            .hover_pos
+            .and_then(|(x, y)| self.hits.hit_test(x, y))
+            .map(|h| h.rect);
 
         let wl_surf = self.window.wl_surface();
         if let Some(ref vp) = self.viewport {
@@ -1123,6 +1133,8 @@ impl ManagerApp {
         }
         wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
         if buffer.attach_to(wl_surf).is_ok() {
+            wl_surf.frame(&self.qh, wl_surf.clone());
+            self.frame_pending = true;
             wl_surf.commit();
         }
         self.dirty = false;
@@ -1675,7 +1687,9 @@ impl CompositorHandler for ManagerApp {
         _: wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+        self.frame_pending = false;
+    }
     fn surface_enter(
         &mut self,
         _: &Connection,
@@ -1731,6 +1745,7 @@ impl WindowHandler for ManagerApp {
             .unwrap_or(self.height)
             .max(MIN_MGR_H);
         self.configured = true;
+        self.frame_pending = false;
         self.dirty = true;
     }
 }
@@ -1883,11 +1898,16 @@ impl PointerHandler for ManagerApp {
                 PointerEventKind::Enter { serial } => {
                     self.pointer_enter_serial = serial;
                     self.hover_pos = Some(ev.position);
+                    self.last_hover_rect = self
+                        .hits
+                        .hit_test(ev.position.0, ev.position.1)
+                        .map(|h| h.rect);
                     self.update_cursor();
                     self.dirty = true;
                 }
                 PointerEventKind::Leave { .. } => {
                     self.hover_pos = None;
+                    self.last_hover_rect = None;
                     self.drag_press = None;
                     self.last_cursor = None;
                     self.tooltip.clear();
@@ -1899,16 +1919,22 @@ impl PointerHandler for ManagerApp {
                 PointerEventKind::Motion { .. } => {
                     self.hover_pos = Some(ev.position);
                     self.maybe_start_drag(ev.position);
+                    let hit = self.hits.hit_test(ev.position.0, ev.position.1);
+                    let new_hover_rect = hit.map(|h| h.rect);
+                    let mut changed = new_hover_rect != self.last_hover_rect;
+                    self.last_hover_rect = new_hover_rect;
+                    let tip_was_visible = self.tooltip.visible().is_some();
                     if let Some(menu) = self.state.context_menu.as_mut() {
+                        let prev_hov = menu.hovered;
+                        let prev_sel = menu.selected;
                         menu.selected = None;
-                        menu.hovered = match self
-                            .hits
-                            .hit_test(ev.position.0, ev.position.1)
-                            .map(|h| &h.action)
-                        {
+                        menu.hovered = match hit.map(|h| &h.action) {
                             Some(ManagerHit::ContextItem(idx, _)) => Some(*idx),
                             _ => None,
                         };
+                        if menu.hovered != prev_hov || menu.selected != prev_sel {
+                            changed = true;
+                        }
                         self.tooltip.clear();
                     } else if self.state.properties.is_none() {
                         let tip = self
@@ -1922,8 +1948,13 @@ impl PointerHandler for ManagerApp {
                     } else {
                         self.tooltip.clear();
                     }
+                    if self.tooltip.visible().is_some() != tip_was_visible {
+                        changed = true;
+                    }
                     self.update_cursor();
-                    self.dirty = true;
+                    if changed {
+                        self.dirty = true;
+                    }
                 }
                 PointerEventKind::Press { button, serial, .. } => {
                     self.hover_pos = Some(ev.position);
