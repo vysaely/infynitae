@@ -708,6 +708,9 @@ impl WaylandState {
 
     /// Removes disabled output globals whose delay has elapsed.
     pub fn prune_disabled_outputs(&mut self) {
+        if self.disabled_outputs.is_empty() {
+            return;
+        }
         let now = std::time::Instant::now();
         self.disabled_outputs.retain(|(global, deadline)| {
             if *deadline <= now {

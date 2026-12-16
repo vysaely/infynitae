@@ -206,6 +206,36 @@ impl WaylandState {
         Some(handle)
     }
 
+    /// Fast check on toplevel surface commit: only marks `wlr_toplevels` dirty and syncs when
+    /// this window's maximized/fullscreen state actually changed (or the handle is not yet known),
+    /// avoiding an O(N) full rebuild on every 60–240 Hz frame commit.
+    pub(crate) fn sync_wlr_toplevel_on_commit(
+        &mut self,
+        id: ElementId,
+        acked_fullscreen: bool,
+        acked_maximized: bool,
+    ) {
+        if self.wlr_toplevels.managers.is_empty() && self.wlr_toplevels.handles.is_empty() {
+            return;
+        }
+        let needs_sync = match self.wlr_toplevels.handles.get(&id) {
+            None => true,
+            Some((_, told)) => {
+                use zwlr_foreign_toplevel_handle_v1::State;
+                let want_max = acked_maximized || self.core.fills_view(id);
+                let want_fs = (acked_fullscreen && self.presents_in_front(id))
+                    || self.fitted_windows.values().any(|&w| w == id);
+                let had_max = told.states.contains(&(State::Maximized as u32));
+                let had_fs = told.states.contains(&(State::Fullscreen as u32));
+                want_max != had_max || want_fs != had_fs
+            }
+        };
+        if needs_sync {
+            self.wlr_toplevels.dirty = true;
+            self.sync_wlr_toplevels();
+        }
+    }
+
     /// Brings every handle up to date: new windows announced, closed ones closed, changes sent.
     pub(crate) fn sync_wlr_toplevels(&mut self) {
         if self.wlr_toplevels.managers.is_empty() && self.wlr_toplevels.handles.is_empty() {
@@ -214,15 +244,26 @@ impl WaylandState {
         let current_focus = self.core.focus().target();
         let stage_gen = self.core.stage().map_generation();
         let output_count = self.outputs.len();
-        let presenting = self.presenting_now();
+        let core_outputs = self.core.outputs();
+        let presenting_same = self.wlr_toplevels.last_presenting.len() == core_outputs.len()
+            && core_outputs
+                .iter()
+                .zip(&self.wlr_toplevels.last_presenting)
+                .all(|(o, p)| {
+                    self.core
+                        .presentation(o.id)
+                        .filter(|_| !self.core.is_presentation_suppressed(o.id))
+                        == *p
+                });
         if !self.wlr_toplevels.dirty
-            && self.wlr_toplevels.last_presenting == presenting
+            && presenting_same
             && self.wlr_toplevels.last_focus == current_focus
             && self.wlr_toplevels.last_stage_generation == stage_gen
             && self.wlr_toplevels.last_output_count == output_count
         {
             return;
         }
+        let presenting = self.presenting_now();
         self.wlr_toplevels.dirty = false;
         self.wlr_toplevels.last_focus = current_focus;
         self.wlr_toplevels.last_stage_generation = stage_gen;
@@ -237,7 +278,7 @@ impl WaylandState {
             .wlr_toplevels
             .handles
             .keys()
-            .filter(|id| !listed.contains(id))
+            .filter(|id| !self.foreign_toplevels.contains_key(id))
             .copied()
             .collect();
         for id in gone {

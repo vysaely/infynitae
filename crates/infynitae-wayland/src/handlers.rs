@@ -248,11 +248,14 @@ impl WaylandState {
                 .map(|s| infynitae_core::geom::LocalSize { w: s.w, h: s.h });
             self.core.toplevel_size_drawn(id, acked, drawn);
         }
-        if window.toplevel().is_some() {
+        if let Some(toplevel) = window.toplevel() {
             // an acked fullscreen or unfullscreen changes the states the edge reads: told now, not at
             // the next unrelated change (AUDIT_LAYERS finding 3)
-            self.wlr_toplevels.dirty = true;
-            self.sync_wlr_toplevels();
+            let acked_maximized = toplevel
+                .current_state()
+                .states
+                .contains(xdg_toplevel::State::Maximized);
+            self.sync_wlr_toplevel_on_commit(id, acked_fullscreen, acked_maximized);
         }
         self.list_toplevel(id, mapped);
         let maximize_on_map = opens && self.core.take_maximize_on_map(id);

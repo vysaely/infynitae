@@ -407,6 +407,24 @@ impl Stage {
         tree: Option<SurfaceTree>,
     ) -> Result<(), StaleElement> {
         let r = self.record_mut(id).ok_or(StaleElement)?;
+        let layout_unchanged = match (r.tree.as_ref(), tree.as_ref()) {
+            (None, None) => true,
+            (Some(old), Some(new)) => {
+                old.geometry == new.geometry
+                    && old.surfaces.len() == new.surfaces.len()
+                    && old.surfaces.iter().zip(&new.surfaces).all(|(a, b)| {
+                        a.key == b.key
+                            && a.role == b.role
+                            && a.size == b.size
+                            && a.mapped == b.mapped
+                    })
+            }
+            _ => false,
+        };
+        if layout_unchanged {
+            r.tree = tree;
+            return Ok(());
+        }
         r.layout.compute(tree.as_ref());
         r.extent = tree.as_ref().and_then(|t| r.layout.extent(t));
         r.tree = tree;
