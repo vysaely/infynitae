@@ -532,7 +532,9 @@ pub(super) fn connect_screen(
     )
     .map_err(|e| format!("screen {name}: {e:?}"))?;
 
-    state.add_dmabuf_scanout_formats(compositor.surface().plane_info().formats.iter().copied());
+    let plane_formats = &compositor.surface().plane_info().formats;
+    state.add_dmabuf_scanout_formats(plane_formats.iter().copied());
+    let scanout_feedback = state.build_scanout_dmabuf_feedback(plane_formats.iter().copied());
 
     let vrr_supported = compositor
         .vrr_supported(handle)
@@ -589,6 +591,8 @@ pub(super) fn connect_screen(
         relief_on: false,
         latency: Default::default(),
         scanout_logged: None,
+        scanout_feedback,
+        scanout_feedback_window: None,
         modes: conn
             .modes()
             .iter()

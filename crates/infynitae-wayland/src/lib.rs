@@ -545,6 +545,8 @@ pub struct WaylandState {
     dmabuf_formats: Vec<smithay::backend::allocator::Format>,
     /// Those the screens can show as they are (`add_dmabuf_scanout_formats`).
     dmabuf_scanout_formats: Vec<smithay::backend::allocator::Format>,
+    /// Render-only dmabuf feedback (no scanout tranche), sent to a surface when it leaves fullscreen.
+    dmabuf_render_feedback: Option<smithay::wayland::dmabuf::DmabufFeedback>,
     pub(crate) popup_pointer_grab_serial: Option<smithay::utils::Serial>,
     /// Install serial of the popup keyboard grab (the latest level of the chain), the identity by
     /// which teardown releases exactly that grab (A1).
@@ -953,6 +955,7 @@ impl WaylandState {
             frame_waits: None,
             dmabuf_formats: Vec::new(),
             dmabuf_scanout_formats: Vec::new(),
+            dmabuf_render_feedback: None,
             effects: infynitae_core::protocol::EffectBuf::new(),
             ticked: Vec::new(),
             xdg_decoration: smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(
@@ -1143,6 +1146,47 @@ impl WaylandState {
         self.dmabuf_mark = Some(mark);
     }
 
+    /// Builds per-screen dmabuf feedback preferring `plane`'s direct-scanout formats.
+    /// Sent to a fullscreen surface on that screen so Mesa/Vulkan reallocates scanout-ready buffers.
+    pub fn build_scanout_dmabuf_feedback(
+        &self,
+        plane: impl IntoIterator<Item = smithay::backend::allocator::Format>,
+    ) -> Option<smithay::wayland::dmabuf::DmabufFeedback> {
+        use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
+        let dev = self.dmabuf_main_dev?;
+        let scanout = scanout_tranche(&self.dmabuf_formats, plane);
+        if scanout.is_empty() {
+            return None;
+        }
+        DmabufFeedbackBuilder::new(dev, self.dmabuf_formats.iter().copied())
+            .add_preference_tranche(dev, Some(TrancheFlags::Scanout), scanout)
+            .build()
+            .ok()
+    }
+
+    /// Updates a window's per-surface `zwp_linux_dmabuf_feedback_v1` (`Some` when entering
+    /// fullscreen/scanout on a screen, `None` to revert to render-only feedback when leaving).
+    /// No-op if the client did not bind per-surface feedback or the feedback is unchanged.
+    pub fn set_window_dmabuf_feedback(
+        &self,
+        window: ElementId,
+        feedback: Option<&smithay::wayland::dmabuf::DmabufFeedback>,
+    ) {
+        let Some(target) = feedback.or(self.dmabuf_render_feedback.as_ref()) else {
+            return;
+        };
+        let Some(surface) = self.window_surface(window) else {
+            return;
+        };
+        smithay::wayland::compositor::with_states(&surface, |states| {
+            if let Some(sf) =
+                smithay::wayland::dmabuf::SurfaceDmabufFeedbackState::from_states(states)
+            {
+                sf.set_feedback(target);
+            }
+        });
+    }
+
     /// (Re)creates the linux-dmabuf global from the device and formats known now.
     fn publish_dmabuf_global(&mut self) {
         use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
@@ -1150,6 +1194,9 @@ impl WaylandState {
             return;
         };
         let formats = self.dmabuf_formats.clone();
+        self.dmabuf_render_feedback = DmabufFeedbackBuilder::new(dev, formats.iter().copied())
+            .build()
+            .ok();
         let mut builder = DmabufFeedbackBuilder::new(dev, formats.iter().copied());
         if !self.dmabuf_scanout_formats.is_empty() {
             builder = builder.add_preference_tranche(
