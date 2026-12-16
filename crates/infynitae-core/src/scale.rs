@@ -553,6 +553,9 @@ pub(crate) struct Sweep {
     /// element (C12.F13). Not the same as `all`, which only asks for a full re-evaluation (a
     /// device limit or a scale configuration set since the last pass).
     pub(crate) system: bool,
+    /// True whenever any element may currently hold a C12.F13 `presentation_hold` or an open
+    /// interaction epoch. Only cleared by a full pass that observes neither (conservative).
+    pub(crate) any_held: bool,
 }
 
 impl Default for Sweep {
@@ -565,13 +568,21 @@ impl Default for Sweep {
             presentation_change: false,
             touched: Vec::new(),
             system: false,
+            any_held: false,
         }
     }
 }
 
 impl Sweep {
-    pub(crate) fn needs_full_pass(&self, continuous: bool, is_client_response: bool) -> bool {
-        self.all || (continuous && self.closed) || (!continuous && !is_client_response)
+    pub(crate) fn needs_full_pass(
+        &self,
+        continuous: bool,
+        is_client_response: bool,
+        element_move: bool,
+    ) -> bool {
+        self.all
+            || (continuous && self.closed)
+            || (!continuous && !is_client_response && (!element_move || self.any_held))
     }
 
     /// The next evaluation visits `element`.
@@ -609,12 +620,19 @@ impl Sweep {
     }
 
     /// After an evaluation that visited `visited` (the list [`Sweep::take_marked`] gave):
-    /// whether an element it visited was left with a closed epoch.
-    pub(crate) fn evaluated(&mut self, full: bool, closed: bool, mut visited: Vec<ElementId>) {
+    /// whether an element it visited was left with a closed epoch or an active presentation hold.
+    pub(crate) fn evaluated(
+        &mut self,
+        full: bool,
+        closed: bool,
+        any_held: bool,
+        mut visited: Vec<ElementId>,
+    ) {
         if full {
-            (self.all, self.closed) = (false, closed);
+            (self.all, self.closed, self.any_held) = (false, closed, any_held);
         } else {
             self.closed |= closed;
+            self.any_held |= any_held;
         }
         visited.clear();
         self.marked = visited;

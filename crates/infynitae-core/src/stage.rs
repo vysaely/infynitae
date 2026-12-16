@@ -133,6 +133,10 @@ pub struct Stage {
     z: Vec<ElementId>,
     /// Generation counter incremented whenever an element maps, unmaps or is destroyed while mapped.
     map_generation: u64,
+    /// Generation counter incremented on any mutation that can change a `ProjectionFrame`.
+    render_generation: u64,
+    /// Number of existing records with `above == true` (O(1) skip for `kept_on_top`).
+    above_count: usize,
 }
 
 impl Stage {
@@ -143,7 +147,13 @@ impl Stage {
             records: Vec::new(),
             z: Vec::new(),
             map_generation: 0,
+            render_generation: 0,
+            above_count: 0,
         }
+    }
+
+    pub(crate) fn render_generation(&self) -> u64 {
+        self.render_generation
     }
 
     pub fn instance(&self) -> InstanceId {
@@ -370,6 +380,7 @@ impl Stage {
     /// and within bounds by construction of [`CanvasPoint`].
     pub(crate) fn place(&mut self, id: ElementId, anchor: CanvasPoint) -> Result<(), StaleElement> {
         self.record_mut(id).ok_or(StaleElement)?.anchor = Some(anchor);
+        self.render_generation = self.render_generation.wrapping_add(1);
         Ok(())
     }
 
@@ -385,6 +396,7 @@ impl Stage {
         if changed {
             self.map_generation = self.map_generation.wrapping_add(1);
         }
+        self.render_generation = self.render_generation.wrapping_add(1);
         Ok(())
     }
 
@@ -398,6 +410,7 @@ impl Stage {
         r.layout.compute(tree.as_ref());
         r.extent = tree.as_ref().and_then(|t| r.layout.extent(t));
         r.tree = tree;
+        self.render_generation = self.render_generation.wrapping_add(1);
         Ok(())
     }
 
@@ -421,6 +434,7 @@ impl Stage {
         r.minimized = on;
         if changed {
             self.map_generation = self.map_generation.wrapping_add(1);
+            self.render_generation = self.render_generation.wrapping_add(1);
         }
         Ok(())
     }
@@ -439,6 +453,7 @@ impl Stage {
                 .unwrap_or(self.z.len());
             self.z.insert(at, id);
         }
+        self.render_generation = self.render_generation.wrapping_add(1);
     }
 
     /// Whether the element is kept on top.
@@ -449,15 +464,26 @@ impl Stage {
     /// Keeps the element on top, or no longer; an element in the z-order takes its place at once
     /// (on top of everything, or just under what is kept on top).
     pub(crate) fn set_above(&mut self, id: ElementId, on: bool) -> Result<(), StaleElement> {
-        self.record_mut(id).ok_or(StaleElement)?.above = on;
+        let rec = self.record_mut(id).ok_or(StaleElement)?;
+        if rec.above != on {
+            rec.above = on;
+            if on {
+                self.above_count += 1;
+            } else {
+                self.above_count = self.above_count.saturating_sub(1);
+            }
+        }
         if self.z.contains(&id) {
             self.raise(id);
         }
         Ok(())
     }
 
-    /// The elements kept on top, bottom to top. Allocates.
+    /// The elements kept on top, bottom to top. Allocates only when at least one exists.
     pub(crate) fn kept_on_top(&self) -> Vec<ElementId> {
+        if self.above_count == 0 {
+            return Vec::new();
+        }
         self.z
             .iter()
             .copied()
@@ -469,11 +495,18 @@ impl Stage {
     pub(crate) fn destroy(&mut self, id: ElementId) -> bool {
         self.z.retain(|&e| e != id);
         let was_mapped = self.state(id) == Some(Lifecycle::Mapped);
+        let was_above = self.is_above(id);
         let before = self.records.len();
         self.records.retain(|r| r.id != id);
         let removed = before != self.records.len();
-        if removed && was_mapped {
-            self.map_generation = self.map_generation.wrapping_add(1);
+        if removed {
+            if was_mapped {
+                self.map_generation = self.map_generation.wrapping_add(1);
+            }
+            if was_above {
+                self.above_count = self.above_count.saturating_sub(1);
+            }
+            self.render_generation = self.render_generation.wrapping_add(1);
         }
         removed
     }

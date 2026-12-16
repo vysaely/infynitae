@@ -210,22 +210,65 @@ impl MembershipTable {
     }
 
     /// Enter/leave effects from `self` (old) to `new`, leaves first. A leave is emitted only while
-    /// its element exists: a destroyed client gets no event (INV-STAGE-4).
+    /// its element exists: a destroyed client gets no event (INV-STAGE-4). Both tables are sorted
+    /// and deduplicated, so two linear two-pointer passes run in O(|old| + |new|) with no extra
+    /// allocation.
     pub(crate) fn diff(&self, new: &MembershipTable, stage: &Stage, out: &mut Vec<Effect>) {
-        for &(e, s, o) in &self.rows {
-            if !new.contains(e, s, o) && stage.state(e).is_some() {
-                out.push(Effect::Leave {
-                    output: o,
-                    surface: s,
-                });
+        use std::cmp::Ordering;
+        let old = &self.rows;
+        let cur = &new.rows;
+
+        // Pass 1: leaves (in `old` but not in `cur`), preserving ascending order.
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() {
+            while j < cur.len() && cur[j] < old[i] {
+                j += 1;
+            }
+            if j < cur.len() && cur[j] == old[i] {
+                i += 1;
+                j += 1;
+            } else {
+                let (e, s, o) = old[i];
+                if stage.state(e).is_some() {
+                    out.push(Effect::Leave {
+                        output: o,
+                        surface: s,
+                    });
+                }
+                i += 1;
             }
         }
-        for &(e, s, o) in &new.rows {
-            if !self.contains(e, s, o) {
-                out.push(Effect::Enter {
-                    output: o,
-                    surface: s,
-                });
+
+        // Pass 2: enters (in `cur` but not in `old`), preserving ascending order.
+        let (mut i, mut j) = (0, 0);
+        while j < cur.len() {
+            while i < old.len() && old[i] < cur[j] {
+                i += 1;
+            }
+            match i < old.len() {
+                true => match old[i].cmp(&cur[j]) {
+                    Ordering::Equal => {
+                        i += 1;
+                        j += 1;
+                    }
+                    Ordering::Greater => {
+                        let (_, s, o) = cur[j];
+                        out.push(Effect::Enter {
+                            output: o,
+                            surface: s,
+                        });
+                        j += 1;
+                    }
+                    Ordering::Less => unreachable!(),
+                },
+                false => {
+                    let (_, s, o) = cur[j];
+                    out.push(Effect::Enter {
+                        output: o,
+                        surface: s,
+                    });
+                    j += 1;
+                }
             }
         }
     }

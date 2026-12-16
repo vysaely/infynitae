@@ -278,6 +278,8 @@ fn same_shape(a: &SurfaceTree, b: &SurfaceTree) -> bool {
 }
 
 /// The front-most entry of `entries` with an input region containing the logical point `p`.
+#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn select(entries: &[LayerEntry], p: (f64, f64)) -> Option<LayerHit> {
     for e in entries {
         let lx = p.0 - f64::from(e.origin.0);
@@ -369,7 +371,7 @@ impl crate::Core {
     }
 
     /// The layer surface under the output-logical point `p`, among those drawn above the Canvas
-    /// (`above`) or below it (L3).
+    /// (`above`) or below it (L3). Hit-tests directly without allocating a `LayerFrame`.
     pub(crate) fn layer_hit(
         &self,
         output: OutputId,
@@ -379,8 +381,95 @@ impl crate::Core {
         if !self.layers.iter().any(|r| r.output == output) {
             return None;
         }
-        let frame = self.layer_frame(output);
-        select(if above { &frame.above } else { &frame.below }, p)
+        let _ = self.output(output)?;
+        let presenting =
+            self.presentation(output).is_some() && !self.is_presentation_suppressed(output);
+        if presenting && !above {
+            return None;
+        }
+        let layers = if above {
+            [Layer::Overlay, Layer::Top]
+        } else {
+            [Layer::Bottom, Layer::Background]
+        };
+        let test_surf = |layer: LayerId,
+                         s: &crate::snapshot::SnapshotSurface,
+                         ox: i32,
+                         oy: i32|
+         -> Option<LayerHit> {
+            if s.size.w <= 0 || s.size.h <= 0 {
+                return None;
+            }
+            let lx = p.0 - f64::from(ox);
+            let ly = p.1 - f64::from(oy);
+            if lx < 0.0 || ly < 0.0 || lx >= f64::from(s.size.w) || ly >= f64::from(s.size.h) {
+                return None;
+            }
+            let q = |v: f64, extent: i32| {
+                ((v * Q16_ONE as f64).round_ties_even() as i64)
+                    .clamp(0, i64::from(extent) * Q16_ONE - 1)
+            };
+            let local = LocalPos {
+                x: q(lx, s.size.w),
+                y: q(ly, s.size.h),
+            };
+            if s.input
+                .contains(local.x.div_euclid(Q16_ONE), local.y.div_euclid(Q16_ONE))
+            {
+                Some(LayerHit {
+                    layer,
+                    surface: s.key,
+                    local,
+                })
+            } else {
+                None
+            }
+        };
+        for layer in layers {
+            for r in self.layers.iter().rev() {
+                let shown_over_presentation =
+                    layer == Layer::Overlay || r.state.keyboard == KeyboardInteractivity::Exclusive;
+                if r.output != output
+                    || r.layer() != layer
+                    || !r.mapped()
+                    || (presenting && !shown_over_presentation)
+                {
+                    continue;
+                }
+                let Some(tree) = r.tree.as_ref() else {
+                    continue;
+                };
+                // Zero-allocation fast path for the common single-surface layer (bar, wallpaper).
+                if tree.surfaces.len() == 1 {
+                    let s = &tree.surfaces[0];
+                    if s.mapped {
+                        let ox = r.geometry.loc.x - tree.geometry.loc.x;
+                        let oy = r.geometry.loc.y - tree.geometry.loc.y;
+                        if let Some(hit) = test_surf(r.id, s, ox, oy) {
+                            return Some(hit);
+                        }
+                    }
+                    continue;
+                }
+                let origin = crate::geom::CanvasPoint {
+                    x: i64::from(r.geometry.loc.x),
+                    y: i64::from(r.geometry.loc.y),
+                };
+                let Ok(origins) = tree.origins(origin) else {
+                    continue;
+                };
+                let shown = tree.shown();
+                for ((s, o), shown) in tree.surfaces.iter().zip(origins).zip(shown) {
+                    if !shown {
+                        continue;
+                    }
+                    if let Some(hit) = test_surf(r.id, s, o.x as i32, o.y as i32) {
+                        return Some(hit);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// The constraint target for a popup of the layer surface `id` (xdg-positioner
