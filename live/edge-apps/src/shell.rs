@@ -2209,10 +2209,13 @@ impl Shell {
     }
 }
 
+const MAX_PASTE_BYTES: u64 = 1024 * 1024;
+
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    if let Ok(mut child) = Command::new("wl-copy")
+    if let Ok(mut child) = Command::new("timeout")
+        .args(["1", "wl-copy"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -2225,16 +2228,25 @@ fn copy_to_clipboard(text: &str) {
     }
 }
 
-/// The shell waits for this, so an app that never hands over its text is given one second.
+/// The shell waits for this, so an app that never hands over its text is given one second
+/// and at most [`MAX_PASTE_BYTES`] are buffered.
 fn paste_from_clipboard() -> Option<String> {
-    use std::process::Command;
-    let out = Command::new("timeout")
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("timeout")
         .args(["1", "wl-paste", "--no-newline", "--type", "text"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let mut buf = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(MAX_PASTE_BYTES).read_to_end(&mut buf);
+    }
+    let status = child.wait().ok()?;
+    (status.success() || buf.len() == MAX_PASTE_BYTES as usize)
+        .then(|| String::from_utf8_lossy(&buf).into_owned())
 }
 
 #[cfg(test)]
