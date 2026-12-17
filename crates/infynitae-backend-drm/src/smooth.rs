@@ -660,9 +660,9 @@ pub fn init_corners(renderer: &mut GlesRenderer) -> bool {
     ready
 }
 
-fn shape_uniforms(round: &Rounding, dst: Rectangle<i32, Physical>) -> Vec<Uniform<'static>> {
+fn shape_uniforms(round: &Rounding, dst: Rectangle<i32, Physical>) -> [Uniform<'static>; 3] {
     let [a, b, c, d] = round.radii;
-    vec![
+    [
         Uniform::new(
             "u_offset",
             (
@@ -1215,7 +1215,9 @@ pub fn prepare_elements(
             }
             let src = smoothed.inner.src();
             let dst = smoothed.inner.geometry(scale);
-            if !eligible_size(src, dst) {
+            let want_fsr = filter.is_fsr() && enlarges(src, dst);
+            let want_mip = !want_fsr && filter.averages_zoom_out() && shrinks(src, dst);
+            if (!want_fsr && !want_mip) || !eligible_size(src, dst) {
                 return smoothed;
             }
             let Some(src_tex) = surface_texture(&smoothed.inner) else {
@@ -1235,7 +1237,7 @@ pub fn prepare_elements(
                 dst,
             };
 
-            if filter.is_fsr() && enlarges(src, dst) {
+            if want_fsr {
                 if let Some(slice_local) = compute_fsr_slice(dst, output_size)
                     && let Some(easu) =
                         prepare_fsr_texture(renderer, progs, cache, &elem, slice_local)
@@ -1247,7 +1249,7 @@ pub fn prepare_elements(
                         sharp: filter.rcas_sharpness(),
                     };
                 }
-            } else if filter.averages_zoom_out() && shrinks(src, dst) {
+            } else if want_mip {
                 if let Some(mip) = prepare_mip_texture(renderer, progs, cache, &elem) {
                     let ms = mip.size();
                     let mip_src = Rectangle::from_size((f64::from(ms.w), f64::from(ms.h)).into());
@@ -1381,10 +1383,15 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Smoothed<E>
             let drawn = CORNERS.with(|c| {
                 let c = c.borrow();
                 let corners = c.as_ref()?;
-                let mut uniforms = shape_uniforms(round, dst);
-                uniforms.push(Uniform::new("u_width", width));
+                let [u0, u1, u2] = shape_uniforms(round, dst);
                 let [r, g, b, a] = color.components();
-                uniforms.push(Uniform::new("u_color", (r, g, b, a)));
+                let uniforms = [
+                    u0,
+                    u1,
+                    u2,
+                    Uniform::new("u_width", width),
+                    Uniform::new("u_color", (r, g, b, a)),
+                ];
                 Some(frame.render_pixel_shader_to(
                     &corners.ring,
                     Rectangle::from_size((f64::from(dst.size.w), f64::from(dst.size.h)).into()),
@@ -1427,27 +1434,36 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Smoothed<E>
                     let dst_slice = Rectangle::new(dst.loc + slice_local.loc, slice_local.size);
                     let es = easu.size();
                     let easu_src = Rectangle::from_size((f64::from(es.w), f64::from(es.h)).into());
-                    let mut uniforms = vec![
-                        Uniform::new("u_inv_tex", (1.0 / es.w as f32, 1.0 / es.h as f32)),
-                        Uniform::new("u_sharp", *sharp),
-                    ];
-                    let prog = if let Some(round) = &self.round {
-                        uniforms.extend(shape_uniforms(round, dst_slice));
-                        &progs.rcas_round
+                    let u_inv = Uniform::new("u_inv_tex", (1.0 / es.w as f32, 1.0 / es.h as f32));
+                    let u_sharp = Uniform::new("u_sharp", *sharp);
+                    return if let Some(round) = &self.round {
+                        let [u0, u1, u2] = shape_uniforms(round, dst_slice);
+                        let uniforms = [u_inv, u_sharp, u0, u1, u2];
+                        frame.render_texture_from_to(
+                            easu,
+                            easu_src,
+                            dst_slice,
+                            &local_damage,
+                            &local_opaque,
+                            Transform::Normal,
+                            self.inner.alpha(),
+                            Some(&progs.rcas_round),
+                            &uniforms,
+                        )
                     } else {
-                        &progs.rcas
+                        let uniforms = [u_inv, u_sharp];
+                        frame.render_texture_from_to(
+                            easu,
+                            easu_src,
+                            dst_slice,
+                            &local_damage,
+                            &local_opaque,
+                            Transform::Normal,
+                            self.inner.alpha(),
+                            Some(&progs.rcas),
+                            &uniforms,
+                        )
                     };
-                    return frame.render_texture_from_to(
-                        easu,
-                        easu_src,
-                        dst_slice,
-                        &local_damage,
-                        &local_opaque,
-                        Transform::Normal,
-                        self.inner.alpha(),
-                        Some(prog),
-                        &uniforms,
-                    );
                 }
             }
             ScaleMode::Mip {
@@ -1456,41 +1472,57 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Smoothed<E>
             } => {
                 let ms = mip.size();
                 let mip_src = Rectangle::from_size((f64::from(ms.w), f64::from(ms.h)).into());
-                let override_prog = if *use_avg_shader {
-                    self.programs.as_ref().map(|progs| {
-                        let mut uniforms = vec![
-                            Uniform::new("u_inv_tex", (1.0 / ms.w as f32, 1.0 / ms.h as f32)),
-                            Uniform::new("u_dst_size", (dst.size.w as f32, dst.size.h as f32)),
-                        ];
-                        if let Some(round) = &self.round {
-                            uniforms.extend(shape_uniforms(round, dst));
-                            (progs.avg_round.clone(), uniforms)
-                        } else {
-                            (progs.avg.clone(), uniforms)
-                        }
-                    })
-                } else if let Some(round) = &self.round {
-                    CORNERS.with(|c| {
-                        c.borrow()
-                            .as_ref()
-                            .map(|corners| (corners.round.clone(), shape_uniforms(round, dst)))
-                    })
-                } else {
-                    None
-                };
-
-                if let Some((prog, uniforms)) = override_prog {
-                    return frame.render_texture_from_to(
-                        mip,
-                        mip_src,
-                        dst,
-                        damage,
-                        opaque_regions,
-                        self.inner.transform(),
-                        self.inner.alpha(),
-                        Some(&prog),
-                        &uniforms,
-                    );
+                if *use_avg_shader && let Some(progs) = &self.programs {
+                    let u_inv = Uniform::new("u_inv_tex", (1.0 / ms.w as f32, 1.0 / ms.h as f32));
+                    let u_dst = Uniform::new("u_dst_size", (dst.size.w as f32, dst.size.h as f32));
+                    return if let Some(round) = &self.round {
+                        let [u0, u1, u2] = shape_uniforms(round, dst);
+                        let uniforms = [u_inv, u_dst, u0, u1, u2];
+                        frame.render_texture_from_to(
+                            mip,
+                            mip_src,
+                            dst,
+                            damage,
+                            opaque_regions,
+                            self.inner.transform(),
+                            self.inner.alpha(),
+                            Some(&progs.avg_round),
+                            &uniforms,
+                        )
+                    } else {
+                        let uniforms = [u_inv, u_dst];
+                        frame.render_texture_from_to(
+                            mip,
+                            mip_src,
+                            dst,
+                            damage,
+                            opaque_regions,
+                            self.inner.transform(),
+                            self.inner.alpha(),
+                            Some(&progs.avg),
+                            &uniforms,
+                        )
+                    };
+                } else if !*use_avg_shader && let Some(round) = &self.round {
+                    let drawn = CORNERS.with(|c| {
+                        let c = c.borrow();
+                        let corners = c.as_ref()?;
+                        let uniforms = shape_uniforms(round, dst);
+                        Some(frame.render_texture_from_to(
+                            mip,
+                            mip_src,
+                            dst,
+                            damage,
+                            opaque_regions,
+                            self.inner.transform(),
+                            self.inner.alpha(),
+                            Some(&corners.round),
+                            &uniforms,
+                        ))
+                    });
+                    if let Some(drawn) = drawn {
+                        return drawn;
+                    }
                 }
                 return frame.render_texture_from_to(
                     mip,
@@ -1506,13 +1538,15 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Smoothed<E>
             }
             ScaleMode::Avg { src_tex_size } => {
                 if let Some(progs) = &self.programs {
-                    let mut uniforms = vec![
-                        Uniform::new(
-                            "u_inv_tex",
-                            (1.0 / src_tex_size.w as f32, 1.0 / src_tex_size.h as f32),
-                        ),
-                        Uniform::new("u_dst_size", (dst.size.w as f32, dst.size.h as f32)),
-                    ];
+                    let mut uniforms = Vec::with_capacity(if self.round.is_some() { 5 } else { 2 });
+                    uniforms.push(Uniform::new(
+                        "u_inv_tex",
+                        (1.0 / src_tex_size.w as f32, 1.0 / src_tex_size.h as f32),
+                    ));
+                    uniforms.push(Uniform::new(
+                        "u_dst_size",
+                        (dst.size.w as f32, dst.size.h as f32),
+                    ));
                     let prog = if let Some(round) = &self.round {
                         uniforms.extend(shape_uniforms(round, dst));
                         progs.avg_round.clone()
@@ -1534,7 +1568,7 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Smoothed<E>
                 let corners = c.as_ref()?;
                 frame.override_default_tex_program(
                     corners.round.clone(),
-                    shape_uniforms(round, dst),
+                    shape_uniforms(round, dst).into(),
                 );
                 let res = self.inner.draw(frame, src, dst, damage, opaque_regions);
                 frame.clear_tex_program_override();

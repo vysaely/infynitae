@@ -513,12 +513,17 @@ impl CompositorHandler for WaylandState {
             }
         }
         // W-SM-6: a buffer on a toplevel that has not acked a configure is a protocol error
-        if let Some(t) = self
-            .element_index_by_root(surface)
-            .and_then(|i| self.elements[i].window.toplevel())
+        let root_elem = self.element_index_by_root(surface);
+        if let Some(t) = root_elem.and_then(|i| self.elements[i].window.toplevel())
             && has_buffer
             && !t.ensure_configured()
         {
+            return;
+        }
+        // Only the root surface's own commit drives M1; fast-path normal toplevel root commits
+        // without scanning subsurfaces, layers, or `self.elements` a second time.
+        if let Some(i) = root_elem {
+            self.element_root_committed(i);
             return;
         }
         // a synchronised subsurface's state applies with its parent's commit
@@ -533,11 +538,8 @@ impl CompositorHandler for WaylandState {
             self.layer_committed(i);
             return;
         }
-        // Only the root surface's own commit drives M1; a child commit (popup, desynchronised
-        // subsurface) only changes the element's surface tree.
-        if let Some(i) = self.element_index_by_root(surface) {
-            self.element_root_committed(i);
-        } else if let Some(i) = self
+        // A child commit (popup, desynchronised subsurface) only changes the element's surface tree.
+        if let Some(i) = self
             .toplevel_root(surface)
             .and_then(|root| self.element_index_by_root(&root))
         {

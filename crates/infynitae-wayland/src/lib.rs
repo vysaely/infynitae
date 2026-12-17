@@ -331,6 +331,9 @@ pub struct WaylandState {
     /// Apps out of sight yield the CPU; the game gets game mode (`background`).
     background: background::Background,
     pub(crate) cursor_theme: std::sync::Mutex<Option<cursor::CursorThemeManager>>,
+    /// Cached `(scale.to_bits(), is_animated)` for the active named cursor so static cursors
+    /// skip locking `cursor_theme` on every 1–8 kHz input wakeup.
+    pub(crate) cursor_animated_cache: std::cell::Cell<Option<(u64, bool)>>,
     pub(crate) config_home: Option<std::path::PathBuf>,
     pub(crate) xcursor_path: Option<String>,
     xdg_shell: XdgShellState,
@@ -855,6 +858,7 @@ impl WaylandState {
             app_sizes: app_sizes::AppSizes::in_memory(),
             background: background::Background::default(),
             cursor_theme: std::sync::Mutex::new(None),
+            cursor_animated_cache: std::cell::Cell::new(None),
             config_home: None,
             xcursor_path: None,
             // only what Core's toplevel-request policy can grant is announced (M2)

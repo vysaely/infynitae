@@ -22,17 +22,21 @@ pub(super) fn serve_captures(
     output_id: OutputId,
     size: (i32, i32),
     clear: smithay::backend::renderer::Color32F,
-) {
-    // the screen redraws: captures waiting for a change look again
-    state.screencopy.wake_waiting(output_id);
+    wake_damage_waiting: bool,
+) -> bool {
+    if wake_damage_waiting {
+        // the screen redraws: captures waiting for a change look again
+        state.screencopy.wake_waiting(output_id);
+    }
     if !state.screencopy.has_pending(output_id) {
-        return;
+        return false;
     }
     let (windows, pending): (Vec<_>, Vec<_>) = state
         .screencopy
         .take_pending(output_id)
         .into_iter()
         .partition(|p| p.window.is_some());
+    let had_windows = !windows.is_empty();
     let mut deferred_shm = Vec::new();
     for req in windows {
         let Some(window) = req.window else { continue };
@@ -85,7 +89,7 @@ pub(super) fn serve_captures(
         state.screencopy.defer(deferred_shm);
     }
     if pending.is_empty() {
-        return;
+        return had_windows;
     }
 
     let needs_cursor = !state.screencopy.hide_cursor() && pending.iter().any(|p| p.overlay_cursor);
@@ -109,7 +113,7 @@ pub(super) fn serve_captures(
             for p in pending {
                 p.fail();
             }
-            return;
+            return had_windows;
         }
     };
     let elements = smooth::prepare_elements(
@@ -148,7 +152,7 @@ pub(super) fn serve_captures(
     state.screencopy.defer(waiting);
     turn.mark("capture elements");
     if pending.is_empty() {
-        return;
+        return had_windows;
     }
     handle_screencopy(
         renderer,
@@ -163,6 +167,7 @@ pub(super) fn serve_captures(
         k,
         clear,
     );
+    true
 }
 
 const CAPTURE_SEEN_MAX: usize = 128;
