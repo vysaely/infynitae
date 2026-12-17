@@ -292,6 +292,8 @@ pub enum Press {
     Enter,
     Escape,
     Backspace,
+    BackspaceWord,
+    ClearInput,
     Delete { shift: bool },
     NextTab,
     TabNumber(usize),
@@ -1326,6 +1328,10 @@ impl State {
                 Press::Backspace => {
                     text.pop();
                 }
+                Press::BackspaceWord => {
+                    pop_word(text);
+                }
+                Press::ClearInput => text.clear(),
                 Press::Enter => {
                     let text = std::mem::take(text);
                     self.typing = None;
@@ -1361,6 +1367,15 @@ impl State {
             }
             Press::Backspace if searching => {
                 self.search.pop();
+                return self.searched(procs);
+            }
+            Press::BackspaceWord if searching => {
+                if pop_word(&mut self.search) {
+                    return self.searched(procs);
+                }
+            }
+            Press::ClearInput if searching => {
+                self.search.clear();
                 return self.searched(procs);
             }
             Press::Escape if searching => {
@@ -1403,6 +1418,8 @@ impl State {
             }
             Press::Delete { .. }
             | Press::Backspace
+            | Press::BackspaceWord
+            | Press::ClearInput
             | Press::Escape
             | Press::Enter
             | Press::Home
@@ -1547,6 +1564,17 @@ impl State {
         };
         effect.into_iter().collect()
     }
+}
+
+fn pop_word(s: &mut String) -> bool {
+    let orig = s.len();
+    while s.chars().last().is_some_and(char::is_whitespace) {
+        s.pop();
+    }
+    while s.chars().last().is_some_and(|c| !c.is_whitespace()) {
+        s.pop();
+    }
+    s.len() != orig
 }
 
 #[cfg(test)]
@@ -2260,5 +2288,28 @@ pub mod tests {
         assert!(!end.enabled, "foreign group must disable End");
         assert!(!kill.enabled, "foreign group must disable Kill");
         assert!(!folder.enabled, "foreign group must disable Open folder");
+    }
+
+    #[test]
+    fn ctrl_backspace_and_ctrl_u_edit_search_and_setting_text() {
+        let mut s = State::new(1000);
+        let procs = Vec::new();
+        for c in "wallpaper dark  ".chars() {
+            s.press(Press::Char(c), 10, &procs);
+        }
+        assert_eq!(s.search, "wallpaper dark  ");
+        s.press(Press::BackspaceWord, 10, &procs);
+        assert_eq!(s.search, "wallpaper ");
+        s.press(Press::ClearInput, 10, &procs);
+        assert!(s.search.is_empty());
+
+        s.typing = Some(("CLIPS_DIR", "/mnt/II/Clips ".into()));
+        s.press(Press::BackspaceWord, 10, &procs);
+        assert_eq!(s.typing.as_ref().unwrap().1, "");
+        s.typing = Some(("CLIPS_DIR", "one two".into()));
+        s.press(Press::BackspaceWord, 10, &procs);
+        assert_eq!(s.typing.as_ref().unwrap().1, "one ");
+        s.press(Press::ClearInput, 10, &procs);
+        assert_eq!(s.typing.as_ref().unwrap().1, "");
     }
 }
