@@ -9,9 +9,37 @@ INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout
 INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
 ACTION="$1"
 
-if [ -f "$INFYNITAE_DIR/live/env.sh" ]; then
+_infy_fast_env=false
+if [ "${INFYNITAE_SETTINGS_APPLIED:-0}" = "1" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
+    && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -f "$INFYNITAE_DIR/live/config.sh" ] \
+    && [ -r "$XDG_RUNTIME_DIR/infynitae-env-pushed" ] \
+    && [ -r "$XDG_RUNTIME_DIR/infynitae-portal.pid" ]; then
+    IFS= read -r _infy_ep < "$XDG_RUNTIME_DIR/infynitae-env-pushed" 2>/dev/null || _infy_ep=""
+    IFS= read -r _infy_pp < "$XDG_RUNTIME_DIR/infynitae-portal.pid" 2>/dev/null || _infy_pp=""
+    case "$_infy_ep" in
+        "$WAYLAND_DISPLAY|"*)
+            if [ -n "$_infy_pp" ] && [ -d "/proc/$_infy_pp" ] && [ -O "/proc/$_infy_pp" ] \
+                && [ -r "/proc/$_infy_pp/comm" ]; then
+                IFS= read -r _infy_pc < "/proc/$_infy_pp/comm" 2>/dev/null || _infy_pc=""
+                [ "$_infy_pc" = "infynitae-porta" ] && _infy_fast_env=true
+            fi
+            ;;
+    esac
+    unset _infy_ep _infy_pp _infy_pc
+fi
+
+if [ "$_infy_fast_env" = true ]; then
+    # Live session already ran env.sh, synced this WAYLAND_DISPLAY, and has the portal running;
+    # only re-read the user's config (0 external processes).
+    . "$INFYNITAE_DIR/live/config.sh"
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+elif [ -f "$INFYNITAE_DIR/live/env.sh" ]; then
     . "$INFYNITAE_DIR/live/env.sh"
 fi
+unset _infy_fast_env
 
 # env.sh loaded the user's config (live/config.sh) and resolved WAYLAND_DISPLAY, DISPLAY and
 # XAUTHORITY; a second copy of both ran here on every Super+key until 2026-11-06
@@ -66,6 +94,33 @@ edge_on() {
         [ -x "$EDGE_BIN" ] && return 0
     done
     return 1
+}
+
+# Fast path for opening/toggling a panel on the already-running edge daemon without spawning a
+# second infynitae-edge-apps binary (matches live/edge-apps/src/wayland.rs::send_panel).
+edge_open() {
+    _eo_rt="${XDG_RUNTIME_DIR:-}"
+    if [ -n "$_eo_rt" ] && [ -r "$_eo_rt/infynitae-edge-rs.pid" ]; then
+        IFS= read -r _eo_pid < "$_eo_rt/infynitae-edge-rs.pid" 2>/dev/null || _eo_pid=""
+        case "$_eo_pid" in
+            ''|*[!0-9]*) ;;
+            *)
+                if [ "$_eo_pid" -gt 1 ] && [ -d "/proc/$_eo_pid" ] && [ -O "/proc/$_eo_pid" ] \
+                    && [ -r "/proc/$_eo_pid/comm" ]; then
+                    IFS= read -r _eo_comm < "/proc/$_eo_pid/comm" 2>/dev/null || _eo_comm=""
+                    case "$_eo_comm" in
+                        infynitae-edge|infynitae-edge-*)
+                            if printf '%s\n' "$1" > "$_eo_rt/infynitae-edge-rs.panel" 2>/dev/null \
+                                && { kill -s RTMIN+2 "$_eo_pid" 2>/dev/null || kill -36 "$_eo_pid" 2>/dev/null; }; then
+                                exit 0
+                            fi
+                            ;;
+                    esac
+                fi
+                ;;
+        esac
+    fi
+    exec "$EDGE_BIN" "${2:-$1}"
 }
 
 notify_err() {
@@ -245,11 +300,11 @@ GM_ARGS
         ;;
     windows)
         # Super+L: the open windows in the edge; without the edge the key does nothing
-        edge_on && exec "$EDGE_BIN" toggle
+        edge_on && edge_open windows toggle
         ;;
     shortcuts)
         # Super+/ or Super+F1: shortcut help overlay in the edge
-        edge_on && exec "$EDGE_BIN" shortcuts
+        edge_on && edge_open shortcuts
         ;;
     apps|launcher|edge|island)
         # Super+W: the apps in the edge, else a launcher; LAUNCHER: any command, which is also
@@ -259,9 +314,9 @@ GM_ARGS
         case "$L" in
             auto|""|edge|island)
                 if edge_on; then
-                    [ "$ACTION" = apps ] && exec "$EDGE_BIN" apps
-                    grep -aq 'Search apps' "$EDGE_BIN" && exec "$EDGE_BIN" apps
-                    exec "$EDGE_BIN" toggle
+                    [ "$ACTION" = apps ] && edge_open apps
+                    grep -aq 'Search apps' "$EDGE_BIN" && edge_open apps
+                    edge_open windows toggle
                 elif command -v fuzzel >/dev/null 2>&1; then
                     exec fuzzel
                 elif command -v rofi >/dev/null 2>&1; then
@@ -720,7 +775,7 @@ GM_ARGS
         # Super+A: the edge's control panel, else the control menu (another command: BIND_CONTROL
         # and EXEC_ in the config)
         if edge_on; then
-            exec "$EDGE_BIN" control
+            edge_open control
         fi
         for m in "$HOME/.local/bin/infynitae-control-menu" "$INFYNITAE_DIR/live/control-menu"; do
             if [ -x "$m" ]; then exec "$m"; fi
@@ -730,7 +785,7 @@ GM_ARGS
         # Super+V: Clipboard history picker (the edge's clipboard panel, or MENU_PICKER / fuzzel)
         # over the compositor's own history; with a compositor from before it, cliphist's
         if edge_on && [ -z "${MENU_PICKER:-}" ]; then
-            exec "$EDGE_BIN" clipboard
+            edge_open clipboard
         fi
         if LIST=$("$INFYNITAE_BIN" msg clipboard 2>/dev/null); then
             PICKER="${MENU_PICKER:-fuzzel --dmenu}"

@@ -145,4 +145,51 @@ cfg_load "$CFG_A" >/dev/null 2>&1 || true
 check "config.sh edit during the check is checked next time" "$(cfg_load "$CFG_A" 2>/dev/null)" "edited"
 check "config.sh leaves no half-made stamp" "$(ls "$RUN"/infynitae-config-ok.* 2>/dev/null | wc -l)" 0
 
+# Direct SIGRTMIN+2 fast path: when infynitae-edge-apps is already running, Super+W/L///A/V
+# write infynitae-edge-rs.panel and signal it directly without spawning a second edge process.
+EDGE_SIGNALS="$TMP/edge.signals"
+cat > "$TMP/infynitae-edge-apps" <<EOF
+#!/usr/bin/python3
+import os, signal, sys, time
+run_dir = sys.argv[1]
+out_path = sys.argv[2]
+sig = signal.SIGRTMIN + 2
+def on_sig(signum, frame):
+    try:
+        with open(os.path.join(run_dir, "infynitae-edge-rs.panel")) as f:
+            panel = f.read().strip()
+    except OSError:
+        panel = ""
+    with open(out_path, "a") as f:
+        f.write(panel + "\n")
+signal.signal(sig, on_sig)
+with open(os.path.join(run_dir, "infynitae-edge-rs.pid"), "w") as f:
+    f.write(f"{os.getpid()}\n")
+while True:
+    time.sleep(10)
+EOF
+chmod +x "$TMP/infynitae-edge-apps"
+: > "$EDGE_SIGNALS"
+: > "$LOG"
+"$TMP/infynitae-edge-apps" "$RUN" "$EDGE_SIGNALS" &
+EDGE_DAEMON_PID=$!
+echo "$EDGE_DAEMON_PID" >> "$TMP/portal.pids"
+i=0
+while [ ! -s "$RUN/infynitae-edge-rs.pid" ] && [ "$i" -lt 40 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
+for act in apps windows shortcuts control-menu clipboard-history; do
+    press "$act" wayland-8
+    sleep 0.05
+done
+check "running edge receives all 5 panels via SIGRTMIN+2" \
+    "$(tr '\n' ',' < "$EDGE_SIGNALS")" "apps,windows,shortcuts,control,clipboard,"
+check "direct edge signal spawns no second edge binary" "$(count edge)" 0
+kill "$EDGE_DAEMON_PID" 2>/dev/null || true
+wait "$EDGE_DAEMON_PID" 2>/dev/null || true
+: > "$LOG"
+press apps wayland-8
+check "stale edge pid falls back to exec edge binary" "$(count 'edge apps')" 1
+
 exit $fail
