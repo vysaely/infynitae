@@ -476,9 +476,8 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         }
     }
 
-    let mut state = State::new(Machine::this().uid);
-    let mut readers = Readers::new();
-    readers.read(&mut state);
+    let state = State::new(Machine::this().uid);
+    let readers = Readers::new();
     start_timer(&handle, FIRST_TICK)?;
 
     let mut app = App {
@@ -533,6 +532,8 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
             app.draw()?;
             if !listed {
                 listed = true;
+                app.readers.read(&mut app.state);
+                app.dirty = true;
                 load(&app.loads, Page::Startup, || Ok(()));
                 load(&app.loads, Page::Services, || Ok(()));
             }
