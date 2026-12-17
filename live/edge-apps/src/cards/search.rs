@@ -700,10 +700,7 @@ impl<'a> CalcParser<'a> {
                         self.pos += 1;
                         self.nontrivial = true;
                         let next = self.peek();
-                        let is_binary_mod = matches!(
-                            next,
-                            Some(b'0'..=b'9' | b'.' | b'(')
-                        );
+                        let is_binary_mod = matches!(next, Some(b'0'..=b'9' | b'.' | b'('));
                         if is_binary_mod {
                             let rhs = self.parse_pow()?;
                             if rhs == 0.0 {
@@ -1913,7 +1910,10 @@ mod tests {
         assert_eq!(eval_calc("10 % 0"), None);
         assert_eq!(eval_calc("999^999"), None);
         assert_eq!(eval_calc("firefox"), None);
-        assert_eq!(eval_calc(&format!("{}1{}", "(".repeat(80), ")".repeat(80))), None);
+        assert_eq!(
+            eval_calc(&format!("{}1{}", "(".repeat(80), ")".repeat(80))),
+            None
+        );
     }
 
     #[test]
