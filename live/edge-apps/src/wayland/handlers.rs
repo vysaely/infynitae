@@ -337,6 +337,7 @@ pub(super) fn key_of(event: &KeyEvent, m: &Modifiers) -> Option<crate::shell::Ke
         Keysym::ISO_Left_Tab => Key::BackTab,
         Keysym::Tab => Key::Tab,
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
+        Keysym::BackSpace if m.ctrl => Key::BackspaceWord,
         Keysym::BackSpace => Key::Backspace,
         k if m.logo => {
             let c = k.key_char()?;

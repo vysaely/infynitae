@@ -408,6 +408,22 @@ impl Card for HistoryCard {
             return false;
         };
         match ev {
+            Event::Enter => {
+                let Some(&idx) = shown.first() else {
+                    return false;
+                };
+                let item = &d.items[idx];
+                if d.own {
+                    match own_request("clipboard_use", &item.raw_line, None) {
+                        Some(line) => out.push(Action::ShellCommand(line)),
+                        None => return false,
+                    }
+                } else {
+                    out.push(Action::Run(copy_command(&item.raw_line)));
+                }
+                out.push(Action::ClosePanel);
+                true
+            }
             Event::Press {
                 hit,
                 button: Button::Left,
@@ -1175,5 +1191,25 @@ pinned:101\tmulti\rline\x07 bell\t1h
         assert!(hits.list.is_empty());
         assert!(card.event(&Event::Text(""), &cx, &mut out));
         assert_eq!(card.height(&cx, 360.0), 3.0 * ROW_H);
+    }
+
+    #[test]
+    fn enter_copies_first_matching_clipboard_entry() {
+        let src = ClipboardSource::default();
+        let d = src.data_of("5\tgit status\n6\thttps://example.com\n");
+        let th = test_theme();
+        let cx = make_cx(&th, Size::M);
+        let mut card = HistoryCard::default();
+        card.apply("clipboard", &d);
+        let mut out = Vec::new();
+        assert!(card.event(&Event::Text("https"), &cx, &mut out));
+        assert!(card.event(&Event::Enter, &cx, &mut out));
+        assert_eq!(
+            out,
+            vec![
+                Action::ShellCommand("{\"id\":0,\"cmd\":\"clipboard_use\",\"entry\":6}\n".into()),
+                Action::ClosePanel,
+            ]
+        );
     }
 }

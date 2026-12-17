@@ -273,6 +273,7 @@ pub enum Key {
     BackTab,
     Enter,
     Backspace,
+    BackspaceWord,
     /// a character typed
     Char(char),
     /// Super with a letter: a panel's key

@@ -1357,9 +1357,10 @@ impl Card for SearchCard {
                 });
                 true
             }
-            // Enter with nothing selected: the first result
+            // Enter with nothing selected: the first result (only when SearchCard shows its own
+            // inline results; in Size::S it is a shared search bar for the panel's list cards).
             Event::Enter => {
-                if self.query.is_empty() {
+                if cx.size == Size::S || self.query.is_empty() {
                     return false;
                 }
                 let (top, _) = search_app_indices_window(cx.apps, cx.recent, &self.query, Some(1));
