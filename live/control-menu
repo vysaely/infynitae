@@ -449,31 +449,36 @@ esac
 
 battery=""
 for b in /sys/class/power_supply/BAT*; do
-    [ -r "$b/capacity" ] && battery="Battery $(cat "$b/capacity")% ($(cat "$b/status" 2>/dev/null))" && break
+    if [ -r "$b/capacity" ]; then
+        IFS= read -r cap < "$b/capacity" 2>/dev/null || cap=""
+        IFS= read -r st < "$b/status" 2>/dev/null || st=""
+        battery="Battery ${cap}% (${st})"
+        break
+    fi
 done
 
 entries=""
 add() { entries="${entries}${1}
 "; }
 { have nmcli || have iwctl; } && add "Wi-Fi"
-have bluetoothctl && [ -n "$(ls /sys/class/bluetooth 2>/dev/null)" ] && add "Bluetooth"
+if have bluetoothctl; then
+    for bt in /sys/class/bluetooth/*; do
+        [ -e "$bt" ] && add "Bluetooth" && break
+    done
+fi
 have pactl && add "Volume"
 have pactl && add "Sound output"
-tray_count=$(apps_list | awk -F'\t' '$1 == "tray" { c++ } END { print c + 0 }')
-if [ "$tray_count" -gt 0 ]; then
-    add "Tray & background apps ($tray_count)"
-else
-    add "Tray & background apps"
-fi
+add "Tray & background apps"
 have powerprofilesctl && add "Power mode"
 if dnd_on; then add "Do not disturb: on (turn off)"; else add "Do not disturb"; fi
 if have ffmpeg && { have infynitae-recorder || [ -x "$HOME/.local/bin/infynitae-recorder" ]; }; then
-    if replay_on; then add "Replay: on (turn off)"; else add "Replay: off (turn on)"; fi
+    if infy_on "${ENABLE_REPLAY_BUFFER:-false}"; then add "Replay: on (turn off)"; else add "Replay: off (turn on)"; fi
 fi
-case "$(battery_limit_now)" in
+bat_lim=$(battery_limit_now)
+case "$bat_lim" in
     "") ;;
     off) add "Battery limit: off (stop at 80%)" ;;
-    *) add "Battery limit: $(battery_limit_now)% (charge to full)" ;;
+    *) add "Battery limit: ${bat_lim}% (charge to full)" ;;
 esac
 [ -n "$battery" ] && add "$battery"
 add "Session & power"

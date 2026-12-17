@@ -696,14 +696,30 @@ folder_icon_theme() {
     rm -rf "$tmp"
     mkdir -p "$tmp"
     find -L "$src" -mindepth 2 -maxdepth 2 -type d -name places 2>/dev/null | while read -r places; do
-        size=$(basename "$(dirname "$places")")
-        mkdir -p "$tmp/$size/places"
+        size=${places%/*}
+        size=${size##*/}
+        outdir="$tmp/$size/places"
+        mkdir -p "$outdir"
         # every folder drawn in Papirus's blue (a link to a -blue- one, or one of its own), but the
         # ones named blue: they stay blue
-        grep -lis '#5294e2' "$places"/*.svg 2>/dev/null | while read -r icon; do
-            case "$(basename "$icon")" in *-blue*) continue ;; esac
-            sed -e "s/#5294e2/#$hex/gI" -e "s/#4877b1/#$dark/gI" -e "s/#1d344f/#$deep/gI" "$(readlink -f "$icon")" > "$tmp/$size/places/$(basename "$icon")" 2>/dev/null || true
-        done
+        grep -lis '#5294e2' "$places"/*.svg 2>/dev/null | awk -v outdir="$outdir" -v hex="#$hex" -v dark="#$dark" -v deep="#$deep" '
+            BEGIN { IGNORECASE = 1 }
+            {
+                icon = $0
+                name = icon
+                sub(/^.*\//, "", name)
+                if (index(name, "-blue") > 0) next
+                out = outdir "/" name
+                while ((getline line < icon) > 0) {
+                    gsub(/#5294e2/, hex, line)
+                    gsub(/#4877b1/, dark, line)
+                    gsub(/#1d344f/, deep, line)
+                    print line > out
+                }
+                close(icon)
+                close(out)
+            }
+        ' 2>/dev/null || true
     done
     sed -e "s/^Name=.*/Name=$name/" -e "s/^Inherits=.*/Inherits=$ICON_THEME,hicolor/" "$src/index.theme" > "$tmp/index.theme"
     grep -q '^Inherits=' "$tmp/index.theme" || sed -i "/^Name=/a Inherits=$ICON_THEME,hicolor" "$tmp/index.theme"
