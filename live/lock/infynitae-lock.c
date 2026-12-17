@@ -38,7 +38,13 @@
 #include "../journal.h"
 
 #define PASSWORD_MAX_LEN 256
-#define SHAKE_DURATION_FRAMES 18
+#define SHAKE_DURATION_MS 350
+
+static int64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 typedef enum {
     AUTH_STATE_IDLE,
@@ -88,8 +94,14 @@ typedef struct {
     pthread_t pam_thread;
     _Atomic bool pam_thread_active;
 
-    _Atomic int shake_frame;
-    double pulse_phase;
+    _Atomic int64_t shake_until_ms;
+    int64_t pulse_start_ms;
+
+    int32_t repeat_rate;
+    int32_t repeat_delay;
+    bool repeat_active;
+    uint32_t repeat_keycode;
+    int64_t repeat_next_ms;
 
     bool greeter_mode;
     char session_cmd[256];
@@ -126,6 +138,13 @@ typedef struct {
     double alert_rgb[3];
 } LockApp;
 
+typedef struct {
+    struct wl_buffer *buffer;
+    void *shm_data;
+    size_t shm_size;
+    bool busy;
+} LockBuf;
+
 typedef struct LockOutput {
     LockApp *app;
     struct wl_output *wl_output;
@@ -140,9 +159,7 @@ typedef struct LockOutput {
     int32_t scale;
     bool configured;
 
-    struct wl_buffer *buffer;
-    void *shm_data;
-    size_t shm_size;
+    LockBuf bufs[2];
 
     /* the background drawn once at this screen's size (scaled, darkened) and reused for every key */
     cairo_surface_t *scene_bg;
@@ -173,46 +190,66 @@ static int create_shm_file(off_t size) {
     return fd;
 }
 
+static void on_buffer_release(void *data, struct wl_buffer *wl_buffer) {
+    (void)wl_buffer;
+    LockBuf *buf = (LockBuf *)data;
+    buf->busy = false;
+}
+
+static const struct wl_buffer_listener buffer_listener = {
+    .release = on_buffer_release
+};
+
 static void free_output_buffer(LockOutput *output) {
-    if (output->buffer) {
-        wl_buffer_destroy(output->buffer);
-        output->buffer = NULL;
-    }
-    if (output->shm_data && output->shm_size > 0) {
-        munmap(output->shm_data, output->shm_size);
-        output->shm_data = NULL;
-        output->shm_size = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (output->bufs[i].buffer) {
+            wl_buffer_destroy(output->bufs[i].buffer);
+            output->bufs[i].buffer = NULL;
+        }
+        if (output->bufs[i].shm_data && output->bufs[i].shm_size > 0) {
+            munmap(output->bufs[i].shm_data, output->bufs[i].shm_size);
+            output->bufs[i].shm_data = NULL;
+            output->bufs[i].shm_size = 0;
+        }
+        output->bufs[i].busy = false;
     }
 }
 
-static bool allocate_output_buffer(LockOutput *output) {
+static LockBuf *acquire_output_buffer(LockOutput *output) {
     int stride = output->width * 4;
     size_t size = (size_t)stride * output->height;
 
-    if (output->buffer && output->shm_size == size) {
-        return true;
+    if ((output->bufs[0].buffer && output->bufs[0].shm_size != size) ||
+        (output->bufs[1].buffer && output->bufs[1].shm_size != size)) {
+        free_output_buffer(output);
     }
 
-    free_output_buffer(output);
+    int slot = !output->bufs[0].busy ? 0 : (!output->bufs[1].busy ? 1 : 0);
+    LockBuf *buf = &output->bufs[slot];
+    if (buf->buffer && buf->shm_size == size) {
+        return buf;
+    }
 
     int fd = create_shm_file(size);
-    if (fd < 0) return false;
+    if (fd < 0) return NULL;
 
     void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (data == MAP_FAILED) {
         close(fd);
-        return false;
+        return NULL;
     }
 
     struct wl_shm_pool *pool = wl_shm_create_pool(output->app->shm, fd, size);
-    output->buffer = wl_shm_pool_create_buffer(pool, 0, output->width, output->height,
-                                               stride, WL_SHM_FORMAT_ARGB8888);
+    buf->buffer = wl_shm_pool_create_buffer(pool, 0, output->width, output->height,
+                                            stride, WL_SHM_FORMAT_ARGB8888);
+    wl_buffer_add_listener(buf->buffer, &buffer_listener, buf);
     wl_shm_pool_destroy(pool);
     close(fd);
 
-    output->shm_data = data;
-    output->shm_size = size;
-    return true;
+    buf->shm_data = data;
+    buf->shm_size = size;
+    buf->busy = false;
+    return buf;
 }
 
 typedef struct {
@@ -290,7 +327,7 @@ static void *pam_worker_thread(void *arg) {
         snprintf(detail, sizeof(detail), "PAM service %s: %s", service, pam_strerror(NULL, rc));
         journal_write("unlock-failed", getpid(), detail, "denied");
         app->auth_state = AUTH_STATE_FAILED;
-        app->shake_frame = SHAKE_DURATION_FRAMES;
+        app->shake_until_ms = monotonic_ms() + SHAKE_DURATION_MS;
     }
 
     explicit_bzero(data, sizeof(*data));
@@ -322,7 +359,7 @@ static void *greetd_worker_thread(void *arg) {
         journal_write("login-failed", getpid(), r == GREETD_DENIED ? "wrong username or password" : detail, "denied");
         if (r == GREETD_FAILED) snprintf(app->note_msg, sizeof(app->note_msg), "%s", detail);
         app->auth_state = AUTH_STATE_FAILED;
-        app->shake_frame = SHAKE_DURATION_FRAMES;
+        app->shake_until_ms = monotonic_ms() + SHAKE_DURATION_MS;
     }
     explicit_bzero(data, sizeof(*data));
     munlock(data, sizeof(*data));
@@ -356,6 +393,8 @@ static void trigger_greetd(LockApp *app) {
 
 static void trigger_auth(LockApp *app) {
     if (app->auth_state == AUTH_STATE_VERIFYING || app->pam_thread_active) return;
+    app->repeat_active = false;
+    app->pulse_start_ms = monotonic_ms();
     if (app->greeter_mode) {
         trigger_greetd(app);
         return;
@@ -851,14 +890,21 @@ static void draw_background(cairo_t *cr, const LockApp *app, int w, int h) {
     }
 }
 
+static bool lock_is_animating(LockApp *app, int64_t now_ms) {
+    return app->shake_until_ms > now_ms || app->auth_state == AUTH_STATE_VERIFYING || app->status_msg[0] != '\0';
+}
+
 /* Everything on top of the background, for a screen of w x h. */
 static void draw_scene(cairo_t *cr, LockApp *app, const LockOutput *output, int w, int h) {
     const double *tx = app->text_rgb;
-    // Shake offset after a wrong password
+    int64_t now_ms = monotonic_ms();
+    // Shake offset after a wrong password (wall-clock monotonic so multi-monitor/refresh-rate match)
     double shake_offset = 0;
-    if (app->shake_frame > 0) {
-        double decay = (double)app->shake_frame / SHAKE_DURATION_FRAMES;
-        shake_offset = sin(app->shake_frame * 1.5) * 16.0 * decay;
+    int64_t rem = app->shake_until_ms - now_ms;
+    if (rem > 0) {
+        double decay = (double)rem / (double)SHAKE_DURATION_MS;
+        double elapsed = (double)(SHAKE_DURATION_MS - rem);
+        shake_offset = sin(elapsed * 0.085) * 16.0 * decay;
     }
     double cx = w / 2.0;
     /* one group: clock, date, avatar, name, field (owner 2026-11-14: they sat too far apart, 0.30 h and
@@ -948,7 +994,8 @@ static void draw_scene(cairo_t *cr, LockApp *app, const LockOutput *output, int 
         cairo_set_source_rgba(cr, app->border_act_rgb[0], app->border_act_rgb[1], app->border_act_rgb[2], 0.95);
         cairo_set_line_width(cr, 2.5);
         cairo_new_path(cr);
-        cairo_arc(cr, ax, avatar_y, avatar_r + 3, app->pulse_phase, app->pulse_phase + 1.8);
+        double pulse_phase = (double)(now_ms - app->pulse_start_ms) * 0.008;
+        cairo_arc(cr, ax, avatar_y, avatar_r + 3, pulse_phase, pulse_phase + 1.8);
         cairo_stroke(cr);
     } else if (app->auth_state == AUTH_STATE_FAILED) {
         cairo_set_source_rgba(cr, app->alert_rgb[0], app->alert_rgb[1], app->alert_rgb[2], 0.95);
@@ -1044,7 +1091,8 @@ static void draw_scene(cairo_t *cr, LockApp *app, const LockOutput *output, int 
 
 static void render_output(LockOutput *output) {
     if (!output->configured || output->width <= 0 || output->height <= 0) return;
-    if (!allocate_output_buffer(output)) return;
+    LockBuf *buf = acquire_output_buffer(output);
+    if (!buf) return;
 
     LockApp *app = output->app;
     int w = output->width;
@@ -1064,7 +1112,7 @@ static void render_output(LockOutput *output) {
     }
 
     cairo_surface_t *surf = cairo_image_surface_create_for_data(
-        (unsigned char *)output->shm_data, CAIRO_FORMAT_ARGB32,
+        (unsigned char *)buf->shm_data, CAIRO_FORMAT_ARGB32,
         output->width, output->height, output->width * 4);
     cairo_t *cr = cairo_create(surf);
     cairo_set_source_surface(cr, output->scene_bg, 0, 0);
@@ -1076,7 +1124,8 @@ static void render_output(LockOutput *output) {
     cairo_surface_destroy(surf);
 
     // Commit buffer to Wayland surface
-    wl_surface_attach(output->surface, output->buffer, 0, 0);
+    buf->busy = true;
+    wl_surface_attach(output->surface, buf->buffer, 0, 0);
     wl_surface_damage_buffer(output->surface, 0, 0, output->width, output->height);
     wl_surface_commit(output->surface);
 }
@@ -1090,16 +1139,9 @@ static void on_frame_done(void *data, struct wl_callback *cb, uint32_t time_ms) 
     LockApp *app = output->app;
     if (!app->running) return;
 
-    if (app->shake_frame > 0) {
-        app->shake_frame--;
-        render_output(output);
+    render_output(output);
+    if (lock_is_animating(app, monotonic_ms())) {
         request_frame(output);
-    } else if (app->auth_state == AUTH_STATE_VERIFYING || app->status_msg[0] != '\0') {
-        app->pulse_phase += 0.14;
-        render_output(output);
-        request_frame(output);
-    } else {
-        render_output(output);
     }
 }
 
@@ -1116,9 +1158,10 @@ static void request_frame(LockOutput *output) {
 }
 
 static void damage_all_outputs(LockApp *app) {
+    bool animating = lock_is_animating(app, monotonic_ms());
     for (LockOutput *o = app->outputs; o != NULL; o = o->next) {
         render_output(o);
-        if (app->shake_frame > 0 || app->auth_state == AUTH_STATE_VERIFYING || app->status_msg[0] != '\0') {
+        if (animating) {
             request_frame(o);
         }
     }
@@ -1225,22 +1268,20 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard,
 
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard,
                            uint32_t serial, struct wl_surface *surface) {
-    (void)keyboard; (void)serial; (void)surface; (void)data;
+    (void)keyboard; (void)serial; (void)surface;
+    LockApp *app = (LockApp *)data;
+    app->repeat_active = false;
 }
 
-static void keyboard_key(void *data, struct wl_keyboard *keyboard,
-                         uint32_t serial, uint32_t time_ms, uint32_t key, uint32_t state) {
-    (void)keyboard; (void)serial; (void)time_ms;
-    LockApp *app = (LockApp *)data;
-
-    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !app->xkb_state) return;
+static void handle_key_press(LockApp *app, uint32_t keycode, bool is_repeat) {
+    if (!app->xkb_state) return;
     if (app->auth_state == AUTH_STATE_VERIFYING || app->status_msg[0] != '\0') return;
 
-    uint32_t keycode = key + 8; // evdev -> xkb translation offset
     xkb_keysym_t sym = xkb_state_key_get_one_sym(app->xkb_state, keycode);
 
     /* the login screen: Tab asks for another user's name in the same field */
-    if (app->greeter_mode && !app->editing_user && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab)) {
+    if (!is_repeat && app->greeter_mode && !app->editing_user &&
+        (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab)) {
         explicit_bzero(app->password, sizeof(app->password));
         app->password_len = 0;
         app->editing_user = true;
@@ -1252,13 +1293,13 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
         return;
     }
     if (app->editing_user) {
-        if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+        if (!is_repeat && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
             if (app->user_len > 0) {
                 snprintf(app->username, sizeof(app->username), "%s", app->user_buf);
                 resolve_display_name(app);
                 app->editing_user = false;
             }
-        } else if (sym == XKB_KEY_Escape || sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
+        } else if (!is_repeat && (sym == XKB_KEY_Escape || sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab)) {
             /* back to the name shown before, when there was one */
             if (app->username[0]) app->editing_user = false;
         } else if (sym == XKB_KEY_BackSpace) {
@@ -1282,7 +1323,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
         return;
     }
 
-    if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+    if (!is_repeat && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
         if (app->password_len > 0) {
             trigger_auth(app);
             damage_all_outputs(app);
@@ -1304,7 +1345,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
         return;
     }
 
-    if (sym == XKB_KEY_Escape) {
+    if (!is_repeat && sym == XKB_KEY_Escape) {
         explicit_bzero(app->password, sizeof(app->password));
         app->password_len = 0;
         app->auth_state = AUTH_STATE_IDLE;
@@ -1313,7 +1354,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
     }
 
     // Ctrl+U clears line
-    if ((sym == XKB_KEY_u || sym == XKB_KEY_U) &&
+    if (!is_repeat && (sym == XKB_KEY_u || sym == XKB_KEY_U) &&
         xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_DEPRESSED)) {
         explicit_bzero(app->password, sizeof(app->password));
         app->password_len = 0;
@@ -1337,6 +1378,38 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
     explicit_bzero(buf, sizeof(buf));
 }
 
+static void keyboard_key(void *data, struct wl_keyboard *keyboard,
+                         uint32_t serial, uint32_t time_ms, uint32_t key, uint32_t state) {
+    (void)keyboard; (void)serial; (void)time_ms;
+    LockApp *app = (LockApp *)data;
+    uint32_t keycode = key + 8; // evdev -> xkb translation offset
+
+    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+        if (app->repeat_active && app->repeat_keycode == keycode) {
+            app->repeat_active = false;
+        }
+        return;
+    }
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !app->xkb_state) return;
+
+    handle_key_press(app, keycode, false);
+
+    if (app->repeat_rate > 0 && app->xkb_keymap && xkb_keymap_key_repeats(app->xkb_keymap, keycode) &&
+        app->auth_state != AUTH_STATE_VERIFYING && app->status_msg[0] == '\0') {
+        xkb_keysym_t sym = xkb_state_key_get_one_sym(app->xkb_state, keycode);
+        if (sym != XKB_KEY_Return && sym != XKB_KEY_KP_Enter && sym != XKB_KEY_Escape &&
+            sym != XKB_KEY_Tab && sym != XKB_KEY_ISO_Left_Tab) {
+            app->repeat_active = true;
+            app->repeat_keycode = keycode;
+            app->repeat_next_ms = monotonic_ms() + (app->repeat_delay > 0 ? app->repeat_delay : 400);
+        } else {
+            app->repeat_active = false;
+        }
+    } else {
+        app->repeat_active = false;
+    }
+}
+
 static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
                                uint32_t serial, uint32_t mods_depressed,
                                uint32_t mods_latched, uint32_t mods_locked, uint32_t group) {
@@ -1353,7 +1426,10 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
 }
 
 static void keyboard_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay) {
-    (void)data; (void)keyboard; (void)rate; (void)delay;
+    (void)keyboard;
+    LockApp *app = (LockApp *)data;
+    app->repeat_rate = rate;
+    app->repeat_delay = delay;
 }
 
 static const struct wl_keyboard_listener keyboard_listener = {
@@ -1616,6 +1692,9 @@ int main(int argc, char **argv) {
     app.running = true;
     app.osk_pressed = -1;
     app.auth_state = AUTH_STATE_IDLE;
+    app.repeat_rate = 25;
+    app.repeat_delay = 400;
+    app.pulse_start_ms = monotonic_ms();
     strncpy(app.session_cmd, "infynitae-session", sizeof(app.session_cmd) - 1);
     load_theme_config(&app);
     const char *render_size = NULL, *render_out = NULL;
@@ -1749,13 +1828,20 @@ int main(int argc, char **argv) {
             .revents = 0
         };
 
-        /* 16 ms while animating shake/verifying/status; while idle sleep until the next minute tick */
+        /* 16 ms while animating shake/verifying/status; cap by key repeat deadline when held;
+         * while idle sleep until the next minute tick */
+        int64_t now_ms = monotonic_ms();
         int poll_timeout;
-        if (app.shake_frame > 0 || app.auth_state == AUTH_STATE_VERIFYING || app.status_msg[0] != '\0') {
+        if (lock_is_animating(&app, now_ms)) {
             poll_timeout = 16;
         } else {
             int rem_s = 60 - (int)(time(NULL) % 60);
             poll_timeout = (rem_s > 0 ? rem_s : 1) * 1000;
+        }
+        if (app.repeat_active && app.repeat_rate > 0) {
+            int64_t rem_rep = app.repeat_next_ms - now_ms;
+            int rep_ms = rem_rep > 0 ? (int)rem_rep : 0;
+            if (rep_ms < poll_timeout) poll_timeout = rep_ms;
         }
         int ret = poll(&pfd, 1, poll_timeout);
 
@@ -1770,6 +1856,16 @@ int main(int argc, char **argv) {
             if (ret > 0 && (pfd.revents & (POLLHUP | POLLERR))) {
                 fprintf(stderr, "[infynitae-lock] Error: lost the compositor connection\n");
                 return 1;
+            }
+        }
+
+        if (app.repeat_active && app.repeat_rate > 0) {
+            int64_t after_ms = monotonic_ms();
+            if (after_ms >= app.repeat_next_ms) {
+                handle_key_press(&app, app.repeat_keycode, true);
+                int64_t step_ms = 1000 / app.repeat_rate;
+                if (step_ms < 1) step_ms = 1;
+                app.repeat_next_ms = after_ms + step_ms;
             }
         }
 
