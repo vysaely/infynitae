@@ -201,8 +201,8 @@ check "the compositor's inactive border" "$(grep -c "Color32F::new($(over255 "$i
 check "the compositor's corners" "$(grep -c "window_corners: $corners.0,\|let mut window_corners = $corners.0f32;" crates/infynitae-wayland/src/lib.rs)" 2
 check "the edge's accent" "$(grep -c "accent: \[$(bytes "$accent")\], // config/config ACCENT" live/edge-apps/src/config.rs)" 1
 check "the edge's corners" "$(grep -c "^            corners: $corners.0,$" live/edge-apps/src/config.rs)" 1
-check "the file manager's accent" "$(grep -c "accent: Rgba::rgb8($(bytes "$accent")),$" live/files/src/look.rs)" 1
-check "the file manager's corners" "$(grep -c "^            corners: $corners.0,$" live/files/src/look.rs)" 1
+check "the file manager's accent" "$(grep -c "accent: Rgba::rgb8($(bytes "$accent")),$" live/ui/src/look.rs)" 1
+check "the file manager's corners" "$(grep -c "^            corners: $corners.0,$" live/ui/src/look.rs)" 1
 check "the lock's accent" "$(lock_rgb border_act_rgb)" "$(fractions "$accent")"
 check "the lock's inactive border" "$(lock_rgb border_inact_rgb)" "$(fractions "$inact")"
 check "the lock's corners" "$(grep -c "app->corners = $corners;" live/lock/infynitae-lock.c)" 1
