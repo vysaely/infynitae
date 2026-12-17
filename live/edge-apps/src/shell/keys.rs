@@ -63,6 +63,9 @@ impl Shell {
         };
         for (ci, _, hits) in list.iter() {
             for (id, r) in &hits.list {
+                if hits.pointer_only.contains(id) {
+                    continue;
+                }
                 if !out.iter().any(|(c, i, _)| c == ci && i == id) {
                     out.push((*ci, *id, *r));
                 }
@@ -725,6 +728,18 @@ mod tests {
         assert!(sh.key(Key::Enter));
         let acts: Vec<&Action> = sh.actions.iter().map(|(a, ..)| a).collect();
         assert_eq!(acts, vec![&Action::Focus(1)]);
+    }
+
+    #[test]
+    fn down_down_enter_in_windows_focuses_second_window_not_closes_first() {
+        let (mut sh, _) = windows_shell();
+        frame(&sh);
+        // 1st Down selects Window 1; 2nd Down selects Window 2 (skipping Window 1's Close button).
+        assert!(sh.key(Key::Down));
+        assert!(sh.key(Key::Down));
+        assert!(sh.key(Key::Enter));
+        let acts: Vec<&Action> = sh.actions.iter().map(|(a, ..)| a).collect();
+        assert_eq!(acts, vec![&Action::Focus(3)]);
     }
 
     #[test]

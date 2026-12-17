@@ -230,6 +230,9 @@ pub struct Hits {
     pub list: Vec<(u32, Rect)>,
     /// hits that respond to a pointer/touch drag (sliders) instead of panel scrolling
     pub draggable: Vec<u32>,
+    /// hits clickable with pointer/touch but skipped by keyboard arrow/Tab cycling (e.g. inline
+    /// Close `×`, Pin, Clear, or duplicate switch hits)
+    pub pointer_only: Vec<u32>,
     /// optional `(hit_id, text)` annotations for `INFYNITAE_EDGE_BOXES` (`Some(id)` labels a
     /// hit; `None` is unclickable status text drawn by the card)
     pub texts: Vec<(Option<u32>, String)>,
@@ -250,6 +253,7 @@ impl Hits {
             selected,
             list: Vec::new(),
             draggable: Vec::new(),
+            pointer_only: Vec::new(),
             texts: Vec::new(),
             private: Vec::new(),
         }
@@ -286,6 +290,15 @@ impl Hits {
     pub fn add(&mut self, id: u32, rect: Rect) -> bool {
         self.list.push((id, rect));
         self.pointer.is_some_and(|p| inside(rect, p))
+    }
+
+    /// Registers a clickable rectangle for pointer/touch only, skipped by keyboard arrow/Tab
+    /// cycling (e.g. inline Close `×`, Pin, Clear, or duplicate switch hits).
+    pub fn add_pointer_only(&mut self, id: u32, rect: Rect) -> bool {
+        if !self.pointer_only.contains(&id) {
+            self.pointer_only.push(id);
+        }
+        self.add(id, rect)
     }
 
     /// Marks `id` as a draggable control (slider) so touch drags move it instead of scrolling.

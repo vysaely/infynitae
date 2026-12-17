@@ -603,8 +603,11 @@ impl Card for AppsListCard {
                             hit_id: app_idx as u32,
                             row_r,
                             hit_r: row_r,
-                            // Enter launches the best match: it shows marked
-                            force_sel: !self.query.is_empty() && start == 0 && y == body.1,
+                            // Enter launches the best match: it shows marked until the user arrows elsewhere
+                            force_sel: !self.query.is_empty()
+                                && start == 0
+                                && y == body.1
+                                && hits.selected.is_none(),
                             name: &app.name,
                             fallback: &app.id,
                             icon: &app.icon,
@@ -1253,7 +1256,7 @@ impl Card for SearchCard {
                             hit_id,
                             row_r,
                             hit_r: row_r,
-                            force_sel: i == 0,
+                            force_sel: i == 0 && hits.selected.is_none(),
                             name: &app.name,
                             fallback: &app.id,
                             icon: &app.icon,
@@ -1269,7 +1272,7 @@ impl Card for SearchCard {
         }
 
         let bar = (body.0, body.1, body.2, SEARCH_BAR_H);
-        let field_hot = hits.add(H_SEARCH_FIELD, bar);
+        let field_hot = hits.add_pointer_only(H_SEARCH_FIELD, bar);
         let field_sel = hits.selected(H_SEARCH_FIELD);
 
         let clear_w = if self.query.is_empty() { 0.0 } else { 48.0 };
@@ -1297,7 +1300,7 @@ impl Card for SearchCard {
                 clear_w,
                 bar.3 - 8.0,
             );
-            let clear_hot = hits.add(H_SEARCH_CLEAR, clear_r);
+            let clear_hot = hits.add_pointer_only(H_SEARCH_CLEAR, clear_r);
             let clear_sel = hits.selected(H_SEARCH_CLEAR);
             if clear_hot || clear_sel {
                 ui::light(cr, cx, clear_r);

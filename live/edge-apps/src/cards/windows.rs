@@ -403,7 +403,7 @@ impl Card for WindowsCard {
                     // Register the row hit first so the close mark sits on top inside the row.
                     let close_id = hit_close(idx);
                     let row_lit = hits.add(row_id, r) || hits.selected(row_id);
-                    let close_lit = hits.add(close_id, xr) || hits.selected(close_id);
+                    let close_lit = hits.add_pointer_only(close_id, xr) || hits.selected(close_id);
                     let hovered = row_lit || close_lit;
                     if hovered {
                         ui::light(cr, cx, r);
