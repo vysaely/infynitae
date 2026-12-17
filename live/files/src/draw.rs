@@ -172,6 +172,7 @@ pub fn text(cr: &Context, x: f64, y: f64, t: &Text) -> f64 {
     set(cr, t.color);
     cr.move_to(x.round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     l.pixel_size().0 as f64
 }
 
@@ -184,6 +185,7 @@ pub fn text_max(cr: &Context, x: f64, y: f64, max_w: f64, t: &Text) -> f64 {
     set(cr, t.color);
     cr.move_to(x.round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     l.pixel_size().0 as f64
 }
 
@@ -203,6 +205,7 @@ pub fn text_right(cr: &Context, x: f64, y: f64, t: &Text) -> f64 {
     set(cr, t.color);
     cr.move_to((x - w).round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     w
 }
 
@@ -212,6 +215,7 @@ pub fn text_center(cr: &Context, cx: f64, y: f64, t: &Text) {
     set(cr, t.color);
     cr.move_to((cx - w * 0.5).round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
 }
 
 /// Draws multi-line wrapped text clamped to `(x, y, w, h)` in the current font.
@@ -234,7 +238,24 @@ pub fn text_wrapped_clipped(
     set(cr, color);
     cr.move_to(x.round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     let _ = cr.restore();
+}
+
+/// Runs `f` with a reusable 1x1 Cairo context for text layout measurement without allocating
+/// a fresh surface per click.
+pub fn with_measure_context<R>(f: impl FnOnce(&Context) -> R) -> Option<R> {
+    thread_local! {
+        static MEASURE_CR: std::cell::RefCell<Option<Context>> = const { std::cell::RefCell::new(None) };
+    }
+    MEASURE_CR.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
+            *slot = Context::new(&surf).ok();
+        }
+        slot.as_ref().map(f)
+    })
 }
 
 /// Measures the x offset of byte index `byte_idx` inside a single-line string in the current font.

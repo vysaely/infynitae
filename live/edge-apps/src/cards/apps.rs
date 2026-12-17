@@ -6,8 +6,9 @@
 //! supported for offline rendering).
 
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -303,6 +304,7 @@ fn draw_search_icon(cr: &Context, cx_pos: f64, cy_pos: f64, r: f64, color: Rgba)
     draw::set(cr, color);
     cr.set_line_width(1.6);
     cr.set_line_cap(cairo::LineCap::Round);
+    cr.new_path();
     cr.arc(cx_pos, cy_pos, r, 0.0, std::f64::consts::TAU);
     let _ = cr.stroke();
     let d = r * std::f64::consts::FRAC_1_SQRT_2;
@@ -438,12 +440,38 @@ fn grouped_apps(apps: &[App]) -> Vec<OrderedApp> {
     out
 }
 
+fn apps_fingerprint(apps: &[App]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    apps.len().hash(&mut h);
+    (apps.as_ptr() as usize).hash(&mut h);
+    if let Some(first) = apps.first() {
+        first.id.hash(&mut h);
+    }
+    if apps.len() > 2 {
+        apps[apps.len() / 2].id.hash(&mut h);
+    }
+    if let Some(last) = apps.last() {
+        last.id.hash(&mut h);
+    }
+    h.finish()
+}
+
+#[derive(Default)]
+struct AppsListCache {
+    grouped_key: Option<u64>,
+    grouped: Vec<OrderedApp>,
+    search_key: Option<(u64, u64, String)>,
+    search_indices: Vec<usize>,
+    search_total: usize,
+}
+
 #[derive(Default)]
 struct AppsListCard {
     scroll: usize,
     scroll_accum: f64,
     /// what was typed in the panel: the list shows the matches, best first, without categories
     query: String,
+    cache: RefCell<AppsListCache>,
 }
 
 impl AppsListCard {
@@ -454,24 +482,48 @@ impl AppsListCard {
         }
     }
 
+    fn ensure_grouped(&self, apps: &[App]) {
+        let key = apps_fingerprint(apps);
+        let mut c = self.cache.borrow_mut();
+        if c.grouped_key != Some(key) {
+            c.grouped = grouped_apps(apps);
+            c.grouped_key = Some(key);
+        }
+    }
+
+    fn ensure_search(&self, apps: &[App], recent: &crate::recent::Recent) {
+        let apps_fp = apps_fingerprint(apps);
+        let recent_fp = recent.fingerprint();
+        let mut c = self.cache.borrow_mut();
+        let hit = c
+            .search_key
+            .as_ref()
+            .is_some_and(|(a, r, q)| *a == apps_fp && *r == recent_fp && q == &self.query);
+        if !hit {
+            let (indices, total) = search_app_indices_window(apps, recent, &self.query, None);
+            c.search_indices = indices;
+            c.search_total = total;
+            c.search_key = Some((apps_fp, recent_fp, self.query.clone()));
+        }
+    }
+
     fn visible_window(&self, cx: &Cx) -> (Vec<ListItem>, usize, usize) {
         if !self.query.is_empty() {
+            self.ensure_search(cx.apps, cx.recent);
+            let c = self.cache.borrow();
             let cap = Self::max_rows(cx.size);
-            let (found, total) = search_app_indices_window(
-                cx.apps,
-                cx.recent,
-                &self.query,
-                Some(self.scroll.saturating_add(cap)),
-            );
+            let total = c.search_total;
             let start = self.scroll.min(total.saturating_sub(cap));
-            let end = (start + cap).min(found.len());
-            let items = found[start..end]
+            let end = (start + cap).min(c.search_indices.len());
+            let items = c.search_indices[start..end]
                 .iter()
                 .map(|&i| ListItem::App(i))
                 .collect();
             return (items, total, start);
         }
-        let ordered = grouped_apps(cx.apps);
+        self.ensure_grouped(cx.apps);
+        let c = self.cache.borrow();
+        let ordered = &c.grouped;
         let total = ordered.len();
         let cap = Self::max_rows(cx.size);
         let max_scroll = total.saturating_sub(cap);
@@ -506,9 +558,14 @@ impl Card for AppsListCard {
     fn status(&self, cx: &Cx) -> Status {
         if cx.apps.is_empty() {
             Status::Missing("No applications installed".into())
-        } else if !self.query.is_empty() && count_app_matches(cx.apps, &self.query, 1) == 0 {
-            // nothing matches what was typed: the list steps aside
-            Status::Hidden
+        } else if !self.query.is_empty() {
+            self.ensure_search(cx.apps, cx.recent);
+            if self.cache.borrow().search_total == 0 {
+                // nothing matches what was typed: the list steps aside
+                Status::Hidden
+            } else {
+                Status::Ready
+            }
         } else {
             Status::Ready
         }
@@ -518,7 +575,8 @@ impl Card for AppsListCard {
         if self.query.is_empty() {
             return None;
         }
-        let n = count_app_matches(cx.apps, &self.query, usize::MAX);
+        self.ensure_search(cx.apps, cx.recent);
+        let n = self.cache.borrow().search_total;
         Some(if n == 1 {
             "1 app".to_string()
         } else {
@@ -529,7 +587,8 @@ impl Card for AppsListCard {
     fn height(&self, cx: &Cx, _width: f64) -> f64 {
         if !self.query.is_empty() {
             let cap = Self::max_rows(cx.size);
-            return count_app_matches(cx.apps, &self.query, cap) as f64 * ROW_H;
+            self.ensure_search(cx.apps, cx.recent);
+            return self.cache.borrow().search_total.min(cap) as f64 * ROW_H;
         }
         let (items, _, _) = self.visible_window(cx);
         items.iter().map(|it| it.height()).sum()
@@ -654,20 +713,17 @@ fn parse_favorite_ids(argument: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-fn find_favorite_app<'a>(apps: &'a [App], token: &str) -> Option<&'a App> {
-    let want = strip_desktop_suffix(token.trim());
-    if want.is_empty() {
-        return None;
-    }
-    apps.iter()
-        .find(|a| strip_desktop_suffix(&a.id).eq_ignore_ascii_case(want))
-        .or_else(|| apps.iter().find(|a| a.name.eq_ignore_ascii_case(token)))
+#[derive(Default)]
+struct FavoritesCache {
+    apps_key: Option<u64>,
+    indices: Vec<usize>,
 }
 
 struct FavoritesCard {
     ids: Vec<String>,
     /// Tracks column count from the latest layout width so `event` enforces `Size::S` row cap.
     cols_hint: Cell<usize>,
+    cache: RefCell<FavoritesCache>,
 }
 
 impl FavoritesCard {
@@ -675,24 +731,38 @@ impl FavoritesCard {
         Self {
             ids: parse_favorite_ids(argument),
             cols_hint: Cell::new(5),
+            cache: RefCell::new(FavoritesCache::default()),
         }
     }
 
     fn resolved<'a>(&self, apps: &'a [App]) -> Vec<&'a App> {
-        let mut out = Vec::new();
-        for token in &self.ids {
-            let Some(app) = find_favorite_app(apps, token) else {
-                continue;
-            };
-            if out.iter().any(|existing: &&App| existing.id == app.id) {
-                continue;
+        let key = apps_fingerprint(apps);
+        let mut c = self.cache.borrow_mut();
+        if c.apps_key != Some(key) {
+            c.indices.clear();
+            for token in &self.ids {
+                let want = strip_desktop_suffix(token.trim());
+                if want.is_empty() {
+                    continue;
+                }
+                let found = apps
+                    .iter()
+                    .position(|a| strip_desktop_suffix(&a.id).eq_ignore_ascii_case(want))
+                    .or_else(|| apps.iter().position(|a| a.name.eq_ignore_ascii_case(token)));
+                let Some(idx) = found else {
+                    continue;
+                };
+                if c.indices.iter().any(|&i| apps[i].id == apps[idx].id) {
+                    continue;
+                }
+                c.indices.push(idx);
+                if c.indices.len() >= MAX_FAVORITES {
+                    break;
+                }
             }
-            out.push(app);
-            if out.len() >= MAX_FAVORITES {
-                break;
-            }
+            c.apps_key = Some(key);
         }
-        out
+        c.indices.iter().filter_map(|&i| apps.get(i)).collect()
     }
 
     fn cols_for_width(width: f64) -> usize {
@@ -2961,5 +3031,45 @@ mod tests {
             search_app_indices_window(&apps, &crate::recent::NONE, "same", Some(1));
         assert_eq!(dup_total, 2);
         assert_eq!(dup_idxs, vec![12]);
+    }
+
+    #[test]
+    fn search_icon_has_no_stray_line_from_placeholder_text() {
+        let th = Theme::from_config(&crate::config::Config::from_text(""));
+        let apps: Vec<App> = Vec::new();
+        let cx = test_cx(&th, Size::M, &apps);
+        let card = SearchCard::default();
+        let mut surf =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, 320, SEARCH_BAR_H as i32 + 10)
+                .unwrap();
+        {
+            let cr = cairo::Context::new(&surf).unwrap();
+            let mut hits = Hits::new(None, None);
+            card.draw(&cr, &cx, (0.0, 0.0, 320.0, SEARCH_BAR_H), &mut hits);
+        }
+        surf.flush();
+        let stride = surf.stride() as usize;
+        let data = surf.data().unwrap();
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            let i = y * stride + x * 4;
+            [data[i], data[i + 1], data[i + 2], data[i + 3]]
+        };
+        // Field interior background sampled far from the icon and placeholder text.
+        let bg = px(280, (SEARCH_BAR_H / 2.0) as usize);
+        let cy = (SEARCH_BAR_H / 2.0 - 1.5) as usize;
+        // Between the circle's right edge (~24) and "Search apps" (left_pad=34), above the
+        // circle's midline (where the handle is NOT), there must be no stray stroke.
+        let mut stray = 0usize;
+        for y in (cy.saturating_sub(6))..cy {
+            for x in 26..=31 {
+                if px(x, y) != bg {
+                    stray += 1;
+                }
+            }
+        }
+        assert_eq!(
+            stray, 0,
+            "found {stray} stray pixels above-right of the search icon (leftover Cairo path from placeholder text)"
+        );
     }
 }

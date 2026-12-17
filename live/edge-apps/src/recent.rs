@@ -24,6 +24,21 @@ pub fn path() -> Option<PathBuf> {
 }
 
 impl Recent {
+    /// Cheap O(1) fingerprint for per-card caches that depend on recent launch order.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.lines.len().hash(&mut h);
+        (self.lines.as_ptr() as usize).hash(&mut h);
+        if let Some(first) = self.lines.first() {
+            first.hash(&mut h);
+        }
+        if let Some(last) = self.lines.last() {
+            last.hash(&mut h);
+        }
+        h.finish()
+    }
+
     /// Lines that are not "<seconds>\t<name>" are skipped; past `MAX_LINES` the rest is dropped.
     pub fn parse(text: &str) -> Recent {
         let lines = text
