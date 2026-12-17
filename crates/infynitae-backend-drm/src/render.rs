@@ -155,7 +155,7 @@ fn record_tearing_refusal_once<G: PartialEq>(
     last_game: &mut Option<G>,
     logged: &mut Vec<String>,
     game: Option<G>,
-    detail: String,
+    detail: &str,
 ) -> bool {
     if let Some(w) = game
         && last_game.as_ref() != Some(&w)
@@ -163,10 +163,10 @@ fn record_tearing_refusal_once<G: PartialEq>(
         *last_game = Some(w);
         logged.clear();
     }
-    if logged.contains(&detail) {
+    if logged.iter().any(|s| s == detail) {
         return false;
     }
-    logged.push(detail);
+    logged.push(detail.to_owned());
     true
 }
 
@@ -179,15 +179,15 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
     } else {
         data.state.clear_color()
     };
+    let mut any_rendered = false;
     for i in 0..data.screens.len() {
         let id = data.screens[i].id;
         let size = data.screens[i].size;
 
         // Screencopy frame capture if requested (Discord, OBS, WebRTC, RustDesk).
-        // Screencopy renders to an offscreen buffer and does not depend on DRM page flip / vblank.
-        // Handling this first ensures pending screencopy requests are consumed immediately,
-        // preventing the event loop from busy-spinning while DRM page flip is pending.
-        serve_captures(
+        // Serve immediate pending captures even while DRM page flip is pending, without waking
+        // damage-waiting captures on every 1–8 kHz input wakeup while deferred/pending.
+        if serve_captures(
             &mut data.state,
             &mut data.renderer,
             &mut data.screens[i].screencopy_texture,
@@ -201,7 +201,10 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             id,
             size,
             clear,
-        );
+            false,
+        ) {
+            any_rendered = true;
+        }
 
         if data.screens[i].pending {
             continue;
@@ -280,6 +283,24 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
         }
 
         turn.mark("frame schedule");
+        any_rendered = true;
+        // Now that this screen is actually rendering a frame, wake any damage-waiting captures.
+        serve_captures(
+            &mut data.state,
+            &mut data.renderer,
+            &mut data.screens[i].screencopy_texture,
+            &mut data.capture_copies,
+            &mut data.capture_readback_deferred,
+            &mut data.capture_log,
+            turn,
+            data.zoom_programs.as_ref(),
+            &mut data.zoom_cache,
+            data.scaling_filter,
+            id,
+            size,
+            clear,
+            true,
+        );
         // commits timed up to the refresh this frame reaches go into it
         data.state.apply_timed_commits_for(id, glide_at);
         data.state.zoom_tick(id, glide_at);
@@ -491,7 +512,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                         &mut s.last_tearing_game,
                         &mut s.tearing_refusals_logged,
                         game,
-                        detail.clone(),
+                        &detail,
                     ) {
                         log_line!("[infynitae] Tearing refused on screen {id:?}: {detail}");
                     }
@@ -535,14 +556,13 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                 });
                 let tear = decision == TearingPolicyDecision::Allow;
                 if let TearingPolicyDecision::Refuse(refusal) = decision {
-                    let detail = match refusal {
-                        TearingRefusal::OverlayPlanesInUse(n) => {
-                            Some(format!("{n} overlay plane(s) in use (keeping vblank)"))
-                        }
-                        TearingRefusal::CursorPlaneInUse => Some(
-                            "cursor plane in use (visible unlocked pointer; keeping vblank)"
-                                .to_string(),
-                        ),
+                    let detail: Option<std::borrow::Cow<'static, str>> = match refusal {
+                        TearingRefusal::OverlayPlanesInUse(n) => Some(std::borrow::Cow::Owned(
+                            format!("{n} overlay plane(s) in use (keeping vblank)"),
+                        )),
+                        TearingRefusal::CursorPlaneInUse => Some(std::borrow::Cow::Borrowed(
+                            "cursor plane in use (visible unlocked pointer; keeping vblank)",
+                        )),
                         TearingRefusal::NotEligible | TearingRefusal::DriverCooldown => None,
                     };
                     if let Some(detail) = detail
@@ -550,7 +570,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                             &mut s.last_tearing_game,
                             &mut s.tearing_refusals_logged,
                             game,
-                            detail.clone(),
+                            &detail,
                         )
                     {
                         log_line!("[infynitae] Tearing refused on screen {id:?}: {detail}");
@@ -580,7 +600,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                             &mut s.last_tearing_game,
                             &mut s.tearing_refusals_logged,
                             game,
-                            detail.clone(),
+                            &detail,
                         ) {
                             log_line!("[infynitae] Tearing refused on screen {id:?}: {detail}");
                         }
@@ -716,12 +736,16 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             v.id,
             VIRTUAL_SCREEN_SIZE,
             clear,
+            true,
         );
+        any_rendered = true;
         let now = infynitae_wayland::presentation_clock_now();
         data.state.frame_tick(v.id, now);
         turn.mark("virtual screen");
     }
-    data.zoom_cache.gc();
+    if any_rendered {
+        data.zoom_cache.gc();
+    }
     confirm_lock(data);
     // Watch newly started GPU readbacks so `deliver_copies` runs once the GPU finishes them.
     for c in &mut data.capture_copies {
@@ -735,11 +759,13 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
         data.session.request_frame();
     }
     turn.mark("post render");
-    data.session.flush();
-    turn.mark("flush");
-    if renderer_lost(&mut data.renderer) {
-        recover_renderer(data);
-        turn.mark("renderer recover");
+    if any_rendered {
+        data.session.flush();
+        turn.mark("flush");
+        if renderer_lost(&mut data.renderer) {
+            recover_renderer(data);
+            turn.mark("renderer recover");
+        }
     }
 }
 
@@ -1097,25 +1123,25 @@ mod tests {
             &mut last_game,
             &mut logged,
             game1,
-            "cursor plane in use".to_string()
+            "cursor plane in use"
         ));
         assert!(!record_tearing_refusal_once(
             &mut last_game,
             &mut logged,
             game1,
-            "cursor plane in use".to_string()
+            "cursor plane in use"
         ));
         assert!(record_tearing_refusal_once(
             &mut last_game,
             &mut logged,
             game1,
-            "1 overlay plane(s) in use".to_string()
+            "1 overlay plane(s) in use"
         ));
         assert!(record_tearing_refusal_once(
             &mut last_game,
             &mut logged,
             game2,
-            "cursor plane in use".to_string()
+            "cursor plane in use"
         ));
     }
 

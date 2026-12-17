@@ -109,7 +109,9 @@ fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
     let mut popups: Vec<_> = PopupManager::popups_for_surface(root)
         .map(|(popup, position)| (popup_created(popup.wl_surface()), popup, position))
         .collect();
-    popups.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
+    if popups.len() > 1 {
+        popups.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
+    }
     for (_, popup, position) in popups {
         let geometry_loc = popup.geometry().loc;
         tree(
@@ -163,30 +165,31 @@ pub(crate) fn extract_layer(
 }
 
 fn build(
-    raw: Vec<Raw>,
+    mut raw: Vec<Raw>,
     geometry: LocalRect,
     registry: &mut SurfaceRegistry,
 ) -> Option<SurfaceTree> {
-    let index_of = |s: &WlSurface| raw.iter().position(|r| &r.surface == s);
     let mut surfaces = Vec::with_capacity(raw.len());
-    for r in &raw {
-        let role = match (&r.parent, r.popup) {
+    for i in 0..raw.len() {
+        let role = match (&raw[i].parent, raw[i].popup) {
             (_, Some((position, geometry_loc))) => SurfaceRole::Popup {
                 position,
                 geometry_loc,
             },
             (None, None) => SurfaceRole::Root,
             (Some(p), None) => SurfaceRole::Subsurface {
-                parent: index_of(p)?,
-                offset: r.offset,
+                parent: raw.iter().position(|other| &other.surface == p)?,
+                offset: raw[i].offset,
             },
         };
+        let input = std::mem::replace(&mut raw[i].input, InputRegion::Infinite);
+        let r = &raw[i];
         surfaces.push(SnapshotSurface {
             key: registry.key_for(&r.surface),
             role,
             size: r.size,
             mapped: r.mapped,
-            input: r.input.clone(),
+            input,
             frame_requested: r.frame_requested,
         });
     }

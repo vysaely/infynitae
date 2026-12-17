@@ -92,12 +92,31 @@ const GUARD_TRUSTED: Duration = Duration::from_secs(1);
 /// A guarded frame starts this long after the refresh it waited for.
 const AFTER_REFRESH: Duration = Duration::from_micros(100);
 
+/// The earliest `last + k * period` (`k >= 1`) that is `>= target`, in O(1).
+fn next_refresh_at_or_after(last: Duration, period: Duration, target: Duration) -> Duration {
+    let first = last + period;
+    if target <= first {
+        return first;
+    }
+    let period_ns = period.as_nanos();
+    let k = (target - last).as_nanos().div_ceil(period_ns);
+    let total_ns = period_ns * k;
+    last + Duration::new(
+        (total_ns / 1_000_000_000) as u64,
+        (total_ns % 1_000_000_000) as u32,
+    )
+}
+
 /// Render times and margin state for one screen path (direct scanout or composited).
 #[derive(Debug, Clone, Copy)]
 struct Lane {
     samples: [Duration; SAMPLES],
     filled: usize,
     next: usize,
+    /// Cached 95th percentile of `samples[..filled]`, updated on `record_sample`.
+    cached_p95: Duration,
+    /// Cached max of the last `RECENT` samples, updated on `record_sample`.
+    cached_recent_max: Duration,
     margin: Duration,
     /// Late-scheduled frames made since the margin last shrank (SHRINK_AFTER).
     made_since_shrink: u32,
@@ -118,6 +137,8 @@ impl Lane {
             samples: [Duration::ZERO; SAMPLES],
             filled: 0,
             next: 0,
+            cached_p95: Duration::ZERO,
+            cached_recent_max: Duration::ZERO,
             margin: start_margin,
             made_since_shrink: 0,
             settling: 0,
@@ -138,20 +159,23 @@ impl Lane {
         self.samples[self.next] = took;
         self.next = (self.next + 1) % SAMPLES;
         self.filled = (self.filled + 1).min(SAMPLES);
+
+        let mut buf = [Duration::ZERO; SAMPLES];
+        buf[..self.filled].copy_from_slice(&self.samples[..self.filled]);
+        let p95_idx = ((self.filled * 95).div_ceil(100)).saturating_sub(1);
+        let (_, p95, _) = buf[..self.filled].select_nth_unstable(p95_idx);
+        self.cached_p95 = *p95;
+        self.cached_recent_max = (0..RECENT.min(self.filled))
+            .map(|i| self.samples[(self.next + SAMPLES - 1 - i) % SAMPLES])
+            .max()
+            .unwrap_or_default();
     }
 
     fn budget(&self, period: Duration) -> Option<Duration> {
         if self.filled == 0 {
             return None;
         }
-        let mut v: Vec<Duration> = self.samples[..self.filled].to_vec();
-        v.sort_unstable();
-        let p95 = v[((v.len() * 95).div_ceil(100)).saturating_sub(1)];
-        let recent = (0..RECENT.min(self.filled))
-            .map(|i| self.samples[(self.next + SAMPLES - 1 - i) % SAMPLES])
-            .max()
-            .unwrap_or_default();
-        let b = p95.max(recent) + self.margin;
+        let b = self.cached_p95.max(self.cached_recent_max) + self.margin;
         Some(b.min(period.mul_f64(0.9)))
     }
 
@@ -425,10 +449,7 @@ impl FrameSchedule {
         };
         let period = self.period.max(Duration::from_micros(1));
         // the first refresh after `now` that the frame can still make
-        let mut refresh = last + period;
-        while refresh < now + budget {
-            refresh += period;
-        }
+        let refresh = next_refresh_at_or_after(last, period, now + budget);
         let start = refresh - budget;
         if start > now {
             Some(start)
@@ -470,11 +491,7 @@ impl FrameSchedule {
         }
         self.target = self.last_vblank.map(|last| {
             let period = self.period.max(Duration::from_micros(1));
-            let mut r = last + period;
-            while r < submitted {
-                r += period;
-            }
-            r
+            next_refresh_at_or_after(last, period, submitted)
         });
     }
 
@@ -1354,5 +1371,27 @@ mod tests {
         let (_, _, max, n) = l.take_summary().unwrap();
         assert_eq!(n, 1);
         assert_eq!(max, ms(5.0));
+    }
+
+    #[test]
+    fn next_refresh_at_or_after_matches_step_loop_after_long_idle() {
+        let period = Duration::from_nanos(4_166_666); // 240 Hz
+        let last = ms(1000.0);
+        // Directly after last + period
+        assert_eq!(
+            next_refresh_at_or_after(last, period, last + Duration::from_micros(1)),
+            last + period
+        );
+        // Exact multiple
+        assert_eq!(
+            next_refresh_at_or_after(last, period, last + period * 10),
+            last + period * 10
+        );
+        // 1 hour idle gap: O(1) result matches linear stepping
+        let target = last + Duration::from_secs(3600) + Duration::from_micros(123);
+        let got = next_refresh_at_or_after(last, period, target);
+        assert!(got >= target);
+        assert!(got - period < target);
+        assert_eq!((got - last).as_nanos() % period.as_nanos(), 0);
     }
 }

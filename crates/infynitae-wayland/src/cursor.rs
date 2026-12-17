@@ -577,6 +577,7 @@ impl WaylandState {
         }
         if self.cursor != status {
             self.cursor = status;
+            self.cursor_animated_cache.set(None);
             self.cursor_epoch = self
                 .current_time
                 .unwrap_or_else(crate::presentation_clock_now);
@@ -686,6 +687,7 @@ impl WaylandState {
         cursor_size: u32,
         search_paths: Vec<PathBuf>,
     ) {
+        self.cursor_animated_cache.set(None);
         self.cursor_epoch = self
             .current_time
             .unwrap_or_else(crate::presentation_clock_now);
@@ -775,12 +777,25 @@ impl WaylandState {
             }
             _ => 1.0,
         };
+        let scale_bits = scale.to_bits();
+        if self.cursor_animated_cache.get() == Some((scale_bits, false)) {
+            return None;
+        }
         let mut guard = self.cursor_theme.lock().unwrap_or_else(|e| e.into_inner());
-        let mgr = guard.as_mut()?;
+        let Some(mgr) = guard.as_mut() else {
+            self.cursor_animated_cache.set(Some((scale_bits, false)));
+            return None;
+        };
         let target_size = (f64::from(mgr.size()) * scale).round().max(1.0) as u32;
-        let cursor = mgr.get_or_load_ref(icon_name, target_size)?;
+        let Some(cursor) = mgr.get_or_load_ref(icon_name, target_size) else {
+            self.cursor_animated_cache.set(Some((scale_bits, false)));
+            return None;
+        };
         let elapsed = now.saturating_sub(self.cursor_epoch);
-        cursor.animation_due(elapsed)
+        let due = cursor.animation_due(elapsed);
+        self.cursor_animated_cache
+            .set(Some((scale_bits, due.is_some())));
+        due
     }
 
     /// The frame callbacks of the cursor surface complete with the output's frame (an animated

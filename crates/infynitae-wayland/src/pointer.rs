@@ -330,10 +330,14 @@ impl WaylandState {
                 // a grab may deliver the motion elsewhere or not at all: always passed on, and
                 // what the client got is then unknown
                 let grabbed = ptr.is_grabbed();
+                let motion_matches = match &self.pointer_sent.motion {
+                    Some((prev_focus, prev_loc)) => prev_focus == &focus && *prev_loc == location,
+                    None => false,
+                };
                 let unchanged = !grabbed
                     && ptr.current_location() == location
-                    && ptr.current_focus() == focus.as_ref().map(|(s, _)| s.clone())
-                    && self.pointer_sent.motion.as_ref() == Some(&(focus.clone(), location));
+                    && ptr.current_focus().as_ref() == focus.as_ref().map(|(s, _)| s)
+                    && motion_matches;
                 if unchanged {
                     return true;
                 }
