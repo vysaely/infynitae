@@ -44,6 +44,7 @@ const HIT_BASE: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
+    Calculator,
     Windows,
     Settings,
     Clipboard,
@@ -56,6 +57,7 @@ enum Kind {
 impl Kind {
     fn heading(self) -> &'static str {
         match self {
+            Kind::Calculator => "Calculator",
             Kind::Windows => "Windows",
             Kind::Settings => "Settings",
             Kind::Clipboard => "Clipboard",
@@ -68,6 +70,7 @@ impl Kind {
 
     fn tag(self) -> &'static str {
         match self {
+            Kind::Calculator => "calc",
             Kind::Windows => "windows",
             Kind::Settings => "settings",
             Kind::Clipboard => "clipboard",
@@ -528,6 +531,319 @@ fn first_matches<'a>(entries: impl Iterator<Item = &'a Entry>, terms: &[String])
         .collect()
 }
 
+/// Inline calculator for `Super+W`: evaluates arithmetic (`1920 * 1080`, `(256 + 128) / 2`,
+/// `2^10`, `15% of 80`, `50%`, `10 % 3`, `0xff`, `0b1010`) with zero external processes.
+/// Returns `None` for plain numbers without an operator or radix prefix so file/app queries
+/// like `2026` do not show a redundant calculator row.
+fn eval_calc(input: &str) -> Option<String> {
+    let s = input.trim();
+    if s.is_empty() || s.len() > 256 {
+        return None;
+    }
+    let mut p = CalcParser {
+        bytes: s.as_bytes(),
+        pos: 0,
+        depth: 0,
+        nontrivial: false,
+    };
+    let val = p.parse_expr()?;
+    p.skip_ws();
+    if p.pos != p.bytes.len() || !p.nontrivial || !val.is_finite() {
+        return None;
+    }
+    Some(format_calc(val))
+}
+
+fn calc_item(query: &str) -> Option<Item> {
+    let value = eval_calc(query)?;
+    Some(Item {
+        name: format!("= {value}"),
+        note: "Copy".to_string(),
+        open: Open::Copy(format!("printf '%s' '{value}' | wl-copy")),
+    })
+}
+
+fn format_calc(v: f64) -> String {
+    let v = if v == 0.0 { 0.0 } else { v };
+    if v.abs() < 1e15 && (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0) {
+        let i = v.round() as i64;
+        return i.to_string();
+    }
+    if v.abs() >= 1e15 || (v != 0.0 && v.abs() < 1e-6) {
+        let raw = format!("{v:.6e}");
+        if let Some((mant, exp)) = raw.split_once('e') {
+            let trimmed = mant.trim_end_matches('0').trim_end_matches('.');
+            return format!("{trimmed}e{exp}");
+        }
+        return raw;
+    }
+    let raw = format!("{v:.9}");
+    let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+struct CalcParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    depth: u8,
+    nontrivial: bool,
+}
+
+impl<'a> CalcParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn starts_with_str(&mut self, s: &str) -> bool {
+        self.skip_ws();
+        self.bytes[self.pos..].starts_with(s.as_bytes())
+    }
+
+    fn consume_word_ci(&mut self, word: &str) -> bool {
+        self.skip_ws();
+        let end = self.pos + word.len();
+        if end > self.bytes.len() {
+            return false;
+        }
+        if !self.bytes[self.pos..end].eq_ignore_ascii_case(word.as_bytes()) {
+            return false;
+        }
+        if self.bytes.get(end).is_some_and(u8::is_ascii_alphanumeric) {
+            return false;
+        }
+        self.pos = end;
+        true
+    }
+
+    fn parse_expr(&mut self) -> Option<f64> {
+        self.depth += 1;
+        if self.depth > 64 {
+            return None;
+        }
+        let res = self.parse_add();
+        self.depth -= 1;
+        let mut lhs = res?;
+        // Support `15% of 80` (where `%` was already applied as `/ 100.0` by postfix `%` in unary)
+        if self.nontrivial && self.consume_word_ci("of") {
+            let rhs = self.parse_add()?;
+            lhs *= rhs;
+        }
+        Some(lhs)
+    }
+
+    fn parse_add(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_mul()?;
+        loop {
+            match self.peek() {
+                Some(b'+') => {
+                    self.pos += 1;
+                    self.nontrivial = true;
+                    lhs += self.parse_mul()?;
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    self.nontrivial = true;
+                    lhs -= self.parse_mul()?;
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_mul(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_pow()?;
+        loop {
+            if self.starts_with_str("×") {
+                self.pos += "×".len();
+                self.nontrivial = true;
+                lhs *= self.parse_pow()?;
+            } else if self.starts_with_str("÷") {
+                self.pos += "÷".len();
+                self.nontrivial = true;
+                let rhs = self.parse_pow()?;
+                if rhs == 0.0 {
+                    return None;
+                }
+                lhs /= rhs;
+            } else {
+                match self.peek() {
+                    Some(b'*') => {
+                        self.pos += 1;
+                        self.nontrivial = true;
+                        lhs *= self.parse_pow()?;
+                    }
+                    Some(b'/') => {
+                        self.pos += 1;
+                        self.nontrivial = true;
+                        let rhs = self.parse_pow()?;
+                        if rhs == 0.0 {
+                            return None;
+                        }
+                        lhs /= rhs;
+                    }
+                    Some(b'%') => {
+                        // Look ahead: if followed by an operand (digit, '.', '(', '+', '-'), treat as
+                        // binary modulo (`10 % 3`); otherwise postfix percent (`50%`, `15% of 80`).
+                        let save = self.pos;
+                        self.pos += 1;
+                        self.nontrivial = true;
+                        let next = self.peek();
+                        let is_binary_mod = matches!(
+                            next,
+                            Some(b'0'..=b'9' | b'.' | b'(')
+                        );
+                        if is_binary_mod {
+                            let rhs = self.parse_pow()?;
+                            if rhs == 0.0 {
+                                return None;
+                            }
+                            lhs %= rhs;
+                        } else {
+                            let _ = save;
+                            lhs /= 100.0;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_pow(&mut self) -> Option<f64> {
+        let base = self.parse_unary()?;
+        if self.peek() == Some(b'^') {
+            self.pos += 1;
+            self.nontrivial = true;
+            let exp = self.parse_pow()?;
+            let out = base.powf(exp);
+            if !out.is_finite() {
+                return None;
+            }
+            return Some(out);
+        }
+        Some(base)
+    }
+
+    fn parse_unary(&mut self) -> Option<f64> {
+        match self.peek() {
+            Some(b'+') => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            Some(b'-') => {
+                self.pos += 1;
+                Some(-self.parse_unary()?)
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Option<f64> {
+        if self.peek() == Some(b'(') {
+            self.pos += 1;
+            let v = self.parse_expr()?;
+            if self.peek() != Some(b')') {
+                return None;
+            }
+            self.pos += 1;
+            return Some(v);
+        }
+        self.parse_number()
+    }
+
+    fn parse_number(&mut self) -> Option<f64> {
+        self.skip_ws();
+        let rest = &self.bytes[self.pos..];
+        if rest.len() >= 2 && rest[0] == b'0' && (rest[1] == b'x' || rest[1] == b'X') {
+            self.pos += 2;
+            let mut acc: u64 = 0;
+            let mut digits = 0usize;
+            while self.pos < self.bytes.len() {
+                let b = self.bytes[self.pos];
+                if b == b'_' {
+                    self.pos += 1;
+                    continue;
+                }
+                let d = match b {
+                    b'0'..=b'9' => (b - b'0') as u64,
+                    b'a'..=b'f' => (b - b'a' + 10) as u64,
+                    b'A'..=b'F' => (b - b'A' + 10) as u64,
+                    _ => break,
+                };
+                acc = acc.checked_mul(16)?.checked_add(d)?;
+                digits += 1;
+                self.pos += 1;
+            }
+            if digits == 0 {
+                return None;
+            }
+            self.nontrivial = true;
+            return Some(acc as f64);
+        }
+        if rest.len() >= 2 && rest[0] == b'0' && (rest[1] == b'b' || rest[1] == b'B') {
+            self.pos += 2;
+            let mut acc: u64 = 0;
+            let mut digits = 0usize;
+            while self.pos < self.bytes.len() {
+                let b = self.bytes[self.pos];
+                if b == b'_' {
+                    self.pos += 1;
+                    continue;
+                }
+                let d = match b {
+                    b'0' => 0u64,
+                    b'1' => 1u64,
+                    _ => break,
+                };
+                acc = acc.checked_mul(2)?.checked_add(d)?;
+                digits += 1;
+                self.pos += 1;
+            }
+            if digits == 0 {
+                return None;
+            }
+            self.nontrivial = true;
+            return Some(acc as f64);
+        }
+        let mut buf = String::new();
+        let mut has_dot = false;
+        let mut has_digit = false;
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b.is_ascii_digit() {
+                buf.push(b as char);
+                has_digit = true;
+                self.pos += 1;
+            } else if b == b'_' && has_digit {
+                self.pos += 1;
+            } else if b == b'.' && !has_dot {
+                has_dot = true;
+                buf.push('.');
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if !has_digit {
+            return None;
+        }
+        buf.parse::<f64>().ok().filter(|v| v.is_finite())
+    }
+}
+
 #[derive(Default)]
 pub struct ResultsCard {
     query: String,
@@ -555,6 +871,9 @@ impl ResultsCard {
                     groups = self.find_for_terms(cx, &alt);
                 }
             }
+        }
+        if let Some(calc) = calc_item(&self.query) {
+            groups.insert(0, (Kind::Calculator, vec![calc]));
         }
         self.found = groups;
     }
@@ -749,6 +1068,9 @@ impl Card for ResultsCard {
                     groups.retain(|(_, items)| !items.is_empty());
                 }
             }
+        }
+        if let Some(calc) = calc_item(&self.query) {
+            groups.insert(0, (Kind::Calculator, vec![calc]));
         }
         self.found = groups;
         true
@@ -1568,6 +1890,50 @@ mod tests {
         assert_eq!(
             hits.texts[7],
             (Some(HIT_BASE + 7), "recent find recent 3".into())
+        );
+    }
+
+    #[test]
+    fn inline_calculator_evaluates_and_rejects_plain_numbers() {
+        assert_eq!(eval_calc("1920 * 1080").as_deref(), Some("2073600"));
+        assert_eq!(eval_calc("(256 + 128) / 2").as_deref(), Some("192"));
+        assert_eq!(eval_calc("0.1 + 0.2").as_deref(), Some("0.3"));
+        assert_eq!(eval_calc("15% of 80").as_deref(), Some("12"));
+        assert_eq!(eval_calc("50%").as_deref(), Some("0.5"));
+        assert_eq!(eval_calc("10 % 3").as_deref(), Some("1"));
+        assert_eq!(eval_calc("2^3^2").as_deref(), Some("512"));
+        assert_eq!(eval_calc("0xff").as_deref(), Some("255"));
+        assert_eq!(eval_calc("0b1010 + 5").as_deref(), Some("15"));
+        assert_eq!(eval_calc("1_000 × 2 ÷ 4").as_deref(), Some("500"));
+        assert_eq!(eval_calc("-3 + 3").as_deref(), Some("0"));
+        // Plain numbers and invalid/unsafe expressions return None.
+        assert_eq!(eval_calc("2026"), None);
+        assert_eq!(eval_calc("3.14"), None);
+        assert_eq!(eval_calc("1 / 0"), None);
+        assert_eq!(eval_calc("10 % 0"), None);
+        assert_eq!(eval_calc("999^999"), None);
+        assert_eq!(eval_calc("firefox"), None);
+        assert_eq!(eval_calc(&format!("{}1{}", "(".repeat(80), ")".repeat(80))), None);
+    }
+
+    #[test]
+    fn inline_calculator_shows_first_and_enter_copies_answer() {
+        let th = theme();
+        let cx = test_cx(&th);
+        let mut c = open_card(SearchData::default(), &cx);
+        type_q(&mut c, "1920 * 1080", &cx);
+        assert_eq!(shown(&c), [("Calculator", vec!["= 2073600"])]);
+        // Async SearchData arrival must preserve the Calculator row.
+        assert!(c.apply("search", &SearchData::default()));
+        assert_eq!(shown(&c), [("Calculator", vec!["= 2073600"])]);
+        let mut out = Vec::new();
+        assert!(c.event(&Event::Enter, &cx, &mut out));
+        assert_eq!(
+            out,
+            vec![
+                Action::RunBackground("printf '%s' '2073600' | wl-copy".into()),
+                Action::ClosePanel,
+            ]
         );
     }
 }

@@ -2,6 +2,17 @@
 
 use super::*;
 
+fn pop_word(s: &mut String) -> bool {
+    let orig = s.len();
+    while s.chars().last().is_some_and(char::is_whitespace) {
+        s.pop();
+    }
+    while s.chars().last().is_some_and(|c| !c.is_whitespace()) {
+        s.pop();
+    }
+    s.len() != orig
+}
+
 impl Shell {
     /// What was typed, as if typed now (renders and tests).
     pub fn type_text(&mut self, q: &str) {
@@ -192,7 +203,7 @@ impl Shell {
                 Key::End => (0xff57, None),
                 Key::Tab => (0xff09, None),
                 Key::BackTab => (0xfe20, None),
-                Key::Backspace => (0xff08, None),
+                Key::Backspace | Key::BackspaceWord => (0xff08, None),
                 Key::Char(c) => (0, Some(c)),
                 Key::PageUp | Key::PageDown | Key::Delete | Key::Super(_) => return false,
             };
@@ -334,6 +345,14 @@ impl Shell {
                 Key::Escape => self.close_shortcuts(),
                 Key::Backspace => {
                     if self.shortcuts.query.pop().is_some() {
+                        self.shortcuts.scroll = 0.0;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Key::BackspaceWord => {
+                    if pop_word(&mut self.shortcuts.query) {
                         self.shortcuts.scroll = 0.0;
                         true
                     } else {
@@ -540,6 +559,14 @@ impl Shell {
                     false
                 }
             }
+            Key::BackspaceWord => {
+                if pop_word(&mut self.query) {
+                    self.send_text(idx);
+                    true
+                } else {
+                    false
+                }
+            }
             Key::Char(c) => {
                 if c.is_control() {
                     return false;
@@ -618,6 +645,44 @@ mod tests {
         // the Focus closes the panel through the core, ClosePanel already did
         assert!(sh.open.is_none());
         assert!(sh.query.is_empty());
+    }
+
+    #[test]
+    fn ctrl_backspace_deletes_last_word() {
+        let (mut sh, _) = windows_shell();
+        sh.type_text("open firefox   ");
+        assert!(sh.key(Key::BackspaceWord));
+        assert_eq!(sh.query, "open ");
+        assert!(sh.key(Key::BackspaceWord));
+        assert_eq!(sh.query, "");
+        assert!(!sh.key(Key::BackspaceWord));
+    }
+
+    #[test]
+    fn typing_app_name_in_windows_panel_focuses_window_not_launches_app() {
+        let (mut sh, _) = windows_shell();
+        sh.apps.push(crate::app::App {
+            id: "alacritty".into(),
+            name: "Alacritty".into(),
+            exec: "alacritty".into(),
+            icon: String::new(),
+            wm_class: Some("alacritty".into()),
+            terminal: false,
+            categories: Vec::new(),
+        });
+        sh.windows.push(crate::card::Window {
+            id: 77,
+            app_id: "alacritty".into(),
+            title: "Alacritty — shell".into(),
+            focused: false,
+        });
+        frame(&sh);
+        for c in "alac".chars() {
+            assert!(sh.key(Key::Char(c)));
+        }
+        assert!(sh.key(Key::Enter));
+        let acts: Vec<&Action> = sh.actions.iter().map(|(a, ..)| a).collect();
+        assert_eq!(acts, vec![&Action::Focus(77)]);
     }
 
     #[test]
