@@ -134,7 +134,8 @@ impl Drop for ActivePidGuard<'_> {
 }
 
 /// Runs a single bounded `plocate` query, recording the child PID in `active_pid` so a newer
-/// keystroke can terminate it promptly.
+/// keystroke can terminate it promptly. When a Cyrillic query finds nothing, retries once with
+/// its QWERTY-layout Latin equivalent (e.g. `щыг` -> `osu`).
 pub fn run_plocate_query(
     plocate_bin: &Path,
     query: &str,
@@ -151,7 +152,40 @@ pub fn run_plocate_query(
             truncated: false,
         });
     }
+    let res = run_plocate_once(
+        plocate_bin,
+        trimmed,
+        limit,
+        home,
+        mime_db,
+        active_pid,
+        &is_cancelled,
+    )?;
+    if res.entries.is_empty() && !is_cancelled() {
+        if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(trimmed) {
+            return run_plocate_once(
+                plocate_bin,
+                &mapped,
+                limit,
+                home,
+                mime_db,
+                active_pid,
+                &is_cancelled,
+            );
+        }
+    }
+    Ok(res)
+}
 
+fn run_plocate_once(
+    plocate_bin: &Path,
+    trimmed: &str,
+    limit: usize,
+    home: Option<&Path>,
+    mime_db: &MimeDb,
+    active_pid: Option<&Mutex<Option<u32>>>,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<SearchResult, String> {
     let mut child = Command::new(plocate_bin)
         .args(build_plocate_args(trimmed, limit))
         .stdin(Stdio::null())
