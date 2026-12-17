@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::card::{run_sh, Action, Button, Card, Cx, Data, Event, Hits, Rect, Source, Status};
 use crate::draw::{self, Text};
 use crate::provider::{CardKind, Claim, Listed, Provider, Size};
-use crate::theme::{Rgba, Theme};
+use crate::theme::Theme;
 use crate::ui;
 
 const ROW_H: f64 = ui::ROW_H;
@@ -297,21 +297,6 @@ fn apply_scroll(scroll: &mut f64, dy: f64, total_h: f64, cap_h: f64) -> bool {
     let next = (prev + dy).clamp(0.0, max);
     *scroll = next;
     (next - prev).abs() > f64::EPSILON
-}
-
-fn draw_search_icon(cr: &Context, cx_pos: f64, cy_pos: f64, r: f64, color: Rgba) {
-    let _ = cr.save();
-    draw::set(cr, color);
-    cr.set_line_width(1.6);
-    cr.set_line_cap(cairo::LineCap::Round);
-    cr.new_path();
-    cr.arc(cx_pos, cy_pos, r, 0.0, std::f64::consts::TAU);
-    let _ = cr.stroke();
-    let d = r * std::f64::consts::FRAC_1_SQRT_2;
-    cr.move_to(cx_pos + d, cy_pos + d);
-    cr.line_to(cx_pos + d + 4.5, cy_pos + d + 4.5);
-    let _ = cr.stroke();
-    let _ = cr.restore();
 }
 
 fn strip_desktop_suffix(s: &str) -> &str {
@@ -1083,18 +1068,33 @@ fn score_term(app: &App, term: &str) -> Option<u8> {
     None
 }
 
-fn query_terms(query: &str) -> Vec<String> {
+fn query_terms(query: &str) -> Vec<(String, Option<String>)> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Vec::new();
     }
-    trimmed.split_whitespace().map(str::to_lowercase).collect()
+    trimmed
+        .split_whitespace()
+        .map(|w| {
+            let lower = w.to_lowercase();
+            let alt = infynitae_ui::search::cyrillic_to_latin(&lower);
+            (lower, alt)
+        })
+        .collect()
 }
 
-fn score_app(app: &App, terms: &[String]) -> Option<u16> {
+fn score_app(app: &App, terms: &[(String, Option<String>)]) -> Option<u16> {
     let mut total = 0u16;
-    for term in terms {
-        total += u16::from(score_term(app, term)?);
+    for (term, alt) in terms {
+        let direct = score_term(app, term);
+        let mapped = alt.as_deref().and_then(|a| score_term(app, a));
+        let best = match (direct, mapped) {
+            (Some(d), Some(m)) => d.min(m),
+            (Some(d), None) => d,
+            (None, Some(m)) => m,
+            (None, None) => return None,
+        };
+        total += u16::from(best);
     }
     Some(total)
 }
@@ -1288,7 +1288,7 @@ impl Card for SearchCard {
         );
 
         let icon_col = if active { th.accent_text } else { th.muted };
-        draw_search_icon(cr, bar.0 + 18.0, bar.1 + bar.3 / 2.0 - 1.5, 5.5, icon_col);
+        draw::search_icon(cr, bar.0 + 18.0, bar.1 + bar.3 / 2.0 - 1.5, 5.5, icon_col);
 
         if !self.query.is_empty() {
             let clear_r = (
@@ -3070,6 +3070,34 @@ mod tests {
         assert_eq!(
             stray, 0,
             "found {stray} stray pixels above-right of the search icon (leftover Cairo path from placeholder text)"
+        );
+    }
+
+    #[test]
+    fn search_finds_latin_apps_when_typed_on_cyrillic_layout() {
+        let apps = vec![
+            make_app("osu.desktop", "osu!", &["Game"]),
+            make_app("steam.desktop", "Steam", &["Game"]),
+            make_app("discord.desktop", "Discord", &["Network"]),
+            make_app("firefox.desktop", "Firefox", &["Network"]),
+        ];
+        let got_osu = search_apps(&apps, &crate::recent::NONE, "щыг");
+        assert_eq!(
+            got_osu.first().map(|a| a.name.as_str()),
+            Some("osu!"),
+            "Russian layout 'щыг' should find osu!"
+        );
+        let got_steam = search_apps(&apps, &crate::recent::NONE, "ыеуфь");
+        assert_eq!(
+            got_steam.first().map(|a| a.name.as_str()),
+            Some("Steam"),
+            "Russian layout 'ыеуфь' should find Steam"
+        );
+        let got_discord = search_apps(&apps, &crate::recent::NONE, "вшысщкв");
+        assert_eq!(
+            got_discord.first().map(|a| a.name.as_str()),
+            Some("Discord"),
+            "Russian layout 'вшысщкв' should find Discord"
         );
     }
 }

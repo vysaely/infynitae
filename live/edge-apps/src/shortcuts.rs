@@ -69,32 +69,44 @@ fn is_modifier_word(w: &str) -> bool {
 
 pub(crate) fn visible_sections(keys: &HashMap<String, String>, query: &str) -> Vec<GroupSection> {
     let all = shortcut_rows(keys);
+    let filter = |words: &[String]| -> Vec<GroupSection> {
+        let mut out = Vec::new();
+        for (heading, _) in TABLES {
+            let group_title = heading.to_lowercase();
+            let rows: Vec<KeyRow> = all
+                .iter()
+                .filter(|r| r.heading == heading && !r.chords.is_empty())
+                .filter(|r| {
+                    if words.is_empty() {
+                        return true;
+                    }
+                    if words.len() == 1 {
+                        return row_matches(r, words) || group_title.contains(&words[0]);
+                    }
+                    if row_matches(r, words) {
+                        return true;
+                    }
+                    !is_modifier_word(&words[0])
+                        && words.iter().all(|w| {
+                            row_matches(r, std::slice::from_ref(w)) || group_title.contains(w)
+                        })
+                })
+                .cloned()
+                .collect();
+            if !rows.is_empty() {
+                out.push(GroupSection { heading, rows });
+            }
+        }
+        out
+    };
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut out = Vec::new();
-    for (heading, _) in TABLES {
-        let group_title = heading.to_lowercase();
-        let rows: Vec<KeyRow> = all
-            .iter()
-            .filter(|r| r.heading == heading && !r.chords.is_empty())
-            .filter(|r| {
-                if words.is_empty() {
-                    return true;
-                }
-                if words.len() == 1 {
-                    return row_matches(r, &words) || group_title.contains(&words[0]);
-                }
-                if row_matches(r, &words) {
-                    return true;
-                }
-                !is_modifier_word(&words[0])
-                    && words
-                        .iter()
-                        .all(|w| row_matches(r, std::slice::from_ref(w)) || group_title.contains(w))
-            })
-            .cloned()
-            .collect();
-        if !rows.is_empty() {
-            out.push(GroupSection { heading, rows });
+    let out = filter(&words);
+    if out.is_empty() && !words.is_empty() {
+        if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(query) {
+            let alt: Vec<String> = mapped.split_whitespace().map(str::to_lowercase).collect();
+            if !alt.is_empty() {
+                return filter(&alt);
+            }
         }
     }
     out

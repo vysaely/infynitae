@@ -547,7 +547,19 @@ impl ResultsCard {
         if self.terms.is_empty() {
             return;
         }
-        let terms = &self.terms;
+        let mut groups = self.find_for_terms(cx, &self.terms);
+        if groups.is_empty() {
+            if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(&self.query) {
+                let alt: Vec<String> = mapped.split_whitespace().map(str::to_lowercase).collect();
+                if !alt.is_empty() {
+                    groups = self.find_for_terms(cx, &alt);
+                }
+            }
+        }
+        self.found = groups;
+    }
+
+    fn find_for_terms(&self, cx: &Cx, terms: &[String]) -> Vec<(Kind, Vec<Item>)> {
         let mut groups: Vec<(Kind, Vec<Item>)> = Vec::new();
 
         let mut windows: Vec<Item> = Vec::with_capacity(PER_KIND);
@@ -616,14 +628,13 @@ impl ResultsCard {
             }
         }
         groups.push((Kind::Windows, windows));
-        groups.push((Kind::Settings, self.settings_matches()));
-        groups.extend(self.read_kinds());
+        groups.push((Kind::Settings, self.settings_matches(terms)));
+        groups.extend(self.read_kinds(terms));
         groups.retain(|(_, items)| !items.is_empty());
-        self.found = groups;
+        groups
     }
 
-    fn settings_matches(&self) -> Vec<Item> {
-        let terms = &self.terms;
+    fn settings_matches(&self, terms: &[String]) -> Vec<Item> {
         let mut settings: Vec<Item> = Vec::with_capacity(PER_KIND);
         for row in indexed_settings_rows() {
             if !row
@@ -648,8 +659,7 @@ impl ResultsCard {
     }
 
     /// The kinds read from disk or plocate, matched against `terms` (not empty).
-    fn read_kinds(&self) -> Vec<(Kind, Vec<Item>)> {
-        let terms = &self.terms;
+    fn read_kinds(&self, terms: &[String]) -> Vec<(Kind, Vec<Item>)> {
         let mut groups = Vec::new();
         if let Some(d) = &self.data {
             groups.push((Kind::Clipboard, first_matches(d.clipboard.iter(), terms)));
@@ -727,9 +737,19 @@ impl Card for ResultsCard {
             .unwrap_or_default();
         let mut groups = Vec::new();
         groups.push((Kind::Windows, windows));
-        groups.push((Kind::Settings, self.settings_matches()));
-        groups.extend(self.read_kinds());
+        groups.push((Kind::Settings, self.settings_matches(&self.terms)));
+        groups.extend(self.read_kinds(&self.terms));
         groups.retain(|(_, items)| !items.is_empty());
+        if groups.is_empty() {
+            if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(&self.query) {
+                let alt: Vec<String> = mapped.split_whitespace().map(str::to_lowercase).collect();
+                if !alt.is_empty() {
+                    groups.push((Kind::Settings, self.settings_matches(&alt)));
+                    groups.extend(self.read_kinds(&alt));
+                    groups.retain(|(_, items)| !items.is_empty());
+                }
+            }
+        }
         self.found = groups;
         true
     }

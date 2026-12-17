@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 cairo-rs = { version = "0.22", features = ["png"] }
+infynitae-ui = { path = "../ui" }
 libc = "0.2"
 pango = "0.22"
 pangocairo = "0.22"

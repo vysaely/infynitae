@@ -1,0 +1,17 @@
+# Shared theme tokens, Cairo/Pango drawing primitives, controls, and layout-aware search for
+# Infynitae's UI apps (edge-apps, files, tasks, shot-rs). Outside the compositor workspace.
+[package]
+name = "infynitae-ui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Shared theme tokens, Cairo/Pango drawing primitives, controls, and layout-aware search for Infynitae UI apps"
+
+[dependencies]
+cairo-rs = "0.22"
+libc = "0.2"
+pango = "0.22"
+pangocairo = "0.22"
+
+# not a member of the compositor's workspace
+[workspace]

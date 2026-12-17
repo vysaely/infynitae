@@ -634,8 +634,8 @@ impl Editor {
             let bx = ((self.buf_w - total) / 2.0).max(0.0);
             let by = self.buf_h - m - bar_h - below * (bar_h + m / 2.0);
 
-            let r = look.corners as f64 * ui;
-            let sr = look.small_corners as f64 * ui;
+            let r = look.corners * ui;
+            let sr = look.small_radius * ui;
             look.card.set_source_with_alpha(cr, 1.0);
             rounded_rect(cr, bx, by, total, bar_h, r);
             cr.fill().map_err(|e| format!("cairo fill failed: {e}"))?;

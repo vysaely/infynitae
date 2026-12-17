@@ -439,6 +439,7 @@ dependencies = [
  "chrono",
  "futures-core",
  "infynitae-settings",
+ "infynitae-ui",
  "libc",
  "pango",
  "pangocairo",
@@ -450,6 +451,16 @@ dependencies = [
 [[package]]
 name = "infynitae-settings"
 version = "0.1.0"
+
+[[package]]
+name = "infynitae-ui"
+version = "0.1.0"
+dependencies = [
+ "cairo-rs",
+ "libc",
+ "pango",
+ "pangocairo",
+]
 
 [[package]]
 name = "js-sys"

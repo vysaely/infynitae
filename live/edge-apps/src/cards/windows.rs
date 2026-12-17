@@ -168,8 +168,14 @@ fn place_matches_filter(place: &Place, query: &str) -> bool {
     }
     let name_low = place.name.to_lowercase();
     let chord_low = place.chord.as_deref().unwrap_or("").to_lowercase();
-    q.split_whitespace()
-        .all(|word| name_low.contains(word) || chord_low.contains(word))
+    let matches = |s: &str| {
+        s.split_whitespace()
+            .all(|word| name_low.contains(word) || chord_low.contains(word))
+    };
+    matches(&q)
+        || infynitae_ui::search::cyrillic_to_latin(&q)
+            .as_deref()
+            .is_some_and(matches)
 }
 
 fn max_rows(size: Size) -> usize {
@@ -214,8 +220,14 @@ fn matches_filter(win: &Window, app_name: &str, query: &str) -> bool {
     let title_low = win.title.to_lowercase();
     let app_low = app_name.to_lowercase();
     let id_low = win.app_id.to_lowercase();
-    q.split_whitespace()
-        .all(|word| title_low.contains(word) || app_low.contains(word) || id_low.contains(word))
+    let matches = |s: &str| {
+        s.split_whitespace()
+            .all(|word| title_low.contains(word) || app_low.contains(word) || id_low.contains(word))
+    };
+    matches(&q)
+        || infynitae_ui::search::cyrillic_to_latin(&q)
+            .as_deref()
+            .is_some_and(matches)
 }
 
 fn filtered_items<'a>(cx: &'a Cx, places: &'a [Place], query: &str) -> Vec<ListItem<'a>> {

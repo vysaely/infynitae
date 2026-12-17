@@ -37,11 +37,7 @@ use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
-use smithay_client_toolkit::{
-    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_output,
-    delegate_pointer, delegate_registry, delegate_seat, delegate_shm, delegate_xdg_shell,
-    delegate_xdg_window, registry_handlers,
-};
+use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::thread;
@@ -500,7 +496,10 @@ impl App {
         }
         wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
         if buffer.attach_to(wl_surf).is_ok() {
-            wl_surf.frame(&self.qh, wl_surf.clone());
+            wl_surf.frame(
+                &self.qh,
+                smithay_client_toolkit::compositor::FrameCallbackData(wl_surf.clone()),
+            );
             self.frame_pending = true;
             wl_surf.commit();
         }
@@ -1475,15 +1474,7 @@ delegate_noop!(App: ignore WpCursorShapeManagerV1);
 delegate_noop!(App: ignore WpCursorShapeDeviceV1);
 delegate_noop!(App: ignore ZxdgImporterV2);
 
-delegate_compositor!(App);
-delegate_output!(App);
-delegate_shm!(App);
-delegate_seat!(App);
-delegate_keyboard!(App);
-delegate_pointer!(App);
-delegate_xdg_shell!(App);
-delegate_xdg_window!(App);
-delegate_data_device!(App);
+delegate_dispatch2!(App);
 delegate_registry!(App);
 
 impl ProvidesRegistryState for App {
