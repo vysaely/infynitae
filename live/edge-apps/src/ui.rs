@@ -893,7 +893,12 @@ pub fn text_field(cr: &Context, th: &Theme, r: Rect, f: &TextField) -> f64 {
             text: f.value,
         };
         let (vw, vh) = draw::measure(cr, &val_t);
-        draw::text_max(cr, tx, r.1 + (r.3 - vh) / 2.0, max_w, &val_t);
+        let scroll = (vw - max_w).max(0.0);
+        let _ = cr.save();
+        cr.rectangle(tx.floor(), r.1.floor(), max_w.ceil(), r.3.ceil());
+        cr.clip();
+        draw::text(cr, tx - scroll, r.1 + (r.3 - vh) / 2.0, &val_t);
+        let _ = cr.restore();
         (tx + vw.min(max_w) + 1.5).min(r.0 + r.2 - f.right_pad)
     }
     .round();

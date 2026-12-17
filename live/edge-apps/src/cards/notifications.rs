@@ -55,7 +55,9 @@ const H_X: u32 = 1000;
 /// How many show: at most 4 (M) or 8 (L), and only as many whole ones as fit in `cx.room` (a
 /// panel taller than the screen gives this card less); always at least one. The rest are
 /// counted in the title.
-fn shown(cx: &Cx) -> usize {
+const DEFAULT_TEXT_W: f64 = 320.0;
+
+fn shown(cx: &Cx, text_w: f64) -> usize {
     let most = match cx.size {
         Size::L => 8,
         _ => 4,
@@ -63,7 +65,7 @@ fn shown(cx: &Cx) -> usize {
     let n = cx.notes.len().min(most);
     let mut used = FOOT_H;
     for i in 0..n {
-        used += note_h(cx.notes, i) + if i > 0 { GAP } else { 0.0 };
+        used += note_h(cx.notes, i, text_w) + if i > 0 { GAP } else { 0.0 };
         if i > 0 && used > cx.room {
             return i;
         }
@@ -77,13 +79,14 @@ const GAP: f64 = 10.0;
 /// The "Clear all" button's line under the last one.
 const FOOT_H: f64 = 34.0;
 
-fn body_lines(body: &str) -> usize {
+fn body_lines(body: &str, max_w: f64) -> usize {
     if body.is_empty() {
         0
-    } else if body.contains('\n') || body.chars().count() > 48 {
-        2
     } else {
-        1
+        let lines = draw::with_measure_context(|cr| {
+            draw::wrapped_layout(cr, 12.0, false, max_w.max(1.0), Some(2), body).line_count()
+        });
+        (lines.max(1) as usize).min(2)
     }
 }
 
@@ -100,8 +103,8 @@ fn run_len(notes: &[Note], i: usize) -> usize {
         .count()
 }
 
-fn note_h(notes: &[Note], i: usize) -> f64 {
-    let base = match body_lines(&notes[i].body) {
+fn note_h(notes: &[Note], i: usize, max_w: f64) -> f64 {
+    let base = match body_lines(&notes[i].body, max_w) {
         0 => 36.0,
         1 => 54.0,
         _ => 70.0,
@@ -156,16 +159,17 @@ impl Card for ListCard {
     }
 
     fn title(&self, cx: &Cx) -> Option<String> {
-        let more = cx.notes.len().saturating_sub(shown(cx));
+        let more = cx.notes.len().saturating_sub(shown(cx, DEFAULT_TEXT_W));
         (more > 0).then(|| format!("Notifications \u{b7} {} more", more))
     }
 
-    fn height(&self, cx: &Cx, _: f64) -> f64 {
-        let n = shown(cx);
+    fn height(&self, cx: &Cx, width: f64) -> f64 {
+        let text_w = (width - 16.0).max(1.0);
+        let n = shown(cx, text_w);
         if n == 0 {
             return 0.0;
         }
-        (0..n).map(|i| note_h(cx.notes, i)).sum::<f64>() + (n - 1) as f64 * GAP + FOOT_H
+        (0..n).map(|i| note_h(cx.notes, i, text_w)).sum::<f64>() + (n - 1) as f64 * GAP + FOOT_H
     }
 
     fn draw(&self, cr: &Context, cx: &Cx, body: Rect, hits: &mut Hits) {
@@ -173,9 +177,9 @@ impl Card for ListCard {
         let (x, mut y, w) = (body.0 + 8.0, body.1, body.2 - 16.0);
         let th = cx.theme;
         let notes = cx.notes;
-        for i in 0..shown(cx) {
+        for i in 0..shown(cx, w) {
             let note = &notes[i];
-            let h = note_h(notes, i);
+            let h = note_h(notes, i, w);
             let head = shows_app(notes, i);
             let block = (x - 8.0, y - 5.0, w + 16.0, h + GAP);
             if note.private {
@@ -278,7 +282,7 @@ impl Card for ListCard {
     }
 
     fn event(&mut self, ev: &Event, cx: &Cx, out: &mut Vec<Action>) -> bool {
-        let n = shown(cx);
+        let n = shown(cx, DEFAULT_TEXT_W);
         match ev {
             Event::Press {
                 hit,
@@ -372,8 +376,11 @@ mod tests {
         assert!(shows_app(&notes, 2));
         assert_eq!(run_len(&notes, 0), 2);
         // the second in the run has no app line
-        assert_eq!(note_h(&notes, 0), 54.0);
-        assert_eq!(note_h(&notes, 1), 36.0 - APP_LINE);
+        assert_eq!(note_h(&notes, 0, DEFAULT_TEXT_W), 54.0);
+        assert_eq!(note_h(&notes, 1, DEFAULT_TEXT_W), 36.0 - APP_LINE);
+        // wide glyphs wrapping at narrow width reserve two lines (70 px)
+        let wide = [note(4, "Mail", &"W".repeat(42))];
+        assert_eq!(note_h(&wide, 0, 280.0), 70.0);
     }
 
     #[test]
@@ -407,7 +414,7 @@ mod tests {
             notes: &notes,
             ..test_cx(&th)
         };
-        assert_eq!(shown(&cx), 4);
+        assert_eq!(shown(&cx, DEFAULT_TEXT_W), 4);
         assert_eq!(
             ListCard.title(&cx).as_deref(),
             Some("Notifications \u{b7} 2 more")
@@ -417,7 +424,7 @@ mod tests {
             size: Size::L,
             ..test_cx(&th)
         };
-        assert_eq!(shown(&cx), 6);
+        assert_eq!(shown(&cx, DEFAULT_TEXT_W), 6);
         assert_eq!(ListCard.title(&cx), None);
         assert_eq!(ListCard.height(&cx, 300.0), 6.0 * 36.0 + 5.0 * GAP + FOOT_H);
     }

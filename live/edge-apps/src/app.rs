@@ -133,7 +133,7 @@ pub fn dir_mtimes(dirs: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
 /// same name in later folders. Sorted by name.
 pub fn load(dirs: &[PathBuf]) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for dir in dirs {
         let Ok(rd) = std::fs::read_dir(dir) else {
             continue;
@@ -148,10 +148,9 @@ pub fn load(dirs: &[PathBuf]) -> Vec<App> {
             let Some(id) = file.strip_suffix(".desktop").filter(|i| !i.is_empty()) else {
                 continue;
             };
-            if seen.iter().any(|s| s == id) {
+            if !seen.insert(id.to_string()) {
                 continue;
             }
-            seen.push(id.to_string());
             if let Some(app) = std::fs::read_to_string(e.path())
                 .ok()
                 .and_then(|t| parse_entry(id, &t))

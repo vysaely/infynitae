@@ -295,11 +295,13 @@ impl Card for HistoryCard {
             if pointed || hits.selected(id) {
                 ui::light(cr, cx, row_r);
             }
-            // the pin: shown on a pinned row, and on the row pointed at to pin it
-            let pin_w = if d.own && (pointed || item.pinned) {
+            // the pin: shown on a pinned row, on the row pointed at, or on the keyboard-selected row
+            let pin_w = if d.own
+                && (pointed || item.pinned || hits.selected(id) || hits.selected(PIN_HIT + id))
+            {
                 let pin_r = (body.0 + body.2 - 32.0, ry, 32.0, ROW_H);
                 let over = hits.add(PIN_HIT + id, pin_r);
-                let color = if item.pinned || over {
+                let color = if item.pinned || over || hits.selected(PIN_HIT + id) {
                     cx.theme.accent
                 } else {
                     cx.theme.muted

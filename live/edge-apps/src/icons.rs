@@ -145,29 +145,49 @@ const ICON_EXTS: &[&str] = &["svg", "png"];
 /// Pre-resolved icon base directories and theme inheritance order.
 #[derive(Clone, Debug)]
 pub struct IconSearch {
-    base_dirs: Vec<PathBuf>,
-    themes: Vec<String>,
+    /// Existing `base/theme/sub` directories in priority order (avoids stat'ing missing dirs per icon).
+    search_dirs: Vec<PathBuf>,
     pixmaps: Option<PathBuf>,
 }
 
 impl IconSearch {
+    fn build_search_dirs(base_dirs: &[PathBuf], themes: &[String]) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for theme in themes {
+            for base in base_dirs {
+                let theme_dir = base.join(theme);
+                if !theme_dir.is_dir() {
+                    continue;
+                }
+                for sub in ICON_SUBDIRS {
+                    let dir = theme_dir.join(sub);
+                    if dir.is_dir() {
+                        out.push(dir);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn system() -> Self {
         let base_dirs = icon_base_dirs();
         let user_theme = user_icon_theme();
         let themes = theme_chain(&base_dirs, user_theme.as_deref());
+        let search_dirs = Self::build_search_dirs(&base_dirs, &themes);
+        let pixmaps = PathBuf::from("/usr/share/pixmaps");
         Self {
-            base_dirs,
-            themes,
-            pixmaps: Some(PathBuf::from("/usr/share/pixmaps")),
+            search_dirs,
+            pixmaps: pixmaps.is_dir().then_some(pixmaps),
         }
     }
 
     #[cfg(test)]
     pub fn with_dirs(base_dirs: Vec<PathBuf>, user_theme: Option<&str>) -> Self {
         let themes = theme_chain(&base_dirs, user_theme);
+        let search_dirs = Self::build_search_dirs(&base_dirs, &themes);
         Self {
-            base_dirs,
-            themes,
+            search_dirs,
             pixmaps: None,
         }
     }
@@ -186,19 +206,11 @@ impl IconSearch {
             .or_else(|| icon.strip_suffix(".svg"))
             .unwrap_or(icon);
 
-        for theme in &self.themes {
-            for base in &self.base_dirs {
-                let theme_dir = base.join(theme);
-                if !theme_dir.is_dir() {
-                    continue;
-                }
-                for sub in ICON_SUBDIRS {
-                    for ext in ICON_EXTS {
-                        let candidate = theme_dir.join(sub).join(format!("{stem}.{ext}"));
-                        if candidate.is_file() {
-                            return Some(candidate);
-                        }
-                    }
+        for dir in &self.search_dirs {
+            for ext in ICON_EXTS {
+                let candidate = dir.join(format!("{stem}.{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
                 }
             }
         }
