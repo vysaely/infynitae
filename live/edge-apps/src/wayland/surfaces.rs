@@ -527,7 +527,10 @@ pub(super) struct PopupLayer {
     pub(super) pool: SlotPool,
     /// for a new pool when the surface unmaps
     pub(super) shm: Shm,
-    pub(super) buffer: Option<Buffer>,
+    pub(super) slots: [Option<BufferSlot>; 2],
+    pub(super) last_slot: usize,
+    pub(super) buf_size: (u32, u32),
+    pub(super) committed_box: Option<(i32, i32, i32, i32)>,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) integer_scale: i32,
@@ -673,7 +676,10 @@ impl PopupLayer {
             layer,
             pool,
             shm: Shm::from(app.shm.wl_shm().clone()),
-            buffer: None,
+            slots: [None, None],
+            last_slot: 0,
+            buf_size: (0, 0),
+            committed_box: None,
             width: 0,
             height: 0,
             integer_scale,
@@ -746,16 +752,91 @@ impl PopupLayer {
         self.awaiting_configure = false;
         self.frame_pending = false;
         self.again = false;
-        self.buffer = None;
+        self.slots = [None, None];
+        self.last_slot = 0;
+        self.buf_size = (0, 0);
+        self.committed_box = None;
         self.pointer = None;
         self.last_viewport_dest = None;
         self.last_input_rects = None;
-        // the pool is not kept while nothing shows; each frame is drawn whole in a new buffer
+        // the pool is not kept while nothing shows; freeing it gives idle RAM back
         match SlotPool::new(4096, &self.shm) {
             Ok(pool) => self.pool = pool,
             Err(e) => eprintln!("infynitae-edge-apps: notification pool: {e}"),
         }
         true
+    }
+
+    #[cfg(test)]
+    pub(super) fn last_canvas(&mut self) -> Option<&mut [u8]> {
+        self.slots[self.last_slot]
+            .as_ref()
+            .and_then(|s| s.buffer.canvas(&mut self.pool))
+    }
+
+    fn acquire_slot(&mut self) -> Option<usize> {
+        let target = self.target_buf_size();
+        if target.0 == 0 || target.1 == 0 {
+            return None;
+        }
+        if self.buf_size != target {
+            self.slots = [None, None];
+            self.buf_size = target;
+            self.committed_box = None;
+        }
+        let (w, h) = (target.0 as i32, target.1 as i32);
+        let stride = w * 4;
+        for i in 0..2 {
+            if self.slots[i].is_none() {
+                if let Ok((buffer, canvas)) =
+                    self.pool
+                        .create_buffer(w, h, stride, wl_shm::Format::Argb8888)
+                {
+                    zero_by_release(canvas);
+                    self.slots[i] = Some(BufferSlot {
+                        buffer,
+                        prev_box: None,
+                    });
+                }
+            }
+            if let Some(slot) = &self.slots[i] {
+                if slot.buffer.canvas(&mut self.pool).is_some() {
+                    return Some(i);
+                }
+            }
+        }
+        None
+    }
+
+    fn union_rects_i32(rects: &[(i32, i32, i32, i32)]) -> Option<(f64, f64, f64, f64)> {
+        let mut iter = rects.iter().filter(|r| r.2 > 0 && r.3 > 0);
+        let &(x, y, w, h) = iter.next()?;
+        let (mut x0, mut y0, mut x1, mut y1) = (x, y, x + w, y + h);
+        for &(rx, ry, rw, rh) in iter {
+            x0 = x0.min(rx);
+            y0 = y0.min(ry);
+            x1 = x1.max(rx + rw);
+            y1 = y1.max(ry + rh);
+        }
+        Some((
+            f64::from(x0),
+            f64::from(y0),
+            f64::from(x1 - x0),
+            f64::from(y1 - y0),
+        ))
+    }
+
+    fn union_rects_f64(rects: &[Rect]) -> Option<(f64, f64, f64, f64)> {
+        let mut iter = rects.iter().filter(|r| r.2 > 0.0 && r.3 > 0.0);
+        let &(x, y, w, h) = iter.next()?;
+        let (mut x0, mut y0, mut x1, mut y1) = (x, y, x + w, y + h);
+        for &(rx, ry, rw, rh) in iter {
+            x0 = x0.min(rx);
+            y0 = y0.min(ry);
+            x1 = x1.max(rx + rw);
+            y1 = y1.max(ry + rh);
+        }
+        Some((x0, y0, x1 - x0, y1 - y0))
     }
 
     /// Shows the pop-ups, widgets, or OSD as they are now (unmapping when empty). Returns `true`
@@ -771,11 +852,13 @@ impl PopupLayer {
             SurfaceKind::Widgets => {
                 // a frame after each: the cards' animations (a list opening) go on from there
                 let region = shell.widget_region();
+                let dirty_box = Self::union_rects_i32(&region).or(Some((0.0, 0.0, 0.0, 0.0)));
                 let mut cut = None;
-                let committed = self.present(qh, compositor, &region, true, |cr, _, _| {
-                    shell.draw_widgets(cr);
-                    cut = Some(cut_private(cr, &shell.drawn_private.borrow()));
-                });
+                let committed =
+                    self.present(qh, compositor, &region, dirty_box, true, |cr, _, _| {
+                        shell.draw_widgets(cr);
+                        cut = Some(cut_private(cr, &shell.drawn_private.borrow()));
+                    });
                 if let Some(cut) = cut {
                     self.private_changed |= !cut.is_empty() || !self.private.is_empty();
                     self.private = cut;
@@ -787,9 +870,10 @@ impl PopupLayer {
                     return self.unmap();
                 }
                 let clip = self.private.clone();
+                let dirty_box = Self::union_rects_f64(&clip);
                 let kind = self.kind;
                 // no input: clicks go to the panel or widgets under it
-                self.present(qh, compositor, &[], false, |cr, lw, lh| {
+                self.present(qh, compositor, &[], dirty_box, false, |cr, lw, lh| {
                     for &(x, y, w, h) in &clip {
                         cr.rectangle(x, y, w, h);
                     }
@@ -820,12 +904,12 @@ impl PopupLayer {
                     .collect();
                 let animating = n.is_animating(private, now);
                 let pointer = self.pointer;
-                self.present(qh, compositor, &region, animating, |cr, lw, _| {
+                self.present(qh, compositor, &region, None, animating, |cr, lw, _| {
                     crate::notify::draw(cr, &shell.theme, n, lw, private, pointer, now)
                 })
             }
             SurfaceKind::Osd => match &shell.notify.osd {
-                Some(osd) => self.present(qh, compositor, &[], false, |cr, lw, lh| {
+                Some(osd) => self.present(qh, compositor, &[], None, false, |cr, lw, lh| {
                     crate::notify::draw_osd(cr, &shell.theme, osd, lw, lh)
                 }),
                 None => self.unmap(),
@@ -855,12 +939,14 @@ impl PopupLayer {
     }
 
     /// One frame drawn by `draw` (given the surface's logical size), the pointer taken only on
-    /// `region`; `more` asks for a frame callback after it.
+    /// `region`; `dirty_box` bounds the drawn logical area (or `None` for the whole surface);
+    /// `more` asks for a frame callback after it.
     pub(super) fn present(
         &mut self,
         qh: &QueueHandle<App>,
         compositor: &CompositorState,
         region: &[(i32, i32, i32, i32)],
+        dirty_box: Option<(f64, f64, f64, f64)>,
         more: bool,
         draw: impl FnOnce(&cairo::Context, f64, f64),
     ) -> bool {
@@ -879,47 +965,77 @@ impl PopupLayer {
             return false;
         }
         let (lw, lh) = (self.width as f64, self.height as f64);
-        let (bw_u, bh_u) = self.target_buf_size();
-        let (bw, bh) = (bw_u as i32, bh_u as i32);
-        if bw <= 0 || bh <= 0 {
-            return false;
-        }
-        let stride = bw * 4;
-        let Ok((buffer, canvas)) =
-            self.pool
-                .create_buffer(bw, bh, stride, wl_shm::Format::Argb8888)
-        else {
+        let Some(slot_idx) = self.acquire_slot() else {
+            // both slots still held by compositor: ask for a frame callback and redraw on arrival
+            self.again = true;
+            let wl = self.layer.wl_surface();
+            wl.frame(qh, FrameCallbackData(wl.clone()));
+            self.frame_pending = true;
+            self.layer.commit();
             return false;
         };
-        canvas.fill(0);
+        let (bw, bh) = (self.buf_size.0 as i32, self.buf_size.1 as i32);
+        let stride = bw * 4;
         let (sx, sy) = (f64::from(bw) / lw, f64::from(bh) / lh);
-        if let Ok(surface) = unsafe {
-            cairo::ImageSurface::create_for_data_unsafe(
-                canvas.as_mut_ptr(),
-                cairo::Format::ARgb32,
-                bw,
-                bh,
-                stride,
-            )
-        } {
-            if let Ok(cr) = cairo::Context::new(&surface) {
-                cr.scale(sx, sy);
-                draw(&cr, lw, lh);
+        let new_box = match dirty_box {
+            Some((bx, by, w, h)) if w > 0.0 && h > 0.0 => {
+                let pad = 4.0;
+                let x0 = ((bx - pad) * sx).floor().max(0.0) as i32;
+                let y0 = ((by - pad) * sy).floor().max(0.0) as i32;
+                let x1 = ((bx + w + pad) * sx).ceil().min(f64::from(bw)) as i32;
+                let y1 = ((by + h + pad) * sy).ceil().min(f64::from(bh)) as i32;
+                (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
             }
-            surface.flush();
+            Some(_) => (0, 0, 0, 0),
+            None => (0, 0, bw, bh),
+        };
+        let slot = self.slots[slot_idx].as_mut().unwrap();
+        let old_box = slot.prev_box.replace(new_box);
+        if let Some(canvas) = slot.buffer.canvas(&mut self.pool) {
+            if let Some(r) = old_box.filter(|&r| r != new_box) {
+                OutputSurface::clear_box(canvas, stride, bw, bh, r);
+            }
+            OutputSurface::clear_box(canvas, stride, bw, bh, new_box);
+            if let Ok(surface) = unsafe {
+                cairo::ImageSurface::create_for_data_unsafe(
+                    canvas.as_mut_ptr(),
+                    cairo::Format::ARgb32,
+                    bw,
+                    bh,
+                    stride,
+                )
+            } {
+                if let Ok(cr) = cairo::Context::new(&surface) {
+                    cr.scale(sx, sy);
+                    draw(&cr, lw, lh);
+                }
+                surface.flush();
+            }
         }
         self.update_input_region(compositor, region);
         self.apply_surface_scale();
         let wl = self.layer.wl_surface();
-        wl.damage_buffer(0, 0, bw, bh);
+        let prev_committed = self.committed_box.replace(new_box);
+        if let Some((dx, dy, dw, dh)) = old_box.filter(|&r| r != new_box && r.2 > 0 && r.3 > 0) {
+            wl.damage_buffer(dx, dy, dw, dh);
+        }
+        if let Some((dx, dy, dw, dh)) =
+            prev_committed.filter(|&r| r != new_box && Some(r) != old_box && r.2 > 0 && r.3 > 0)
+        {
+            wl.damage_buffer(dx, dy, dw, dh);
+        }
+        if new_box.2 > 0 && new_box.3 > 0 {
+            wl.damage_buffer(new_box.0, new_box.1, new_box.2, new_box.3);
+        }
         if more {
             wl.frame(qh, FrameCallbackData(wl.clone()));
             self.frame_pending = true;
         }
-        let committed = if buffer.attach_to(wl).is_ok() {
+        let slot = self.slots[slot_idx].as_ref().unwrap();
+        let committed = if slot.buffer.attach_to(wl).is_ok() {
             self.layer.commit();
             self.mapped = true;
-            self.buffer = Some(buffer);
+            self.last_slot = slot_idx;
             true
         } else {
             false
@@ -1547,12 +1663,7 @@ mod tests {
             let ol = app.osd_layer.as_mut().unwrap();
             assert!(ol.mapped);
             assert_eq!(ol.kind, SurfaceKind::Osd);
-            ol.buffer
-                .as_ref()
-                .unwrap()
-                .canvas(&mut ol.pool)
-                .unwrap()
-                .to_vec()
+            ol.last_canvas().unwrap().to_vec()
         };
         assert!(px1.iter().any(|&b| b != 0));
 
@@ -1573,12 +1684,7 @@ mod tests {
         );
         let px2 = {
             let ol = app.osd_layer.as_mut().unwrap();
-            ol.buffer
-                .as_ref()
-                .unwrap()
-                .canvas(&mut ol.pool)
-                .unwrap()
-                .to_vec()
+            ol.last_canvas().unwrap().to_vec()
         };
         assert_ne!(px1, px2);
 
@@ -1637,10 +1743,7 @@ mod tests {
     /// drawn.
     fn drawn_in(pl: &mut PopupLayer, r: (i32, i32, i32, i32)) -> bool {
         let w = pl.width as i32;
-        let Some(buffer) = pl.buffer.as_ref() else {
-            return false;
-        };
-        let Some(bytes) = buffer.canvas(&mut pl.pool) else {
+        let Some(bytes) = pl.last_canvas() else {
             return false;
         };
         (r.1..r.1 + r.3).any(|y| {

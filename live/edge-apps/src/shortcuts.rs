@@ -345,8 +345,7 @@ fn draw_key_caps(cr: &Context, cx: &Cx, row_rect: Rect, x_right: f64, caps: &[&s
         x -= cw;
         draw::round_rect(cr, x.round(), cy.round(), cw.round(), CAP_H, r);
         draw::set(cr, th.track);
-        let _ = cr.fill_preserve();
-        cr.new_path();
+        let _ = cr.fill();
         draw::round_rect(
             cr,
             x.round() + 0.5,
@@ -358,17 +357,14 @@ fn draw_key_caps(cr: &Context, cx: &Cx, row_rect: Rect, x_right: f64, caps: &[&s
         draw::set(cr, th.edge);
         cr.set_line_width(1.0);
         let _ = cr.stroke();
-        draw::text_center(
-            cr,
-            x + cw / 2.0,
-            cy + (CAP_H - 14.0) / 2.0,
-            &Text {
-                size: draw::SIZE_NOTE,
-                bold: false,
-                color: th.text,
-                text: label,
-            },
-        );
+        let cap_text = Text {
+            size: draw::SIZE_NOTE,
+            bold: false,
+            color: th.text,
+            text: label,
+        };
+        let (_, th_px) = draw::measure(cr, &cap_text);
+        draw::text_center(cr, x + cw / 2.0, cy + (CAP_H - th_px) / 2.0, &cap_text);
         x -= CAP_GAP;
     }
 }

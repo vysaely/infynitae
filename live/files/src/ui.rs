@@ -2491,7 +2491,16 @@ pub(crate) fn draw_text_input_inner(
         cr.rectangle(r.x, r.y, r.w.max(0.0), r.h.max(0.0));
         cr.clip();
 
-        let text_y = r.y + (r.h - (size + 4.0)) * 0.5;
+        let (_, line_h) = draw::measure(
+            cr,
+            &Text {
+                size,
+                bold: false,
+                color: look.text,
+                text: "Ag",
+            },
+        );
+        let text_y = r.y + (r.h - line_h) * 0.5;
         let s = ti.as_str();
         if s.is_empty() {
             if !placeholder.is_empty() {

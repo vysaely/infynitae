@@ -814,12 +814,6 @@ impl App {
         else {
             return;
         };
-        let Ok(surf) = cairo::ImageSurface::create(cairo::Format::ARgb32, 4, 4) else {
-            return;
-        };
-        let Ok(cr) = cairo::Context::new(&surf) else {
-            return;
-        };
         let font = if mono {
             self.look.mono_font.clone()
         } else {
@@ -834,12 +828,15 @@ impl App {
         };
         if let Some(ti) = ti {
             let local_x = (click_x - rect.x).max(0.0);
-            let idx = draw::with_font(&font, || {
-                let caret_x = draw::text_index_x(&cr, size, ti.as_str(), ti.cursor());
-                let scroll = (caret_x - (rect.w - 4.0)).max(0.0);
-                draw::text_x_to_index(&cr, size, ti.as_str(), local_x + scroll)
-            });
-            ti.set_cursor(idx, self.modifiers.shift);
+            if let Some(idx) = draw::with_measure_context(|cr| {
+                draw::with_font(&font, || {
+                    let caret_x = draw::text_index_x(cr, size, ti.as_str(), ti.cursor());
+                    let scroll = (caret_x - (rect.w - 4.0)).max(0.0);
+                    draw::text_x_to_index(cr, size, ti.as_str(), local_x + scroll)
+                })
+            }) {
+                ti.set_cursor(idx, self.modifiers.shift);
+            }
         }
     }
 

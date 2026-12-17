@@ -187,6 +187,7 @@ pub fn text(cr: &Context, x: f64, y: f64, t: &Text) -> f64 {
     set(cr, t.color);
     cr.move_to(x.round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     l.pixel_size().0 as f64
 }
 
@@ -200,6 +201,7 @@ pub fn text_max(cr: &Context, x: f64, y: f64, max_w: f64, t: &Text) -> f64 {
     set(cr, t.color);
     cr.move_to(x.round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     l.pixel_size().0 as f64
 }
 
@@ -209,6 +211,7 @@ fn show_aligned(cr: &Context, x: f64, y: f64, t: &Text, align_factor: f64) -> f6
     set(cr, t.color);
     cr.move_to((x - w * align_factor).round(), y.round());
     pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
     w
 }
 
