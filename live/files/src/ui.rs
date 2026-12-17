@@ -243,10 +243,13 @@ pub fn render(
     let is_hovered = |r: Rect| hover_pos.is_some_and(|(x, y)| r.contains(x, y));
 
     draw::with_font(&look.font, || {
-        // Opaque window background.
+        // Opaque window background painted with Operator::Source so stale SHM pixels are
+        // overwritten in one pass without a separate full-buffer zeroing memset.
+        let _ = cr.save();
+        cr.set_operator(cairo::Operator::Source);
         draw::set(cr, look.window_bg());
-        cr.rectangle(0.0, 0.0, w, h);
-        let _ = cr.fill();
+        let _ = cr.paint();
+        let _ = cr.restore();
 
         // 1. Header
         let head_r = Rect::new(0.0, 0.0, w, HEADER_H);

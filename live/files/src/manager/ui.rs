@@ -169,10 +169,13 @@ pub fn render(
     let mut hits = ManagerLayoutHits::default();
 
     draw::with_font(&look.font, || {
-        // Opaque window background from theme.
+        // Opaque window background painted with Operator::Source so stale SHM pixels are
+        // overwritten in one pass without a separate full-buffer zeroing memset.
+        let _ = cr.save();
+        cr.set_operator(cairo::Operator::Source);
         draw::set(cr, look.window_bg());
-        cr.rectangle(0.0, 0.0, w, h);
-        let _ = cr.fill();
+        let _ = cr.paint();
+        let _ = cr.restore();
 
         // 1. Tab strip / header
         draw_tab_bar(cr, look, state, w, hover_pos, &mut hits);
