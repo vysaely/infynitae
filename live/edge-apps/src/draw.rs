@@ -20,6 +20,20 @@ thread_local! {
     static CURRENT_FONT: RefCell<String> = RefCell::new(DEFAULT_FONT.to_string());
     static FONT_DESCS: RefCell<FontDescCache> =
         RefCell::new((DEFAULT_FONT.to_string(), HashMap::new()));
+    static MEASURE_CTX: RefCell<Option<Context>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with a reusable thread-local 1x1 Cairo context for layout measurement outside `draw()`.
+pub fn with_measure_context<R>(f: impl FnOnce(&Context) -> R) -> R {
+    MEASURE_CTX.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let cr = slot.get_or_insert_with(|| {
+            let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1)
+                .expect("1x1 measure surface");
+            Context::new(&surf).expect("1x1 measure context")
+        });
+        f(cr)
+    })
 }
 
 struct FontGuard(Option<String>);

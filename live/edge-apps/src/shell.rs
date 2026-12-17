@@ -1458,18 +1458,19 @@ impl Shell {
             return false;
         }
         let cfg = Config::from_text(&std::fs::read_to_string(path).unwrap_or_default());
-        crate::icons::clear_icon_cache();
         if cfg.panels == self.cfg.panels
             && cfg.favorites == self.cfg.favorites
             && cfg.widgets == self.cfg.widgets
         {
             // the same panels and cards: keep them (an open list, the accent picker stay as they
-            // are while a setting is written); the colours and the cards' data follow
+            // are while a setting is written); keep decoded icons cached so editing accent/settings
+            // does not flash letter tiles
             self.theme = Theme::from_config(&cfg);
             self.cfg = cfg;
             self.fetch_needed = true;
             return true;
         }
+        crate::icons::clear_icon_cache();
         let open = self.open.map(|i| self.panels[i].panel.name.clone());
         self.rebuild_panels(cfg, None);
         self.open = open.and_then(|n| self.panels.iter().position(|ps| ps.panel.name == n));

@@ -784,13 +784,11 @@ fn body_lines(note: &Note) -> usize {
     if note.body.is_empty() {
         0
     } else {
-        // an estimate for the height (the drawing cuts at BODY_LINES); 46 characters a line at 12 px
-        let est: usize = note
-            .body
-            .lines()
-            .map(|l| l.chars().count().div_ceil(46).max(1))
-            .sum();
-        est.clamp(1, BODY_LINES)
+        let max_w = (POPUP_W - 2.0 * PAD_X).max(1.0);
+        let lines = draw::with_measure_context(|cr| {
+            draw::wrapped_layout(cr, 12.0, false, max_w, Some(BODY_LINES), &note.body).line_count()
+        });
+        (lines.max(1) as usize).min(BODY_LINES)
     }
 }
 
@@ -841,9 +839,10 @@ pub fn button_rects(cr: Option<&Context>, note: &Note, r: Rect) -> Vec<(String, 
             color: crate::theme::Rgba(0.0, 0.0, 0.0, 0.0),
             text: label,
         };
-        let tw = cr.map_or(label.chars().count() as f64 * 7.0, |c| {
-            draw::measure(c, &t).0
-        });
+        let tw = match cr {
+            Some(c) => draw::measure(c, &t).0,
+            None => draw::with_measure_context(|c| draw::measure(c, &t).0),
+        };
         let bw = (tw + 24.0).clamp(56.0, r.2 - 2.0 * PAD_X);
         if x + bw > r.0 + r.2 - PAD_X + 0.5 {
             break;
