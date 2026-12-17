@@ -1070,7 +1070,6 @@ impl ManagerApp {
         if canvas.len() < need {
             return;
         }
-        canvas[..need].fill(0);
 
         let hits = {
             let Ok(surf) = (unsafe {
@@ -1138,6 +1137,7 @@ impl ManagerApp {
             wl_surf.commit();
         }
         self.dirty = false;
+        self.update_cursor();
     }
 
     fn update_cursor(&mut self) {
@@ -1985,27 +1985,36 @@ impl PointerHandler for ManagerApp {
                             .places_rect
                             .is_some_and(|r| r.contains(pos.0, pos.1))
                         {
-                            self.state.places_scroll = (self.state.places_scroll + delta)
+                            let next = (self.state.places_scroll + delta)
                                 .clamp(0.0, self.hits.places_max_scroll);
-                            self.dirty = true;
+                            if (next - self.state.places_scroll).abs() > f64::EPSILON {
+                                self.state.places_scroll = next;
+                                self.dirty = true;
+                            }
                         } else if self
                             .hits
                             .left_list_rect
                             .is_some_and(|r| r.contains(pos.0, pos.1))
                         {
                             let pane = &mut self.state.current_tab_mut().left;
-                            pane.list_scroll =
+                            let next =
                                 (pane.list_scroll + delta).clamp(0.0, self.hits.left_max_scroll);
-                            self.dirty = true;
+                            if (next - pane.list_scroll).abs() > f64::EPSILON {
+                                pane.list_scroll = next;
+                                self.dirty = true;
+                            }
                         } else if self
                             .hits
                             .right_list_rect
                             .is_some_and(|r| r.contains(pos.0, pos.1))
                         {
                             if let Some(ref mut pane) = self.state.current_tab_mut().right {
-                                pane.list_scroll = (pane.list_scroll + delta)
+                                let next = (pane.list_scroll + delta)
                                     .clamp(0.0, self.hits.right_max_scroll);
-                                self.dirty = true;
+                                if (next - pane.list_scroll).abs() > f64::EPSILON {
+                                    pane.list_scroll = next;
+                                    self.dirty = true;
+                                }
                             }
                         }
                     }

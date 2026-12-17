@@ -450,7 +450,6 @@ impl App {
         if canvas.len() < need {
             return;
         }
-        canvas[..need].fill(0);
 
         let hits = {
             let Ok(surf) = (unsafe {
@@ -506,6 +505,7 @@ impl App {
             wl_surf.commit();
         }
         self.dirty = false;
+        self.update_cursor();
     }
 
     fn update_cursor(&mut self) {
@@ -1291,17 +1291,23 @@ impl PointerHandler for App {
                             .places_rect
                             .is_some_and(|r| r.contains(pos.0, pos.1))
                         {
-                            self.state.places_scroll = (self.state.places_scroll + delta)
+                            let next = (self.state.places_scroll + delta)
                                 .clamp(0.0, self.hits.places_max_scroll);
-                            self.dirty = true;
+                            if (next - self.state.places_scroll).abs() > f64::EPSILON {
+                                self.state.places_scroll = next;
+                                self.dirty = true;
+                            }
                         } else if self
                             .hits
                             .list_rect
                             .is_some_and(|r| r.contains(pos.0, pos.1))
                         {
-                            self.state.list_scroll = (self.state.list_scroll + delta)
+                            let next = (self.state.list_scroll + delta)
                                 .clamp(0.0, self.hits.list_max_scroll);
-                            self.dirty = true;
+                            if (next - self.state.list_scroll).abs() > f64::EPSILON {
+                                self.state.list_scroll = next;
+                                self.dirty = true;
+                            }
                         }
                     }
                 }

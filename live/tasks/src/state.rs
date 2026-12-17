@@ -891,6 +891,20 @@ impl State {
             .collect()
     }
 
+    /// Updates a slider's displayed value while dragging without writing the config file yet.
+    /// Returns the pending `Change` to commit once the pointer button is released.
+    pub fn slide_preview(&mut self, key: &str, part: f64) -> Option<Change> {
+        self.message = None;
+        let r = *self.shown.iter().find(|r| r.key == key)?;
+        let config = self.config.as_mut()?;
+        let change = settings::slid(&r, config, part)?;
+        config.now.insert(r.key.to_string(), change.new.clone());
+        if matches!(change.after, After::Restart | After::Login) && !self.waiting.contains(&r.key) {
+            self.waiting.push(r.key);
+        }
+        Some(change)
+    }
+
     pub fn scroll_by(&mut self, rows: isize, page: usize) {
         let max = self.list_len().saturating_sub(page);
         self.scroll = self.scroll.saturating_add_signed(rows).min(max);

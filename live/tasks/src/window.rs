@@ -165,6 +165,10 @@ struct Readers {
     started: Option<String>,
     details: Option<Details>,
     passwd: String,
+    passwd_loaded: bool,
+    last_tab: Option<Page>,
+    last_chosen: Option<(u32, u64)>,
+    last_services_len: usize,
     last: Option<Instant>,
 }
 
@@ -193,6 +197,10 @@ impl Readers {
             started: None,
             details: None,
             passwd: String::new(),
+            passwd_loaded: false,
+            last_tab: None,
+            last_chosen: None,
+            last_services_len: 0,
             last: None,
         }
     }
@@ -216,27 +224,38 @@ impl Readers {
         state.set_groups(groups, procs);
         self.system.read(elapsed);
         self.lines.push(&self.system.now);
-        self.read_shown(state);
+        self.read_shown(state, true);
     }
 
-    /// What only the open tab shows, read again when the tab or the selection changes.
-    fn read_shown(&mut self, state: &State) {
-        self.system.read_cpu_details(state.tab == Page::Performance);
-        self.spaces.clear();
-        if state.tab == Page::Performance {
-            self.spaces
-                .extend(self.system.drives.iter().map(|d| space(&d.mount)));
+    /// What only the open tab shows, read again on timer tick (`force = true`) or when the tab,
+    /// service list, or chosen process actually changed (avoiding disk/cgroup I/O per keystroke).
+    fn read_shown(&mut self, state: &State, force: bool) {
+        let tab_changed = self.last_tab != Some(state.tab);
+        self.last_tab = Some(state.tab);
+
+        if force || tab_changed {
+            self.system.read_cpu_details(state.tab == Page::Performance);
+            self.spaces.clear();
+            if state.tab == Page::Performance {
+                self.spaces
+                    .extend(self.system.drives.iter().map(|d| space(&d.mount)));
+            }
         }
-        self.service_mem.clear();
-        if let (Page::Services, Some(list)) = (state.tab, &state.services) {
-            self.service_mem.extend(list.iter().map(|s| {
-                let group = s.cgroup.as_ref()?;
-                std::fs::read_to_string(format!("/sys/fs/cgroup{group}/memory.current"))
-                    .ok()?
-                    .trim()
-                    .parse()
-                    .ok()
-            }));
+
+        let services_len = state.services.as_ref().map_or(0, Vec::len);
+        if force || tab_changed || services_len != self.last_services_len {
+            self.last_services_len = services_len;
+            self.service_mem.clear();
+            if let (Page::Services, Some(list)) = (state.tab, &state.services) {
+                self.service_mem.extend(list.iter().map(|s| {
+                    let group = s.cgroup.as_ref()?;
+                    std::fs::read_to_string(format!("/sys/fs/cgroup{group}/memory.current"))
+                        .ok()?
+                        .trim()
+                        .parse()
+                        .ok()
+                }));
+            }
         }
         // the chosen process's start, else the selected app's first process's
         let start = match state.chosen {
@@ -258,21 +277,28 @@ impl Readers {
                 now.as_secs() as i64,
             )
         });
-        // users by name, while the Details table or a chosen process shows them; without the
-        // file a user shows as its number
-        self.passwd.clear();
-        if state.tab == Page::Processes && (state.table_on || state.chosen.is_some()) {
+        // users by name, cached once while the Details table or a chosen process shows them
+        if state.tab == Page::Processes
+            && (state.table_on || state.chosen.is_some())
+            && !self.passwd_loaded
+        {
             if let Ok(text) = std::fs::read_to_string("/etc/passwd") {
                 self.passwd = text;
             }
+            self.passwd_loaded = true;
         }
-        // the chosen process's own files, read only while it is chosen and its page shows
-        self.details = match state.chosen {
-            Some((pid, start)) if state.tab == Page::Processes => {
-                read_details(Path::new("/proc"), pid, start, &self.passwd)
-            }
-            _ => None,
+        // the chosen process's own files, read only when chosen changes or on timer tick
+        let chosen_now = if state.tab == Page::Processes {
+            state.chosen
+        } else {
+            None
         };
+        if force || tab_changed || chosen_now != self.last_chosen {
+            self.last_chosen = chosen_now;
+            self.details = chosen_now.and_then(|(pid, start)| {
+                read_details(Path::new("/proc"), pid, start, &self.passwd)
+            });
+        }
     }
 
     fn facts(&self) -> Facts<'_> {
@@ -320,9 +346,13 @@ struct App {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     cursor_device: Option<WpCursorShapeDeviceV1>,
+    pointer_serial: Option<u32>,
+    last_cursor: Option<Shape>,
     modifiers: Modifiers,
     hover: Option<(f64, f64)>,
     hover_hit: Option<Hit>,
+    scroll_accum: f64,
+    dragging_slider: Option<(&'static str, f64, f64, Option<crate::settings::Change>)>,
     hits: Hits,
 
     look: Look,
@@ -475,9 +505,13 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         keyboard: None,
         pointer: None,
         cursor_device: None,
+        pointer_serial: None,
+        last_cursor: None,
         modifiers: Modifiers::default(),
         hover: None,
         hover_hit: None,
+        scroll_accum: 0.0,
+        dragging_slider: None,
         hits: Hits::default(),
         look: Look::load(),
         state,
@@ -574,6 +608,8 @@ impl App {
         self.frame_pending = true;
         self.dirty = false;
         self.drawn = self.read_view();
+        self.hover_hit = self.hover.and_then(|(x, y)| self.hits.at(x, y));
+        self.update_cursor();
         Ok(())
     }
 
@@ -665,7 +701,7 @@ impl App {
             self.state.message = failed;
         }
         self.state.scroll_by(0, self.hits.page);
-        self.readers.read_shown(&self.state);
+        self.readers.read_shown(&self.state, true);
         self.dirty = true;
     }
 
@@ -790,7 +826,7 @@ impl App {
     /// After a key or click: what it asked for, and what the new view needs read.
     fn changed(&mut self, effects: Vec<Effect>) {
         self.apply(effects);
-        self.readers.read_shown(&self.state);
+        self.readers.read_shown(&self.state, false);
         self.dirty = true;
         self.wake();
     }
@@ -854,7 +890,20 @@ impl App {
             return;
         };
         let fx = match hit {
-            Hit::Slide(key) => self.state.slide(key, self.hits.along(pos.0, pos.1)),
+            Hit::Slide(key) => {
+                if let Some((tx, _, tw, _)) = self.hits.rect_of(Hit::Slide(key)) {
+                    if tw > 0.0 {
+                        let part = ((pos.0 - tx) / tw).clamp(0.0, 1.0);
+                        let pending = self.state.slide_preview(key, part);
+                        self.dragging_slider = Some((key, tx, tw, pending));
+                        Vec::new()
+                    } else {
+                        self.state.slide(key, self.hits.along(pos.0, pos.1))
+                    }
+                } else {
+                    self.state.slide(key, self.hits.along(pos.0, pos.1))
+                }
+            }
             Hit::Unit => match self.readers.details.as_ref().and_then(|d| d.unit.clone()) {
                 Some(unit) => self.state.open_unit(unit),
                 None => Vec::new(),
@@ -876,16 +925,51 @@ impl App {
     }
 
     fn scroll(&mut self, rows_delta: f64) {
+        if rows_delta == 0.0 {
+            return;
+        }
+        // Reset fractional remainder on direction reversal so scrolling feels crisp.
+        if self.scroll_accum != 0.0 && self.scroll_accum.signum() != rows_delta.signum() {
+            self.scroll_accum = 0.0;
+        }
+        self.scroll_accum += rows_delta;
+        let step = self.scroll_accum.trunc() as isize;
+        if step == 0 {
+            return;
+        }
+        self.scroll_accum -= step as f64;
         let before = self.state.scroll;
-        self.state
-            .scroll_by(rows_delta.round() as isize, self.hits.page);
-        self.dirty |= self.state.scroll != before;
+        self.state.scroll_by(step, self.hits.page);
+        if self.state.scroll == before {
+            self.scroll_accum = 0.0;
+        } else {
+            self.dirty = true;
+        }
     }
 
-    fn set_cursor(&self, serial: u32) {
-        if let Some(dev) = &self.cursor_device {
-            dev.set_shape(serial, Shape::Default);
+    fn update_cursor(&mut self) {
+        let Some(serial) = self.pointer_serial else {
+            return;
+        };
+        let shape = if self.dragging_slider.is_some() {
+            Shape::Pointer
+        } else {
+            cursor_for_hit(self.hover_hit)
+        };
+        if self.last_cursor != Some(shape) {
+            self.last_cursor = Some(shape);
+            if let Some(dev) = &self.cursor_device {
+                dev.set_shape(serial, shape);
+            }
         }
+    }
+}
+
+fn cursor_for_hit(hit: Option<Hit>) -> Shape {
+    match hit {
+        Some(Hit::Search | Hit::Type(_)) => Shape::Text,
+        None | Some(Hit::MenuBackdrop | Hit::MenuBg) => Shape::Default,
+        Some(_) => Shape::Pointer,
     }
 }
 
@@ -1100,13 +1184,19 @@ impl PointerHandler for App {
         for ev in events {
             match ev.kind {
                 PointerEventKind::Enter { serial } => {
-                    self.set_cursor(serial);
+                    self.pointer_serial = Some(serial);
+                    self.last_cursor = None;
                     self.hover = Some(ev.position);
+                    self.hover_hit = self.hits.at(ev.position.0, ev.position.1);
+                    self.update_cursor();
                     self.dirty = true;
                 }
                 PointerEventKind::Leave { .. } => {
+                    self.pointer_serial = None;
+                    self.last_cursor = None;
                     self.hover = None;
                     self.hover_hit = None;
+                    self.scroll_accum = 0.0;
                     if let Some(menu) = self.state.menu.as_mut() {
                         menu.hovered = None;
                     }
@@ -1114,6 +1204,14 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover = Some(ev.position);
+                    if let Some((key, tx, tw, ref mut pending)) = self.dragging_slider {
+                        let part = ((ev.position.0 - tx) / tw).clamp(0.0, 1.0);
+                        if let Some(ch) = self.state.slide_preview(key, part) {
+                            *pending = Some(ch);
+                            self.dirty = true;
+                        }
+                        continue;
+                    }
                     // redrawn only when what is under the pointer changes
                     let hit = self.hits.at(ev.position.0, ev.position.1);
                     if let Some(menu) = self.state.menu.as_mut() {
@@ -1125,6 +1223,7 @@ impl PointerHandler for App {
                     }
                     if hit != self.hover_hit {
                         self.hover_hit = hit;
+                        self.update_cursor();
                         self.dirty = true;
                     }
                 }
@@ -1132,6 +1231,7 @@ impl PointerHandler for App {
                     self.hover = Some(ev.position);
                     if button == BTN_LEFT {
                         self.click(ev.position);
+                        self.update_cursor();
                     } else if button == BTN_RIGHT {
                         self.right_click(ev.position);
                     } else if self.state.menu.take().is_some() {
@@ -1152,7 +1252,16 @@ impl PointerHandler for App {
                         self.scroll(rows);
                     }
                 }
-                PointerEventKind::Release { .. } => {}
+                PointerEventKind::Release { button, .. } => {
+                    if button == BTN_LEFT {
+                        if let Some((_, _, _, pending)) = self.dragging_slider.take() {
+                            if let Some(ch) = pending {
+                                self.changed(vec![Effect::Change(vec![ch])]);
+                            }
+                            self.update_cursor();
+                        }
+                    }
+                }
             }
         }
     }
