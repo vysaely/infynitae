@@ -17,7 +17,7 @@ mod icon;
 #[path = "../../winapp/src/lnk.rs"]
 #[allow(dead_code)]
 mod lnk;
-mod look;
+pub use infynitae_ui::look;
 mod manager;
 mod mime;
 mod places;

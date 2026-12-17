@@ -6,17 +6,11 @@
 mod about;
 mod actions;
 mod apps;
-// the Files app's drawing and theme code (live/files), built into this binary as it is there;
-// what only Files uses of it stays unused here
-#[allow(dead_code)]
-#[path = "../../files/src/draw.rs"]
-mod draw;
+pub use infynitae_ui::draw;
 mod history;
 mod instance;
 mod lists;
-#[allow(dead_code)]
-#[path = "../../files/src/look.rs"]
-mod look;
+pub use infynitae_ui::look;
 mod procs;
 mod screens;
 mod settings;

@@ -12,23 +12,18 @@ name = "infynitae-tasks"
 path = "src/main.rs"
 
 [dependencies]
-cairo-rs = "0.20"
+cairo-rs = "0.22"
 # the /proc and sysfs readers it shares with the edge's monitor cards
 infynitae-sysread = { path = "../sysread" }
 # the settings tables, their search and the config reading and writing it shares with the edge
 infynitae-settings = { path = "../settings" }
+# shared theme tokens, Cairo/Pango primitives, controls, and layout-aware search
+infynitae-ui = { path = "../ui" }
 libc = "0.2"
-pango = "0.20"
-pangocairo = "0.20"
 serde_json = "1.0"
-smithay-client-toolkit = "0.20"
+smithay-client-toolkit = "0.21"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-
-# draw.rs comes from live/files by #[path] (src/main.rs) and uses these; cargo-machete reads only
-# this crate's own files, so it does not see that.
-[package.metadata.cargo-machete]
-ignored = ["pango", "pangocairo"]
 
 [profile.release]
 opt-level = "s"

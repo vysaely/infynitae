@@ -553,6 +553,7 @@ impl PickerState {
             .map(|e| e.path.clone())
             .collect();
 
+        let q_alt = infynitae_ui::search::cyrillic_to_latin(&q);
         self.visible.clear();
         for (i, e) in self.raw_entries.iter().enumerate() {
             if !self.show_hidden && e.is_hidden {
@@ -567,8 +568,11 @@ impl PickerState {
             {
                 continue;
             }
-            if !q.is_empty() && !e.display_name.to_ascii_lowercase().contains(&q) {
-                continue;
+            if !q.is_empty() {
+                let lower = e.display_name.to_lowercase();
+                if !lower.contains(&q) && !q_alt.as_deref().is_some_and(|a| lower.contains(a)) {
+                    continue;
+                }
             }
             self.visible.push(i);
         }

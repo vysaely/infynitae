@@ -328,6 +328,7 @@ name = "infynitae-shot"
 version = "0.1.0"
 dependencies = [
  "cairo-rs",
+ "infynitae-ui",
  "libc",
  "pango",
  "pangocairo",
@@ -337,6 +338,16 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "infynitae-ui"
+version = "0.1.0"
+dependencies = [
+ "cairo-rs",
+ "libc",
+ "pango",
+ "pangocairo",
 ]
 
 [[package]]

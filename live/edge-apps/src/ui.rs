@@ -316,14 +316,7 @@ pub fn switch(cr: &Context, cx: &Cx, hits: &mut Hits, id: u32, row: Rect, x_righ
         draw::set(cr, th.text.alpha(LIGHT_ALPHA));
         let _ = cr.fill();
     }
-    draw::round_rect(cr, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2.0);
-    draw::set(cr, if on { th.accent } else { th.track });
-    let _ = cr.fill();
-    let kx = if on { x + SWITCH_W - 8.0 } else { x + 8.0 };
-    cr.new_sub_path();
-    cr.arc(kx, y + SWITCH_H / 2.0, 5.5, 0.0, 2.0 * PI);
-    draw::set(cr, if on { th.on_accent } else { th.text });
-    let _ = cr.fill();
+    infynitae_ui::controls::draw_switch(cr, x, y, on, th.track, th.accent, th.on_accent, th.text);
 }
 
 /// The width "More" (or "Less") takes, for a row's `right`.
@@ -522,25 +515,19 @@ pub fn slider(cr: &Context, cx: &Cx, hits: &mut Hits, id: u32, r: Rect, part: f6
     hits.mark_draggable(id);
     let (bar, knob) = if lit { (6.0, 7.0) } else { (4.0, 6.0) };
     let mid = r.1 + r.3 / 2.0;
-    let p = part.clamp(0.0, 1.0);
-    draw::round_rect(cr, r.0, mid - bar / 2.0, r.2, bar, bar / 2.0);
-    draw::set(cr, th.track);
-    let _ = cr.fill();
-    if p > 0.0 {
-        draw::round_rect(cr, r.0, mid - bar / 2.0, (r.2 * p).max(bar), bar, bar / 2.0);
-        draw::set(cr, th.accent);
-        let _ = cr.fill();
-    }
-    let kx = r.0 + r.2 * p;
-    // crisp card-coloured collar separates the knob from the filled accent track
-    cr.new_sub_path();
-    cr.arc(kx, mid, knob + 1.5, 0.0, 2.0 * PI);
-    draw::set(cr, th.card.alpha(1.0));
-    let _ = cr.fill();
-    cr.new_sub_path();
-    cr.arc(kx, mid, knob, 0.0, 2.0 * PI);
-    draw::set(cr, th.text);
-    let _ = cr.fill();
+    infynitae_ui::controls::draw_slider(
+        cr,
+        r.0,
+        mid,
+        r.2,
+        part,
+        bar,
+        knob,
+        th.track,
+        th.accent,
+        th.text,
+        Some(th.card.alpha(1.0)),
+    );
 }
 
 /// The value under the pointer on a slider at `r`, 0 to 1.

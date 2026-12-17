@@ -30,6 +30,80 @@ impl Rgba {
     pub const fn alpha(self, a: f64) -> Self {
         Self(self.0, self.1, self.2, a)
     }
+
+    pub fn rgb(c: [u8; 3]) -> Self {
+        Self(
+            c[0] as f64 / 255.0,
+            c[1] as f64 / 255.0,
+            c[2] as f64 / 255.0,
+            1.0,
+        )
+    }
+
+    /// Relative luminance (WCAG), from sRGB.
+    pub fn luminance(self) -> f64 {
+        let f = |c: f64| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(self.0) + 0.7152 * f(self.1) + 0.0722 * f(self.2)
+    }
+
+    /// Contrast ratio with `o` (WCAG): 1 to 21.
+    pub fn contrast(self, o: Self) -> f64 {
+        let (a, b) = (self.luminance(), o.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    pub fn mix(self, o: Self, t: f64) -> Self {
+        Self(
+            self.0 + (o.0 - self.0) * t,
+            self.1 + (o.1 - self.1) * t,
+            self.2 + (o.2 - self.2) * t,
+            self.3 + (o.3 - self.3) * t,
+        )
+    }
+
+    pub fn hsl(h: f64, s: f64, l: f64) -> Self {
+        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let hp = (h.rem_euclid(360.0)) / 60.0;
+        let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+        let (r, g, b) = match hp as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        let m = l - c / 2.0;
+        Self(r + m, g + m, b + m, 1.0)
+    }
+
+    pub fn hue(self) -> f64 {
+        let (r, g, b) = (self.0, self.1, self.2);
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let d = mx - mn;
+        if d == 0.0 {
+            return 0.0;
+        }
+        let h = if mx == r {
+            ((g - b) / d).rem_euclid(6.0)
+        } else if mx == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        h * 60.0
+    }
+
+    pub fn set_source_with_alpha(self, cr: &cairo::Context, alpha: f64) {
+        cr.set_source_rgba(self.0, self.1, self.2, self.3 * alpha);
+    }
 }
 
 // Derived surface alphas matching live/edge-apps/src/ui.rs and docs/mockups/file-picker.html.

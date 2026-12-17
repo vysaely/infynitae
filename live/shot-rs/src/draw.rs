@@ -123,7 +123,7 @@ fn draw_size_label(
     };
 
     look.card.set_source_with_alpha(cr, 0.90);
-    rounded_rect(cr, bx, by, box_w, box_h, look.small_corners as f64);
+    rounded_rect(cr, bx, by, box_w, box_h, look.small_radius);
     cr.fill()
         .map_err(|e| format!("cairo label fill failed: {e}"))?;
 
@@ -135,7 +135,7 @@ fn draw_size_label(
         by + 0.5,
         box_w - 1.0,
         box_h - 1.0,
-        look.small_corners as f64,
+        look.small_radius,
     );
     cr.stroke()
         .map_err(|e| format!("cairo label border failed: {e}"))?;
@@ -143,24 +143,14 @@ fn draw_size_label(
     look.text.set_source_with_alpha(cr, 1.0);
     cr.move_to(bx + pad_x, by + pad_y);
     pangocairo::functions::show_layout(cr, &layout);
+    cr.new_path();
 
     let _ = cr.restore();
     Ok(())
 }
 
 pub fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    if r <= 0.0 {
-        cr.rectangle(x, y, w, h);
-        return;
-    }
-    let pi = std::f64::consts::PI;
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -pi / 2.0, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, pi / 2.0);
-    cr.arc(x + r, y + h - r, r, pi / 2.0, pi);
-    cr.arc(x + r, y + r, r, pi, 1.5 * pi);
-    cr.close_path();
+    infynitae_ui::draw::round_rect(cr, x, y, w, h, radius);
 }
 
 #[cfg(test)]

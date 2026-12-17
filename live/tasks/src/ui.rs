@@ -392,7 +392,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
         look.accent
     };
     draw::stroke_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, edge);
-    draw::icon(p.cr, draw::Icon::Search, PAD + 10.0, sy + 7.0, look.muted);
+    draw::search_icon(p.cr, PAD + 17.0, sy + 14.0, 4.5, look.muted);
     let (shown, color) = if state.search.is_empty() {
         ("Search", look.muted)
     } else {
@@ -1502,13 +1502,16 @@ fn row_light(p: &Paint, x: f64, y: f64, w: f64, h: f64, on: bool) {
 fn switch(p: &Paint, right: f64, y: f64, on: bool) {
     let look = p.look;
     let (x, y) = (right - SWITCH_W, y + (SETTING_H - SWITCH_H) / 2.0);
-    let track = if on { look.accent } else { look.track };
-    draw::fill_round_rect(p.cr, x, y, SWITCH_W, SWITCH_H, SWITCH_H / 2.0, track);
-    let kx = if on { x + SWITCH_W - 8.0 } else { x + 8.0 };
-    p.cr.new_sub_path();
-    p.cr.arc(kx, y + SWITCH_H / 2.0, 5.5, 0.0, std::f64::consts::TAU);
-    draw::set(p.cr, if on { look.on_accent } else { look.text });
-    let _ = p.cr.fill();
+    infynitae_ui::controls::draw_switch(
+        p.cr,
+        x,
+        y,
+        on,
+        look.track,
+        look.accent,
+        look.on_accent,
+        look.text,
+    );
 }
 
 /// A value in a tinted box, its right edge at `right`.
@@ -1756,13 +1759,19 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
                         let tx = right - VALUE_W - SLIDER_W;
                         let mid = ly + SETTING_H / 2.0;
                         let part = edits::slide_part(r, cfg);
-                        draw::fill_round_rect(p.cr, tx, mid - 2.0, SLIDER_W, 4.0, 2.0, look.track);
-                        let filled = (SLIDER_W * part).max(4.0);
-                        draw::fill_round_rect(p.cr, tx, mid - 2.0, filled, 4.0, 2.0, look.accent);
-                        p.cr.new_sub_path();
-                        p.cr.arc(tx + SLIDER_W * part, mid, 6.0, 0.0, std::f64::consts::TAU);
-                        draw::set(p.cr, look.text);
-                        let _ = p.cr.fill();
+                        infynitae_ui::controls::draw_slider(
+                            p.cr,
+                            tx,
+                            mid,
+                            SLIDER_W,
+                            part,
+                            4.0,
+                            6.0,
+                            look.track,
+                            look.accent,
+                            look.text,
+                            Some(look.window_bg()),
+                        );
                         p.right(right, ly + 12.0, SIZE_BODY, look.text, &value);
                         p.hits.add(tx, ly, SLIDER_W, SETTING_H, Hit::Slide(r.key));
                     }

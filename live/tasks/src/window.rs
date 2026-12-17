@@ -43,10 +43,7 @@ use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
-use smithay_client_toolkit::{
-    delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
-};
+use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
@@ -601,7 +598,10 @@ impl App {
             wl_surf.set_buffer_scale(((self.scale_120 + 60) / 120).max(1) as i32);
         }
         wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
-        wl_surf.frame(&self.qh, wl_surf.clone());
+        wl_surf.frame(
+            &self.qh,
+            smithay_client_toolkit::compositor::FrameCallbackData(wl_surf.clone()),
+        );
         buffer
             .attach_to(wl_surf)
             .map_err(|e| format!("attaching the buffer failed: {e}"))?;
@@ -617,7 +617,10 @@ impl App {
     /// A frame callback with nothing drawn: without one a hidden window would go on reading.
     fn ask_if_shown(&mut self) {
         let wl_surf = self.window.wl_surface();
-        wl_surf.frame(&self.qh, wl_surf.clone());
+        wl_surf.frame(
+            &self.qh,
+            smithay_client_toolkit::compositor::FrameCallbackData(wl_surf.clone()),
+        );
         wl_surf.commit();
         self.frame_pending = true;
     }
@@ -1298,14 +1301,7 @@ delegate_noop!(App: ignore WpFractionalScaleManagerV1);
 delegate_noop!(App: ignore WpCursorShapeManagerV1);
 delegate_noop!(App: ignore WpCursorShapeDeviceV1);
 
-delegate_compositor!(App);
-delegate_output!(App);
-delegate_shm!(App);
-delegate_seat!(App);
-delegate_keyboard!(App);
-delegate_pointer!(App);
-delegate_xdg_shell!(App);
-delegate_xdg_window!(App);
+delegate_dispatch2!(App);
 delegate_registry!(App);
 
 impl ProvidesRegistryState for App {

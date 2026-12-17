@@ -58,11 +58,7 @@ use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
-use smithay_client_toolkit::{
-    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_output,
-    delegate_pointer, delegate_registry, delegate_seat, delegate_shm, delegate_xdg_shell,
-    delegate_xdg_window, registry_handlers,
-};
+use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::io::{Read, Write};
@@ -1132,7 +1128,10 @@ impl ManagerApp {
         }
         wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
         if buffer.attach_to(wl_surf).is_ok() {
-            wl_surf.frame(&self.qh, wl_surf.clone());
+            wl_surf.frame(
+                &self.qh,
+                smithay_client_toolkit::compositor::FrameCallbackData(wl_surf.clone()),
+            );
             self.frame_pending = true;
             wl_surf.commit();
         }
@@ -2267,15 +2266,7 @@ delegate_noop!(ManagerApp: ignore WpFractionalScaleManagerV1);
 delegate_noop!(ManagerApp: ignore WpCursorShapeManagerV1);
 delegate_noop!(ManagerApp: ignore WpCursorShapeDeviceV1);
 
-delegate_compositor!(ManagerApp);
-delegate_output!(ManagerApp);
-delegate_shm!(ManagerApp);
-delegate_seat!(ManagerApp);
-delegate_keyboard!(ManagerApp);
-delegate_pointer!(ManagerApp);
-delegate_xdg_shell!(ManagerApp);
-delegate_xdg_window!(ManagerApp);
-delegate_data_device!(ManagerApp);
+delegate_dispatch2!(ManagerApp);
 delegate_registry!(ManagerApp);
 
 impl ProvidesRegistryState for ManagerApp {

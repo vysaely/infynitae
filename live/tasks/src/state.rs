@@ -752,7 +752,16 @@ impl State {
             };
             docs.push((Heading::Running, (Answer::Start(i), doc)));
         }
-        let found = search::rank(&typed, docs, |(_, doc)| *doc)
+        let mut ranked = search::rank(&typed, docs.clone(), |(_, doc)| *doc);
+        if ranked.is_empty() {
+            if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(&self.search) {
+                let alt = search::words(&mapped);
+                if !alt.is_empty() {
+                    ranked = search::rank(&alt, docs, |(_, doc)| *doc);
+                }
+            }
+        }
+        let found = ranked
             .into_iter()
             .map(|f| Found {
                 group: f.group,

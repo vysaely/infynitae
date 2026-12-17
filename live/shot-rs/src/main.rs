@@ -3,8 +3,11 @@ mod clipboard;
 mod draw;
 mod edit;
 mod geom;
-mod look;
 mod wayland;
+
+pub mod look {
+    pub use infynitae_ui::look::{Look, Rgba as Color};
+}
 
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;

@@ -207,9 +207,14 @@ impl HistoryCard {
 
     /// The items the query lets through, as indices into `items`.
     fn shown(&self, d: &ClipboardData) -> Vec<usize> {
+        let alt = infynitae_ui::search::cyrillic_to_latin(&self.query);
         (0..d.items.len())
             .filter(|&i| {
-                self.query.is_empty() || d.items[i].preview.to_lowercase().contains(&self.query)
+                if self.query.is_empty() {
+                    return true;
+                }
+                let lower = d.items[i].preview.to_lowercase();
+                lower.contains(&self.query) || alt.as_deref().is_some_and(|a| lower.contains(a))
             })
             .collect()
     }
