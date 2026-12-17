@@ -841,6 +841,25 @@ impl App {
             self.quit = true;
             return;
         }
+        if m.ctrl && matches!(event.keysym, Keysym::v | Keysym::V) {
+            let target = match self.state.typing {
+                Some((key, _)) => crate::state::TextTarget::Setting(key),
+                None => crate::state::TextTarget::Search,
+            };
+            match actions::paste() {
+                Ok(text) => {
+                    let fx = self
+                        .state
+                        .apply_paste(target, &text, &self.readers.procs.procs);
+                    self.changed(fx);
+                }
+                Err(e) => {
+                    self.state.message = Some(e);
+                    self.changed(Vec::new());
+                }
+            }
+            return;
+        }
         let press = match event.keysym {
             Keysym::Up => Press::Up,
             Keysym::Down => Press::Down,
@@ -850,7 +869,9 @@ impl App {
             Keysym::Page_Down => Press::PageDown,
             Keysym::Return | Keysym::KP_Enter => Press::Enter,
             Keysym::Escape => Press::Escape,
+            Keysym::BackSpace if m.ctrl => Press::BackspaceWord,
             Keysym::BackSpace => Press::Backspace,
+            Keysym::u | Keysym::U if m.ctrl => Press::ClearInput,
             Keysym::Delete | Keysym::KP_Delete => Press::Delete { shift: m.shift },
             Keysym::Menu => Press::Menu,
             Keysym::F10 if m.shift => Press::Menu,
@@ -913,13 +934,16 @@ impl App {
                 None => Vec::new(),
             },
             Hit::CopyCommand => {
-                if let Some(Err(e)) = self
+                if let Some(res) = self
                     .readers
                     .details
                     .as_ref()
                     .map(|d| actions::copy(&d.command))
                 {
-                    self.state.message = Some(e);
+                    self.state.message = Some(match res {
+                        Ok(()) => "Copied command".into(),
+                        Err(e) => e,
+                    });
                 }
                 Vec::new()
             }
