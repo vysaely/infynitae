@@ -375,6 +375,7 @@ impl Card for QuickCard {
                     body.0 + body.2 - 8.0,
                     on,
                 );
+                hits.pointer_only.push(SWITCH + i as u32);
             }
             y += ui::ROW_H;
             if s == Switch::Replay && d.replay == Some(true) {
