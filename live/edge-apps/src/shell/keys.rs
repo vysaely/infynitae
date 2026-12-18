@@ -265,7 +265,12 @@ impl Shell {
                 Key::End => (0xff57, None),
                 Key::Tab => (0xff09, None),
                 Key::BackTab => (0xfe20, None),
-                Key::Backspace | Key::BackspaceWord => (0xff08, None),
+                Key::PageUp => (0xff55, None),
+                Key::PageDown => (0xff56, None),
+                Key::Backspace => (0xff08, None),
+                Key::BackspaceWord => {
+                    return pop_word(&mut self.ask.ask.buf);
+                }
                 Key::ClearInput => {
                     if self.ask.ask.buf.is_empty() {
                         return false;
@@ -294,7 +299,7 @@ impl Shell {
                     return changed;
                 }
                 Key::Char(c) => (0, Some(c)),
-                Key::PageUp | Key::PageDown | Key::Delete | Key::Super(_) => return false,
+                Key::Delete | Key::Super(_) => return false,
             };
             return crate::ask::key(&mut self.ask, sym, ch);
         }
@@ -431,7 +436,15 @@ impl Shell {
         }
         if self.shortcuts.open {
             return match k {
-                Key::Escape => self.close_shortcuts(),
+                Key::Escape => {
+                    if self.shortcuts.query.is_empty() {
+                        self.close_shortcuts()
+                    } else {
+                        self.shortcuts.query.clear();
+                        self.shortcuts.scroll = 0.0;
+                        true
+                    }
+                }
                 Key::Backspace => {
                     if self.shortcuts.query.pop().is_some() {
                         self.shortcuts.scroll = 0.0;

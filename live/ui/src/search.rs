@@ -83,6 +83,16 @@ fn map_latin_char(c: char) -> Option<char> {
     })
 }
 
+/// Maps a keysym's character (ASCII or Russian/Ukrainian Cyrillic layout) to its lowercase
+/// ASCII Latin key equivalent for Ctrl/Alt/Super shortcuts. Allocates nothing.
+pub fn shortcut_latin(ch: char) -> Option<char> {
+    if ch.is_ascii() {
+        Some(ch.to_ascii_lowercase())
+    } else {
+        map_cyrillic_char(ch)
+    }
+}
+
 /// Maps a Russian/Ukrainian Cyrillic string typed on a QWERTY keyboard into the corresponding
 /// lowercase ASCII keystrokes. Returns `None` when `s` contains no Cyrillic letters so pure-ASCII
 /// searches allocate nothing.

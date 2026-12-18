@@ -837,11 +837,19 @@ impl App {
 
     fn key(&mut self, event: KeyEvent) {
         let m = self.modifiers;
-        if m.ctrl && matches!(event.keysym, Keysym::q | Keysym::Q | Keysym::w | Keysym::W) {
+        let ctrl_key = if m.ctrl {
+            event
+                .keysym
+                .key_char()
+                .and_then(infynitae_ui::search::shortcut_latin)
+        } else {
+            None
+        };
+        if matches!(ctrl_key, Some('q' | 'w')) {
             self.quit = true;
             return;
         }
-        if m.ctrl && matches!(event.keysym, Keysym::v | Keysym::V) {
+        if ctrl_key == Some('v') {
             let target = match self.state.typing {
                 Some((key, _)) => crate::state::TextTarget::Setting(key),
                 None => crate::state::TextTarget::Search,
@@ -860,6 +868,32 @@ impl App {
             }
             return;
         }
+        if ctrl_key == Some('c') {
+            if let Some((_, text)) = &self.state.typing {
+                if !text.is_empty() {
+                    if let Err(e) = actions::copy(text) {
+                        self.state.message = Some(e);
+                    }
+                    self.changed(Vec::new());
+                }
+                return;
+            }
+            if !self.state.search.is_empty() {
+                if let Err(e) = actions::copy(&self.state.search) {
+                    self.state.message = Some(e);
+                }
+                self.changed(Vec::new());
+                return;
+            }
+            if self.state.tab == infynitae_settings::pages::Page::Processes {
+                self.changed(vec![Effect::CopyCommand]);
+                return;
+            }
+        }
+        if ctrl_key == Some('z') {
+            self.changed(vec![Effect::Run(crate::state::Act::Undo)]);
+            return;
+        }
         let press = match event.keysym {
             Keysym::Up | Keysym::KP_Up => Press::Up,
             Keysym::Down | Keysym::KP_Down => Press::Down,
@@ -873,10 +907,11 @@ impl App {
             Keysym::Escape => Press::Escape,
             Keysym::BackSpace if m.ctrl => Press::BackspaceWord,
             Keysym::BackSpace => Press::Backspace,
-            Keysym::u | Keysym::U if m.ctrl => Press::ClearInput,
+            _ if ctrl_key == Some('u') => Press::ClearInput,
             Keysym::Delete | Keysym::KP_Delete => Press::Delete { shift: m.shift },
             Keysym::Menu => Press::Menu,
             Keysym::F10 if m.shift => Press::Menu,
+            Keysym::Tab | Keysym::ISO_Left_Tab if m.ctrl && m.shift => Press::PrevTab,
             Keysym::Tab if m.ctrl => Press::NextTab,
             Keysym::Tab => Press::Tab { shift: m.shift },
             Keysym::ISO_Left_Tab => Press::Tab { shift: true },

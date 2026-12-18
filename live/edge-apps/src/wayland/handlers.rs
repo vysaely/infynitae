@@ -339,16 +339,21 @@ pub(super) fn key_of(event: &KeyEvent, m: &Modifiers) -> Option<crate::shell::Ke
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::BackSpace if m.ctrl => Key::BackspaceWord,
         Keysym::BackSpace => Key::Backspace,
-        Keysym::u | Keysym::U if m.ctrl => Key::ClearInput,
-        Keysym::v | Keysym::V if m.ctrl => Key::Paste,
+        k if m.ctrl => match k.key_char().and_then(infynitae_ui::search::shortcut_latin) {
+            Some('u') => Key::ClearInput,
+            Some('v') => Key::Paste,
+            _ => return None,
+        },
         k if m.logo => {
-            let c = k.key_char()?;
+            let c = k
+                .key_char()
+                .and_then(infynitae_ui::search::shortcut_latin)?;
             if !c.is_ascii_alphabetic() {
                 return None;
             }
             Key::Super(c)
         }
-        _ if m.ctrl || m.alt => return None,
+        _ if m.alt => return None,
         k => {
             let c = event
                 .utf8

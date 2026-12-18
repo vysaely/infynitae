@@ -1593,7 +1593,11 @@ impl ManagerApp {
         if self.state.context_menu.is_none()
             && mods.ctrl
             && !mods.alt
-            && matches!(event.keysym, Keysym::v | Keysym::V)
+            && event
+                .keysym
+                .key_char()
+                .and_then(infynitae_ui::search::shortcut_latin)
+                == Some('v')
         {
             if matches!(
                 self.state.focus,
@@ -1647,6 +1651,9 @@ fn map_manager_key_event(event: &KeyEvent, mods: KeyMods) -> Option<ManagerKey> 
             if let Some(ch) = char::from_u32(raw) {
                 return Some(ManagerKey::Char(ch));
             }
+        }
+        if let Some(ch) = ks.key_char().and_then(infynitae_ui::search::shortcut_latin) {
+            return Some(ManagerKey::Char(ch));
         }
     }
 

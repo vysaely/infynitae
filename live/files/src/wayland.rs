@@ -855,7 +855,11 @@ impl App {
             && self.state.open_menu.is_none()
             && mods.ctrl
             && !mods.alt
-            && matches!(event.keysym, Keysym::v | Keysym::V)
+            && event
+                .keysym
+                .key_char()
+                .and_then(infynitae_ui::search::shortcut_latin)
+                == Some('v')
             && matches!(
                 self.state.focus,
                 Focus::PathEdit | Focus::Search | Focus::NewFolder | Focus::SaveName
@@ -897,13 +901,16 @@ fn map_key_event(event: &KeyEvent, mods: KeyMods) -> Option<Key> {
         _ => {}
     }
 
-    // With Ctrl or Alt held, map ASCII keysyms directly since utf8 is a control byte or None.
+    // With Ctrl or Alt held, map ASCII or Cyrillic keysyms directly since utf8 is a control byte or None.
     if mods.ctrl || mods.alt {
         let raw = ks.raw();
         if (0x20..=0x7e).contains(&raw) {
             if let Some(ch) = char::from_u32(raw) {
                 return Some(Key::Char(ch));
             }
+        }
+        if let Some(ch) = ks.key_char().and_then(infynitae_ui::search::shortcut_latin) {
+            return Some(Key::Char(ch));
         }
     }
 
