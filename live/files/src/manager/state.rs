@@ -3609,6 +3609,14 @@ impl ManagerState {
                 }
                 Vec::new()
             }
+            ManagerKey::Home => {
+                self.place_cursor = 0;
+                Vec::new()
+            }
+            ManagerKey::End => {
+                self.place_cursor = total.saturating_sub(1);
+                Vec::new()
+            }
             ManagerKey::Enter | ManagerKey::Space => {
                 let target = self.place_target_at(self.place_cursor);
                 self.focus = ManagerFocus::FileList;
@@ -3706,6 +3714,22 @@ impl ManagerState {
             ManagerKey::Right if self.active_pane().view_mode == ViewMode::Grid => {
                 self.move_cursor(1, mods.shift)
             }
+            ManagerKey::Left if !mods.shift => self.go_up(),
+            ManagerKey::Right if !mods.shift => {
+                if let Some(cur) = self.active_pane().cursor {
+                    if self
+                        .active_pane()
+                        .visible_entry(cur)
+                        .is_some_and(|e| e.is_dir)
+                    {
+                        return self.activate_row(self.current_tab().active_pane, cur);
+                    }
+                }
+                Vec::new()
+            }
+            ManagerKey::Char(c) if !mods.ctrl && !mods.alt && !c.is_control() => {
+                self.jump_by_letter(c)
+            }
             ManagerKey::Up => {
                 let step = if self.active_pane().view_mode == ViewMode::Grid {
                     self.active_pane().grid_cols.max(1) as isize
@@ -3745,6 +3769,28 @@ impl ManagerState {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn jump_by_letter(&mut self, c: char) -> Vec<ManagerEffect> {
+        let pane = self.active_pane();
+        let len = pane.visible.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        let needle: String = c.to_lowercase().collect();
+        let alt = infynitae_ui::search::cyrillic_to_latin(&needle);
+        let start = pane.cursor.map_or(0, |cur| (cur + 1) % len);
+        for offset in 0..len {
+            let idx = (start + offset) % len;
+            let Some(entry) = pane.visible_entry(idx) else {
+                continue;
+            };
+            let lower = entry.name.to_string_lossy().to_lowercase();
+            if lower.starts_with(&needle) || alt.as_deref().is_some_and(|a| lower.starts_with(a)) {
+                return self.jump_cursor(idx, false);
+            }
+        }
+        Vec::new()
     }
 
     fn move_cursor(&mut self, delta: isize, extend: bool) -> Vec<ManagerEffect> {
@@ -4985,5 +5031,50 @@ mod tests {
             fx_paste.as_slice(),
             [ManagerEffect::RequestTextPaste]
         ));
+    }
+
+    #[test]
+    fn list_view_left_right_and_typeahead_jump_work() {
+        let env = TestEnv::new("files-arrows-typeahead");
+        let sub = env.home.join("beta_dir");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(env.home.join("alpha.txt"), b"a").unwrap();
+        fs::write(env.home.join("gamma.txt"), b"g").unwrap();
+        fs::write(sub.join("inside.txt"), b"i").unwrap();
+
+        let mut st = env.make_state();
+        st.active_pane_mut().view_mode = ViewMode::List;
+        st.focus = ManagerFocus::FileList;
+
+        // Type-ahead 'g' jumps to gamma.txt; Cyrillic 'ф' (layout key for 'a') jumps to alpha.txt.
+        let _ = st.handle_key(ManagerKey::Char('g'), KeyMods::default());
+        let cur = st.active_pane().cursor.unwrap();
+        assert_eq!(
+            st.active_pane().visible_entry(cur).unwrap().name,
+            "gamma.txt"
+        );
+
+        let _ = st.handle_key(ManagerKey::Char('ф'), KeyMods::default());
+        let cur = st.active_pane().cursor.unwrap();
+        assert_eq!(
+            st.active_pane().visible_entry(cur).unwrap().name,
+            "alpha.txt"
+        );
+
+        // Right on a regular file does not launch it; Right on a directory enters it; Left goes up.
+        let fx_file = st.handle_key(ManagerKey::Right, KeyMods::default());
+        assert!(fx_file.is_empty());
+
+        let _ = st.handle_key(ManagerKey::Char('b'), KeyMods::default());
+        let cur = st.active_pane().cursor.unwrap();
+        assert_eq!(
+            st.active_pane().visible_entry(cur).unwrap().name,
+            "beta_dir"
+        );
+        let _ = st.handle_key(ManagerKey::Right, KeyMods::default());
+        assert_eq!(st.active_pane().current_dir, sub);
+
+        let _ = st.handle_key(ManagerKey::Left, KeyMods::default());
+        assert_eq!(st.active_pane().current_dir, env.home);
     }
 }
