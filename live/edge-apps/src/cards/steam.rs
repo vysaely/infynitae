@@ -518,6 +518,26 @@ impl Card for GamesCard {
             _ => false,
         }
     }
+
+    fn scroll_edge(&mut self, cx: &Cx, hit: u32, dir: i32) -> Option<u32> {
+        let d = self.data.as_ref()?;
+        if cx.size != Size::L || d.games.len() <= LARGE_ROWS {
+            return None;
+        }
+        let idx = (hit / 2) as usize;
+        let max_scroll = d.games.len() - LARGE_ROWS;
+        if dir > 0 && idx + 1 < d.games.len() && self.scroll < max_scroll {
+            let next = idx + 1;
+            self.scroll = (next + 1).saturating_sub(LARGE_ROWS).min(max_scroll);
+            Some((next * 2) as u32)
+        } else if dir < 0 && idx > 0 && self.scroll > 0 {
+            let prev = idx - 1;
+            self.scroll = self.scroll.min(prev);
+            Some((prev * 2) as u32)
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]

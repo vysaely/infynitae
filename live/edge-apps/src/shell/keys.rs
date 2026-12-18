@@ -74,6 +74,65 @@ impl Shell {
         out
     }
 
+    fn card_scroll_edge(&mut self, idx: usize, ci: usize, hit: u32, dir: i32) -> Option<u32> {
+        let above = self.panels[idx].panel.side == Side::Bottom;
+        let size = self.panels[idx].cards[ci].size;
+        let app_id = self.panels[idx].cards[ci].app_id.clone();
+        let cx = Cx {
+            theme: &self.theme,
+            now: self.now,
+            size,
+            app: app_id
+                .as_deref()
+                .and_then(|id| self.apps.iter().find(|a| a.id == id)),
+            apps: &self.apps,
+            recent: &self.recent,
+            windows: &self.windows,
+            notes: &self.notes,
+            list_above: above,
+            room: f64::INFINITY,
+        };
+        self.panels[idx].cards[ci].card.scroll_edge(&cx, hit, dir)
+    }
+
+    /// Spatial horizontal move (`dir = -1` left, `1` right) across the visible keyboard hits.
+    fn spatial_horiz(order: &[(usize, u32, Rect)], from: usize, dir: i8) -> Option<usize> {
+        let cur = order[from].2;
+        let cx = cur.0 + cur.2 / 2.0;
+        let cy = cur.1 + cur.3 / 2.0;
+        let mut best_same_row: Option<(usize, f64, f64)> = None;
+        let mut best_col: Option<(usize, f64)> = None;
+        for (j, &(_, _, r)) in order.iter().enumerate() {
+            if j == from {
+                continue;
+            }
+            let rx = r.0 + r.2 / 2.0;
+            let ry = r.1 + r.3 / 2.0;
+            let dx = if dir > 0 { rx - cx } else { cx - rx };
+            if dx <= 2.0 {
+                continue;
+            }
+            let dy = (ry - cy).abs();
+            let same_row = r.1 < cur.1 + cur.3 && r.1 + r.3 > cur.1;
+            if same_row {
+                let better = best_same_row.is_none_or(|(_, bdx, bdy)| {
+                    dx < bdx - 0.5 || ((dx - bdx).abs() <= 0.5 && dy < bdy)
+                });
+                if better {
+                    best_same_row = Some((j, dx, dy));
+                }
+            } else {
+                let score = dy * 3.0 + dx;
+                if best_col.is_none_or(|(_, bs)| score < bs) {
+                    best_col = Some((j, score));
+                }
+            }
+        }
+        best_same_row
+            .map(|(j, _, _)| j)
+            .or_else(|| best_col.map(|(j, _)| j))
+    }
+
     pub(super) fn scroll_to_hit(&mut self, idx: usize, r: Rect, is_first: bool) {
         let ((w, h), frame_scroll) = {
             let frames = self.frames.borrow();
@@ -207,6 +266,33 @@ impl Shell {
                 Key::Tab => (0xff09, None),
                 Key::BackTab => (0xfe20, None),
                 Key::Backspace | Key::BackspaceWord => (0xff08, None),
+                Key::ClearInput => {
+                    if self.ask.ask.buf.is_empty() {
+                        return false;
+                    }
+                    self.ask.ask.buf.clear();
+                    return true;
+                }
+                Key::Paste => {
+                    let Some(clip) = paste_from_clipboard() else {
+                        return false;
+                    };
+                    let mut changed = false;
+                    for c in clip.chars() {
+                        if c == '\n' || c == '\r' {
+                            break;
+                        }
+                        if !c.is_control()
+                            && (c as u32) >= 32
+                            && (c as u32) != 127
+                            && self.ask.ask.buf.len() + c.len_utf8() <= crate::ask::MAX_TEXT_BYTES
+                        {
+                            self.ask.ask.buf.push(c);
+                            changed = true;
+                        }
+                    }
+                    return changed;
+                }
                 Key::Char(c) => (0, Some(c)),
                 Key::PageUp | Key::PageDown | Key::Delete | Key::Super(_) => return false,
             };
@@ -362,6 +448,29 @@ impl Shell {
                         false
                     }
                 }
+                Key::ClearInput => {
+                    if self.shortcuts.query.is_empty() {
+                        false
+                    } else {
+                        self.shortcuts.query.clear();
+                        self.shortcuts.scroll = 0.0;
+                        true
+                    }
+                }
+                Key::Paste => {
+                    let Some(clip) = paste_from_clipboard() else {
+                        return false;
+                    };
+                    let clean: String =
+                        clip.chars().filter(|c| !c.is_control()).take(128).collect();
+                    if clean.is_empty() {
+                        false
+                    } else {
+                        self.shortcuts.query.push_str(&clean);
+                        self.shortcuts.scroll = 0.0;
+                        true
+                    }
+                }
                 Key::Char(c) => {
                     if c.is_control() {
                         return false;
@@ -460,6 +569,20 @@ impl Shell {
                 let at = self
                     .selected
                     .and_then(|(c, h)| order.iter().position(|(oc, oh, _)| *oc == c && *oh == h));
+                if let (Some(i), true) = (at, self.keyboard) {
+                    let (ci, hit, _) = order[i];
+                    if k == Key::Down && (i + 1 == order.len() || order[i + 1].0 != ci) {
+                        if let Some(new_hit) = self.card_scroll_edge(idx, ci, hit, 1) {
+                            self.selected = Some((ci, new_hit));
+                            return true;
+                        }
+                    } else if k == Key::Up && (i == 0 || order[i - 1].0 != ci) {
+                        if let Some(new_hit) = self.card_scroll_edge(idx, ci, hit, -1) {
+                            self.selected = Some((ci, new_hit));
+                            return true;
+                        }
+                    }
+                }
                 // the first arrow while the selection is hidden shows it where it is
                 let next = match k {
                     Key::Home => 0,
@@ -491,11 +614,31 @@ impl Shell {
                 true
             }
             Key::Left | Key::Right => {
-                let (true, Some((ci, hit))) = (self.keyboard, self.selected) else {
+                let dir = if k == Key::Left { -1 } else { 1 };
+                if let (true, Some((ci, hit))) = (self.keyboard, self.selected) {
+                    if self.card_event(idx, ci, &Event::Step { hit, dir }) {
+                        return true;
+                    }
+                }
+                let order = self.hit_order();
+                if order.is_empty() {
+                    return false;
+                }
+                let at = self
+                    .selected
+                    .and_then(|(c, h)| order.iter().position(|(oc, oh, _)| *oc == c && *oh == h));
+                let next = match (at, self.keyboard) {
+                    (Some(i), false) => Some(i),
+                    (None, _) => Some(if dir < 0 { order.len() - 1 } else { 0 }),
+                    (Some(i), true) => Self::spatial_horiz(&order, i, dir),
+                };
+                let Some(next) = next else {
                     return false;
                 };
-                let dir = if k == Key::Left { -1 } else { 1 };
-                self.card_event(idx, ci, &Event::Step { hit, dir })
+                self.keyboard = true;
+                self.selected = Some((order[next].0, order[next].1));
+                self.scroll_to_hit(idx, order[next].2, false);
+                true
             }
             Key::PageUp | Key::PageDown => {
                 let (w, h) = self.open_screen();
@@ -568,6 +711,28 @@ impl Shell {
                     true
                 } else {
                     false
+                }
+            }
+            Key::ClearInput => {
+                if self.query.is_empty() {
+                    false
+                } else {
+                    self.query.clear();
+                    self.send_text(idx);
+                    true
+                }
+            }
+            Key::Paste => {
+                let Some(clip) = paste_from_clipboard() else {
+                    return false;
+                };
+                let clean: String = clip.chars().filter(|c| !c.is_control()).take(128).collect();
+                if clean.is_empty() {
+                    false
+                } else {
+                    self.query.push_str(&clean);
+                    self.send_text(idx);
+                    true
                 }
             }
             Key::Char(c) => {
@@ -1149,5 +1314,118 @@ mod tests {
         assert_eq!(sh.selected.unwrap().0, 2);
         assert!(!sh.key(Key::Delete));
         assert!(sh.actions.is_empty());
+    }
+
+    #[test]
+    fn down_and_up_scroll_past_page_one_in_windows_list() {
+        let mut sh = Shell::new(Config::from_text(""), Vec::new());
+        sh.windows = (1..=14)
+            .map(|i| Window {
+                id: i,
+                title: format!("Win {i:02}"),
+                app_id: format!("app-{i:02}"),
+                focused: i == 1,
+            })
+            .collect();
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "windows")
+            .unwrap();
+        assert!(sh.open_panel(idx, false, Instant::now()));
+        sh.open_ms = f64::INFINITY;
+        frame(&sh);
+
+        // First Down selects row 0 (hit 1). Walk past the visible page (10 rows at Size::L).
+        let mut seen = Vec::new();
+        for _ in 0..14 {
+            assert!(sh.key(Key::Down));
+            frame(&sh);
+            if let Some((_, h)) = sh.selected {
+                seen.push(h);
+            }
+        }
+        // Row 10 (11th window, 0-based idx 10) has hit id (10 * 2 + 1) = 21.
+        assert!(
+            seen.contains(&21),
+            "expected keyboard Down to scroll past page 1 to row 10 (hit 21), saw {seen:?}"
+        );
+        // Pressing Up from the bottom scrolls back toward earlier rows without jumping to top.
+        let at_bottom = sh.selected.unwrap().1;
+        assert!(sh.key(Key::Up));
+        frame(&sh);
+        assert!(sh.selected.unwrap().1 < at_bottom);
+    }
+
+    #[test]
+    fn left_and_right_navigate_horizontally_across_favorites_tiles() {
+        let apps: Vec<App> = ["alpha", "beta", "gamma"]
+            .iter()
+            .map(|name| App {
+                id: (*name).into(),
+                name: (*name).into(),
+                exec: (*name).into(),
+                ..Default::default()
+            })
+            .collect();
+        let cfg = Config::from_text("FAVORITES=\"alpha,beta,gamma\"\n");
+        let mut sh = Shell::new(cfg, apps);
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "apps")
+            .unwrap();
+        assert!(sh.open_panel(idx, false, Instant::now()));
+        sh.open_ms = f64::INFINITY;
+        frame(&sh);
+
+        assert!(sh.key(Key::Down));
+        let first = sh.selected.unwrap();
+        assert!(sh.key(Key::Right));
+        let second = sh.selected.unwrap();
+        assert_ne!(
+            first, second,
+            "Right should move to the next tile in the row"
+        );
+        assert!(sh.key(Key::Left));
+        assert_eq!(
+            sh.selected,
+            Some(first),
+            "Left should return to the previous tile"
+        );
+    }
+
+    #[test]
+    fn ctrl_u_clears_query_and_no_results_card_shows_for_unmatched_query() {
+        let apps = vec![App {
+            id: "kitty".into(),
+            name: "Kitty".into(),
+            exec: "kitty".into(),
+            ..Default::default()
+        }];
+        let mut sh = Shell::new(Config::from_text(""), apps);
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "apps")
+            .unwrap();
+        assert!(sh.open_panel(idx, false, Instant::now()));
+        sh.open_ms = f64::INFINITY;
+
+        for c in "zzznotanapp".chars() {
+            assert!(sh.key(Key::Char(c)));
+        }
+        let (_, rects, content_h) = sh.layout_local(idx, 1920.0, 1080.0);
+        assert_eq!(rects.len(), 1);
+        assert!(sh.show_no_results(&sh.panels[idx], &rects));
+        assert!(
+            content_h > rects[0].1 .3,
+            "content_h ({content_h}) should include the No results card height"
+        );
+        frame(&sh);
+
+        assert!(sh.key(Key::ClearInput));
+        assert!(sh.query.is_empty());
+        assert!(!sh.key(Key::ClearInput));
     }
 }

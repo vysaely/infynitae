@@ -155,6 +155,13 @@ pub trait Card {
     fn expire(&mut self, _now: Instant) -> bool {
         false
     }
+    /// Advances a scrollable list when the user arrows past its first or last visible row.
+    /// Returns the newly focused hit id when the card scrolled.
+    fn scroll_edge(&mut self, _cx: &Cx, _hit: u32, _dir: i32) -> Option<u32> {
+        None
+    }
+    /// Optional context-specific placeholder text (used by `SearchCard` for Windows/Clipboard).
+    fn set_placeholder(&mut self, _placeholder: &'static str) {}
 }
 
 pub const MAX_STDERR_BYTES: usize = 200;

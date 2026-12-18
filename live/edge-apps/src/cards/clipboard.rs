@@ -496,6 +496,31 @@ impl Card for HistoryCard {
             _ => false,
         }
     }
+
+    fn scroll_edge(&mut self, cx: &Cx, hit: u32, dir: i32) -> Option<u32> {
+        let d = self.data.as_ref()?;
+        if !d.installed || hit == 0 || hit >= PIN_HIT {
+            return None;
+        }
+        let pos = (hit - 1) as usize;
+        let total = self.shown(d).len();
+        let limit = Self::visible_limit(cx.size);
+        let max_scroll = total.saturating_sub(limit);
+        if max_scroll == 0 {
+            return None;
+        }
+        if dir > 0 && pos + 1 < total && self.scroll < max_scroll {
+            let next = pos + 1;
+            self.scroll = (next + 1).saturating_sub(limit).min(max_scroll);
+            Some((next + 1) as u32)
+        } else if dir < 0 && pos > 0 && self.scroll > 0 {
+            let prev = pos - 1;
+            self.scroll = self.scroll.min(prev);
+            Some((prev + 1) as u32)
+        } else {
+            None
+        }
+    }
 }
 
 fn draw_item_icon(cr: &cairo::Context, kind: ClipKind, pinned: bool, x: f64, y: f64, color: Rgba) {
