@@ -283,6 +283,8 @@ pub struct Conflict {
 pub enum Press {
     Up,
     Down,
+    Left,
+    Right,
     Home,
     End,
     Tab { shift: bool },
@@ -921,8 +923,87 @@ impl State {
         self.scroll = self.scroll.saturating_add_signed(rows).min(max);
     }
 
+    fn move_setting(&mut self, by: isize, page: usize) -> bool {
+        let lines = self.lines();
+        let rows: Vec<(usize, &'static str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(li, l)| match *l {
+                Line::Setting(i) => Some((li, self.shown[i].key)),
+                _ => None,
+            })
+            .collect();
+        if rows.is_empty() {
+            return false;
+        }
+        let next = match self
+            .marked
+            .and_then(|k| rows.iter().position(|(_, rk)| *rk == k))
+        {
+            Some(at) => at.saturating_add_signed(by).min(rows.len() - 1),
+            None => {
+                if by < 0 {
+                    rows.len() - 1
+                } else {
+                    0
+                }
+            }
+        };
+        let (line_idx, key) = rows[next];
+        self.marked = Some(key);
+        let top =
+            line_idx - usize::from(line_idx > 0 && matches!(lines[line_idx - 1], Line::Heading(_)));
+        let vis = page.max(1);
+        if top < self.scroll {
+            self.scroll = top;
+        } else if line_idx >= self.scroll + vis {
+            self.scroll = line_idx + 1 - vis;
+        }
+        true
+    }
+
+    fn activate_marked_setting(&mut self, procs: &[Proc]) -> Vec<Effect> {
+        let Some(key) = self.marked else {
+            return Vec::new();
+        };
+        let Some(row) = self
+            .shown
+            .iter()
+            .find(|r| r.key == key && r.page == self.tab)
+        else {
+            return Vec::new();
+        };
+        let hit = match settings::edit(row) {
+            settings::Edit::Switch { .. } => Hit::Switch(key),
+            settings::Edit::Pick(_) => Hit::Pick(key),
+            settings::Edit::Text => Hit::Type(key),
+            settings::Edit::Chord(_) => Hit::Capture(key),
+            settings::Edit::Slide { .. } | settings::Edit::Step { .. } => return Vec::new(),
+        };
+        self.click(hit, procs)
+    }
+
+    fn nudge_marked_setting(&mut self, dir: i64) -> Vec<Effect> {
+        let Some(key) = self.marked else {
+            return Vec::new();
+        };
+        if !self
+            .shown
+            .iter()
+            .any(|r| r.key == key && r.page == self.tab)
+        {
+            return Vec::new();
+        }
+        self.write(key, |r, c| settings::nudged(r, c, dir))
+            .into_iter()
+            .collect()
+    }
+
     fn move_selection(&mut self, by: isize, page: usize, procs: &[Proc]) {
         if self.tab != Page::Processes {
+            if self.move_setting(by, page) {
+                return;
+            }
             self.scroll_by(by, page);
             return;
         }
@@ -1386,16 +1467,46 @@ impl State {
             Press::Down if searching => {
                 self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
             }
+            Press::Home if searching => self.found_at = 0,
+            Press::End if searching => self.found_at = self.found.len().saturating_sub(1),
             Press::Enter if searching => return self.open_answer(self.found_at),
             Press::Enter if processes => {
                 if let Some(key) = self.selected.clone() {
                     self.open_or_close(key);
                 }
             }
+            Press::Enter if self.marked.is_some() => return self.activate_marked_setting(procs),
+            Press::Left if processes && !self.table_on => {
+                if let Some(key) = self.selected.clone() {
+                    if self.open.as_ref() == Some(&key) {
+                        self.open_or_close(key);
+                    }
+                }
+            }
+            Press::Right if processes && !self.table_on => {
+                if let Some(key) = self.selected.clone() {
+                    if self.open.as_ref() != Some(&key) {
+                        self.open_or_close(key);
+                    }
+                }
+            }
+            Press::Left => return self.nudge_marked_setting(-1),
+            Press::Right => return self.nudge_marked_setting(1),
             Press::Escape if self.open_pick.is_some() => self.open_pick = None,
             Press::Escape if self.conflict.is_some() => self.conflict = None,
             Press::Up => self.move_selection(-1, page, procs),
             Press::Down => self.move_selection(1, page, procs),
+            Press::Home => {
+                let n = self.list_len().max(self.rows.len()).max(1) as isize;
+                self.move_selection(-n, page, procs);
+            }
+            Press::End => {
+                let n = self.list_len().max(self.rows.len()).max(1) as isize;
+                self.move_selection(n, page, procs);
+            }
+            Press::Tab { shift } => {
+                let _ = self.move_setting(if shift { -1 } else { 1 }, page);
+            }
             Press::PageUp => self.move_selection(-(page as isize), page, procs),
             Press::PageDown => self.move_selection(page as isize, page, procs),
             Press::Delete { shift: true } if processes => self.ask_kill(),
@@ -1422,9 +1533,6 @@ impl State {
             | Press::ClearInput
             | Press::Escape
             | Press::Enter
-            | Press::Home
-            | Press::End
-            | Press::Tab { .. }
             | Press::Menu => {}
         }
         Vec::new()
@@ -2311,5 +2419,62 @@ pub mod tests {
         assert_eq!(s.typing.as_ref().unwrap().1, "one ");
         s.press(Press::ClearInput, 10, &procs);
         assert_eq!(s.typing.as_ref().unwrap().1, "");
+    }
+
+    #[test]
+    fn settings_arrows_navigate_and_nudge_controls() {
+        let (mut s, procs) = sample();
+        let cfg = ConfigData::default();
+        let shown: Vec<pages::Row> = pages::rows().collect();
+        s.set_config(cfg, shown, Vec::new(), &procs);
+        s.open_page(Page::Windows);
+
+        // Down selects the first setting row; Home/End jump to ends; Tab advances.
+        s.press(Press::Down, 10, &procs);
+        let first = s.marked.expect("first setting marked");
+        s.press(Press::Down, 10, &procs);
+        let second = s.marked.expect("second setting marked");
+        assert_ne!(first, second);
+        s.press(Press::Home, 10, &procs);
+        assert_eq!(s.marked, Some(first));
+        s.press(Press::End, 10, &procs);
+        let last = s.marked.expect("last setting marked");
+        assert_ne!(first, last);
+        s.press(Press::Home, 10, &procs);
+        s.press(Press::Tab { shift: false }, 10, &procs);
+        assert_eq!(s.marked, Some(second));
+
+        // Left/Right on a switch sets off/on and emits a Write effect.
+        s.marked = Some("FOCUS_CYCLE_NAVIGATE");
+        let fx = s.press(Press::Left, 10, &procs);
+        let fx2 = s.press(Press::Right, 10, &procs);
+        assert!(
+            !fx.is_empty() || !fx2.is_empty(),
+            "Left/Right should toggle a switch setting"
+        );
+
+        // Enter on a pick opens its choice list.
+        s.marked = Some("FOCUS_FOLLOWS_MOUSE");
+        s.press(Press::Enter, 10, &procs);
+        assert_eq!(s.open_pick, Some("FOCUS_FOLLOWS_MOUSE"));
+    }
+
+    #[test]
+    fn processes_left_right_expand_collapse_and_home_end_jump() {
+        let (mut s, procs) = sample();
+        assert_eq!(s.tab, Page::Processes);
+        s.press(Press::Home, 10, &procs);
+        let first = s.selected.clone().unwrap();
+        s.press(Press::End, 10, &procs);
+        let last = s.selected.clone().unwrap();
+        assert_ne!(first, last);
+
+        // Right expands the selected app group; Left collapses it.
+        s.press(Press::Home, 10, &procs);
+        assert_eq!(s.open, None);
+        s.press(Press::Right, 10, &procs);
+        assert_eq!(s.open, s.selected);
+        s.press(Press::Left, 10, &procs);
+        assert_eq!(s.open, None);
     }
 }

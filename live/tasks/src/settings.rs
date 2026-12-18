@@ -222,6 +222,35 @@ pub fn stepped(r: &Row, cfg: &ConfigData, by: i64) -> Option<Change> {
     change(r, cfg, (now + by).clamp(min, max).to_string())
 }
 
+/// Nudges a setting control left (`dir < 0`) or right (`dir > 0`) via arrow keys.
+pub fn nudged(r: &Row, cfg: &ConfigData, dir: i64) -> Option<Change> {
+    if dir == 0 {
+        return None;
+    }
+    match edit(r) {
+        Edit::Switch { on, off } => change(r, cfg, if dir > 0 { on } else { off }.to_string()),
+        Edit::Slide { min, max, step } => {
+            let cur = cfg.value(r.key).parse::<f64>().unwrap_or(min);
+            let delta = if step > 0.0 { step } else { (max - min) / 20.0 };
+            let next = (cur + (dir as f64) * delta).clamp(min, max);
+            let snapped = if step > 0.0 {
+                (min + ((next - min) / step).round() * step).clamp(min, max)
+            } else {
+                next
+            };
+            change(r, cfg, number(snapped, step))
+        }
+        Edit::Step { .. } => stepped(r, cfg, dir),
+        Edit::Pick(choices) if !choices.is_empty() => {
+            let now = cfg.value(r.key);
+            let cur = choices.iter().position(|(v, _)| *v == now).unwrap_or(0);
+            let next = (cur as isize + dir as isize).rem_euclid(choices.len() as isize) as usize;
+            picked(r, cfg, next)
+        }
+        _ => None,
+    }
+}
+
 /// A shortcut given the keys just pressed, in place of the ones it had.
 pub fn chorded(r: &Row, cfg: &ConfigData, chord: &str) -> Option<Change> {
     change(r, cfg, chord.to_string())

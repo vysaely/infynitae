@@ -861,12 +861,14 @@ impl App {
             return;
         }
         let press = match event.keysym {
-            Keysym::Up => Press::Up,
-            Keysym::Down => Press::Down,
-            Keysym::Home => Press::Home,
-            Keysym::End => Press::End,
-            Keysym::Page_Up => Press::PageUp,
-            Keysym::Page_Down => Press::PageDown,
+            Keysym::Up | Keysym::KP_Up => Press::Up,
+            Keysym::Down | Keysym::KP_Down => Press::Down,
+            Keysym::Left | Keysym::KP_Left => Press::Left,
+            Keysym::Right | Keysym::KP_Right => Press::Right,
+            Keysym::Home | Keysym::KP_Home => Press::Home,
+            Keysym::End | Keysym::KP_End => Press::End,
+            Keysym::Page_Up | Keysym::KP_Page_Up => Press::PageUp,
+            Keysym::Page_Down | Keysym::KP_Page_Down => Press::PageDown,
             Keysym::Return | Keysym::KP_Enter => Press::Enter,
             Keysym::Escape => Press::Escape,
             Keysym::BackSpace if m.ctrl => Press::BackspaceWord,
