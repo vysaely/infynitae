@@ -337,7 +337,7 @@ pick_random_line() {
 
 cmd_log() {
     case "${1:-}" in *[!A-Za-z0-9_]*|"") echo "Usage: infynitae-settings log <KEY> <OLD>" >&2; exit 1 ;; esac
-    log_file="$HOME/.local/state/infynitae/settings-changes"
+    log_file="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/settings-changes"
     mkdir -p "$(dirname "$log_file")"
     printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$(printf '%s' "${2:-}" | tr '\t\n' '  ')" >> "$log_file"
     tail -n 50 "$log_file" > "$log_file.new" && mv -f "$log_file.new" "$log_file"

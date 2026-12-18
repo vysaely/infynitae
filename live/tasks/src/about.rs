@@ -41,7 +41,7 @@ fn state_dir(home: &Path) -> PathBuf {
 }
 
 fn changes_file(home: &Path) -> PathBuf {
-    home.join(".local/state/infynitae/settings-changes")
+    state_dir(home).join("infynitae/settings-changes")
 }
 
 pub fn read(home: &Path, checkout: &Path) -> About {
@@ -180,7 +180,7 @@ pub fn undo_command(key: &str, old: &str) -> String {
     };
     let (k, o) = (sq(key), sq(old));
     format!(
-        r#"p="$HOME/.local/state/infynitae/settings-changes"; if [ "$(tail -n 1 "$p" | cut -f 2-)" = "$(printf '%s\t%s' {k} {o})" ] && {restore}; then t="$p.tmp.$$"; sed '$d' "$p" > "$t" && mv "$t" "$p" || rm -f "$t"; else exit 1; fi"#
+        r#"p="${{XDG_STATE_HOME:-$HOME/.local/state}}/infynitae/settings-changes"; if [ "$(tail -n 1 "$p" | cut -f 2-)" = "$(printf '%s\t%s' {k} {o})" ] && {restore}; then t="$p.tmp.$$"; sed '$d' "$p" > "$t" && mv "$t" "$p" || rm -f "$t"; else exit 1; fi"#
     )
 }
 

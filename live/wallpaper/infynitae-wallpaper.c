@@ -95,10 +95,19 @@ struct wallpaper_app {
 };
 
 static int create_shm_file(off_t size) {
-    char template[] = "/tmp/infynitae-wall-XXXXXX";
-    int fd = mkstemp(template);
-    if (fd < 0) return -1;
-    unlink(template);
+    int fd = memfd_create("infynitae-wall", MFD_CLOEXEC);
+    if (fd < 0) {
+        const char *rt = getenv("XDG_RUNTIME_DIR");
+        char tmpl[512];
+        if (rt && rt[0]) {
+            snprintf(tmpl, sizeof(tmpl), "%s/infynitae-wall-XXXXXX", rt);
+        } else {
+            snprintf(tmpl, sizeof(tmpl), "/tmp/infynitae-wall-XXXXXX");
+        }
+        fd = mkostemp(tmpl, O_CLOEXEC);
+        if (fd < 0) return -1;
+        unlink(tmpl);
+    }
     if (ftruncate(fd, size) < 0) {
         close(fd);
         return -1;
