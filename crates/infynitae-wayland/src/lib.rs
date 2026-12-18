@@ -2117,6 +2117,7 @@ impl WaylandState {
             return;
         };
         toplevel.send_close();
+        let client = toplevel.client();
         let is_x11 = toplevel
             .wl_surface()
             .client()
@@ -2127,7 +2128,6 @@ impl WaylandState {
             self.not_responding.start_without_ping(element, now);
             return;
         }
-        let client = toplevel.client();
         // a ping still out from an earlier request is as good as a new one
         match client.send_ping(smithay::utils::SERIAL_COUNTER.next_serial()) {
             Ok(()) | Err(smithay::wayland::shell::PingError::PingAlreadyPending(_)) => {
