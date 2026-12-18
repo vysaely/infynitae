@@ -549,6 +549,27 @@ impl Card for WindowsCard {
             | Event::Step { .. } => false,
         }
     }
+
+    fn scroll_edge(&mut self, cx: &Cx, hit: u32, dir: i32) -> Option<u32> {
+        let (idx, _) = decode_hit(hit)?;
+        let filtered = filtered_items(cx, &self.places, &self.filter);
+        let max_vis = max_rows(cx.size);
+        let max_scroll = filtered.len().saturating_sub(max_vis);
+        if max_scroll == 0 {
+            return None;
+        }
+        if dir > 0 && idx + 1 < filtered.len() && self.scroll < max_scroll {
+            let next = idx + 1;
+            self.scroll = (next + 1).saturating_sub(max_vis).min(max_scroll);
+            Some(hit_row(next))
+        } else if dir < 0 && idx > 0 && self.scroll > 0 {
+            let prev = idx - 1;
+            self.scroll = self.scroll.min(prev);
+            Some(hit_row(prev))
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]

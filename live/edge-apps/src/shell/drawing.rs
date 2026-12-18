@@ -180,6 +180,24 @@ impl Shell {
                     frame.push((*ci, *r, hits));
                 }
             }
+            if self.show_no_results(ps, &rects) {
+                let top = rects[0].1;
+                let nr = (top.0, top.1 + top.3 + GAP, top.2, Self::NO_RESULTS_H);
+                draw::card(cr, th, nr.0, nr.1, nr.2, nr.3);
+                let msg = draw::Text {
+                    size: 13.0,
+                    bold: false,
+                    color: th.muted,
+                    text: "No results",
+                };
+                let (_, mh) = draw::measure(cr, &msg);
+                draw::text(
+                    cr,
+                    nr.0 + PAD_X,
+                    nr.1 + PAD_TOP + (crate::ui::LIST_ROW_H - mh) / 2.0,
+                    &msg,
+                );
+            }
             if max_scroll > 0.0 {
                 let sb_cx = self.cx(Size::M, None, above);
                 // the bar keeps the margin from the screen's edges (the panel runs edge to edge)

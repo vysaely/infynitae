@@ -685,6 +685,52 @@ impl Card for AppsListCard {
             _ => false,
         }
     }
+
+    fn scroll_edge(&mut self, cx: &Cx, hit: u32, dir: i32) -> Option<u32> {
+        let cap = Self::max_rows(cx.size);
+        let app_idx = hit as usize;
+        if !self.query.is_empty() {
+            self.ensure_search(cx.apps, cx.recent);
+            let c = self.cache.borrow();
+            let total = c.search_indices.len();
+            let max_scroll = total.saturating_sub(cap);
+            if max_scroll == 0 {
+                return None;
+            }
+            let pos = c.search_indices.iter().position(|&i| i == app_idx)?;
+            if dir > 0 && pos + 1 < total && self.scroll < max_scroll {
+                let next = pos + 1;
+                self.scroll = (next + 1).saturating_sub(cap).min(max_scroll);
+                Some(c.search_indices[next] as u32)
+            } else if dir < 0 && pos > 0 && self.scroll > 0 {
+                let prev = pos - 1;
+                self.scroll = self.scroll.min(prev);
+                Some(c.search_indices[prev] as u32)
+            } else {
+                None
+            }
+        } else {
+            self.ensure_grouped(cx.apps);
+            let c = self.cache.borrow();
+            let total = c.grouped.len();
+            let max_scroll = total.saturating_sub(cap);
+            if max_scroll == 0 {
+                return None;
+            }
+            let pos = c.grouped.iter().position(|e| e.app_idx == app_idx)?;
+            if dir > 0 && pos + 1 < total && self.scroll < max_scroll {
+                let next = pos + 1;
+                self.scroll = (next + 1).saturating_sub(cap).min(max_scroll);
+                Some(c.grouped[next].app_idx as u32)
+            } else if dir < 0 && pos > 0 && self.scroll > 0 {
+                let prev = pos - 1;
+                self.scroll = self.scroll.min(prev);
+                Some(c.grouped[prev].app_idx as u32)
+            } else {
+                None
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1183,14 +1229,27 @@ pub fn search_apps<'a>(
         .collect()
 }
 
-#[derive(Default)]
 struct SearchCard {
     query: String,
+    placeholder: &'static str,
+}
+
+impl Default for SearchCard {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            placeholder: "Search apps",
+        }
+    }
 }
 
 impl Card for SearchCard {
     fn apply(&mut self, _key: &str, _data: &dyn Any) -> bool {
         false
+    }
+
+    fn set_placeholder(&mut self, placeholder: &'static str) {
+        self.placeholder = placeholder;
     }
 
     /// The field says what it is: at its smallest it goes without the header.
@@ -1282,7 +1341,7 @@ impl Card for SearchCard {
             bar,
             &ui::TextField {
                 value: &self.query,
-                placeholder: "Search apps",
+                placeholder: self.placeholder,
                 focused: active || field_hot || field_sel,
                 show_caret: !self.query.is_empty(),
                 left_pad: 34.0,

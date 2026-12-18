@@ -238,10 +238,21 @@ pub fn place_one(w: CardRef, apps: &[App]) -> Placed {
 /// card with Remove (docs/EDGE_APPS.md section 3.3); the cards of extras left out of the build are
 /// not shown.
 pub fn place(p: &Panel, apps: &[App], favorites: &str) -> Vec<Placed> {
+    let placeholder = match p.name.as_str() {
+        "windows" => Some("Search windows"),
+        "clipboard" => Some("Search clipboard"),
+        _ => None,
+    };
     crate::panel::cards_with(p, favorites)
         .into_iter()
         .filter(|w| !provider::left_out(&w.owner, &w.kind, apps))
-        .map(|w| place_one(w, apps))
+        .map(|w| {
+            let mut placed = place_one(w, apps);
+            if let Some(ph) = placeholder {
+                placed.card.set_placeholder(ph);
+            }
+            placed
+        })
         .collect()
 }
 
@@ -274,6 +285,8 @@ pub enum Key {
     Enter,
     Backspace,
     BackspaceWord,
+    ClearInput,
+    Paste,
     /// a character typed
     Char(char),
     /// Super with a letter: a panel's key
@@ -831,6 +844,16 @@ impl Shell {
         }
     }
 
+    pub(super) const NO_RESULTS_H: f64 = PAD_TOP + crate::ui::LIST_ROW_H + PAD_BOTTOM;
+
+    pub(super) fn show_no_results(&self, ps: &PanelState, rects: &[(usize, Rect)]) -> bool {
+        !self.query.trim().is_empty()
+            && rects.len() == 1
+            && ps.cards.len() > 1
+            && ps.cards[rects[0].0].kind.id == "search"
+            && ps.cards[rects[0].0].size == Size::S
+    }
+
     pub fn take_fetch_needed(&mut self) -> bool {
         std::mem::take(&mut self.fetch_needed)
     }
@@ -991,10 +1014,22 @@ impl Shell {
             .iter()
             .map(|r| r.iter().map(|(_, ch)| *ch).fold(0.0, f64::max))
             .collect();
+        let no_results = !self.query.trim().is_empty()
+            && rows.len() == 1
+            && rows[0].len() == 1
+            && ps.cards.len() > 1
+            && ps.cards[rows[0][0].0].kind.id == "search"
+            && ps.cards[rows[0][0].0].size == Size::S;
         let content_h = if rows.is_empty() {
             0.0
         } else {
-            heights.iter().sum::<f64>() + GAP * rows.len().saturating_sub(1) as f64
+            heights.iter().sum::<f64>()
+                + GAP * rows.len().saturating_sub(1) as f64
+                + if no_results {
+                    GAP + Self::NO_RESULTS_H
+                } else {
+                    0.0
+                }
         };
         // Taller than the screen: one column that scrolls (owner, 2026-11-22: "expected it to scroll
         // down for other widgets and not them being on the side").
