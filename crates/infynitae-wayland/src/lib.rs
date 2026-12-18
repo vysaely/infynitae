@@ -2109,16 +2109,28 @@ impl WaylandState {
     }
 
     /// Asks `element` to close and pings its client with the request (`not_responding`).
+    /// For X11 windows behind xwayland-satellite, tracks the window without ping so apps that
+    /// ignore `WM_DELETE_WINDOW` still offer End / Wait after `not_responding::WAIT`.
     pub(crate) fn request_close(&mut self, element: ElementId) {
+        use smithay::reexports::wayland_server::Resource;
         let Some(toplevel) = self.window(element).and_then(|w| w.toplevel()).cloned() else {
             return;
         };
         toplevel.send_close();
         let client = toplevel.client();
+        let is_x11 = toplevel
+            .wl_surface()
+            .client()
+            .and_then(|c| c.get_credentials(&self.dh).ok())
+            .is_some_and(|c| crate::ownership::is_xwayland_satellite(c.pid));
+        let now = self.current_time.unwrap_or_else(presentation_clock_now);
+        if is_x11 {
+            self.not_responding.start_without_ping(element, now);
+            return;
+        }
         // a ping still out from an earlier request is as good as a new one
         match client.send_ping(smithay::utils::SERIAL_COUNTER.next_serial()) {
             Ok(()) | Err(smithay::wayland::shell::PingError::PingAlreadyPending(_)) => {
-                let now = self.current_time.unwrap_or_else(presentation_clock_now);
                 self.not_responding.start(element, client, now);
             }
             Err(smithay::wayland::shell::PingError::DeadSurface) => {}
