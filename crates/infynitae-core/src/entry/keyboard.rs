@@ -57,11 +57,12 @@ impl Core {
             out.push(Effect::KeyboardIntercept { key });
             return;
         }
-        // a window holding the shortcuts gets every chord without Super; every Super chord, the
-        // user's own included, stays ours (owner, 2026-11-29: a fullscreen game took them all)
-        let matched = (!self.is_capturing_key() && (!self.shortcuts_inhibited || modifiers.logo))
-            .then(|| self.resolve_key_binding(key, modifiers, interaction_active))
-            .flatten();
+        // a window holding the shortcuts gets every chord without Super, except hardware
+        // volume/brightness/media keys and every Super chord (owner, 2026-11-29 / 2026-12-18)
+        let matched = (!self.is_capturing_key()
+            && (!self.shortcuts_inhibited || modifiers.logo || keys::is_hardware_system_key(key)))
+        .then(|| self.resolve_key_binding(key, modifiers, interaction_active))
+        .flatten();
 
         // K3: keys that change XKB modifier or lock state are never compositor-owned (observe mode)
         if mods_changed {
@@ -381,11 +382,27 @@ mod tests {
             "Super+Tab leaves the window: {fx:?}"
         );
 
+        for (held, key, effect) in [
+            (&[][..], KEY_VOLUMEUP, Effect::VolumeUp),
+            (&[], crate::input::keys::KEY_MUTE, Effect::VolumeMute),
+            (
+                &[],
+                crate::input::keys::KEY_PLAYPAUSE,
+                Effect::MediaPlayPause,
+            ),
+        ] {
+            let fx = chord(&mut c, held, key);
+            assert!(
+                fx.contains(&effect),
+                "inhibited: hardware key {key} stays ours: {fx:?}"
+            );
+            assert!(!forwarded(&fx, key), "and the window does not get it");
+        }
+
         for (held, key) in [
             (&[][..], KEY_TAB),
             (&[KEY_LEFTALT], alt_f4.key),
             (&[ctrl, KEY_LEFTALT], KEY_B),
-            (&[], KEY_VOLUMEUP),
             (&[], KEY_SYSRQ),
         ] {
             let fx = chord(&mut c, held, key);

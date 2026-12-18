@@ -584,9 +584,14 @@ pub fn resolve_key_binding(
     if key == KEY_E && mods.logo && !mods.shift && !mods.ctrl && !mods.alt && !interaction_active {
         return Some(KeyAction::SpawnFileManager);
     }
-    // Super+Shift+S or PrintScreen (KEY_SYSRQ): screenshot capture; never during interaction
+    // Super+Shift+S or plain PrintScreen (KEY_SYSRQ): screenshot capture; never during interaction
     if (key == KEY_S && mods.logo && mods.shift && !mods.ctrl && !mods.alt && !interaction_active)
-        || (key == KEY_SYSRQ && !interaction_active)
+        || (key == KEY_SYSRQ
+            && !mods.shift
+            && !mods.alt
+            && !mods.ctrl
+            && !mods.logo
+            && !interaction_active)
     {
         return Some(KeyAction::SpawnScreenshot);
     }
@@ -691,6 +696,22 @@ pub fn resolve_key_binding(
         }
     }
     None
+}
+
+/// Hardware volume, brightness, and media keys stay ours even when a fullscreen client
+/// inhibits keyboard shortcuts (e.g. games, VMs, RDP).
+pub const fn is_hardware_system_key(key: u32) -> bool {
+    matches!(
+        key,
+        KEY_VOLUMEUP
+            | KEY_VOLUMEDOWN
+            | KEY_MUTE
+            | KEY_BRIGHTNESSUP
+            | KEY_BRIGHTNESSDOWN
+            | KEY_PLAYPAUSE
+            | KEY_NEXTSONG
+            | KEY_PREVIOUSSONG
+    )
 }
 
 #[cfg(test)]

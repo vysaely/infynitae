@@ -388,6 +388,8 @@ GM_ARGS
                 if command -v notify-send >/dev/null 2>&1; then
                     notify-send -a Infynitae "Screenshot saved" "$SHOT_FILE"
                 fi
+            elif command -v notify-send >/dev/null 2>&1; then
+                notify-send -u critical -a Infynitae "Screenshot failed" "Could not capture the screen."
             fi
         elif command -v grim >/dev/null 2>&1; then
             grim "$SHOT_FILE"
