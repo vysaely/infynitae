@@ -3170,6 +3170,10 @@ mod tests {
         assert!(sh.key(Key::Backspace));
         assert_eq!(sh.shortcuts.query, "ter");
 
+        // First Escape clears the active filter; second Escape closes the overlay.
+        assert!(sh.key(Key::Escape));
+        assert!(sh.shortcuts.open);
+        assert!(sh.shortcuts.query.is_empty());
         assert!(sh.key(Key::Escape));
         assert!(!sh.shortcuts.open);
         assert!(!sh.active());

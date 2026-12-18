@@ -1730,6 +1730,18 @@ impl PickerState {
                 }
                 Vec::new()
             }
+            Key::Home => {
+                self.place_cursor = 0;
+                Vec::new()
+            }
+            Key::End => {
+                self.place_cursor = total.saturating_sub(1);
+                Vec::new()
+            }
+            Key::Right => {
+                self.focus = Focus::FileList;
+                Vec::new()
+            }
             Key::Enter | Key::Space => {
                 let target = if self.place_cursor == 0 {
                     PlaceTarget::Recent
@@ -1760,6 +1772,17 @@ impl PickerState {
 
         match key {
             Key::Backspace => self.go_up(),
+            Key::Left if !mods.shift => self.go_up(),
+            Key::Right if !mods.shift => {
+                if let Some(c) = self.cursor {
+                    if let Some(e) = self.visible_entry(c).cloned() {
+                        if e.is_dir {
+                            return self.navigate_to(e.path);
+                        }
+                    }
+                }
+                Vec::new()
+            }
             Key::Up => self.move_list_cursor(-1, mods.shift),
             Key::Down => self.move_list_cursor(1, mods.shift),
             Key::PageUp => self.move_list_cursor(-10, mods.shift),
@@ -1800,6 +1823,28 @@ impl PickerState {
                     }
                 }
                 self.try_accept()
+            }
+            Key::Char(c) if !mods.ctrl && !mods.alt && !c.is_control() => {
+                let len = self.visible.len();
+                if len == 0 {
+                    return Vec::new();
+                }
+                let needle: String = c.to_lowercase().collect();
+                let alt = infynitae_ui::search::cyrillic_to_latin(&needle);
+                let start = self.cursor.map_or(0, |cur| (cur + 1) % len);
+                for offset in 0..len {
+                    let idx = (start + offset) % len;
+                    let Some(e) = self.visible_entry(idx) else {
+                        continue;
+                    };
+                    let lower = e.name.to_string_lossy().to_lowercase();
+                    if lower.starts_with(&needle)
+                        || alt.as_deref().is_some_and(|a| lower.starts_with(a))
+                    {
+                        return self.jump_list_cursor(idx, false);
+                    }
+                }
+                Vec::new()
             }
             _ => Vec::new(),
         }

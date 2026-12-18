@@ -298,6 +298,7 @@ pub enum Press {
     ClearInput,
     Delete { shift: bool },
     NextTab,
+    PrevTab,
     TabNumber(usize),
     Char(char),
 }
@@ -1475,6 +1476,14 @@ impl State {
                     self.open_or_close(key);
                 }
             }
+            Press::Enter if self.conflict.is_some() => {
+                return self
+                    .conflict
+                    .take()
+                    .and_then(|c| self.swap(c))
+                    .into_iter()
+                    .collect();
+            }
             Press::Enter if self.marked.is_some() => return self.activate_marked_setting(procs),
             Press::Left if processes && !self.table_on => {
                 if let Some(key) = self.selected.clone() {
@@ -1521,6 +1530,11 @@ impl State {
             Press::NextTab => {
                 let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
                 return self.open_page(Page::ALL[(at + 1) % Page::ALL.len()]);
+            }
+            Press::PrevTab => {
+                let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
+                let prev = (at + Page::ALL.len() - 1) % Page::ALL.len();
+                return self.open_page(Page::ALL[prev]);
             }
             Press::TabNumber(n) => {
                 if let Some(&t) = TABS.get(n) {
