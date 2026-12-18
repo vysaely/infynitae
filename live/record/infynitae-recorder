@@ -566,7 +566,11 @@ save_replay_clip() {
     fi
 
     # stream-copy concat (no re-encoding; -map 0 keeps all audio tracks)
-    ffmpeg -loglevel error -y -f concat -safe 0 -i "$CONCAT_LIST" -map 0 -c copy "$OUT_FILE"
+    if ! ffmpeg -loglevel error -y -f concat -safe 0 -i "$CONCAT_LIST" -map 0 -c copy "$OUT_FILE"; then
+        rm -f "$CONCAT_LIST"
+        notify_err "Clip failed" "Could not save the replay clip."
+        return 1
+    fi
     rm -f "$CONCAT_LIST"
 
     notify_toast "Clip saved (${DURATION_STR})" "Saved to ${OUT_FILE##*/}"
@@ -621,6 +625,12 @@ start_recording() {
     )
 
     REC_PID=$(cat "$PID_FILE")
+    sleep 0.2
+    if ! kill -0 -"$REC_PID" 2>/dev/null; then
+        rm -f "$PID_FILE"
+        notify_err "Recording failed" "The recording pipeline exited immediately."
+        return 1
+    fi
     notify_toast "Recording" "Writing to ${OUT_FILE##*/}"
     echo "[infynitae-recorder] Started recording to $OUT_FILE (PID $REC_PID)"
 }

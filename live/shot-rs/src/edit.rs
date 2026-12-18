@@ -428,18 +428,66 @@ impl Editor {
                 typing.text.push_str(&typed);
                 return Ok(Step::Redraw);
             }
-            // a shortcut while typing: Control+Z drops the text, the others keep it first
-            if matches!(sym, Keysym::z | Keysym::Z) {
+            // a shortcut while typing: Control+Z drops the text; Control+BackSpace / Control+U
+            // edit the text in place; Control+S / Control+C commit first; other Ctrl keys are
+            // ignored without abruptly ending text entry.
+            if matches!(
+                sym,
+                Keysym::z | Keysym::Z | Keysym::Cyrillic_ya | Keysym::Cyrillic_YA
+            ) {
                 self.typing = None;
                 return Ok(Step::Redraw);
+            }
+            if sym == Keysym::BackSpace {
+                if let Some(typing) = &mut self.typing {
+                    while typing.text.chars().last().is_some_and(char::is_whitespace) {
+                        typing.text.pop();
+                    }
+                    while typing
+                        .text
+                        .chars()
+                        .last()
+                        .is_some_and(|c| !c.is_whitespace())
+                    {
+                        typing.text.pop();
+                    }
+                }
+                return Ok(Step::Redraw);
+            }
+            if matches!(
+                sym,
+                Keysym::u | Keysym::U | Keysym::Cyrillic_ghe | Keysym::Cyrillic_GHE
+            ) {
+                if let Some(typing) = &mut self.typing {
+                    typing.text.clear();
+                }
+                return Ok(Step::Redraw);
+            }
+            if !matches!(
+                sym,
+                Keysym::s
+                    | Keysym::S
+                    | Keysym::Cyrillic_yeru
+                    | Keysym::Cyrillic_YERU
+                    | Keysym::c
+                    | Keysym::C
+                    | Keysym::Cyrillic_es
+                    | Keysym::Cyrillic_ES
+            ) {
+                return Ok(Step::Nothing);
             }
             self.commit_typing()?;
         }
 
         let hit = if ctrl {
             match sym {
-                Keysym::s | Keysym::S => Hit::Finish(Finish::Save),
-                Keysym::z | Keysym::Z => Hit::Undo,
+                Keysym::s | Keysym::S | Keysym::Cyrillic_yeru | Keysym::Cyrillic_YERU => {
+                    Hit::Finish(Finish::Save)
+                }
+                Keysym::c | Keysym::C | Keysym::Cyrillic_es | Keysym::Cyrillic_ES => {
+                    Hit::Finish(Finish::Copy)
+                }
+                Keysym::z | Keysym::Z | Keysym::Cyrillic_ya | Keysym::Cyrillic_YA => Hit::Undo,
                 _ => return Ok(Step::Nothing),
             }
         } else {
