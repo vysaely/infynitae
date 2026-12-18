@@ -75,6 +75,8 @@ typedef struct {
     struct LockOutput *outputs;
     bool running;
     bool caps_lock;
+    xkb_layout_index_t num_layouts;
+    char layout_name[64];
 
     /* the on-screen keyboard (touchscreens): shown, its layers, the key a finger holds */
     struct wl_touch *touch;
@@ -1085,6 +1087,12 @@ static void draw_scene(cairo_t *cr, LockApp *app, const LockOutput *output, int 
                            !app->editing_user ? "Tab: another user" : app->username[0] ? "Enter: next   Escape: back" : "Enter: next", ax, note_y, false);
     }
 
+    if (app->num_layouts > 1 && app->layout_name[0]) {
+        cairo_set_source_rgb(cr, app->muted_rgb[0], app->muted_rgb[1], app->muted_rgb[2]);
+        draw_text_centered(cr, layout, app->font, PANGO_WEIGHT_NORMAL, 10.5,
+                           app->layout_name, ax, note_y + 20.0, false);
+    }
+
     if (app->osk_visible) osk_draw(cr, layout, app, output, w, h);
     g_object_unref(layout);
 }
@@ -1229,6 +1237,40 @@ static const struct ext_session_lock_v1_listener lock_listener = {
     .finished = lock_finished,
 };
 
+static bool update_layout_name(LockApp *app) {
+    char next[64] = {0};
+    if (app->xkb_keymap && app->xkb_state) {
+        app->num_layouts = xkb_keymap_num_layouts(app->xkb_keymap);
+        if (app->num_layouts > 1) {
+            xkb_layout_index_t idx =
+                xkb_state_serialize_layout(app->xkb_state, XKB_STATE_LAYOUT_EFFECTIVE);
+            const char *name = xkb_keymap_layout_get_name(app->xkb_keymap, idx);
+            if (name && name[0]) {
+                snprintf(next, sizeof(next), "%s", name);
+            }
+        }
+    } else {
+        app->num_layouts = 0;
+    }
+    if (strcmp(app->layout_name, next) != 0) {
+        snprintf(app->layout_name, sizeof(app->layout_name), "%s", next);
+        return true;
+    }
+    return false;
+}
+
+static bool key_matches_latin(LockApp *app, uint32_t keycode, xkb_keysym_t sym,
+                              xkb_keysym_t lower, xkb_keysym_t upper) {
+    if (sym == lower || sym == upper) return true;
+    if (!app->xkb_keymap) return false;
+    const xkb_keysym_t *syms = NULL;
+    int n = xkb_keymap_key_get_syms_by_level(app->xkb_keymap, keycode, 0, 0, &syms);
+    for (int i = 0; i < n; i++) {
+        if (syms[i] == lower || syms[i] == upper) return true;
+    }
+    return false;
+}
+
 static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
                             uint32_t format, int32_t fd, uint32_t size) {
     (void)keyboard;
@@ -1258,6 +1300,9 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 
     if (app->xkb_keymap) {
         app->xkb_state = xkb_state_new(app->xkb_keymap);
+        if (update_layout_name(app)) {
+            damage_all_outputs(app);
+        }
     }
 }
 
@@ -1308,6 +1353,11 @@ static void handle_key_press(LockApp *app, uint32_t keycode, bool is_repeat) {
                 do app->user_len--; while (app->user_len > 0 && ((unsigned char)app->user_buf[app->user_len] & 0xC0) == 0x80);
                 app->user_buf[app->user_len] = '\0';
             }
+        } else if (!is_repeat &&
+                   xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_DEPRESSED) &&
+                   key_matches_latin(app, keycode, sym, XKB_KEY_u, XKB_KEY_U)) {
+            app->user_buf[0] = '\0';
+            app->user_len = 0;
         } else {
             char ub[16] = {0};
             int ul = xkb_state_key_get_utf8(app->xkb_state, keycode, ub, sizeof(ub));
@@ -1353,9 +1403,10 @@ static void handle_key_press(LockApp *app, uint32_t keycode, bool is_repeat) {
         return;
     }
 
-    // Ctrl+U clears line
-    if (!is_repeat && (sym == XKB_KEY_u || sym == XKB_KEY_U) &&
-        xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_DEPRESSED)) {
+    // Ctrl+U clears line (works on non-Latin layouts via layout-0 fallback)
+    if (!is_repeat &&
+        xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_DEPRESSED) &&
+        key_matches_latin(app, keycode, sym, XKB_KEY_u, XKB_KEY_U)) {
         explicit_bzero(app->password, sizeof(app->password));
         app->password_len = 0;
         app->auth_state = AUTH_STATE_IDLE;
@@ -1420,7 +1471,8 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
     xkb_state_update_mask(app->xkb_state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
     bool prev_caps = app->caps_lock;
     app->caps_lock = xkb_state_mod_name_is_active(app->xkb_state, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED);
-    if (app->caps_lock != prev_caps) {
+    bool layout_changed = update_layout_name(app);
+    if (app->caps_lock != prev_caps || layout_changed) {
         damage_all_outputs(app);
     }
 }
