@@ -1426,7 +1426,7 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             }
         };
         let ry = top + n as f64 * ROW_H;
-        if p.hovered(x + 8.0, ry, w - 16.0, ROW_H - 2.0) {
+        if p.hovered(x + 8.0, ry, w - 16.0, ROW_H - 2.0) || state.list_sel == Some(i) {
             draw::fill_round_rect(
                 p.cr,
                 x + 8.0,

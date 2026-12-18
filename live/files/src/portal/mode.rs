@@ -1698,9 +1698,15 @@ impl PickerState {
             }
             Key::Enter => {
                 if self.overwrite.is_some() {
+                    if mods.ctrl {
+                        return self.confirm_overwrite_replace();
+                    }
                     return Vec::new();
                 }
                 self.try_accept()
+            }
+            Key::Char('r' | 'R') if mods.alt && self.overwrite.is_some() => {
+                self.confirm_overwrite_rename_colliding()
             }
             other => {
                 let before = self.save_input.as_str().to_string();
@@ -1788,6 +1794,9 @@ impl PickerState {
             }
             Key::Enter => {
                 if self.overwrite.is_some() {
+                    if mods.ctrl {
+                        return self.confirm_overwrite_replace();
+                    }
                     return Vec::new();
                 }
                 if let Some(c) = self.cursor {
