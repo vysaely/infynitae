@@ -234,7 +234,7 @@ pub fn replay_command(on: bool) -> String {
 pub const SAVE_CLIP_COMMAND: &str =
     "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/launch.sh\" save-replay >/dev/null 2>&1";
 pub const CLIPS_COMMAND: &str =
-    "d=\"${CLIPS_DIR:-$HOME/Videos/Clips}\"; mkdir -p \"$d\"; xdg-open \"$d\" >/dev/null 2>&1";
+    "[ -r \"${INFYNITAE_DIR:-$HOME/infynitae}/live/config.sh\" ] && . \"${INFYNITAE_DIR:-$HOME/infynitae}/live/config.sh\"; d=\"${CLIPS_DIR:-$HOME/Videos/Clips}\"; mkdir -p \"$d\"; xdg-open \"$d\" >/dev/null 2>&1";
 
 pub struct QuickCard {
     /// the switches asked for, in order
