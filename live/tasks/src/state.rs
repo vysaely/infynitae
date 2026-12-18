@@ -346,6 +346,8 @@ pub struct State {
     pub file_keys: Vec<FileEntry>,
     /// the row a search result opened
     pub marked: Option<&'static str>,
+    /// keyboard-selected row on list tabs (`Services`, `Startup`)
+    pub list_sel: Option<usize>,
     /// the text row being typed in, and what is typed
     pub typing: Option<(&'static str, String)>,
     pub open_pick: Option<&'static str>,
@@ -422,6 +424,7 @@ impl State {
             shown: Vec::new(),
             file_keys: Vec::new(),
             marked: None,
+            list_sel: None,
             typing: None,
             open_pick: None,
             waiting: Vec::new(),
@@ -627,6 +630,7 @@ impl State {
         self.scroll = 0;
         self.confirm = None;
         self.marked = None;
+        self.list_sel = None;
         self.typing = None;
         self.open_pick = None;
         match tab {
@@ -1000,9 +1004,68 @@ impl State {
             .collect()
     }
 
+    fn move_list_sel(&mut self, by: isize, page: usize) -> bool {
+        if !matches!(self.tab, Page::Services | Page::Startup) {
+            return false;
+        }
+        let len = self.list_len();
+        if len == 0 {
+            self.list_sel = None;
+            return true;
+        }
+        let next = match self.list_sel {
+            Some(at) => at.saturating_add_signed(by).min(len - 1),
+            None => {
+                if by < 0 {
+                    len - 1
+                } else {
+                    0
+                }
+            }
+        };
+        self.list_sel = Some(next);
+        let vis = page.max(1);
+        if next < self.scroll {
+            self.scroll = next;
+        } else if next >= self.scroll + vis {
+            self.scroll = next + 1 - vis;
+        }
+        true
+    }
+
+    fn activate_list_sel(&self) -> Vec<Effect> {
+        let Some(i) = self.list_sel else {
+            return Vec::new();
+        };
+        match self.tab {
+            Page::Startup => self
+                .startup
+                .as_ref()
+                .filter(|s| i < s.items.len())
+                .map(|_| vec![Effect::Toggle(i)])
+                .unwrap_or_default(),
+            Page::Services => self
+                .services
+                .as_ref()
+                .and_then(|list| list.get(i))
+                .map(|s| {
+                    let verb = if s.running() {
+                        Verb::Stop
+                    } else if s.failed() {
+                        Verb::Restart
+                    } else {
+                        Verb::Start
+                    };
+                    vec![Effect::Service(i, verb)]
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     fn move_selection(&mut self, by: isize, page: usize, procs: &[Proc]) {
         if self.tab != Page::Processes {
-            if self.move_setting(by, page) {
+            if self.move_setting(by, page) || self.move_list_sel(by, page) {
                 return;
             }
             self.scroll_by(by, page);
@@ -1485,6 +1548,14 @@ impl State {
                     .collect();
             }
             Press::Enter if self.marked.is_some() => return self.activate_marked_setting(procs),
+            Press::Enter if self.list_sel.is_some() => return self.activate_list_sel(),
+            Press::Right if self.tab == Page::Services => {
+                if let Some(i) = self.list_sel {
+                    if self.services.as_ref().is_some_and(|list| i < list.len()) {
+                        return vec![Effect::Log(i)];
+                    }
+                }
+            }
             Press::Left if processes && !self.table_on => {
                 if let Some(key) = self.selected.clone() {
                     if self.open.as_ref() == Some(&key) {
