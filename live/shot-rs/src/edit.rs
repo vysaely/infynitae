@@ -730,8 +730,9 @@ impl Editor {
                     (None, Hit::Color(i)) => {
                         let s = SWATCH * ui;
                         let sy = by + (bar_h - s) / 2.0;
+                        let rad = s * 0.5;
                         self.palette[i].set_source_with_alpha(cr, 1.0);
-                        cr.rectangle(x, sy, s, s);
+                        rounded_rect(cr, x, sy, s, s, rad);
                         cr.fill().map_err(|e| format!("cairo fill failed: {e}"))?;
                         // the colour in use is outlined; the others have the edge colour around
                         // them so that a swatch of the card's own colour is seen
@@ -742,7 +743,14 @@ impl Editor {
                         };
                         ring.set_source_with_alpha(cr, 1.0);
                         cr.set_line_width(lw);
-                        cr.rectangle(x - lw / 2.0, sy - lw / 2.0, s + lw, s + lw);
+                        rounded_rect(
+                            cr,
+                            x - lw / 2.0,
+                            sy - lw / 2.0,
+                            s + lw,
+                            s + lw,
+                            rad + lw / 2.0,
+                        );
                         cr.stroke()
                             .map_err(|e| format!("cairo stroke failed: {e}"))?;
                     }
