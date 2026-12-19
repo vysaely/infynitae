@@ -786,11 +786,13 @@ fn draw_places(
             } else {
                 Icon::Folder
             };
-            draw::icon(
+            draw_place_icon(
                 cr,
+                infynitae_ui::icons::place_folder_icon_names(&folder.name, folder.is_home),
                 ic,
-                row_r.x + 8.0,
-                row_r.y + 7.0,
+                row_r.x + 7.0,
+                row_r.y + 6.0,
+                18.0,
                 if active { look.accent_text } else { look.muted },
             );
             draw::text_max(
@@ -836,11 +838,22 @@ fn draw_places(
             } else {
                 Icon::Drive
             };
-            draw::icon(
+            let drive_names: &[&str] = if drive.removable {
+                &[
+                    "drive-removable-media-usb",
+                    "drive-removable-media",
+                    "media-flash",
+                ]
+            } else {
+                &["drive-harddisk", "drive-harddisk-solidstate"]
+            };
+            draw_place_icon(
                 cr,
+                drive_names,
                 ic,
-                row_r.x + 8.0,
-                row_r.y + 7.0,
+                row_r.x + 7.0,
+                row_r.y + 6.0,
+                18.0,
                 if active { look.accent_text } else { look.muted },
             );
 
@@ -900,6 +913,17 @@ fn draw_places(
 
     let content_h = (y - start_y) + 16.0;
     hits.places_max_scroll = (content_h - r.h).max(0.0);
+    let _ = infynitae_ui::controls::draw_scrollbar(
+        cr,
+        r.x + r.w,
+        r.y,
+        r.h,
+        state.places_scroll,
+        hits.places_max_scroll,
+        r.h,
+        look.muted,
+        hover_pos.is_some_and(|(px, py)| r.contains(px, py)),
+    );
     let _ = cr.restore();
 }
 
@@ -1257,13 +1281,23 @@ fn draw_main_area(
                 );
             }
 
-            let ic = entry_icon(entry, &state.mime_db);
-            let ic_col = if is_sel { look.accent_text } else { look.muted };
-            draw::icon(cr, ic, col_name_x, row_r.y + (row_h - 16.0) * 0.5, ic_col);
+            let row_alpha = if entry.is_hidden { 0.68 } else { 1.0 };
+            draw_entry_icon(
+                cr,
+                look,
+                entry,
+                &state.mime_db,
+                col_name_x - 1.0,
+                row_r.y + (row_h - 18.0) * 0.5,
+                18.0,
+                is_sel,
+                row_alpha,
+            );
 
             let text_x = col_name_x + 25.0;
             let text_w = (name_w - 25.0).max(30.0);
-            let name_col = if is_sel { look.accent_text } else { look.text };
+            let name_col =
+                (if is_sel { look.accent_text } else { look.text }).alpha(look.text.3 * row_alpha);
             if let Some(ref sub) = entry.subtitle {
                 draw::text_max(
                     cr,
@@ -1339,6 +1373,17 @@ fn draw_main_area(
         }
     }
 
+    let _ = infynitae_ui::controls::draw_scrollbar(
+        cr,
+        list_r.x + list_r.w,
+        list_r.y,
+        list_r.h,
+        state.list_scroll,
+        hits.list_max_scroll,
+        list_r.h,
+        look.muted,
+        hover_pos.is_some_and(|(px, py)| list_r.contains(px, py)),
+    );
     let _ = cr.restore();
 }
 
@@ -1351,6 +1396,95 @@ pub(crate) fn entry_icon(entry: &FileEntry, mime_db: &crate::mime::MimeDb) -> Ic
         Icon::TextFile
     } else {
         Icon::File
+    }
+}
+
+pub(crate) fn draw_place_icon(
+    cr: &Context,
+    names: &[&str],
+    fallback: Icon,
+    x: f64,
+    y: f64,
+    size: f64,
+    fallback_color: crate::look::Rgba,
+) {
+    if !infynitae_ui::icons::draw_themed_icon(cr, names, x, y, size, 2.0, 1.0) {
+        let off = (size - 16.0) * 0.5;
+        draw::icon(cr, fallback, x + off, y + off, fallback_color);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_entry_icon(
+    cr: &Context,
+    look: &Look,
+    entry: &FileEntry,
+    mime_db: &crate::mime::MimeDb,
+    x: f64,
+    y: f64,
+    size: f64,
+    selected: bool,
+    alpha: f64,
+) {
+    let names =
+        infynitae_ui::icons::entry_icon_names(&entry.mime, &entry.display_name, entry.is_dir);
+    if !infynitae_ui::icons::draw_themed_icon(cr, names, x, y, size, 2.0, alpha) {
+        let ic = entry_icon(entry, mime_db);
+        let ic_col = (if selected {
+            look.accent_text
+        } else {
+            look.muted
+        })
+        .alpha(look.text.3 * alpha);
+        if (size - 16.0).abs() < 0.5 {
+            draw::icon(cr, ic, x, y, ic_col);
+        } else {
+            let _ = cr.save();
+            let scale = (size / 16.0).clamp(1.0, 3.0);
+            cr.translate(x, y);
+            cr.scale(scale, scale);
+            draw::icon(cr, ic, 0.0, 0.0, ic_col);
+            let _ = cr.restore();
+        }
+    }
+    if entry.is_symlink {
+        let badge = (size * 0.34).clamp(8.0, 15.0);
+        let bx = x + size - badge;
+        let by = y + size - badge;
+        draw::fill_round_rect(
+            cr,
+            bx,
+            by,
+            badge,
+            badge,
+            badge * 0.3,
+            look.card.alpha(0.92 * alpha),
+        );
+        draw::stroke_round_rect(
+            cr,
+            bx,
+            by,
+            badge,
+            badge,
+            badge * 0.3,
+            look.edge.alpha(alpha),
+        );
+        // Tiny up-right link arrow inside the badge
+        let pad = badge * 0.28;
+        let x0 = bx + pad;
+        let y0 = by + badge - pad;
+        let x1 = bx + badge - pad;
+        let y1 = by + pad;
+        draw::set(cr, look.accent.alpha(alpha));
+        cr.set_line_width(1.3);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_line_join(cairo::LineJoin::Round);
+        cr.move_to(x0, y0);
+        cr.line_to(x1, y1);
+        cr.move_to(x1 - badge * 0.32, y1);
+        cr.line_to(x1, y1);
+        cr.line_to(x1, y1 + badge * 0.32);
+        let _ = cr.stroke();
     }
 }
 

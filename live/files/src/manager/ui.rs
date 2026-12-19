@@ -13,8 +13,8 @@ use crate::manager::state::{
     ManagerPlaceTarget, ManagerState, PaneId, PaneLocation, PaneState, ViewMode,
 };
 use crate::ui::{
-    draw_button, draw_icon_button, draw_place_heading, draw_place_row_bg, draw_preview_content,
-    draw_text_input_inner, entry_icon, ButtonStyle, CursorKind, Rect,
+    draw_button, draw_entry_icon, draw_icon_button, draw_place_heading, draw_place_icon,
+    draw_place_row_bg, draw_preview_content, draw_text_input_inner, ButtonStyle, CursorKind, Rect,
 };
 use cairo::Context;
 use std::path::PathBuf;
@@ -120,7 +120,7 @@ pub fn compute_grid_metrics(area_w: f64) -> GridMetrics {
     let pad = 10.0;
     let gap = 8.0;
     let min_tile_w = 112.0;
-    let tile_h = 124.0;
+    let tile_h = 132.0;
     let usable = (area_w - pad * 2.0).max(min_tile_w);
     let cols = (((usable + gap) / (min_tile_w + gap)).floor() as usize).max(1);
     let tile_w = ((usable - gap * (cols.saturating_sub(1)) as f64) / cols as f64)
@@ -894,11 +894,13 @@ fn draw_places(
             } else {
                 Icon::Folder
             };
-            draw::icon(
+            draw_place_icon(
                 cr,
+                infynitae_ui::icons::place_folder_icon_names(&folder.name, folder.is_home),
                 ic,
-                row_r.x + 8.0,
-                row_r.y + 7.0,
+                row_r.x + 7.0,
+                row_r.y + 6.0,
+                18.0,
                 if active { look.accent_text } else { look.muted },
             );
             draw::text_max(
@@ -933,11 +935,13 @@ fn draw_places(
         let kbd = state.focus == ManagerFocus::Places && state.place_cursor == item_idx;
         let hov = hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && r.contains(px, py));
         draw_place_row_bg(cr, look, row_r, active, hov, kbd);
-        draw::icon(
+        draw_place_icon(
             cr,
+            &["user-trash", "user-trash-full"],
             Icon::Trash,
-            row_r.x + 8.0,
-            row_r.y + 7.0,
+            row_r.x + 7.0,
+            row_r.y + 6.0,
+            18.0,
             if active { look.accent_text } else { look.muted },
         );
         draw::text_max(
@@ -987,11 +991,22 @@ fn draw_places(
             } else {
                 Icon::Drive
             };
-            draw::icon(
+            let drive_names: &[&str] = if drive.removable {
+                &[
+                    "drive-removable-media-usb",
+                    "drive-removable-media",
+                    "media-flash",
+                ]
+            } else {
+                &["drive-harddisk", "drive-harddisk-solidstate"]
+            };
+            draw_place_icon(
                 cr,
+                drive_names,
                 ic,
-                row_r.x + 8.0,
-                row_r.y + 7.0,
+                row_r.x + 7.0,
+                row_r.y + 6.0,
+                18.0,
                 if active { look.accent_text } else { look.muted },
             );
 
@@ -1070,6 +1085,17 @@ fn draw_places(
 
     let content_h = (y - start_y) + 16.0;
     hits.places_max_scroll = (content_h - r.h).max(0.0);
+    let _ = infynitae_ui::controls::draw_scrollbar(
+        cr,
+        r.x + r.w,
+        r.y,
+        r.h,
+        state.places_scroll,
+        hits.places_max_scroll,
+        r.h,
+        look.muted,
+        hover_pos.is_some_and(|(px, py)| r.contains(px, py)),
+    );
     let _ = cr.restore();
 }
 
@@ -1890,7 +1916,10 @@ fn draw_pane(
             let hov = hover_pos
                 .is_some_and(|(px, py)| tile_r.contains(px, py) && list_r.contains(px, py));
             let dimmed = state.is_cut_path(&entry.path);
-            let row_alpha = if dimmed { 0.48 } else { 1.0 };
+            let mut row_alpha = if dimmed { 0.48 } else { 1.0 };
+            if entry.is_hidden {
+                row_alpha *= 0.68;
+            }
 
             if is_sel {
                 draw::fill_round_rect(
@@ -1979,25 +2008,30 @@ fn draw_pane(
             }
 
             if !drew_thumb {
-                let ic = entry_icon(entry, &state.mime_db);
-                let ic_col = (if is_sel { look.accent_text } else { look.muted })
-                    .alpha(look.text.3 * row_alpha);
-                let _ = cr.save();
-                let cx = thumb_box_x + thumb_box_w * 0.5;
-                let cy = thumb_box_y + thumb_box_h * 0.5;
-                cr.translate(cx - 16.0, cy - 16.0);
-                cr.scale(2.0, 2.0);
-                draw::icon(cr, ic, 0.0, 0.0, ic_col);
-                let _ = cr.restore();
+                let icon_size = 48.0;
+                let cx = thumb_box_x + (thumb_box_w - icon_size) * 0.5;
+                let cy = thumb_box_y + (thumb_box_h - icon_size) * 0.5;
+                draw_entry_icon(
+                    cr,
+                    look,
+                    entry,
+                    &state.mime_db,
+                    cx,
+                    cy,
+                    icon_size,
+                    is_sel,
+                    row_alpha,
+                );
             }
 
             let name_col =
                 (if is_sel { look.accent_text } else { look.text }).alpha(look.text.3 * row_alpha);
-            draw::text_max(
+            infynitae_ui::draw::text_center_wrap_lines(
                 cr,
-                tile_r.x + 8.0,
-                tile_r.y + 92.0,
-                (tile_r.w - 16.0).max(20.0),
+                tile_r.x + 6.0,
+                tile_r.y + 88.0,
+                (tile_r.w - 12.0).max(20.0),
+                2,
                 &Text {
                     size: SIZE_SMALL,
                     bold: is_sel,
@@ -2033,7 +2067,10 @@ fn draw_pane(
             let hov =
                 hover_pos.is_some_and(|(px, py)| row_r.contains(px, py) && list_r.contains(px, py));
             let dimmed = state.is_cut_path(&entry.path);
-            let row_alpha = if dimmed { 0.48 } else { 1.0 };
+            let mut row_alpha = if dimmed { 0.48 } else { 1.0 };
+            if entry.is_hidden {
+                row_alpha *= 0.68;
+            }
 
             if is_sel {
                 draw::fill_round_rect(
@@ -2068,10 +2105,17 @@ fn draw_pane(
                 );
             }
 
-            let ic = entry_icon(entry, &state.mime_db);
-            let ic_col =
-                (if is_sel { look.accent_text } else { look.muted }).alpha(look.text.3 * row_alpha);
-            draw::icon(cr, ic, col_name_x, row_r.y + (row_h - 16.0) * 0.5, ic_col);
+            draw_entry_icon(
+                cr,
+                look,
+                entry,
+                &state.mime_db,
+                col_name_x - 1.0,
+                row_r.y + (row_h - 20.0) * 0.5,
+                20.0,
+                is_sel,
+                row_alpha,
+            );
 
             let text_x = col_name_x + 25.0;
             let text_w = (name_w - 25.0).max(30.0);
@@ -2154,6 +2198,17 @@ fn draw_pane(
         }
     }
 
+    let _ = infynitae_ui::controls::draw_scrollbar(
+        cr,
+        list_r.x + list_r.w,
+        list_r.y,
+        list_r.h,
+        pane.list_scroll,
+        max_scroll,
+        list_r.h,
+        look.muted,
+        hover_pos.is_some_and(|(px, py)| list_r.contains(px, py)),
+    );
     let _ = cr.restore();
 
     match pane_id {

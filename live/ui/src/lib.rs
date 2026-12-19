@@ -4,5 +4,6 @@
 
 pub mod controls;
 pub mod draw;
+pub mod icons;
 pub mod look;
 pub mod search;

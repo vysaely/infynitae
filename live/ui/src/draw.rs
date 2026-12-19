@@ -293,6 +293,22 @@ pub fn text_wrapped_clipped(
     let _ = cr.restore();
 }
 
+/// Draws centered, wrapped text limited to `max_lines` lines with trailing ellipsis.
+pub fn text_center_wrap_lines(cr: &Context, x: f64, y: f64, w: f64, max_lines: i32, t: &Text) {
+    let l = pangocairo::functions::create_layout(cr);
+    with_font_desc(t.size, t.bold, |fd| l.set_font_description(Some(fd)));
+    l.set_width((w.max(1.0) * pango::SCALE as f64) as i32);
+    l.set_wrap(pango::WrapMode::WordChar);
+    l.set_alignment(pango::Alignment::Center);
+    l.set_height(-max_lines.max(1));
+    l.set_ellipsize(pango::EllipsizeMode::End);
+    l.set_text(t.text);
+    set(cr, t.color);
+    cr.move_to(x.round(), y.round());
+    pangocairo::functions::show_layout(cr, &l);
+    cr.new_path();
+}
+
 /// Measures the x offset of byte index `byte_idx` inside a single-line string in the current font.
 pub fn text_index_x(cr: &Context, size: f64, s: &str, byte_idx: usize) -> f64 {
     let clamped = byte_idx.min(s.len());
