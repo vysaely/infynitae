@@ -67,7 +67,7 @@ pub const TABLE: &[Setting] = &[
         "With Latency off: how late in a refresh a frame waits for the next",
         Control::Slide {
             min: 0.0,
-            max: 100.0,
+            max: 90.0,
             step: 1.0,
             unit: " %",
         },
