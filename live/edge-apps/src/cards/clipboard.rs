@@ -524,6 +524,7 @@ impl Card for HistoryCard {
 }
 
 fn draw_item_icon(cr: &cairo::Context, kind: ClipKind, pinned: bool, x: f64, y: f64, color: Rgba) {
+    cr.new_path();
     cr.set_line_width(1.6);
     cr.set_line_cap(cairo::LineCap::Round);
     cr.set_line_join(cairo::LineJoin::Round);

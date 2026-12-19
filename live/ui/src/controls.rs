@@ -70,3 +70,42 @@ pub fn draw_slider(
     draw::set(cr, knob_color);
     let _ = cr.fill();
 }
+
+/// Slim vertical pill scrollbar thumb drawn along the right edge of a scrollable viewport.
+/// Returns `Some((thumb_y, thumb_h))` when scrollable (`max_scroll > 0.5`), or `None` if the
+/// entire content fits without scrolling.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_scrollbar(
+    cr: &Context,
+    right_edge_x: f64,
+    track_y: f64,
+    track_h: f64,
+    scroll: f64,
+    max_scroll: f64,
+    view_h: f64,
+    thumb_color: Rgba,
+    active: bool,
+) -> Option<(f64, f64)> {
+    if max_scroll <= 0.5 || track_h <= 8.0 || view_h <= 0.0 {
+        return None;
+    }
+    let pad = 3.0;
+    let usable_h = (track_h - pad * 2.0).max(8.0);
+    let total_h = view_h + max_scroll;
+    let thumb_h = ((view_h / total_h) * usable_h).clamp(24.0, usable_h);
+    let frac = (scroll / max_scroll).clamp(0.0, 1.0);
+    let thumb_y = track_y + pad + frac * (usable_h - thumb_h);
+    let width = if active { 6.0 } else { 4.0 };
+    let thumb_x = right_edge_x - width - 2.0;
+    let alpha = if active { 0.62 } else { 0.34 };
+    draw::fill_round_rect(
+        cr,
+        thumb_x,
+        thumb_y,
+        width,
+        thumb_h,
+        width * 0.5,
+        thumb_color.alpha(thumb_color.3 * alpha),
+    );
+    Some((thumb_y, thumb_h))
+}

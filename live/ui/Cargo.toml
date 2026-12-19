@@ -8,7 +8,7 @@ publish = false
 description = "Shared theme tokens, Cairo/Pango drawing primitives, controls, and layout-aware search for Infynitae UI apps"
 
 [dependencies]
-cairo-rs = "0.22"
+cairo-rs = { version = "0.22", features = ["png"] }
 libc = "0.2"
 pango = "0.22"
 pangocairo = "0.22"
