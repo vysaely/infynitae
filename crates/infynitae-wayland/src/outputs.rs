@@ -519,8 +519,34 @@ impl WaylandState {
         if t.parent().is_some() {
             return None;
         }
+        let (min_size, max_size) =
+            smithay::wayland::compositor::with_states(t.wl_surface(), |states| {
+                let mut guard = states
+                    .cached_state
+                    .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+                let cur = guard.current();
+                (cur.min_size, cur.max_size)
+            });
+        // Fixed-size dialogs/updaters (e.g. Steam updater) must never be stretched to a
+        // remembered main-window size.
+        if max_size.w > 0 && max_size.h > 0 && min_size == max_size {
+            return None;
+        }
         let (_, app_id) = self.toplevel_title_app_id(id);
-        self.app_sizes.get(&app_id, self.window_room())
+        let (mut rw, mut rh) = self.app_sizes.get(&app_id, self.window_room())?;
+        if max_size.w > 0 {
+            rw = rw.min(max_size.w);
+        }
+        if max_size.h > 0 {
+            rh = rh.min(max_size.h);
+        }
+        if min_size.w > 0 {
+            rw = rw.max(min_size.w);
+        }
+        if min_size.h > 0 {
+            rh = rh.max(min_size.h);
+        }
+        Some((rw, rh))
     }
 
     /// Saves a normal mapped window's current geometry size under its `app_id`.
@@ -539,6 +565,17 @@ impl WaylandState {
             return;
         };
         if t.parent().is_some() {
+            return;
+        }
+        let (min_size, max_size) =
+            smithay::wayland::compositor::with_states(t.wl_surface(), |states| {
+                let mut guard = states
+                    .cached_state
+                    .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+                let cur = guard.current();
+                (cur.min_size, cur.max_size)
+            });
+        if max_size.w > 0 && max_size.h > 0 && min_size == max_size {
             return;
         }
         let geom = w.geometry().size;

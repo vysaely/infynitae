@@ -1224,12 +1224,12 @@ fn arrange_packs_the_named_windows_cluster() {
     );
     assert_eq!(ok.get("ok"), Some(&Value::Bool(true)));
     // both over the middle, so neither has a side to keep: A, first in the cluster, stays and
-    // B goes to the nearest free spot, 12 px above it
+    // B goes to the nearest free spot, flush above it
     assert_eq!(at(&core, a), Some(a_at));
     assert_eq!(
         at(&core, b),
-        Some((a_at.0, a_at.1 - 312)),
-        "B above A, 12 px apart"
+        Some((a_at.0, a_at.1 - 300)),
+        "B flush above A"
     );
 }
 

@@ -90,12 +90,12 @@ pub(crate) fn reading_order(rects: &[Cell]) -> Vec<usize> {
     order
 }
 
-/// Whether `a` and `b` are `GAP` apart at least, on one axis or the other.
-pub(crate) fn apart(a: Cell, b: Cell) -> bool {
-    a.x + a.w + GAP <= b.x
-        || b.x + b.w + GAP <= a.x
-        || a.y + a.h + GAP <= b.y
-        || b.y + b.h + GAP <= a.y
+/// Whether `a` and `b` are `gap` apart at least, on one axis or the other.
+pub(crate) fn apart_by(a: Cell, b: Cell, gap: i64) -> bool {
+    a.x + a.w + gap <= b.x
+        || b.x + b.w + gap <= a.x
+        || a.y + a.h + gap <= b.y
+        || b.y + b.h + gap <= a.y
 }
 
 /// Where a span `[start, start + len)` lies against the line at `line2 / 2`: wholly before it
@@ -140,10 +140,8 @@ pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
     for &i in rest {
         let old = rects[i];
         let side = (against(old.x, old.w, lx), against(old.y, old.h, ly));
-        // The nearest spot lies at the staying centre or on an edge of the space the placed
-        // rects and the side lines leave free, so these coordinates hold it: centred on that
-        // centre (rounded down and up), against its line on either side, `GAP` beside each
-        // placed rect.
+        // The nearest spot lies at the staying centre, on any placed neighbour's centre, or
+        // flush edge-to-edge against any placed rect.
         let along = |line2: i64, size: i64, axis: fn(&Cell) -> (i64, i64)| {
             let mut at = vec![
                 (line2 - size).div_euclid(2),
@@ -151,12 +149,15 @@ pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
                 line2.div_euclid(2) - size,
                 (line2 + 1).div_euclid(2),
             ];
-            at.extend(
-                placed
-                    .iter()
-                    .map(axis)
-                    .flat_map(|(p, len)| [p + len + GAP, p - GAP - size]),
-            );
+            at.extend(placed.iter().map(axis).flat_map(|(p, len)| {
+                let p_mid2 = 2 * p + len;
+                [
+                    p + len,
+                    p - size,
+                    (p_mid2 - size).div_euclid(2),
+                    (p_mid2 - size + 1).div_euclid(2),
+                ]
+            }));
             at
         };
         let xs = along(lx, old.w, |p| (p.x, p.w));
@@ -165,7 +166,7 @@ pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
         cells[i] = xs
             .iter()
             .flat_map(|&x| ys.iter().map(move |&y| Cell { x, y, ..old }))
-            .filter(|&c| placed.iter().all(|&p| apart(c, p)))
+            .filter(|&c| placed.iter().all(|&p| apart_by(c, p, 0)))
             .min_by_key(|c| {
                 let kept = (against(c.x, c.w, lx), against(c.y, c.h, ly)) == side;
                 let near = dist(centre(c), (lx, ly));
@@ -466,13 +467,6 @@ mod tests {
         Cell { x, y, w, h }
     }
 
-    fn all_apart(cells: &[Cell]) -> bool {
-        cells
-            .iter()
-            .enumerate()
-            .all(|(i, &a)| cells[i + 1..].iter().all(|&b| apart(a, b)))
-    }
-
     /// Rows from the top, left to right in a row; a window a little lower is in the same row.
     #[test]
     fn reading_order_is_rows_then_left_to_right() {
@@ -485,8 +479,8 @@ mod tests {
         assert_eq!(reading_order(&rects), vec![1, 3, 0, 2]);
     }
 
-    /// A row with gaps: the middle window stays, the others close up 12 px from it and stay
-    /// beside it, though the spots above and below it are nearer its centre.
+    /// A row with gaps: the middle window stays, the others snap flush edge-to-edge beside it
+    /// with aligned centres, though spots above and below it are nearer its centre.
     #[test]
     fn magnet_closes_a_row_and_keeps_its_sides() {
         let rects = [
@@ -497,15 +491,15 @@ mod tests {
         assert_eq!(
             magnet(&rects).unwrap(),
             vec![
-                cell(188, 0, 400, 300),
+                cell(200, 0, 400, 300),
                 cell(600, 0, 400, 300),
-                cell(1012, 0, 400, 300),
+                cell(1000, 0, 400, 300),
             ]
         );
     }
 
     /// Four windows at the corners of a square with the middle empty: the first in reading order
-    /// stays, the others gather 2 x 2 around it.
+    /// stays, the others gather flush 2 x 2 around it.
     #[test]
     fn magnet_gathers_corners_into_a_square() {
         let rects = [
@@ -518,16 +512,16 @@ mod tests {
             magnet(&rects).unwrap(),
             vec![
                 cell(0, 0, 400, 300),
-                cell(412, 0, 400, 300),
-                cell(0, 312, 400, 300),
-                cell(412, 312, 400, 300),
+                cell(400, 0, 400, 300),
+                cell(0, 300, 400, 300),
+                cell(400, 300, 400, 300),
             ]
         );
     }
 
     /// A tall window (nearest the middle) stays; the short one at its top right slides down to
-    /// its centre line, and the small window from far right fills the pocket under it, beside
-    /// the tall one.
+    /// its centre line flush edge-to-edge, and the small window from far right fills the pocket
+    /// under it, flush beside the tall one.
     #[test]
     fn magnet_fills_a_pocket_a_small_window_fits() {
         let rects = [
@@ -541,12 +535,17 @@ mod tests {
             cells,
             vec![
                 cell(0, 0, 400, 800),
-                cell(412, 20, 300, 380),
-                cell(-312, 0, 300, 800),
-                cell(412, 412, 250, 300),
+                cell(400, 20, 300, 380),
+                cell(-300, 0, 300, 800),
+                cell(400, 400, 250, 300),
             ]
         );
-        assert!(all_apart(&cells));
+        assert!(
+            cells
+                .iter()
+                .enumerate()
+                .all(|(i, &a)| cells[i + 1..].iter().all(|&b| apart_by(a, b, 0)))
+        );
         assert_eq!(magnet(&rects[..1]).unwrap(), rects[..1]);
         assert_eq!(magnet(&[]), None);
     }
@@ -620,12 +619,12 @@ mod tests {
         let before: Vec<_> = [top, mini, full].map(|e| anchor(&d.c, e)).to_vec();
         let mut fx = Vec::new();
         assert!(d.c.arrange_cluster(q, ClusterLayout::Magnet, None, &mut fx));
-        // Q, nearest the middle, stays; P 12 px right of it, level with its centre
+        // Q, nearest the middle, stays; P flush right of it, level with its centre
         assert_eq!(anchor(&d.c, q), (-500, 0));
-        assert_eq!(anchor(&d.c, p), (-500 + 812, 100));
+        assert_eq!(anchor(&d.c, p), (-500 + 800, 100));
         assert_eq!(
             anchor(&d.c, dialog),
-            (600 - 88, 150 + 100),
+            (600 - 100, 150 + 100),
             "the dialog moved with P"
         );
         let after: Vec<_> = [top, mini, full].map(|e| anchor(&d.c, e)).to_vec();
@@ -643,8 +642,8 @@ mod tests {
             .unwrap();
         assert!(d.c.arrange_cluster(dialog, ClusterLayout::Magnet, None, &mut fx));
         assert_eq!(anchor(&d.c, q), (-500, 0));
-        assert_eq!(anchor(&d.c, p), (312, 100));
-        assert_eq!(anchor(&d.c, dialog), (700 - 188, 100 + 150));
+        assert_eq!(anchor(&d.c, p), (300, 100));
+        assert_eq!(anchor(&d.c, dialog), (700 - 200, 100 + 150));
         for e in [p, q, dialog] {
             assert_eq!(asked(&fx, e), None, "no window is asked for another size");
         }
@@ -666,9 +665,9 @@ mod tests {
         assert_eq!(anchor(&d.c, b), (-700, -450));
         d.c.set_focus(&mut d.i, Some(b)).unwrap();
         d.c.shell_command(&mut d.s, cmd).unwrap();
-        // B, nearer the middle, stays; A 12 px left of it, level with its centre
+        // B, nearer the middle, stays; A flush left of it, level with its centre
         assert_eq!(anchor(&d.c, b), (-700, -450));
-        assert_eq!(anchor(&d.c, a), (-700 - 412, -400));
+        assert_eq!(anchor(&d.c, a), (-700 - 400, -400));
     }
 
     /// By app (owner, 2026-11-22): sizes kept, nothing asked to resize, one row per app.

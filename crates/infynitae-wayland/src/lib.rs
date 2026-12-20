@@ -1538,7 +1538,7 @@ impl WaylandState {
                                 zoom_feel = infynitae_core::navigation::ZoomFeel::parse(val);
                             }
                             "SCREENCOPY_CURSOR" => {
-                                let hide = !parse_bool(val).unwrap_or(true);
+                                let hide = !parse_bool(val).unwrap_or(false);
                                 self.screencopy.set_hide_cursor(hide);
                             }
                             "MAX_APP_SCALE" => {
