@@ -8,7 +8,7 @@ use crate::added;
 use crate::fs_list::{
     entry_from_recent, format_size, shorten_home, sort_entries, FileEntry, SortColumn, SortOrder,
 };
-use crate::manager::drives::{load_system_drives, DriveActionResult};
+use crate::manager::drives::DriveActionResult;
 use crate::manager::ipc::IpcRequest;
 use crate::manager::launch::ClipboardMode;
 use crate::manager::ops::{
@@ -678,8 +678,7 @@ impl ManagerState {
         select_path: Option<PathBuf>,
     ) -> (Self, Vec<ManagerEffect>) {
         let home = home_dir();
-        let mut places = Places::load_system();
-        places.drives = load_system_drives();
+        let places = Places::load_system();
         let mime_db = Arc::new(MimeDb::load_system());
         let recent = load_recent_files();
         let start = initial_dir
