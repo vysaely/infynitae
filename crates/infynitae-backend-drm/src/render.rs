@@ -284,6 +284,10 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
 
         turn.mark("frame schedule");
         any_rendered = true;
+        // Commits timed up to the refresh this frame reaches (and zoom/glide ticks) must apply
+        // before waking damage-waiting captures so OBS/Discord/RustDesk/recorder never lag 1 frame.
+        data.state.apply_timed_commits_for(id, glide_at);
+        data.state.zoom_tick(id, glide_at);
         // Now that this screen is actually rendering a frame, wake any damage-waiting captures.
         serve_captures(
             &mut data.state,
@@ -301,9 +305,6 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             clear,
             true,
         );
-        // commits timed up to the refresh this frame reaches go into it
-        data.state.apply_timed_commits_for(id, glide_at);
-        data.state.zoom_tick(id, glide_at);
         if locked {
             data.state.set_fitted_window(id, None);
         }
