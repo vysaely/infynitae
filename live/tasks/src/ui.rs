@@ -292,30 +292,125 @@ impl Paint<'_> {
         w
     }
 
+    /// A bordered pill action button (`primary` fills with chosen_fill; otherwise subtle edge).
+    fn pill_button(
+        &mut self,
+        x: f64,
+        y: f64,
+        side: Side,
+        word: Word,
+        hit: Hit,
+        primary: bool,
+    ) -> f64 {
+        let t = Text {
+            size: SIZE_BODY,
+            bold: word.bold,
+            color: word.color,
+            text: word.text,
+        };
+        let w = draw::measure(self.cr, &t).0;
+        let left = match side {
+            Side::Left => x,
+            Side::Right => x - w,
+        };
+        let (bx, by, bw, bh) = (left - 10.0, y - 5.0, w + 20.0, 28.0);
+        let hovered = self.hovered(bx, by, bw, bh);
+        let fill = if hovered {
+            self.look.hover_fill()
+        } else if primary {
+            self.look.chosen_fill()
+        } else {
+            self.look.box_fill()
+        };
+        draw::fill_round_rect(self.cr, bx, by, bw, bh, self.look.small_radius, fill);
+        let edge = if primary {
+            let a = self.look.accent;
+            Rgba(a.0, a.1, a.2, 0.45)
+        } else {
+            self.look.edge
+        };
+        draw::stroke_round_rect(self.cr, bx, by, bw, bh, self.look.small_radius, edge);
+        draw::text(self.cr, left, y, &t);
+        self.hits.add(bx, by, bw, bh, hit);
+        w + 20.0
+    }
+
+    /// Small downward sort indicator drawn in Cairo (no unicode glyph reliance).
+    fn sort_chevron(&self, x: f64, y: f64, color: Rgba) {
+        self.cr.new_path();
+        self.cr.move_to(x, y);
+        self.cr.line_to(x + 6.0, y);
+        self.cr.line_to(x + 3.0, y + 4.0);
+        self.cr.close_path();
+        draw::set(self.cr, color);
+        let _ = self.cr.fill();
+    }
+
     /// The last minute of a line, newest at the right, `top` at the card's top.
     fn chart(&self, x: f64, y: f64, w: f64, h: f64, series: &Series, top: f32) {
-        draw::hline(self.cr, x, y + h, w, self.look.track);
+        let tr = self.look.track;
+        let well = Rgba(tr.0, tr.1, tr.2, (tr.3 * 0.35).min(0.25));
+        draw::fill_round_rect(self.cr, x, y, w, h, self.look.small_radius, well);
+        let mid_line = Rgba(tr.0, tr.1, tr.2, (tr.3 * 0.65).min(0.45));
+        draw::hline(self.cr, x + 2.0, y + h * 0.5, (w - 4.0).max(0.0), mid_line);
+        draw::hline(self.cr, x, y + h, w, tr);
+
         let n = series.values().count();
         let step = w / (LINE - 1) as f64;
-        let mut pen = false;
-        self.cr.new_path();
+        let mut segments: Vec<Vec<(f64, f64)>> = Vec::new();
+        let mut cur: Vec<(f64, f64)> = Vec::new();
         for (i, v) in series.values().enumerate() {
             let Some(v) = v else {
-                pen = false;
+                if !cur.is_empty() {
+                    segments.push(std::mem::take(&mut cur));
+                }
                 continue;
             };
             let px = x + w - (n - 1 - i) as f64 * step;
-            let py = y + h - 1.0 - f64::from(v / top.max(f32::EPSILON)).clamp(0.0, 1.0) * (h - 2.0);
-            if pen {
-                self.cr.line_to(px, py);
-            } else {
-                self.cr.move_to(px, py);
-            }
-            pen = true;
+            let py = y + h - 2.0 - f64::from(v / top.max(f32::EPSILON)).clamp(0.0, 1.0) * (h - 4.0);
+            cur.push((px, py));
         }
-        draw::set(self.cr, self.look.accent);
-        self.cr.set_line_width(1.5);
-        let _ = self.cr.stroke();
+        if !cur.is_empty() {
+            segments.push(cur);
+        }
+
+        let acc = self.look.accent;
+        let grad = cairo::LinearGradient::new(x, y, x, y + h);
+        grad.add_color_stop_rgba(0.0, acc.0, acc.1, acc.2, 0.24);
+        grad.add_color_stop_rgba(1.0, acc.0, acc.1, acc.2, 0.02);
+
+        for seg in &segments {
+            if seg.len() >= 2 {
+                self.cr.new_path();
+                self.cr.move_to(seg[0].0, y + h);
+                for &(px, py) in seg {
+                    self.cr.line_to(px, py);
+                }
+                self.cr.line_to(seg[seg.len() - 1].0, y + h);
+                self.cr.close_path();
+                let _ = self.cr.set_source(&grad);
+                let _ = self.cr.fill();
+            }
+            self.cr.new_path();
+            for (idx, &(px, py)) in seg.iter().enumerate() {
+                if idx == 0 {
+                    self.cr.move_to(px, py);
+                } else {
+                    self.cr.line_to(px, py);
+                }
+            }
+            draw::set(self.cr, acc);
+            self.cr.set_line_width(2.0);
+            self.cr.set_line_join(cairo::LineJoin::Round);
+            self.cr.set_line_cap(cairo::LineCap::Round);
+            let _ = self.cr.stroke();
+        }
+        if let Some(&(lx, ly)) = segments.last().and_then(|s| s.last()) {
+            self.cr.new_path();
+            self.cr.arc(lx, ly, 3.0, 0.0, std::f64::consts::TAU);
+            draw::set(self.cr, acc);
+            let _ = self.cr.fill();
+        }
     }
 }
 
@@ -391,6 +486,7 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
     } else {
         look.accent
     };
+    draw::fill_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, look.box_fill());
     draw::stroke_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, edge);
     draw::search_icon(p.cr, PAD + 17.0, sy + 14.0, 4.5, look.muted);
     let (shown, color) = if state.search.is_empty() {
@@ -402,7 +498,11 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
     p.hits.add(PAD, sy, NAV_W, sh, Hit::Search);
     let mut y = sy + sh + 10.0;
     for (heading, task) in [("Tasks", true), ("Settings", false)] {
-        p.text(PAD + 12.0, y + 12.0, NAV_W, SIZE_SMALL, look.muted, heading);
+        if !task {
+            draw::hline(p.cr, PAD + 10.0, y + 3.0, NAV_W - 20.0, look.edge);
+            y += 6.0;
+        }
+        p.bold(PAD + 12.0, y + 12.0, NAV_W, SIZE_SMALL, look.muted, heading);
         y += LINE_H;
         for tab in Page::ALL.into_iter().filter(|t| t.is_task() == task) {
             let on = state.tab == tab && state.search.is_empty();
@@ -413,6 +513,9 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                     look.hover_fill()
                 };
                 draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.small_radius, fill);
+            }
+            if on {
+                draw::fill_round_rect(p.cr, PAD, y + 6.0, 3.0, LINE_H - 12.0, 1.5, look.accent);
             }
             let color = if on { look.accent_text } else { look.text };
             let tab_icons: &[&str] = match tab.title() {
@@ -556,14 +659,31 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         headers.push((Column::Gpu, gpu_x, gpu_w, "GPU"));
     }
     for (column, hx, hw, word) in headers {
-        let color = if state.sort == column || p.hovered(hx, head_y - 4.0, hw, 22.0) {
+        let active = state.sort == column;
+        let color = if active {
+            look.accent_text
+        } else if p.hovered(hx, head_y - 4.0, hw, 22.0) {
             look.text
         } else {
             look.muted
         };
-        p.text(hx, head_y, hw, SIZE_SMALL, color, word);
+        let used_w = if active {
+            p.bold(hx, head_y, hw - 10.0, SIZE_SMALL, color, word)
+        } else {
+            p.text(hx, head_y, hw, SIZE_SMALL, color, word)
+        };
+        if active {
+            p.sort_chevron(hx + used_w + 5.0, head_y + 5.0, look.accent);
+        }
         p.hits.add(hx, head_y - 4.0, hw, 22.0, Hit::Sort(column));
     }
+    draw::hline(
+        p.cr,
+        x + INSET_X,
+        head_y + 18.0,
+        w - 2.0 * INSET_X,
+        look.edge,
+    );
 
     let top = head_y + 22.0;
     p.hits.page = (((y + h - 8.0 - top) / ROW_H).floor().max(1.0)) as usize;
@@ -587,7 +707,11 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
                     Kind::App => "Apps",
                     Kind::Background => "Background",
                 };
-                p.text(name_x, ry + 20.0, w, SIZE_SMALL, look.muted, word);
+                let used_w = p.bold(name_x, ry + 18.0, w, SIZE_SMALL, look.muted, word);
+                let line_x = name_x + used_w + 10.0;
+                if right > line_x + 12.0 {
+                    draw::hline(p.cr, line_x, ry + 25.0, right - line_x, look.edge);
+                }
                 continue;
             }
             Row::Group(i) => *i,
@@ -793,14 +917,38 @@ fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
         cx += detail_width(d) + gap;
     }
     for &(d, hx, hw) in &columns {
-        let color = if state.table_sort == d || p.hovered(hx, head_y - 4.0, hw, 22.0) {
+        let active = state.table_sort == d;
+        let color = if active {
+            look.accent_text
+        } else if p.hovered(hx, head_y - 4.0, hw, 22.0) {
             look.text
         } else {
             look.muted
         };
-        p.text(hx, head_y, hw, SIZE_SMALL, color, d.title());
+        let used_w = if active {
+            p.bold(
+                hx,
+                head_y,
+                (hw - 10.0).max(8.0),
+                SIZE_SMALL,
+                color,
+                d.title(),
+            )
+        } else {
+            p.text(hx, head_y, hw, SIZE_SMALL, color, d.title())
+        };
+        if active {
+            p.sort_chevron(hx + used_w + 5.0, head_y + 5.0, look.accent);
+        }
         p.hits.add(hx, head_y - 4.0, hw, 22.0, Hit::SortTable(d));
     }
+    draw::hline(
+        p.cr,
+        x + INSET_X,
+        head_y + 18.0,
+        w - 2.0 * INSET_X,
+        look.edge,
+    );
     let top = head_y + 22.0;
     p.hits.page = (((y + h - 8.0 - top) / TABLE_ROW_H).floor().max(1.0)) as usize;
     if state.table.is_empty() {
@@ -830,6 +978,21 @@ fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
             let v = detail_value(d, pr, facts.passwd);
             p.text(cx, ry + 4.0, cw, SIZE_SMALL, color, &v);
         }
+    }
+    if state.table.len() > p.hits.page && p.hits.page > 0 {
+        let view_h = p.hits.page as f64 * TABLE_ROW_H;
+        let max_scroll = (state.table.len() - p.hits.page) as f64 * TABLE_ROW_H;
+        let _ = infynitae_ui::controls::draw_scrollbar(
+            p.cr,
+            x + w,
+            top,
+            view_h,
+            state.scroll as f64 * TABLE_ROW_H,
+            max_scroll,
+            view_h,
+            look.muted,
+            false,
+        );
     }
 }
 
@@ -920,8 +1083,10 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
             p.right(right, cy, SIZE_BODY, look.text, &v);
             cy += 24.0;
         }
+        cy += 8.0;
+        draw::hline(p.cr, ix, cy, iw, look.edge);
         cy += 10.0;
-        p.text(ix, cy, iw, SIZE_SMALL, look.muted, "Processes");
+        p.bold(ix, cy, iw, SIZE_SMALL, look.muted, "Processes");
         p.right(right, cy, SIZE_SMALL, look.muted, "Enter lists them");
         cy += 22.0;
         let kids = children(g, facts.procs);
@@ -943,23 +1108,31 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
     }
 
     let by = y + h - 56.0;
+    draw::hline(p.cr, ix, by - 14.0, iw, look.edge);
     if state.confirm.is_some() {
         let ask = format!("Kill {}? Unsaved work is lost.", g.name);
-        p.text(ix, by - 22.0, iw, SIZE_SMALL, look.alert, &ask);
+        p.text(ix, by - 32.0, iw, SIZE_SMALL, look.alert, &ask);
         let cancel = quiet("Cancel", look.muted);
-        p.button(ix, by + 6.0, Side::Left, cancel, Hit::Cancel);
+        p.pill_button(ix + 10.0, by + 4.0, Side::Left, cancel, Hit::Cancel, false);
         let kill = strong("Kill", look.alert);
-        p.button(right, by + 6.0, Side::Right, kill, Hit::ConfirmKill);
+        p.pill_button(
+            right - 10.0,
+            by + 4.0,
+            Side::Right,
+            kill,
+            Hit::ConfirmKill,
+            true,
+        );
         return;
     }
     if g.own {
-        let folder = quiet("Open folder", look.muted);
-        let w = p.button(ix, by, Side::Left, folder, Hit::OpenFolder);
+        let folder = quiet("Folder", look.text);
+        let w = p.pill_button(ix + 10.0, by, Side::Left, folder, Hit::OpenFolder, false);
         if State::may_end(g) {
-            let kill = quiet("Kill", look.muted);
-            p.button(ix + w + 20.0, by, Side::Left, kill, Hit::Kill);
+            let kill = quiet("Kill", look.alert);
+            p.pill_button(ix + w + 18.0, by, Side::Left, kill, Hit::Kill, false);
             let end = strong("End task", look.accent_text);
-            p.button(right, by, Side::Right, end, Hit::End);
+            p.pill_button(right - 10.0, by, Side::Right, end, Hit::End, true);
         }
     }
     let note = if State::may_end(g) {
