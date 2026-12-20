@@ -24,6 +24,9 @@ void refresh_wayland_display(void);
 void ensure_wayland_display(void);
 /* Connects to the compositor, refreshing WAYLAND_DISPLAY from systemd if the first attempt fails. */
 struct wl_display *portal_wl_connect(void);
+/* Attaches a GLib GSource for `display` using prepare_read/flush/read_events/dispatch_pending.
+ * Calls `on_disconnect` and removes itself if the compositor disconnects or errors. */
+guint portal_wl_source_add(struct wl_display *display, void (*on_disconnect)(void));
 /* A cast, or NULL when the compositor offers no capture or PipeWire is not there. */
 Cast *cast_new(void);
 /* The sources an app asked for (SelectSources' options: types, cursor_mode, multiple). */

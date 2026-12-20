@@ -80,6 +80,8 @@ enum Loaded {
     About(Result<About, String>, Option<String>),
     /// the Display page's screens, after the change before them failed, if it did
     Screens(Result<Vec<Screen>, String>, Option<String>),
+    /// plain text read from the clipboard off the window's thread
+    Pasted(crate::state::TextTarget, Result<String, String>),
 }
 
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
@@ -700,6 +702,16 @@ impl App {
                 self.apply(fx);
                 None
             }
+            Loaded::Pasted(target, got) => match got {
+                Ok(text) => {
+                    let fx = self
+                        .state
+                        .apply_paste(target, &text, &self.readers.procs.procs);
+                    self.apply(fx);
+                    None
+                }
+                Err(e) => Some(e),
+            },
         };
         if failed.is_some() {
             self.state.message = failed;
@@ -810,16 +822,13 @@ impl App {
                     .details
                     .as_ref()
                     .and_then(|d| actions::copy(&d.command).err()),
-                Effect::PasteText(target) => match actions::paste() {
-                    Ok(text) => {
-                        let fx = self
-                            .state
-                            .apply_paste(target, &text, &self.readers.procs.procs);
-                        self.apply(fx);
-                        None
-                    }
-                    Err(e) => Some(e),
-                },
+                Effect::PasteText(target) => {
+                    let tx = self.loads.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Loaded::Pasted(target, actions::paste()));
+                    });
+                    None
+                }
             };
             if failed.is_some() {
                 self.state.message = failed;
@@ -854,18 +863,10 @@ impl App {
                 Some((key, _)) => crate::state::TextTarget::Setting(key),
                 None => crate::state::TextTarget::Search,
             };
-            match actions::paste() {
-                Ok(text) => {
-                    let fx = self
-                        .state
-                        .apply_paste(target, &text, &self.readers.procs.procs);
-                    self.changed(fx);
-                }
-                Err(e) => {
-                    self.state.message = Some(e);
-                    self.changed(Vec::new());
-                }
-            }
+            let tx = self.loads.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Loaded::Pasted(target, actions::paste()));
+            });
             return;
         }
         if ctrl_key == Some('c') {

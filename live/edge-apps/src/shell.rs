@@ -723,6 +723,8 @@ pub struct Shell {
     pub desktop_menu: Option<DesktopMenu>,
     /// right-click text-field menu over `SearchCard` or `ask`
     pub text_menu: Option<TextMenu>,
+    /// a pending clipboard paste requested by `run_text_menu_action`, read on a worker thread
+    pub pending_paste: Option<TextMenuTarget>,
     /// the output where a popup menu (`window_menu`, `desktop_menu`, `text_menu`) is open
     pub menu_output: Option<OutputId>,
     /// the keyboard shortcut help overlay (`Super+/` or `Super+F1`)
@@ -788,6 +790,7 @@ impl Shell {
             window_menu: None,
             desktop_menu: None,
             text_menu: None,
+            pending_paste: None,
             menu_output: None,
             shortcuts: Default::default(),
             query: String::new(),
@@ -1381,16 +1384,7 @@ impl Shell {
                 let _ = idx;
             }
             (TextMenuTarget::Search(idx), TextMenuAction::Paste) => {
-                if let Some(clip) = paste_from_clipboard() {
-                    let clean: String =
-                        clip.chars().filter(|c| !c.is_control()).take(128).collect();
-                    if !clean.is_empty() {
-                        self.query.push_str(&clean);
-                        if self.open == Some(idx) {
-                            self.send_text(idx);
-                        }
-                    }
-                }
+                self.pending_paste = Some(TextMenuTarget::Search(idx));
             }
             (TextMenuTarget::Search(idx), TextMenuAction::Clear) => {
                 self.query.clear();
@@ -1404,26 +1398,46 @@ impl Shell {
                 }
             }
             (TextMenuTarget::Ask, TextMenuAction::Paste) => {
-                if let Some(clip) = paste_from_clipboard() {
-                    for c in clip.chars() {
-                        if c == '\n' || c == '\r' {
-                            break;
-                        }
-                        if !c.is_control()
-                            && (c as u32) >= 32
-                            && (c as u32) != 127
-                            && self.ask.ask.buf.len() + c.len_utf8() <= crate::ask::MAX_TEXT_BYTES
-                        {
-                            self.ask.ask.buf.push(c);
-                        }
-                    }
-                }
+                self.pending_paste = Some(TextMenuTarget::Ask);
             }
             (TextMenuTarget::Ask, TextMenuAction::Clear) => {
                 self.ask.ask.buf.clear();
             }
         }
         true
+    }
+
+    /// Applies clipboard text fetched off the Wayland thread to `target`.
+    pub fn apply_paste(&mut self, target: TextMenuTarget, clip: &str) -> bool {
+        match target {
+            TextMenuTarget::Search(idx) => {
+                let clean: String = clip.chars().filter(|c| !c.is_control()).take(128).collect();
+                if clean.is_empty() {
+                    return false;
+                }
+                self.query.push_str(&clean);
+                if self.open == Some(idx) {
+                    self.send_text(idx);
+                }
+                true
+            }
+            TextMenuTarget::Ask => {
+                let before = self.ask.ask.buf.len();
+                for c in clip.chars() {
+                    if c == '\n' || c == '\r' {
+                        break;
+                    }
+                    if !c.is_control()
+                        && (c as u32) >= 32
+                        && (c as u32) != 127
+                        && self.ask.ask.buf.len() + c.len_utf8() <= crate::ask::MAX_TEXT_BYTES
+                    {
+                        self.ask.ask.buf.push(c);
+                    }
+                }
+                self.ask.ask.buf.len() != before
+            }
+        }
     }
 
     /// The window menu's card rectangle, flipped at the screen's edges.
@@ -2251,23 +2265,26 @@ const MAX_PASTE_BYTES: u64 = 1024 * 1024;
 fn copy_to_clipboard(text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    if let Ok(mut child) = Command::new("timeout")
-        .args(["1", "wl-copy"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
+    let text = text.to_owned();
+    std::thread::spawn(move || {
+        if let Ok(mut child) = Command::new("timeout")
+            .args(["1", "wl-copy"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
         }
-        let _ = child.wait();
-    }
+    });
 }
 
-/// The shell waits for this, so an app that never hands over its text is given one second
-/// and at most [`MAX_PASTE_BYTES`] are buffered.
-fn paste_from_clipboard() -> Option<String> {
+/// Reads plain text from the clipboard off the UI thread, bounded to one second and
+/// [`MAX_PASTE_BYTES`].
+pub(crate) fn paste_from_clipboard() -> Option<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut child = Command::new("timeout")

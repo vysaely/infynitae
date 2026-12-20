@@ -389,13 +389,13 @@ int main(void) {
     seat = (struct wl_seat *)(uintptr_t)0x4;
     if (!keymap_text)
         keymap_text = g_strdup("xkb");
-    gboolean keep = wl_readable(0, G_IO_HUP, NULL);
-    if (!keep && wl == NULL && vp_manager == NULL && vk_manager == NULL &&
+    wl_disconnected();
+    if (wl == NULL && vp_manager == NULL && vk_manager == NULL &&
         seat == NULL && keymap_text == NULL && wl_disconnect_calls == 1)
-        printf("ok   remote-desktop wl_readable(HUP) tears down stale compositor connection\n");
+        printf("ok   remote-desktop wl_disconnected() tears down stale compositor connection\n");
     else {
-        printf("FAIL remote-desktop wl_readable(HUP) teardown (keep=%d wl=%p disc=%d)\n",
-               keep, (void *)wl, wl_disconnect_calls);
+        printf("FAIL remote-desktop wl_disconnected() teardown (wl=%p disc=%d)\n",
+               (void *)wl, wl_disconnect_calls);
         rc = 1;
     }
 

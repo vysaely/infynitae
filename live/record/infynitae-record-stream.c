@@ -9,6 +9,8 @@
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdatomic.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -51,7 +53,7 @@ typedef struct {
     /* index (0 or 1) of the latest completed frame, or -1 before the first frame arrives */
     int last_ready;
 
-    bool running;
+    atomic_bool running;
     bool frame_pending;
     struct zwlr_screencopy_frame_v1 *pending_frame;
     /* the bound zwlr_screencopy_manager_v1 version (copy_with_damage is v2, buffer_done is v3) */
@@ -64,6 +66,19 @@ typedef struct {
     int64_t retry_after_ns;
 
     int pipe_fd;
+
+    /* Dedicated pipe-writer thread so encoder backpressure drops frames instead of
+       stalling the Wayland event loop. */
+    pthread_mutex_t write_mu;
+    pthread_cond_t write_cv;
+    pthread_t writer_thread;
+    bool writer_started;
+    bool write_busy;
+    bool write_stop;
+    bool write_err;
+    uint8_t *write_buf;
+    size_t write_buf_cap;
+    size_t write_len;
 } RecorderState;
 
 static RecorderState state;
@@ -132,43 +147,89 @@ static void issue_copy(RecorderState *s, struct zwlr_screencopy_frame_v1 *frame)
     }
 }
 
+static void *writer_thread_main(void *arg) {
+    RecorderState *s = (RecorderState *)arg;
+    pthread_mutex_lock(&s->write_mu);
+    for (;;) {
+        while (!s->write_busy && !s->write_stop) {
+            pthread_cond_wait(&s->write_cv, &s->write_mu);
+        }
+        if (s->write_stop) {
+            break;
+        }
+        uint8_t *buf = s->write_buf;
+        size_t len = s->write_len;
+        pthread_mutex_unlock(&s->write_mu);
+
+        size_t written = 0;
+        bool ok = true;
+        while (written < len && atomic_load(&s->running)) {
+            ssize_t n = write(s->pipe_fd, buf + written, len - written);
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            written += (size_t)n;
+        }
+
+        pthread_mutex_lock(&s->write_mu);
+        s->write_busy = false;
+        if (!ok) {
+            s->write_err = true;
+            atomic_store(&s->running, false);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s->write_mu);
+    return NULL;
+}
+
 static bool write_buffer(RecorderState *s, int idx) {
     if (s->pipe_fd < 0 || idx < 0 || !s->shm_data[idx]) {
         return true;
     }
     size_t row_bytes = (size_t)s->width * 4;
-    if ((size_t)s->stride == row_bytes) {
-        /* stride matches row width: write directly without row stripping */
-        size_t bytes_to_write = row_bytes * (size_t)s->height;
-        ssize_t written = 0;
-        char *buf = (char *)s->shm_data[idx];
-        while (written < (ssize_t)bytes_to_write) {
-            ssize_t n = write(s->pipe_fd, buf + written, bytes_to_write - written);
-            if (n <= 0) {
-                if (errno == EINTR) continue;
-                s->running = false;
-                return false;
-            }
-            written += n;
+    size_t frame_bytes = row_bytes * (size_t)s->height;
+
+    pthread_mutex_lock(&s->write_mu);
+    if (s->write_err) {
+        pthread_mutex_unlock(&s->write_mu);
+        atomic_store(&s->running, false);
+        return false;
+    }
+    if (s->write_busy) {
+        /* Pipe writer is still draining the previous frame: drop this tick rather than
+           blocking the Wayland event loop. */
+        pthread_mutex_unlock(&s->write_mu);
+        return atomic_load(&s->running);
+    }
+    if (s->write_buf_cap < frame_bytes) {
+        uint8_t *grown = realloc(s->write_buf, frame_bytes);
+        if (!grown) {
+            pthread_mutex_unlock(&s->write_mu);
+            atomic_store(&s->running, false);
+            return false;
         }
+        s->write_buf = grown;
+        s->write_buf_cap = frame_bytes;
+    }
+    if ((size_t)s->stride == row_bytes) {
+        memcpy(s->write_buf, s->shm_data[idx], frame_bytes);
     } else {
-        // Stride has driver padding (common on laptops 1366x768, Steam Deck, custom ultrawide):
-        // Write row-by-row stripping padding so FFmpeg receives clean unskewed rawvideo
-        for (int y = 0; y < s->height && s->running; y++) {
-            char *row = (char *)s->shm_data[idx] + (size_t)y * s->stride;
-            ssize_t written = 0;
-            while (written < (ssize_t)row_bytes) {
-                ssize_t n = write(s->pipe_fd, row + written, row_bytes - written);
-                if (n <= 0) {
-                    if (errno == EINTR) continue;
-                    s->running = false;
-                    return false;
-                }
-                written += n;
-            }
+        /* Stride has driver padding (common on laptops 1366x768, Steam Deck, custom ultrawide):
+           strip padding into the staging buffer so FFmpeg receives clean unskewed rawvideo. */
+        for (int y = 0; y < s->height; y++) {
+            memcpy(s->write_buf + (size_t)y * row_bytes,
+                   (const uint8_t *)s->shm_data[idx] + (size_t)y * (size_t)s->stride,
+                   row_bytes);
         }
     }
-    return s->running;
+    s->write_len = frame_bytes;
+    s->write_busy = true;
+    pthread_cond_signal(&s->write_cv);
+    pthread_mutex_unlock(&s->write_mu);
+    return atomic_load(&s->running);
 }
 
 static void frame_buffer(void *data, struct zwlr_screencopy_frame_v1 *frame,
@@ -383,6 +444,17 @@ int main(int argc, char **argv) {
         fcntl(STDOUT_FILENO, F_SETPIPE_SZ, 1 << 20);
     }
 
+    pthread_mutex_init(&state.write_mu, NULL);
+    pthread_cond_init(&state.write_cv, NULL);
+    if (!info_only) {
+        if (pthread_create(&state.writer_thread, NULL, writer_thread_main, &state) == 0) {
+            state.writer_started = true;
+        } else {
+            fprintf(stderr, "[infynitae-record] Failed to start writer thread\n");
+            return 1;
+        }
+    }
+
     request_frame(&state);
 
     int64_t interval_ns = 1000000000LL / state.target_fps;
@@ -479,6 +551,17 @@ int main(int argc, char **argv) {
             }
         }
     }
+
+    if (state.writer_started) {
+        pthread_mutex_lock(&state.write_mu);
+        state.write_stop = true;
+        pthread_cond_signal(&state.write_cv);
+        pthread_mutex_unlock(&state.write_mu);
+        pthread_join(state.writer_thread, NULL);
+    }
+    free(state.write_buf);
+    pthread_cond_destroy(&state.write_cv);
+    pthread_mutex_destroy(&state.write_mu);
 
     if (state.pending_frame) {
         zwlr_screencopy_frame_v1_destroy(state.pending_frame);

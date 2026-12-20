@@ -345,16 +345,10 @@ static const struct wl_registry_listener registry_listener = {
 
 static void wl_teardown(void);
 
-static gboolean wl_readable(gint fd, GIOCondition cond, gpointer data) {
-    (void)fd;
-    (void)data;
-    if (!wl || (cond & (G_IO_HUP | G_IO_ERR)) || wl_display_dispatch(wl) < 0) {
-        g_printerr("[infynitae-portal] remote desktop: the compositor went away; will reconnect on next session\n");
-        wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
-        wl_teardown();
-        return G_SOURCE_REMOVE;
-    }
-    return G_SOURCE_CONTINUE;
+static void wl_disconnected(void) {
+    g_printerr("[infynitae-portal] remote desktop: the compositor went away; will reconnect on next session\n");
+    wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
+    wl_teardown();
 }
 
 /* The compositor, connected on demand (and reconnected after a compositor restart):
@@ -377,8 +371,7 @@ static gboolean wl_ready(void) {
         wl_teardown();
         return FALSE;
     }
-    wl_source = g_unix_fd_add(wl_display_get_fd(wl), G_IO_IN | G_IO_HUP | G_IO_ERR,
-                              wl_readable, NULL);
+    wl_source = portal_wl_source_add(wl, wl_disconnected);
     if (!vp_manager || !vk_manager || !seat || !keymap_text)
         g_printerr("[infynitae-portal] remote desktop: the compositor lacks virtual input\n");
     return vp_manager && vk_manager && seat && keymap_text;
