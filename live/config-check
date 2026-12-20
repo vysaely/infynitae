@@ -7,6 +7,13 @@
 #   config-check --notify   also show them in a notification, once per change (the session start
 #                           and the compositor's live reload run this)
 
+# Fast path: use the compiled Rust validator (zero per-line shell forks) when available.
+if command -v infynitae-ctl >/dev/null 2>&1; then
+    exec infynitae-ctl check "$@"
+elif [ -x "${HOME:-}/.local/bin/infynitae-ctl" ]; then
+    exec "$HOME/.local/bin/infynitae-ctl" check "$@"
+fi
+
 # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
 INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
 INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
