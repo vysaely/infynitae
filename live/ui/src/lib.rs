@@ -2,6 +2,7 @@
 //! `shot-rs`): one theme/look loader, one Cairo/Pango drawing layer, shared controls, and
 //! keyboard-layout-aware search.
 
+pub mod clipboard;
 pub mod controls;
 pub mod draw;
 pub mod icons;
