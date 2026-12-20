@@ -77,25 +77,14 @@ pub fn lower_priority(proc_dir: &Path, pid: u32, start: u64, nice: i32) -> Resul
     })
 }
 
-/// Puts `text` on the clipboard through wl-copy, which stays to serve it.
+/// Puts `text` on the clipboard natively over Wayland (`ext_data_control_v1`, fallback `wl-copy`).
 pub fn copy(text: &str) -> Result<(), String> {
-    let mut c = Command::new("wl-copy");
-    c.arg("--").arg(text);
-    start(c, "wl-copy")
+    infynitae_ui::clipboard::copy_text(text)
 }
 
-/// Reads plain text from the clipboard through wl-paste. The window waits for it, so an app that
-/// never answers is given one second.
+/// Reads plain text from the clipboard natively over Wayland (`ext_data_control_v1`, fallback `wl-paste`).
 pub fn paste() -> Result<String, String> {
-    let out = Command::new("timeout")
-        .args(["1", "wl-paste", "--no-newline", "--type", "text"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not read clipboard: {e}"))?;
-    if !out.status.success() {
-        return Err("Nothing to paste from clipboard".into());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    infynitae_ui::clipboard::paste_text(infynitae_ui::clipboard::MAX_PASTE_BYTES)
 }
 
 /// The folder of the program `pid` runs.

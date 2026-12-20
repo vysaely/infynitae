@@ -72,7 +72,7 @@ use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::{
-    wl_data_device, wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
+    wl_data_device, wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle};
 use wayland_protocols::wp::cursor_shape::v1::client::{
@@ -1059,65 +1059,31 @@ impl ManagerApp {
     }
 
     fn draw(&mut self) {
-        let lw = self.width.max(1);
-        let lh = self.height.max(1);
-        let phys_w = ((lw as u64 * self.scale_120 as u64 + 60) / 120).max(1) as u32;
-        let phys_h = ((lh as u64 * self.scale_120 as u64 + 60) / 120).max(1) as u32;
-        let stride = (phys_w * 4) as i32;
-
-        let Ok((buffer, canvas)) = self.pool.create_buffer(
-            phys_w as i32,
-            phys_h as i32,
-            stride,
-            wl_shm::Format::Argb8888,
-        ) else {
-            return;
-        };
-
-        let sx = phys_w as f64 / lw as f64;
-        let sy = phys_h as f64 / lh as f64;
-        let need = (stride as usize) * (phys_h as usize);
-        if canvas.len() < need {
-            return;
-        }
-
-        let hits = {
-            let Ok(surf) = (unsafe {
-                cairo::ImageSurface::create_for_data_unsafe(
-                    canvas.as_mut_ptr(),
-                    cairo::Format::ARgb32,
-                    phys_w as i32,
-                    phys_h as i32,
-                    stride,
-                )
-            }) else {
-                return;
-            };
-            let hits = {
-                let Ok(cr) = cairo::Context::new(&surf) else {
-                    return;
-                };
-                cr.scale(sx, sy);
-                let hits = ui::render(
-                    &cr,
-                    &self.look,
-                    &self.state,
-                    lw as f64,
-                    lh as f64,
-                    self.hover_pos,
-                    self.dnd_target.as_ref().map(|t| t.rect),
-                );
-                if self.state.context_menu.is_none() && self.state.properties.is_none() {
-                    if let Some((anchor, label)) = self.tooltip.visible() {
-                        crate::ui::draw_tooltip(
-                            &cr, &self.look, anchor, label, lw as f64, lh as f64,
-                        );
+        let wl_surf = self.window.wl_surface().clone();
+        let look = &self.look;
+        let state = &self.state;
+        let hover_pos = self.hover_pos;
+        let dnd_rect = self.dnd_target.as_ref().map(|t| t.rect);
+        let tooltip = self.tooltip.visible();
+        let Ok(hits) = infynitae_ui::surface::draw_shm_frame(
+            &mut self.pool,
+            &wl_surf,
+            self.viewport.as_ref(),
+            Some(&self.qh),
+            self.width,
+            self.height,
+            self.scale_120,
+            |cr, w, h| {
+                let hits = ui::render(cr, look, state, w, h, hover_pos, dnd_rect);
+                if state.context_menu.is_none() && state.properties.is_none() {
+                    if let Some((anchor, label)) = tooltip {
+                        crate::ui::draw_tooltip(cr, look, anchor, label, w, h);
                     }
                 }
                 hits
-            };
-            surf.flush();
-            hits
+            },
+        ) else {
+            return;
         };
         self.state.current_tab_mut().left.grid_cols = hits.left_grid_cols.max(1);
         if let Some(ref mut right) = self.state.current_tab_mut().right {
@@ -1133,22 +1099,7 @@ impl ManagerApp {
             .hover_pos
             .and_then(|(x, y)| self.hits.hit_test(x, y))
             .map(|h| h.rect);
-
-        let wl_surf = self.window.wl_surface();
-        if let Some(ref vp) = self.viewport {
-            vp.set_destination(lw as i32, lh as i32);
-        } else {
-            wl_surf.set_buffer_scale(((self.scale_120 + 60) / 120).max(1) as i32);
-        }
-        wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
-        if buffer.attach_to(wl_surf).is_ok() {
-            wl_surf.frame(
-                &self.qh,
-                smithay_client_toolkit::compositor::FrameCallbackData(wl_surf.clone()),
-            );
-            self.frame_pending = true;
-            wl_surf.commit();
-        }
+        self.frame_pending = true;
         self.dirty = false;
         self.update_cursor();
     }

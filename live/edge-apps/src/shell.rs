@@ -2260,47 +2260,17 @@ impl Shell {
     }
 }
 
-const MAX_PASTE_BYTES: u64 = 1024 * 1024;
-
 fn copy_to_clipboard(text: &str) {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
     let text = text.to_owned();
     std::thread::spawn(move || {
-        if let Ok(mut child) = Command::new("timeout")
-            .args(["1", "wl-copy"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            let _ = child.wait();
-        }
+        let _ = infynitae_ui::clipboard::copy_text(&text);
     });
 }
 
-/// Reads plain text from the clipboard off the UI thread, bounded to one second and
-/// [`MAX_PASTE_BYTES`].
+/// Reads plain text from the Wayland clipboard natively (`ext_data_control_v1`, fallback
+/// `wl-paste`) off the UI thread, bounded to [`infynitae_ui::clipboard::MAX_PASTE_BYTES`].
 pub(crate) fn paste_from_clipboard() -> Option<String> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("timeout")
-        .args(["1", "wl-paste", "--no-newline", "--type", "text"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut buf = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        let _ = stdout.take(MAX_PASTE_BYTES).read_to_end(&mut buf);
-    }
-    let status = child.wait().ok()?;
-    (status.success() || buf.len() == MAX_PASTE_BYTES as usize)
-        .then(|| String::from_utf8_lossy(&buf).into_owned())
+    infynitae_ui::clipboard::paste_text(infynitae_ui::clipboard::MAX_PASTE_BYTES).ok()
 }
 
 #[cfg(test)]

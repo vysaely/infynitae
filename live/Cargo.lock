@@ -774,6 +774,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "infynitae-ctl"
+version = "0.1.0"
+
+[[package]]
 name = "infynitae-edge-apps"
 version = "0.1.0"
 dependencies = [
@@ -895,6 +899,9 @@ dependencies = [
  "libc",
  "pango",
  "pangocairo",
+ "smithay-client-toolkit",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

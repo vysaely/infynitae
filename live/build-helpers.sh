@@ -153,7 +153,7 @@ fi
 # the process of an X11 window, from the X server (infynitae-xkill)
 build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
 
-RUST_PKGS="infynitae-shot infynitae-files infynitae-tasks infynitae-health"
+RUST_PKGS="infynitae-ctl infynitae-shot infynitae-files infynitae-tasks infynitae-health"
 if chosen keyring; then
     # Secret Service keyring (org.freedesktop.secrets)
     RUST_PKGS="$RUST_PKGS infynitae-keyring"

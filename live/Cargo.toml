@@ -3,6 +3,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "ctl",
     "edge-apps",
     "files",
     "health",

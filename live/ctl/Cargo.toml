@@ -1,0 +1,10 @@
+[package]
+name = "infynitae-ctl"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Fast desktop control, config sync, and health doctor CLI for Infynitae"
+
+[[bin]]
+name = "infynitae-ctl"
+path = "src/main.rs"
