@@ -47,7 +47,7 @@ use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_han
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
+use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
 use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle};
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
@@ -550,64 +550,21 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
 
 impl App {
     fn draw(&mut self) -> Result<(), String> {
-        let lw = self.width.max(1);
-        let lh = self.height.max(1);
-        let phys_w = ((lw as u64 * self.scale_120 as u64 + 60) / 120).max(1) as u32;
-        let phys_h = ((lh as u64 * self.scale_120 as u64 + 60) / 120).max(1) as u32;
-        let stride = (phys_w * 4) as i32;
-        let (buffer, canvas) = self
-            .pool
-            .create_buffer(
-                phys_w as i32,
-                phys_h as i32,
-                stride,
-                wl_shm::Format::Argb8888,
-            )
-            .map_err(|e| format!("shm buffer failed: {e}"))?;
-        {
-            // SAFETY: cairo draws straight into the shared memory, no second buffer. `canvas`
-            // is `stride * phys_h` bytes, and the surface and context are dropped before this
-            // block ends, while `canvas` is still borrowed.
-            let surface = unsafe {
-                cairo::ImageSurface::create_for_data_unsafe(
-                    canvas.as_mut_ptr(),
-                    cairo::Format::ARgb32,
-                    phys_w as i32,
-                    phys_h as i32,
-                    stride,
-                )
-            }
-            .map_err(|e| format!("drawing surface failed: {e}"))?;
-            let cr = cairo::Context::new(&surface).map_err(|e| format!("drawing failed: {e}"))?;
-            cr.scale(phys_w as f64 / lw as f64, phys_h as f64 / lh as f64);
-            self.hits = ui::render(
-                &cr,
-                &self.look,
-                &self.state,
-                &self.readers.facts(),
-                lw as f64,
-                lh as f64,
-                self.hover,
-            );
-            drop(cr);
-            surface.flush();
-        }
-
-        let wl_surf = self.window.wl_surface();
-        if let Some(vp) = &self.viewport {
-            vp.set_destination(lw as i32, lh as i32);
-        } else {
-            wl_surf.set_buffer_scale(((self.scale_120 + 60) / 120).max(1) as i32);
-        }
-        wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
-        wl_surf.frame(
-            &self.qh,
-            smithay_client_toolkit::compositor::FrameCallbackData(wl_surf.clone()),
-        );
-        buffer
-            .attach_to(wl_surf)
-            .map_err(|e| format!("attaching the buffer failed: {e}"))?;
-        wl_surf.commit();
+        let wl_surf = self.window.wl_surface().clone();
+        let look = &self.look;
+        let state = &self.state;
+        let facts = self.readers.facts();
+        let hover = self.hover;
+        self.hits = infynitae_ui::surface::draw_shm_frame(
+            &mut self.pool,
+            &wl_surf,
+            self.viewport.as_ref(),
+            Some(&self.qh),
+            self.width,
+            self.height,
+            self.scale_120,
+            |cr, w, h| ui::render(cr, look, state, &facts, w, h, hover),
+        )?;
         self.frame_pending = true;
         self.dirty = false;
         self.drawn = self.read_view();
