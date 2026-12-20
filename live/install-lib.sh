@@ -364,6 +364,9 @@ remove_extra_files() {
             files)
                 prune_mimeapps_for thunar.desktop xarchiver.desktop
                 ;;
+            keyring)
+                rm -f "$bin/infynitae-keyring" "$bin/infynitae-keyring.previous"
+                ;;
             viewers)
                 prune_mimeapps_for io.github.celluloid_player.Celluloid.desktop org.xfce.ristretto.desktop org.xfce.mousepad.desktop
                 ;;
@@ -536,7 +539,7 @@ infynitae_binary_names() {
         infynitae-portal infynitae-polkit infynitae-lock \
         infynitae-wallpaper infynitae-record-stream infynitae-xres-pid \
         infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks infynitae-sandbox-socket \
-        infynitae-health infynitae-winapp
+        infynitae-health infynitae-winapp infynitae-keyring
 }
 
 # Scripts from the source into ~/.local/bin ($1 source, $2 bin dir); a third word names the extra
