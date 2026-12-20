@@ -129,14 +129,14 @@ fn magnet_by_shell(r: &mut Rig) {
 }
 
 fn apart(a: Rect, b: Rect) -> bool {
-    a.0 + a.2 + 12 <= b.0 || b.0 + b.2 + 12 <= a.0 || a.1 + a.3 + 12 <= b.1 || b.1 + b.3 + 12 <= a.1
+    a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1
 }
 
-/// `a` and `b` side by side 12 px apart, sharing part of an edge.
+/// `a` and `b` flush edge-to-edge, sharing part of an edge.
 fn beside(a: Rect, b: Rect) -> bool {
     let spans = |s0: i64, l0: i64, s1: i64, l1: i64| s0 < s1 + l1 && s1 < s0 + l0;
-    ((a.0 + a.2 + 12 == b.0 || b.0 + b.2 + 12 == a.0) && spans(a.1, a.3, b.1, b.3))
-        || ((a.1 + a.3 + 12 == b.1 || b.1 + b.3 + 12 == a.1) && spans(a.0, a.2, b.0, b.2))
+    ((a.0 + a.2 == b.0 || b.0 + b.2 == a.0) && spans(a.1, a.3, b.1, b.3))
+        || ((a.1 + a.3 == b.1 || b.1 + b.3 == a.1) && spans(a.0, a.2, b.0, b.2))
 }
 
 /// Runs the layout by `arrange` over the windows `wins` opened at their places and checks what
@@ -187,20 +187,19 @@ fn the_key_closes_a_row_and_each_window_keeps_its_side() {
     );
     assert_eq!(
         after,
-        [(188, 0, 400, 300), (600, 0, 400, 300), (1012, 0, 400, 300)]
+        [(200, 0, 400, 300), (600, 0, 400, 300), (1000, 0, 400, 300)]
     );
 }
 
-/// A tall window nearest the middle stays, a short one at its top right slides down to its
-/// centre line, and a small window from the right fills the pocket left under the short one,
-/// 12 px from both.
+/// A tall window nearest the middle stays, a short one at its top right snaps flush and centre-aligned,
+/// and a small window from the right fills the pocket under it, flush with both.
 #[test]
 fn a_pocket_a_small_window_fits_is_filled() {
     let after = magnet_of(
         &[
             ((400, 800), (0, 0)),
-            ((300, 380), (412, 0)),
-            ((300, 800), (-312, 0)),
+            ((300, 380), (400, 0)),
+            ((300, 800), (-300, 0)),
             ((250, 300), (900, 450)),
         ],
         magnet_by_shell,
@@ -209,9 +208,9 @@ fn a_pocket_a_small_window_fits_is_filled() {
         after,
         [
             (0, 0, 400, 800),
-            (412, 20, 300, 380),
-            (-312, 0, 300, 800),
-            (412, 412, 250, 300),
+            (400, 20, 300, 380),
+            (-300, 0, 300, 800),
+            (400, 400, 250, 300),
         ]
     );
 }
@@ -319,7 +318,7 @@ fn windows_off_the_canvas_stay() {
     magnet_by_shell(&mut r);
     // A and B alone: A, first in reading order of the two equally near the middle, stays
     assert_eq!(rect(&r, a), (0, 0, 400, 300));
-    assert_eq!(rect(&r, b), (412, 0, 400, 300));
+    assert_eq!(rect(&r, b), (400, 0, 400, 300));
     let now: Vec<_> = [top, mini, full]
         .iter()
         .map(|&e| r.ls.state.core().stage().anchor(e))
@@ -344,12 +343,12 @@ fn a_dialog_moves_with_its_parent() {
     shell(&mut r, ShellCommand::Focus { element });
     magnet_by_shell(&mut r);
     assert_eq!(rect(&r, a), (600, 0, 400, 300), "A, in the middle, stays");
-    assert_eq!(rect(&r, b), (188, 0, 400, 300));
-    assert_eq!(rect(&r, c), (1012, 0, 400, 300));
+    assert_eq!(rect(&r, b), (200, 0, 400, 300));
+    assert_eq!(rect(&r, c), (1000, 0, 400, 300));
     assert_eq!(
         rect(&r, dialog),
-        (288, 100, 200, 100),
-        "moved by B's 188 px"
+        (300, 100, 200, 100),
+        "moved by B's 200 px"
     );
 }
 
