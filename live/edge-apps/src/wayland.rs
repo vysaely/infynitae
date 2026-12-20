@@ -709,6 +709,14 @@ impl App {
     /// The cards' actions: commands on a thread each (then their sources fetched again), apps and
     /// links started detached, windows focused or closed through the compositor's list.
     fn run_actions(&mut self) {
+        if let Some(target) = self.shell.pending_paste.take() {
+            let tx = self.fetch_tx.clone();
+            std::thread::spawn(move || {
+                if let Some(clip) = crate::shell::paste_from_clipboard() {
+                    let _ = tx.send(Fetched::Pasted(target, clip));
+                }
+            });
+        }
         let actions = std::mem::take(&mut self.shell.actions);
         let mut notes_changed = false;
         for (a, card, prov, keys) in actions {
@@ -1162,6 +1170,12 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
                     if app.shell.command_done(&card, &res, Instant::now()) {
                         app.redraw_open_outputs();
                         app.redraw_widgets();
+                    }
+                    return;
+                }
+                channel::Event::Msg(Fetched::Pasted(target, clip)) => {
+                    if app.shell.apply_paste(target, &clip) {
+                        app.redraw_open_outputs();
                     }
                     return;
                 }

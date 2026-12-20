@@ -14,6 +14,8 @@ pub(super) enum Fetched {
     /// Installed apps re-read on a worker thread along with the folder mtimes statted before the
     /// read started.
     Apps(Vec<crate::app::App>, Vec<Option<std::time::SystemTime>>),
+    /// Plain text read from the clipboard off the Wayland thread.
+    Pasted(crate::shell::TextMenuTarget, String),
 }
 
 pub(super) type SourceId = (&'static str, &'static str);

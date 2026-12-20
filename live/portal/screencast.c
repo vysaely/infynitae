@@ -171,16 +171,109 @@ static const struct wl_registry_listener registry_listener = { registry_global, 
 
 static void wl_teardown(void);
 
-static gboolean wl_readable(gint fd, GIOCondition cond, gpointer data) {
-    (void)fd;
+typedef struct {
+    GSource base;
+    struct wl_display *display;
+    GPollFD pfd;
+    gboolean reading;
+    void (*on_disconnect)(void);
+} WlSource;
+
+static gboolean wl_source_prepare(GSource *base, gint *timeout) {
+    WlSource *s = (WlSource *)base;
+    *timeout = -1;
+    if (!s->display)
+        return TRUE;
+    if (!s->reading) {
+        if (wl_display_flush(s->display) < 0) {
+            if (errno == EAGAIN) {
+                s->pfd.events = G_IO_IN | G_IO_OUT | G_IO_HUP | G_IO_ERR;
+            } else {
+                return TRUE;
+            }
+        } else {
+            s->pfd.events = G_IO_IN | G_IO_HUP | G_IO_ERR;
+        }
+        if (wl_display_prepare_read(s->display) < 0) {
+            /* Events are already queued in libwayland's buffer; dispatch immediately. */
+            return TRUE;
+        }
+        s->reading = TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean wl_source_check(GSource *base) {
+    WlSource *s = (WlSource *)base;
+    if (s->reading) {
+        if (s->pfd.revents & G_IO_IN) {
+            wl_display_read_events(s->display);
+        } else {
+            wl_display_cancel_read(s->display);
+        }
+        s->reading = FALSE;
+    }
+    return (s->pfd.revents & (G_IO_IN | G_IO_OUT | G_IO_HUP | G_IO_ERR)) != 0;
+}
+
+static gboolean wl_source_dispatch(GSource *base, GSourceFunc cb, gpointer data) {
+    (void)cb;
     (void)data;
-    if (!wl || (cond & (G_IO_HUP | G_IO_ERR)) || wl_display_dispatch(wl) < 0) {
-        g_printerr("[infynitae-portal] screen sharing: the compositor went away; will reconnect on next share\n");
-        wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
-        wl_teardown();
+    WlSource *s = (WlSource *)base;
+    if (!s->display)
+        return G_SOURCE_REMOVE;
+    if (s->pfd.revents & G_IO_OUT) {
+        if (wl_display_flush(s->display) < 0 && errno != EAGAIN) {
+            s->display = NULL;
+            if (s->on_disconnect)
+                s->on_disconnect();
+            return G_SOURCE_REMOVE;
+        }
+    }
+    if ((s->pfd.revents & (G_IO_HUP | G_IO_ERR)) ||
+        wl_display_dispatch_pending(s->display) < 0 ||
+        wl_display_get_error(s->display) != 0) {
+        s->display = NULL;
+        if (s->on_disconnect)
+            s->on_disconnect();
         return G_SOURCE_REMOVE;
     }
     return G_SOURCE_CONTINUE;
+}
+
+static void wl_source_finalize(GSource *base) {
+    WlSource *s = (WlSource *)base;
+    if (s->reading && s->display) {
+        wl_display_cancel_read(s->display);
+        s->reading = FALSE;
+    }
+}
+
+static GSourceFuncs wl_source_funcs = {
+    .prepare = wl_source_prepare,
+    .check = wl_source_check,
+    .dispatch = wl_source_dispatch,
+    .finalize = wl_source_finalize,
+};
+
+guint portal_wl_source_add(struct wl_display *display, void (*on_disconnect)(void)) {
+    WlSource *s = (WlSource *)g_source_new(&wl_source_funcs, sizeof(WlSource));
+    s->display = display;
+    s->on_disconnect = on_disconnect;
+    s->pfd.fd = wl_display_get_fd(display);
+    s->pfd.events = G_IO_IN | G_IO_HUP | G_IO_ERR;
+    s->pfd.revents = 0;
+    s->reading = FALSE;
+    g_source_add_poll(&s->base, &s->pfd);
+    guint id = g_source_attach(&s->base, NULL);
+    g_source_unref(&s->base);
+    return id;
+}
+
+static void wl_disconnected(void) {
+    g_printerr("[infynitae-portal] screen sharing: the compositor went away; will reconnect on next share\n");
+    wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
+    wl_teardown();
 }
 
 /* ---- PipeWire, run by the portal's GLib loop ----------------------------------------------- */
@@ -188,9 +281,72 @@ static gboolean wl_readable(gint fd, GIOCondition cond, gpointer data) {
 static struct pw_loop *pw_main;
 static struct pw_context *pw_ctx;
 static struct pw_core *pw_core;
+static struct spa_hook pw_core_listener;
+static guint pw_source;
+static guint pw_teardown_id;
+
+static void cancel_all_casts(void);
+
+static void pw_teardown(gboolean drop_loop) {
+    if (pw_teardown_id) {
+        g_source_remove(pw_teardown_id);
+        pw_teardown_id = 0;
+    }
+    cancel_all_casts();
+    if (pw_core) {
+        spa_hook_remove(&pw_core_listener);
+        pw_core_disconnect(pw_core);
+        pw_core = NULL;
+    }
+    if (drop_loop) {
+        if (pw_source) {
+            g_source_remove(pw_source);
+            pw_source = 0;
+        }
+        if (pw_ctx) {
+            pw_context_destroy(pw_ctx);
+            pw_ctx = NULL;
+        }
+        if (pw_main) {
+            pw_loop_leave(pw_main);
+            pw_loop_destroy(pw_main);
+            pw_main = NULL;
+        }
+    }
+}
+
+static gboolean pw_teardown_idle(gpointer data) {
+    (void)data;
+    pw_teardown_id = 0;
+    pw_teardown(FALSE);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_pw_core_error(void *data, uint32_t id, int seq, int res, const char *message) {
+    (void)data;
+    (void)seq;
+    if (id == PW_ID_CORE || res == -EPIPE || res == -ECONNRESET || res == -ESHUTDOWN) {
+        g_printerr("[infynitae-portal] screen sharing: PipeWire disconnected (%s); will reconnect on next share\n",
+                   message ? message : strerror(-res));
+        if (!pw_teardown_id)
+            pw_teardown_id = g_idle_add(pw_teardown_idle, NULL);
+    }
+}
+
+static const struct pw_core_events pw_core_events = {
+    PW_VERSION_CORE_EVENTS,
+    .error = on_pw_core_error,
+};
 
 static gboolean pw_readable(gint fd, GIOCondition cond, gpointer data) {
-    pw_loop_iterate(pw_main, 0);
+    (void)fd;
+    (void)data;
+    if (!pw_main || (cond & (G_IO_HUP | G_IO_ERR)) || pw_loop_iterate(pw_main, 0) < 0) {
+        g_printerr("[infynitae-portal] screen sharing: PipeWire loop went away; will reconnect on next share\n");
+        pw_source = 0; /* returning G_SOURCE_REMOVE removes this source */
+        pw_teardown(TRUE);
+        return G_SOURCE_REMOVE;
+    }
     return G_SOURCE_CONTINUE;
 }
 
@@ -303,8 +459,7 @@ static gboolean ready(void) {
             wl_teardown();
             return FALSE;
         }
-        wl_source = g_unix_fd_add(wl_display_get_fd(wl), G_IO_IN | G_IO_HUP | G_IO_ERR,
-                                  wl_readable, NULL);
+        wl_source = portal_wl_source_add(wl, wl_disconnected);
     }
     if (!copy_manager || !screen_sources || !shm) {
         g_printerr("[infynitae-portal] screen sharing: the compositor does not let this portal "
@@ -313,7 +468,11 @@ static gboolean ready(void) {
         return FALSE;
     }
     if (!pw_ctx) {
-        pw_init(NULL, NULL);
+        static gboolean pw_inited = FALSE;
+        if (!pw_inited) {
+            pw_init(NULL, NULL);
+            pw_inited = TRUE;
+        }
         pw_main = pw_loop_new(NULL);
         if (!pw_main) {
             g_printerr("[infynitae-portal] screen sharing: could not create PipeWire loop\n");
@@ -328,7 +487,8 @@ static gboolean ready(void) {
             g_printerr("[infynitae-portal] screen sharing: could not create PipeWire context\n");
             return FALSE;
         }
-        g_unix_fd_add(pw_loop_get_fd(pw_main), G_IO_IN, pw_readable, NULL);
+        pw_source = g_unix_fd_add(pw_loop_get_fd(pw_main), G_IO_IN | G_IO_HUP | G_IO_ERR,
+                                  pw_readable, NULL);
     }
     if (!pw_core) {
         pw_core = pw_ctx ? pw_context_connect(pw_ctx, NULL, 0) : NULL;
@@ -336,6 +496,8 @@ static gboolean ready(void) {
             g_printerr("[infynitae-portal] screen sharing: PipeWire is not running: %s\n", strerror(errno));
             return FALSE;
         }
+        spa_zero(pw_core_listener);
+        pw_core_add_listener(pw_core, &pw_core_listener, &pw_core_events, NULL);
     }
     return TRUE;
 }
@@ -1074,12 +1236,7 @@ void cast_free(Cast *c) {
     g_free(c);
 }
 
-static void wl_teardown(void) {
-    if (wl_source) {
-        g_source_remove(wl_source);
-        wl_source = 0;
-    }
-    /* Cancel active/pending casts while Wayland proxies can still be freed before disconnect. */
+static void cancel_all_casts(void) {
     GList *snapshot = g_list_copy(casts);
     for (GList *l = snapshot; l; l = l->next) {
         Cast *c = l->data;
@@ -1096,6 +1253,15 @@ static void wl_teardown(void) {
             ended(data);
     }
     g_list_free(snapshot);
+}
+
+static void wl_teardown(void) {
+    if (wl_source) {
+        g_source_remove(wl_source);
+        wl_source = 0;
+    }
+    /* Cancel active/pending casts while Wayland proxies can still be freed before disconnect. */
+    cancel_all_casts();
     for (GList *l = screens; l; l = l->next) {
         Screen *s = l->data;
         if (s->xdg)
