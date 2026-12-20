@@ -1098,7 +1098,7 @@ EOF
 font=${TERMINAL_FONT}:size=${FONT_SIZE}
 pad=8x8
 
-[colors]
+[colors-dark]
 alpha=0.97
 background=${lc_hex}
 foreground=${lt_hex}
