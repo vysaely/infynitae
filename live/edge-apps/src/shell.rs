@@ -2268,9 +2268,9 @@ fn copy_to_clipboard(text: &str) {
 }
 
 /// Reads plain text from the Wayland clipboard natively (`ext_data_control_v1`, fallback
-/// `wl-paste`) off the UI thread, bounded to [`MAX_PASTE_BYTES`].
+/// `wl-paste`) off the UI thread, bounded to [`infynitae_ui::clipboard::MAX_PASTE_BYTES`].
 pub(crate) fn paste_from_clipboard() -> Option<String> {
-    infynitae_ui::clipboard::paste_text(MAX_PASTE_BYTES).ok()
+    infynitae_ui::clipboard::paste_text(infynitae_ui::clipboard::MAX_PASTE_BYTES).ok()
 }
 
 #[cfg(test)]
