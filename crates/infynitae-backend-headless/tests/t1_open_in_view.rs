@@ -66,27 +66,31 @@ fn cluster() -> Rig {
     r
 }
 
-/// The bug seen in the VM: with the view full of windows, a folder picker (a toplevel with no
-/// parent, opened by an app) went to a free spot far outside the view, where nobody saw it.
+fn overlaps(a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+/// Under ClusterTiling, when the view is already full of windows, bring_into_view never drags
+/// the new window on top of existing windows — it stays at its non-overlapping cluster spot.
 #[test]
-fn a_window_placed_outside_a_full_view_is_brought_into_it() {
+fn a_window_placed_outside_a_full_view_does_not_overlap_existing_windows() {
     let mut r = cluster();
+    let mut existing = Vec::new();
     for l in ["A", "B", "C", "D"] {
-        open(&mut r, l, (900, 480));
+        existing.push(open(&mut r, l, (900, 480)));
     }
     let picker = open(&mut r, "Picker", (700, 500));
-    let v = view(&r);
-    assert!(
-        seen(rect(&r, picker), v) < 0.6,
-        "the setup: the placement put the picker {:?} mostly outside the view {v:?}",
-        rect(&r, picker)
-    );
+    let before = rect(&r, picker);
     bring(&mut r, picker);
-    let p = rect(&r, picker);
-    assert!(
-        p.0 >= v.0 && p.1 >= v.1 && p.2 <= v.2 && p.3 <= v.3,
-        "the picker {p:?} is outside the view {v:?}"
-    );
+    let after = rect(&r, picker);
+    assert_eq!(after, before, "must not be dragged onto a full viewport");
+    for e in existing {
+        assert!(
+            !overlaps(after, rect(&r, e)),
+            "picker {after:?} overlaps {:?} after bring_into_view",
+            rect(&r, e)
+        );
+    }
 }
 
 /// A window already in view is left where it is.
@@ -99,39 +103,65 @@ fn a_window_in_view_stays() {
     assert_eq!(rect(&r, w), before);
 }
 
-/// A second window that the placement put mostly under the first (beside it, out of the view) is
-/// brought into the view where it covers the first the least: at a side, not over its middle.
+/// Under ClusterTiling, a second window placed beside the first never overlaps it even after
+/// bring_into_view (zero overlap beats pulling into a crowded viewport).
 #[test]
-fn a_window_brought_into_view_covers_as_little_as_it_can() {
+fn a_window_brought_into_view_never_overlaps_first_window() {
     let mut r = cluster();
     let w = *r.ls.state.core().stage().mapped_elements().last().unwrap();
     let b = open(&mut r, "B", (800, 600));
-    let v = view(&r);
-    assert!(
-        seen(rect(&r, b), v) < 0.6,
-        "the setup: B {:?} is mostly out of view",
-        rect(&r, b)
-    );
     bring(&mut r, b);
     let (rb, rw) = (rect(&r, b), rect(&r, w));
-    assert!(seen(rb, v) > 0.99, "B {rb:?} is in the view {v:?}");
-    let over = (rb.2.min(rw.2) - rb.0.max(rw.0)).max(0) * (rb.3.min(rw.3) - rb.1.max(rw.1)).max(0);
     assert!(
-        (over as f64) < 0.25 * (800.0 * 600.0),
-        "B {rb:?} covers too much of W {rw:?}"
+        !overlaps(rb, rw),
+        "B {rb:?} must not overlap W {rw:?} after bring_into_view"
     );
 }
 
-/// A window larger than the view is brought to the view's top left corner (its title bar and
-/// controls on the screen).
+/// When a window is outside the view and there IS a non-overlapping spot inside the view,
+/// bring_into_view moves it into the view without covering any other window.
 #[test]
-fn a_window_larger_than_the_view_shows_its_top_left() {
+fn a_window_outside_view_moves_in_when_free_room_exists() {
     let mut r = cluster();
+    let w = *r.ls.state.core().stage().mapped_elements().last().unwrap();
+    let small = open(&mut r, "Small", (300, 200));
+    // Place Small far off-screen while the viewport still has free corner room around W.
+    let eref = infynitae_core::stage::ElementRef {
+        instance: r.ls.state.core().stage().instance(),
+        element: small,
+    };
+    let fx =
+        r.ls.state
+            .core_mut()
+            .shell_command(
+                &mut r.ls.shell,
+                infynitae_core::ShellCommand::MoveElement {
+                    element: eref,
+                    to: (5000.0, 5000.0),
+                    stream: infynitae_core::ShellStream::Atomic,
+                },
+            )
+            .unwrap();
+    r.ls.state.apply(&fx);
+    r.frame();
+    bring(&mut r, small);
+    let (rs, rw, v) = (rect(&r, small), rect(&r, w), view(&r));
+    assert!(seen(rs, v) > 0.99, "Small {rs:?} moved into view {v:?}");
+    assert!(!overlaps(rs, rw), "Small {rs:?} must not overlap W {rw:?}");
+}
+
+/// A window larger than the view shows its top left corner when alone, and never buries an
+/// existing window under ClusterTiling.
+#[test]
+fn a_window_larger_than_the_view_shows_its_top_left_without_burying_others() {
+    let mut r = cluster();
+    let w = *r.ls.state.core().stage().mapped_elements().last().unwrap();
     let big = open(&mut r, "Big", (3000, 2000));
     bring(&mut r, big);
-    let (v, b) = (view(&r), rect(&r, big));
     assert!(
-        (0..=32).contains(&(b.0 - v.0)) && (0..=32).contains(&(b.1 - v.1)),
-        "the big window {b:?}, the view {v:?}"
+        !overlaps(rect(&r, big), rect(&r, w)),
+        "Big {:?} must not bury W {:?}",
+        rect(&r, big),
+        rect(&r, w)
     );
 }

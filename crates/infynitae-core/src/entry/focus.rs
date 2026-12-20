@@ -50,12 +50,8 @@ impl Core {
         else {
             return;
         };
-        let g = (
-            anchor.x,
-            anchor.y,
-            tree.geometry.size.w as i64,
-            tree.geometry.size.h as i64,
-        );
+        let size = self.held_size(element).unwrap_or(tree.geometry.size);
+        let g = (anchor.x, anchor.y, size.w as i64, size.h as i64);
         let Some(camera) = self.cameras.camera_for_output(output) else {
             return;
         };
