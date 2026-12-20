@@ -114,6 +114,7 @@ enum WorkerMsg {
         copy: bool,
     },
     MountsChanged,
+    DrivesLoaded(Vec<crate::places::DrivePlace>),
     DriveActionDone(DriveActionResult),
     AppsDone(PathBuf, Result<added::Done, String>),
 }
@@ -582,6 +583,7 @@ pub fn run_manager_window(
     };
 
     app.apply_effects(initial_effects);
+    app.spawn_drives_reload();
 
     while !app.state.should_quit {
         app.check_spring_load();
@@ -690,7 +692,9 @@ impl ManagerApp {
                 self.dirty = true;
             }
             WorkerMsg::MountsChanged => {
-                let drives = load_system_drives();
+                self.spawn_drives_reload();
+            }
+            WorkerMsg::DrivesLoaded(drives) => {
                 let fx = self.state.update_drives(drives);
                 self.apply_effects(fx);
                 self.dirty = true;
@@ -703,15 +707,25 @@ impl ManagerApp {
             WorkerMsg::DriveActionDone(res) => {
                 let reload = res.reload_places;
                 if reload {
-                    let drives = load_system_drives();
-                    let fx = self.state.update_drives(drives);
-                    self.apply_effects(fx);
+                    self.spawn_drives_reload();
                 }
                 let nav_fx = self.state.apply_drive_action_result(res);
                 self.apply_effects(nav_fx);
                 self.dirty = true;
             }
         }
+    }
+
+    /// Reads `lsblk` + mountinfo + `statvfs` off the Wayland UI thread so startup and mount events
+    /// never stall the file manager window.
+    fn spawn_drives_reload(&self) {
+        let tx = self.worker_tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("files-drives".into())
+            .spawn(move || {
+                let drives = load_system_drives();
+                let _ = tx.send(WorkerMsg::DrivesLoaded(drives));
+            });
     }
 
     /// Adding and removing run installers and read files: off the window's thread.

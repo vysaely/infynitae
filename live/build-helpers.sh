@@ -83,10 +83,11 @@ build_rust() {
     _rust_name="$1"
     _rust_dir="$2"
     shift 2
+    _rust_target="${CARGO_TARGET_DIR:-$LIVE/target}"
     if command -v cargo >/dev/null 2>&1; then
         if cargo build --release --locked --quiet --manifest-path "$_rust_dir/Cargo.toml" \
-            --target-dir "$_rust_dir/target" "$@" \
-            && cp -f "$_rust_dir/target/release/$_rust_name" "$BIN/$_rust_name.new" \
+            --target-dir "$_rust_target" "$@" \
+            && cp -f "$_rust_target/release/$_rust_name" "$BIN/$_rust_name.new" \
             && save_and_install_bin "$BIN/$_rust_name.new" "$BIN/$_rust_name"; then
             echo "==> Built $_rust_name"
         else
