@@ -257,10 +257,13 @@ static GSourceFuncs wl_source_funcs = {
 };
 
 guint portal_wl_source_add(struct wl_display *display, void (*on_disconnect)(void)) {
+    int fd = display ? wl_display_get_fd(display) : -1;
+    if (fd < 0)
+        return 0;
     WlSource *s = (WlSource *)g_source_new(&wl_source_funcs, sizeof(WlSource));
     s->display = display;
     s->on_disconnect = on_disconnect;
-    s->pfd.fd = wl_display_get_fd(display);
+    s->pfd.fd = fd;
     s->pfd.events = G_IO_IN | G_IO_HUP | G_IO_ERR;
     s->pfd.revents = 0;
     s->reading = FALSE;

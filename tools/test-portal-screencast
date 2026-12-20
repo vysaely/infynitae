@@ -640,8 +640,12 @@ int main(int argc, char **argv) {
         active->ended = obs_ended;
         active->data = &obs;
         cast_apply_choices(active, "Monitor: DP-1\n");
-        gboolean keep = wl_readable(0, G_IO_HUP, NULL);
-        check_ok("screencast wl_readable(HUP) tears down stale compositor state and ends active cast",
+        WlSource fake_src = { 0 };
+        fake_src.display = wl;
+        fake_src.on_disconnect = wl_disconnected;
+        fake_src.pfd.revents = G_IO_HUP;
+        gboolean keep = wl_source_dispatch(&fake_src.base, NULL, NULL);
+        check_ok("screencast wl_source_dispatch(HUP) tears down stale compositor state and ends active cast",
                  !keep && wl == NULL && screens == NULL && copy_manager == NULL &&
                  screen_sources == NULL && shm == NULL && wl_disconnect_calls == 1 &&
                  obs.ended_calls == 1 && active->streams->len == 0);
