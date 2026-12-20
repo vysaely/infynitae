@@ -240,12 +240,11 @@ EOF
         [ -n "$LOOK_ALERT" ] || LOOK_ALERT="$look_alert"
     fi
     [ -n "$LOOK_TRACK" ] || LOOK_TRACK="$LOOK_TEXT"
-    LOOK_SURFACE_OPACITY=$(awk -v v="${SURFACE_OPACITY:-1.0}" 'BEGIN {
-        if (v + 0 != v || v == "") { print "1.00"; exit }
-        if (v < 0.5) v = 0.5;
-        if (v > 1.0) v = 1.0;
-        printf "%.2f\n", v
-    }')
+    LOOK_SURFACE_OPACITY="1.00"
+    case "${SURFACE_OPACITY:-}" in
+        0.[5-9]|0.[5-9][0-9]|1|1.0|1.00) LOOK_SURFACE_OPACITY="$SURFACE_OPACITY" ;;
+        0.[0-4]|0.[0-4][0-9]) LOOK_SURFACE_OPACITY="0.50" ;;
+    esac
 }
 
 # The resolved look saved for the helpers that draw themselves (the lock screen): one file of
