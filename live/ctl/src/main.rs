@@ -239,7 +239,7 @@ fn cmd_sync(args: &[String]) -> ExitCode {
     };
     let status = Command::new("sh")
         .arg(&script)
-        .arg("sync")
+        .arg("apply")
         .args(args)
         .status();
     match status {
