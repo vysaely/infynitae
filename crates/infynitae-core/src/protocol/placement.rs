@@ -234,7 +234,7 @@ impl Core {
                 .sum()
         };
         let (cx, cy) = ((x0 + x1 - w) / 2, (y0 + y1 - h) / 2);
-        let to = [
+        let best = [
             (at.x, at.y),
             (x0, y0),
             (x1 - w, y0),
@@ -250,9 +250,18 @@ impl Core {
         .min_by_key(|&(x, y)| {
             let (dx, dy) = ((x - at.x) as i128, (y - at.y) as i128);
             (covered(x, y), dx * dx + dy * dy)
-        })
-        .map(|(x, y)| CanvasPoint { x, y })
-        .unwrap_or(at);
+        });
+        // Under ClusterTiling, never drag a non-overlapping window on top of another window
+        // just to pull it into a full viewport (owner: windows must not appear on top of each other).
+        let to = match best {
+            Some((x, y))
+                if self.placement == PlacementPolicy::ClusterTiling && covered(x, y) > 0 =>
+            {
+                return;
+            }
+            Some((x, y)) => CanvasPoint { x, y },
+            None => at,
+        };
         if to != at && self.stage.place(id, to).is_ok() {
             self.invalidate_all_frames();
         }

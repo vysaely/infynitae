@@ -447,16 +447,11 @@ impl Core {
                         a.x + i64::from(t.geometry.size.w),
                         a.y + i64::from(t.geometry.size.h),
                     );
-                    // a size the user or the compositor asked for (a resize, a maximize, a
-                    // session restore) moves no other window: only the window itself moves
-                    // (owner, 2026-11-06: "maximize moves the window itself, not the other
-                    // windows"; until then a maximize or a resize pushed the row aside). A
-                    // maximized window stays where the maximize put it. One that took a size by
-                    // itself moves off what it would reach (owner, 2026-10-31)
-                    let asked = self.held_size(id) == Some(t.geometry.size);
+                    // A user resize or maximized window stays where placed; any other resize
+                    // (including an offered remembered size if a sibling opened meanwhile) moves
+                    // off any window it would now cover.
                     let maximized = self.maximized.iter().any(|(e, _)| *e == id);
-                    if !asked
-                        && !resizing
+                    if !resizing
                         && !maximized
                         && let Some(at) = self.self_resized(id, old, new)
                     {
