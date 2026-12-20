@@ -683,9 +683,10 @@ EOF
 
 # The task manager's entry, so the launcher lists it; none where its program was not built.
 install_tasks_entry() {
-    local apps="$HOME/.local/share/applications" id=infynitae-tasks.desktop
+    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infynitae-tasks.desktop
     [ -x "$HOME/.local/bin/infynitae-tasks" ] || return 0
-    mkdir -p "$apps"
+    mkdir -p "$apps" "$icons"
+    [ -f "$1/live/tasks/infynitae-tasks.svg" ] && install -m 644 "$1/live/tasks/infynitae-tasks.svg" "$icons/infynitae-tasks.svg" || true
     sed "s|^Exec=infynitae-tasks|Exec=$HOME/.local/bin/infynitae-tasks|" "$1/live/tasks/$id" > "$apps/$id.tmp" \
         && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
         || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
@@ -693,9 +694,10 @@ install_tasks_entry() {
 
 # The file manager's entry, so the launcher and portals find it even when systemd's PATH omits ~/.local/bin.
 install_files_entry() {
-    local apps="$HOME/.local/share/applications" id=infynitae-files.desktop
+    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infynitae-files.desktop
     [ -x "$HOME/.local/bin/infynitae-files" ] || return 0
-    mkdir -p "$apps"
+    mkdir -p "$apps" "$icons"
+    [ -f "$1/live/applications/infynitae-files.svg" ] && install -m 644 "$1/live/applications/infynitae-files.svg" "$icons/infynitae-files.svg" || true
     sed "s|^Exec=infynitae-files|Exec=$HOME/.local/bin/infynitae-files|" "$1/live/applications/$id" > "$apps/$id.tmp" \
         && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
         || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }

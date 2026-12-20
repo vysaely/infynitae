@@ -158,8 +158,8 @@ run_batch() {
             rm -rf ~/infynitae-origin.git
             git clone --bare -q /tmp/repo.bundle ~/infynitae-origin.git
             git -C ~/infynitae remote set-url origin ~/infynitae-origin.git
-            git -C ~/infynitae fetch -q origin
-            git -C ~/infynitae reset --hard -q origin/HEAD
+            git -C ~/infynitae fetch -q origin HEAD
+            git -C ~/infynitae reset --hard -q FETCH_HEAD
             [ -s /tmp/worktree.diff ] && git -C ~/infynitae apply /tmp/worktree.diff
             rm -f /tmp/repo.bundle /tmp/worktree.diff
             cd ~/infynitae && source live/install-lib.sh && load_install_choices \
