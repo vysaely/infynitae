@@ -216,7 +216,7 @@ sync_repo_into_vm() {
             git -C ~/infynitae remote set-url origin ~/infynitae-origin.git
             git -C ~/infynitae fetch -q origin main
             git -C ~/infynitae checkout -B main origin/main -q
-            git -C ~/infynitae clean -fd -q -e target -e live/edge-apps/target -e live/files/target -e live/tasks/target -e live/shot-rs/target -e live/health/target -e live/winapp/target -e live/sandbox-socket/target
+            git -C ~/infynitae clean -fd -q -e target -e live/target -e live/edge-apps/target -e live/files/target -e live/tasks/target -e live/shot-rs/target -e live/health/target -e live/winapp/target -e live/sandbox-socket/target
         else
             rm -rf ~/infynitae
             git clone -q -b main ~/infynitae-origin.git ~/infynitae

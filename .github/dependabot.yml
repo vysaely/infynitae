@@ -6,14 +6,7 @@ updates:
   - package-ecosystem: cargo
     directories:
       - "/"
-      - "/live/edge-apps"
-      - "/live/shot-rs"
-      - "/live/files"
-      - "/live/tasks"
-      - "/live/sandbox-socket"
-      - "/live/health"
-      - "/live/winapp"
-      - "/live/keyring"
+      - "/live"
     schedule:
       interval: weekly
     groups:

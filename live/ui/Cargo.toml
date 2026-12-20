@@ -12,6 +12,3 @@ cairo-rs = { version = "0.22", features = ["png"] }
 libc = "0.2"
 pango = "0.22"
 pangocairo = "0.22"
-
-# not a member of the compositor's workspace
-[workspace]

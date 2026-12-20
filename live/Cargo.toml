@@ -1,0 +1,36 @@
+# Unified Rust workspace for all Infynitae live desktop helpers and apps
+# (kept outside the compositor workspace in the repo root so Smithay pins stay isolated).
+[workspace]
+resolver = "2"
+members = [
+    "edge-apps",
+    "files",
+    "health",
+    "keyring",
+    "sandbox-socket",
+    "settings",
+    "shot-rs",
+    "sysread",
+    "tasks",
+    "ui",
+    "winapp",
+]
+
+[workspace.package]
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+cairo-rs = { version = "0.22", features = ["png"] }
+libc = "0.2"
+pango = "0.22"
+pangocairo = "0.22"
+smithay-client-toolkit = "0.21"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
