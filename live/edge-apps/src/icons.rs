@@ -6,122 +6,17 @@
 use crate::card::Cx;
 use crate::draw::{self, Text};
 use cairo::Context;
+use infynitae_ui::icons::{
+    icon_base_dirs, load_icon_surface as ui_load_icon_surface, theme_chain, user_icon_theme,
+};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::{c_char, c_double, c_int, c_void, CString};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{c_char, c_int, c_void, CString};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
-
-/// The icon theme the user chose for GTK apps (`gtk-icon-theme-name` in settings.ini).
-fn user_icon_theme() -> Option<String> {
-    let cfg = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| crate::paths::home().map(|h| h.join(".config")))?;
-    for f in ["gtk-4.0/settings.ini", "gtk-3.0/settings.ini"] {
-        let Ok(text) = std::fs::read_to_string(cfg.join(f)) else {
-            continue;
-        };
-        for l in text.lines() {
-            if let Some((k, v)) = l.split_once('=') {
-                if k.trim() == "gtk-icon-theme-name" {
-                    let v = v.trim().trim_matches('"').trim();
-                    if !v.is_empty() && !v.contains('/') && v != ".." {
-                        return Some(v.to_string());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn icon_base_dirs() -> Vec<PathBuf> {
-    let mut base_dirs: Vec<PathBuf> = Vec::new();
-    if let Some(dh) = std::env::var("XDG_DATA_HOME")
-        .ok()
-        .filter(|s| !s.is_empty())
-    {
-        base_dirs.push(PathBuf::from(dh).join("icons"));
-    } else if let Some(hp) = crate::paths::home() {
-        base_dirs.push(hp.join(".local/share/icons"));
-        base_dirs.push(hp.join(".icons"));
-        base_dirs.push(hp.join(".local/share/flatpak/exports/share/icons"));
-    }
-    let data_dirs = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
-    for part in data_dirs.split(':').filter(|p| !p.is_empty()) {
-        base_dirs.push(PathBuf::from(part).join("icons"));
-    }
-    base_dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/icons"));
-    base_dirs
-}
-
-/// Reads `Inherits=` from `<base>/<theme>/index.theme` in `[Icon Theme]`.
-fn theme_inherits(base_dirs: &[PathBuf], theme: &str) -> Vec<String> {
-    for base in base_dirs {
-        let index = base.join(theme).join("index.theme");
-        let Ok(text) = std::fs::read_to_string(&index) else {
-            continue;
-        };
-        let mut in_section = false;
-        for raw in text.lines() {
-            let line = raw.trim();
-            if line.starts_with('[') {
-                in_section = line == "[Icon Theme]";
-                continue;
-            }
-            if !in_section {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                if k.trim() == "Inherits" {
-                    return v
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|p| !p.is_empty() && !p.contains('/') && *p != "..")
-                        .map(str::to_string)
-                        .collect();
-                }
-            }
-        }
-        return Vec::new();
-    }
-    Vec::new()
-}
-
-/// Expands `user_theme` via `index.theme` `Inherits=` (BFS) before falling back to hicolor and
-/// common desktop themes.
-fn theme_chain(base_dirs: &[PathBuf], user_theme: Option<&str>) -> Vec<String> {
-    let mut themes = Vec::new();
-    let mut seen = HashSet::new();
-    let mut queue = VecDeque::new();
-    if let Some(t) = user_theme.map(str::trim).filter(|s| !s.is_empty()) {
-        queue.push_back(t.to_string());
-    }
-    while let Some(theme) = queue.pop_front() {
-        if !seen.insert(theme.clone()) {
-            continue;
-        }
-        for parent in theme_inherits(base_dirs, &theme) {
-            if !seen.contains(&parent) {
-                queue.push_back(parent);
-            }
-        }
-        themes.push(theme);
-    }
-    for fallback in ["hicolor", "Adwaita", "Papirus", "breeze", "gnome"] {
-        if seen.insert(fallback.to_string()) {
-            themes.push(fallback.to_string());
-        }
-    }
-    themes
-}
 
 const ICON_SUBDIRS: &[&str] = &[
     "scalable/apps",
@@ -231,90 +126,6 @@ impl IconSearch {
 #[cfg(test)]
 pub fn resolve_icon_path(icon: &str) -> Option<PathBuf> {
     IconSearch::system().resolve(icon)
-}
-
-#[repr(C)]
-struct RsvgRectangle {
-    x: c_double,
-    y: c_double,
-    width: c_double,
-    height: c_double,
-}
-
-struct RsvgFns {
-    new_from_file: unsafe extern "C" fn(*const c_char, *mut *mut c_void) -> *mut c_void,
-    render_document: unsafe extern "C" fn(
-        *mut c_void,
-        *mut cairo::ffi::cairo_t,
-        *const RsvgRectangle,
-        *mut *mut c_void,
-    ) -> c_int,
-    g_object_unref: unsafe extern "C" fn(*mut c_void),
-    g_error_free: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-fn rsvg_fns() -> Option<&'static RsvgFns> {
-    static RSVG: OnceLock<Option<RsvgFns>> = OnceLock::new();
-    RSVG.get_or_init(|| unsafe {
-        let rsvg_name = CString::new("librsvg-2.so.2").ok()?;
-        let gobj_name = CString::new("libgobject-2.0.so.0").ok()?;
-        let glib_name = CString::new("libglib-2.0.so.0").ok()?;
-        let rsvg = libc::dlopen(rsvg_name.as_ptr(), libc::RTLD_LAZY);
-        if rsvg.is_null() {
-            return None;
-        }
-        let gobj = libc::dlopen(gobj_name.as_ptr(), libc::RTLD_LAZY);
-        if gobj.is_null() {
-            return None;
-        }
-        let glib = libc::dlopen(glib_name.as_ptr(), libc::RTLD_LAZY);
-
-        let s_new = CString::new("rsvg_handle_new_from_file").ok()?;
-        let s_render = CString::new("rsvg_handle_render_document").ok()?;
-        let s_unref = CString::new("g_object_unref").ok()?;
-        let s_err = CString::new("g_error_free").ok()?;
-
-        let p_new = libc::dlsym(rsvg, s_new.as_ptr());
-        let p_render = libc::dlsym(rsvg, s_render.as_ptr());
-        let p_unref = libc::dlsym(gobj, s_unref.as_ptr());
-        if p_new.is_null() || p_render.is_null() || p_unref.is_null() {
-            return None;
-        }
-        let p_err = if !glib.is_null() {
-            let p = libc::dlsym(glib, s_err.as_ptr());
-            if p.is_null() {
-                None
-            } else {
-                Some(std::mem::transmute::<
-                    *mut c_void,
-                    unsafe extern "C" fn(*mut c_void),
-                >(p))
-            }
-        } else {
-            None
-        };
-
-        Some(RsvgFns {
-            new_from_file: std::mem::transmute::<
-                *mut c_void,
-                unsafe extern "C" fn(*const c_char, *mut *mut c_void) -> *mut c_void,
-            >(p_new),
-            render_document: std::mem::transmute::<
-                *mut c_void,
-                unsafe extern "C" fn(
-                    *mut c_void,
-                    *mut cairo::ffi::cairo_t,
-                    *const RsvgRectangle,
-                    *mut *mut c_void,
-                ) -> c_int,
-            >(p_render),
-            g_object_unref: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void)>(
-                p_unref,
-            ),
-            g_error_free: p_err,
-        })
-    })
-    .as_ref()
 }
 
 /// Function pointers loaded from `gdk-pixbuf` (when first needed, like librsvg) to decode JPEG
@@ -703,68 +514,9 @@ pub fn load_icon_decoded(path: &Path, size: i32) -> Option<DecodedImage> {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if ext == "png" {
-        let mut f = File::open(path).ok()?;
-        let mut src = cairo::ImageSurface::create_from_png(&mut f).ok()?;
-        let sw = src.width();
-        let sh = src.height();
-        if sw <= 0 || sh <= 0 {
-            return None;
-        }
-        if sw == size && sh == size {
-            return decoded_from_surface(&mut src);
-        }
-        let mut dst = cairo::ImageSurface::create(cairo::Format::ARgb32, size, size).ok()?;
-        let cr = cairo::Context::new(&dst).ok()?;
-        cr.scale(size as f64 / sw as f64, size as f64 / sh as f64);
-        let _ = cr.set_source_surface(&src, 0.0, 0.0);
-        let _ = cr.paint();
-        drop(cr);
-        return decoded_from_surface(&mut dst);
-    }
-    if ext == "svg" {
-        let fns = rsvg_fns()?;
-        let c_path = CString::new(path.to_str()?).ok()?;
-        unsafe {
-            let mut err: *mut c_void = std::ptr::null_mut();
-            let handle = (fns.new_from_file)(c_path.as_ptr(), &mut err);
-            if !err.is_null() {
-                if let Some(free_fn) = fns.g_error_free {
-                    free_fn(err);
-                }
-            }
-            if handle.is_null() {
-                return None;
-            }
-            let Some(mut dst) = cairo::ImageSurface::create(cairo::Format::ARgb32, size, size).ok()
-            else {
-                (fns.g_object_unref)(handle);
-                return None;
-            };
-            let Some(cr) = cairo::Context::new(&dst).ok() else {
-                (fns.g_object_unref)(handle);
-                return None;
-            };
-            let viewport = RsvgRectangle {
-                x: 0.0,
-                y: 0.0,
-                width: size as f64,
-                height: size as f64,
-            };
-            let mut render_err: *mut c_void = std::ptr::null_mut();
-            let ok = (fns.render_document)(handle, cr.to_raw_none(), &viewport, &mut render_err);
-            if !render_err.is_null() {
-                if let Some(free_fn) = fns.g_error_free {
-                    free_fn(render_err);
-                }
-            }
-            (fns.g_object_unref)(handle);
-            drop(cr);
-            if ok == 0 {
-                return None;
-            }
-            return decoded_from_surface(&mut dst);
-        }
+    if ext == "png" || ext == "svg" {
+        let mut surf = ui_load_icon_surface(path, size)?;
+        return decoded_from_surface(&mut surf);
     }
     // anything else (JPEG covers, an embedded cover written without an extension): gdk-pixbuf
     decode_pixbuf_image(pixbuf_fns()?, path, size, size, false)
