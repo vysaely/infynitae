@@ -980,14 +980,22 @@ SESSION
         /usr/share/wayland-sessions/infynitae.desktop 644
     # an older install under a private umask made the folder root-only: display managers read it
     sudo chmod 755 /usr/share/wayland-sessions 2>/dev/null || true
-    # the GlobalShortcuts portal (Discord, OBS push-to-talk)
+    # the GlobalShortcuts portal (Discord, OBS push-to-talk); only replace when changed so its
+    # mtime does not trigger an unnecessary xdg-desktop-portal restart during infynitae-update
     mkdir -p "$HOME/.local/share/xdg-desktop-portal/portals"
-    cat > "$HOME/.local/share/xdg-desktop-portal/portals/infynitae.portal" <<'PORTAL'
+    _portal_dst="$HOME/.local/share/xdg-desktop-portal/portals/infynitae.portal"
+    _portal_tmp=$(mktemp "$_portal_dst.XXXXXX")
+    cat > "$_portal_tmp" <<'PORTAL'
 [portal]
 DBusName=org.freedesktop.impl.portal.desktop.infynitae
 Interfaces=org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.Settings;
 UseIn=infynitae;wlroots;
 PORTAL
+    if ! cmp -s "$_portal_tmp" "$_portal_dst" 2>/dev/null; then
+        chmod 644 "$_portal_tmp" && mv -f "$_portal_tmp" "$_portal_dst"
+    else
+        rm -f "$_portal_tmp"
+    fi
     # "Format drive..." in file managers that read file-manager actions (PCManFM-Qt, PCManFM)
     mkdir -p "$HOME/.local/share/file-manager/actions"
     install -m 644 "$src/live/file-manager/infynitae-format-drive.desktop" \

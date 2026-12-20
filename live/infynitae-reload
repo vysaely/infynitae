@@ -297,7 +297,9 @@ reload_portal() {
         for f in "$HOME/.config/xdg-desktop-portal/infynitae-portals.conf" \
             "$HOME/.local/share/xdg-desktop-portal/portals/infynitae.portal"; do
             if [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -gt "$since" ]; then
-                if systemctl --user restart xdg-desktop-portal.service 2>>"$LOG"; then
+                if pgrep -u "$(id -u)" -x rustdesk >/dev/null 2>&1; then
+                    echo "portal: backend config changed (kept xdg-desktop-portal running so RustDesk stays connected; applies next login)"
+                elif systemctl --user restart xdg-desktop-portal.service 2>>"$LOG"; then
                     echo "portal: xdg-desktop-portal restarted (its backends changed)"
                 else
                     echo "portal: xdg-desktop-portal could not be restarted (see helpers.log)"
@@ -496,15 +498,29 @@ reload_screenshare() {
             echo "chooser_type=none"
             echo "output_name=$first"
         fi
-    } > "$_infy_tmp" && mv -f "$_infy_tmp" "$cfg"; then
-        rm -f "$_infy_tmp"
+    } > "$_infy_tmp"; then
+        changed=1
+        if [ -f "$cfg" ] && cmp -s "$_infy_tmp" "$cfg"; then
+            changed=0
+            rm -f "$_infy_tmp"
+        elif ! mv -f "$_infy_tmp" "$cfg"; then
+            rm -f "$_infy_tmp"
+            trap - EXIT INT TERM
+            return 1
+        fi
         trap - EXIT INT TERM
     else
         rm -f "$_infy_tmp"
         trap - EXIT INT TERM
         return 1
     fi
-    systemctl --user stop xdg-desktop-portal-wlr.service 2>/dev/null || true
+    if [ "$changed" -eq 1 ]; then
+        if pgrep -u "$(id -u)" -x rustdesk >/dev/null 2>&1; then
+            echo "screenshare: config updated (kept xdg-desktop-portal-wlr running so RustDesk stays connected)"
+        else
+            systemctl --user stop xdg-desktop-portal-wlr.service 2>/dev/null || true
+        fi
+    fi
     if infy_on "${SCREENSHARE_ASK:-false}"; then
         echo "screenshare: pick a screen or a window when an app asks"
     else
