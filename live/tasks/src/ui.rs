@@ -415,14 +415,34 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                 draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.small_radius, fill);
             }
             let color = if on { look.accent_text } else { look.text };
-            p.text(
-                PAD + 12.0,
-                y + 7.0,
-                NAV_W - 60.0,
-                SIZE_BODY,
-                color,
-                tab.title(),
+            let tab_icons: &[&str] = match tab.title() {
+                "Processes" => &["utilities-system-monitor", "system-run"],
+                "Performance" => &["utilities-system-monitor", "cpu"],
+                "Services" => &["preferences-system-services", "system-run"],
+                "Startup" => &["system-run", "application-x-executable"],
+                "Appearance" | "Look" => {
+                    &["preferences-desktop-theme", "preferences-desktop-wallpaper"]
+                }
+                "Display" | "Displays" => &["preferences-desktop-display", "video-display"],
+                "Input" | "Keyboard & Mouse" => &["input-keyboard", "preferences-desktop-keyboard"],
+                "Sound" | "Audio" => &["audio-volume-high", "multimedia-volume-control"],
+                "Shortcuts" => &["preferences-desktop-keyboard-shortcuts", "input-keyboard"],
+                "Privacy" => &["security-high", "dialog-password"],
+                "This PC" | "System" => &["computer", "preferences-system"],
+                _ => &["preferences-system", "applications-system"],
+            };
+            let drew_ic = infynitae_ui::icons::draw_themed_icon(
+                p.cr,
+                tab_icons,
+                PAD + 10.0,
+                y + 8.0,
+                16.0,
+                2.0,
+                if on { 1.0 } else { 0.85 },
             );
+            let tx = if drew_ic { PAD + 32.0 } else { PAD + 12.0 };
+            let tw = if drew_ic { NAV_W - 80.0 } else { NAV_W - 60.0 };
+            p.text(tx, y + 7.0, tw, SIZE_BODY, color, tab.title());
             let (hint, alert) = tab_hint(state, facts, tab);
             let hint_color = if alert { look.alert } else { look.muted };
             p.right(PAD + NAV_W - 12.0, y + 8.0, SIZE_SMALL, hint_color, &hint);
@@ -609,10 +629,53 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
         }
         p.hits.add(bx, ry, bw, ROW_H, Hit::Row(r));
         let name_color = if on { look.accent_text } else { look.text };
-        let name_w = cpu_x - name_x - gap;
-        p.text(name_x, ry + 4.0, name_w, SIZE_BODY, name_color, &g.name);
+        let lower_name = g.name.to_ascii_lowercase();
+        let proc_name = g
+            .procs
+            .first()
+            .and_then(|&pi| facts.procs.get(pi))
+            .map(|pr| pr.name.to_ascii_lowercase());
+        let drew_icon = if g.kind == Kind::App {
+            let mut cands: Vec<&str> = Vec::with_capacity(4);
+            cands.push(lower_name.as_str());
+            if let Some(ref pn) = proc_name {
+                cands.push(pn.as_str());
+            }
+            cands.push("application-x-executable");
+            infynitae_ui::icons::draw_themed_icon(
+                p.cr,
+                &cands,
+                name_x,
+                ry + (ROW_H - 20.0) * 0.5,
+                20.0,
+                2.0,
+                1.0,
+            )
+        } else {
+            let bg_cands: &[&str] = if lower_name == "kernel" {
+                &["computer", "cpu", "system-run"]
+            } else {
+                &[
+                    "utilities-terminal",
+                    "system-run",
+                    "application-x-executable",
+                ]
+            };
+            infynitae_ui::icons::draw_themed_icon(
+                p.cr,
+                bg_cands,
+                name_x,
+                ry + (ROW_H - 18.0) * 0.5,
+                18.0,
+                2.0,
+                0.78,
+            )
+        };
+        let tx = if drew_icon { name_x + 28.0 } else { name_x };
+        let name_w = (cpu_x - tx - gap).max(20.0);
+        p.text(tx, ry + 4.0, name_w, SIZE_BODY, name_color, &g.name);
         p.text(
-            name_x,
+            tx,
             ry + 22.0,
             name_w,
             SIZE_NOTE,
@@ -650,6 +713,21 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
             };
             p.text(gpu_x, ry + 12.0, gpu_w, SIZE_BODY, c, &s);
         }
+    }
+    if state.rows.len() > p.hits.page && p.hits.page > 0 {
+        let view_h = p.hits.page as f64 * ROW_H;
+        let max_scroll = (state.rows.len() - p.hits.page) as f64 * ROW_H;
+        let _ = infynitae_ui::controls::draw_scrollbar(
+            p.cr,
+            x + w,
+            top,
+            view_h,
+            state.scroll as f64 * ROW_H,
+            max_scroll,
+            view_h,
+            look.muted,
+            false,
+        );
     }
 }
 
