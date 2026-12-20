@@ -130,19 +130,18 @@ fn a_window_outside_view_moves_in_when_free_room_exists() {
         instance: r.ls.state.core().stage().instance(),
         element: small,
     };
-    let fx = r
-        .ls
-        .state
-        .core_mut()
-        .shell_command(
-            &mut r.ls.shell,
-            infynitae_core::ShellCommand::MoveElement {
-                element: eref,
-                to: (5000.0, 5000.0),
-                stream: infynitae_core::ShellStream::Atomic,
-            },
-        )
-        .unwrap();
+    let fx =
+        r.ls.state
+            .core_mut()
+            .shell_command(
+                &mut r.ls.shell,
+                infynitae_core::ShellCommand::MoveElement {
+                    element: eref,
+                    to: (5000.0, 5000.0),
+                    stream: infynitae_core::ShellStream::Atomic,
+                },
+            )
+            .unwrap();
     r.ls.state.apply(&fx);
     r.frame();
     bring(&mut r, small);
