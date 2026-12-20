@@ -240,6 +240,12 @@ EOF
         [ -n "$LOOK_ALERT" ] || LOOK_ALERT="$look_alert"
     fi
     [ -n "$LOOK_TRACK" ] || LOOK_TRACK="$LOOK_TEXT"
+    LOOK_SURFACE_OPACITY=$(awk -v v="${SURFACE_OPACITY:-1.0}" 'BEGIN {
+        if (v + 0 != v || v == "") { print "1.00"; exit }
+        if (v < 0.5) v = 0.5;
+        if (v > 1.0) v = 1.0;
+        printf "%.2f\n", v
+    }')
 }
 
 # The resolved look saved for the helpers that draw themselves (the lock screen): one file of
@@ -268,6 +274,7 @@ LOOK_TRACK="${LOOK_TRACK}"
 LOOK_TRACK_AA="${LOOK_TRACK_AA}"
 LOOK_CORNERS="${LOOK_CORNERS}"
 LOOK_SMALL_RADIUS="${LOOK_SMALL_RADIUS}"
+LOOK_SURFACE_OPACITY="${LOOK_SURFACE_OPACITY:-1.00}"
 LOOK_FONT="${LOOK_FONT}"
 EOF
 }
@@ -1099,7 +1106,7 @@ font=${TERMINAL_FONT}:size=${FONT_SIZE}
 pad=8x8
 
 [colors-dark]
-alpha=0.97
+alpha=${LOOK_SURFACE_OPACITY:-0.97}
 background=${lc_hex}
 foreground=${lt_hex}
 regular0=${a0}
@@ -1130,6 +1137,7 @@ EOF
 font_family      $TERMINAL_FONT
 font_size        $FONT_SIZE
 background       #$lc_hex
+background_opacity ${LOOK_SURFACE_OPACITY:-1.00}
 foreground       #$lt_hex
 cursor           #$la_hex
 selection_background #$sel_hex
@@ -1167,6 +1175,7 @@ EOF
         put_file "$alacritty_theme" << EOF
 # managed by infynitae
 [window]
+opacity = ${LOOK_SURFACE_OPACITY:-1.00}
 padding = { x = 8, y = 8 }
 dynamic_padding = true
 

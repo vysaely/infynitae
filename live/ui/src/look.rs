@@ -126,6 +126,7 @@ pub struct Look {
     pub track: Rgba,
     pub corners: f64,
     pub small_radius: f64,
+    pub window_alpha: f64,
     pub font: String,
     pub mono_font: String,
 }
@@ -144,6 +145,7 @@ impl Default for Look {
             track: Rgba::rgba8(0xee, 0xf2, 0xf8, 0x1f),
             corners: 8.0,
             small_radius: 4.0,
+            window_alpha: 1.0,
             font: "sans-serif".to_string(),
             mono_font: "monospace".to_string(),
         }
@@ -151,9 +153,9 @@ impl Default for Look {
 }
 
 impl Look {
-    /// Opaque window background so text stays legible over any app underneath.
+    /// Window background with the unified UI surface opacity (`SURFACE_OPACITY`, default 1.0).
     pub const fn window_bg(&self) -> Rgba {
-        self.card.alpha(1.0)
+        self.card.alpha(self.window_alpha)
     }
 
     pub const fn hover_fill(&self) -> Rgba {
@@ -256,6 +258,13 @@ impl Look {
                 "LOOK_SMALL_RADIUS" => {
                     if let Ok(n) = val.parse::<u32>() {
                         look.small_radius = (n as f64).min(24.0);
+                    }
+                }
+                "LOOK_SURFACE_OPACITY" => {
+                    if let Ok(a) = val.parse::<f64>() {
+                        if a.is_finite() {
+                            look.window_alpha = a.clamp(0.5, 1.0);
+                        }
                     }
                 }
                 "LOOK_FONT" if !val.is_empty() => look.font = val.to_string(),
