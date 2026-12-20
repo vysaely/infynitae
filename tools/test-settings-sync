@@ -160,7 +160,7 @@ chmod +x "$AWK_BIN/awk"
 PATH="$AWK_BIN:$PATH" apply "$H3"
 check "apply with full --print-theme runs awk at most once" "$(wc -l < "$AWK_LOG" | tr -d ' ')" "1"
 
-check "look file saves all 21 LOOK_* lines" "$(wc -l < "$H3/.cache/infynitae/look" | tr -d ' ')" "21"
+check "look file saves all 22 LOOK_* lines" "$(wc -l < "$H3/.cache/infynitae/look" | tr -d ' ')" "22"
 check "look file saves LOOK_ACCENT_TEXT" "$(grep '^LOOK_ACCENT_TEXT=' "$H3/.cache/infynitae/look")" 'LOOK_ACCENT_TEXT="#d0b2fa"'
 check "look file saves LOOK_ALERT" "$(grep '^LOOK_ALERT=' "$H3/.cache/infynitae/look")" 'LOOK_ALERT="#ed6a6f"'
 check "look file saves LOOK_FONT" "$(grep '^LOOK_FONT=' "$H3/.cache/infynitae/look")" 'LOOK_FONT="Cantarell"'

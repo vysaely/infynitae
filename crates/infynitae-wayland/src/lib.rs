@@ -2194,14 +2194,19 @@ impl WaylandState {
         }
     }
 
-    /// Whether an element should force transparent blending (Wine layered windows, colorkeys).
+    /// Whether an element should force transparent blending (Wine/Proton/umu layered windows,
+    /// colorkeys, and `FORCE_TRANSPARENT_APPS`). Fullscreen windows stay opaque so direct scanout
+    /// is never disabled for fullscreen games.
     pub fn is_element_transparent(&self, element: infynitae_core::stage::ElementId) -> bool {
-        if !self.wine_transparency {
+        if !self.wine_transparency || self.core.fullscreen_of(element).is_some() {
             return false;
         }
         if let Some(meta) = self.core.stage().meta(element) {
             if let Some(app_id) = &meta.app_id
                 && (contains_lowercased(app_id, "wine")
+                    || contains_lowercased(app_id, "proton")
+                    || contains_lowercased(app_id, "steam_app_")
+                    || contains_lowercased(app_id, "umu-")
                     || ends_with_ascii_lowercased(app_id.as_bytes(), b".exe")
                     || any_contains_lowercased(app_id, &self.force_transparent_apps))
             {
