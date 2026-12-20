@@ -237,7 +237,11 @@ fn cmd_sync(args: &[String]) -> ExitCode {
         eprintln!("[infynitae-ctl] settings.sh not found");
         return ExitCode::FAILURE;
     };
-    let status = Command::new("sh").arg(&script).args(args).status();
+    let status = Command::new("sh")
+        .arg(&script)
+        .arg("sync")
+        .args(args)
+        .status();
     match status {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
