@@ -10,6 +10,3 @@ description = "Infynitae's settings as tables: key, label, control, reload"
 
 [lib]
 path = "src/lib.rs"
-
-# not a member of the compositor's workspace
-[workspace]

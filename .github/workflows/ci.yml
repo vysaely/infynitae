@@ -66,7 +66,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/audit.tgz" --strip-components=1 -C "$RUNNER_TEMP/audit"
       - run: |
           status=0
-          for lock in Cargo.lock live/edge-apps/Cargo.lock live/shot-rs/Cargo.lock live/files/Cargo.lock live/tasks/Cargo.lock live/sandbox-socket/Cargo.lock live/health/Cargo.lock live/winapp/Cargo.lock live/keyring/Cargo.lock; do
+          for lock in Cargo.lock live/Cargo.lock; do
             "$RUNNER_TEMP/audit/cargo-audit" audit --file "$lock" || status=1
           done
           exit $status
@@ -163,7 +163,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: live/shot-rs
+          workspaces: live
       - run: cd live/shot-rs && cargo fmt -- --check
       - run: cd live/shot-rs && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)
@@ -178,7 +178,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-shot
-          path: live/shot-rs/target/debug/infynitae-shot
+          path: live/target/debug/infynitae-shot
 
   # The system health collector in Rust (live/health): its own crate, built and tested like shot-rs.
   health-rs:
@@ -192,7 +192,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: live/health
+          workspaces: live
       - run: cd live/health && cargo fmt -- --check
       - run: cd live/health && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)
@@ -207,7 +207,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-health
-          path: live/health/target/debug/infynitae-health
+          path: live/target/debug/infynitae-health
 
 
   # Windows apps in one folder (live/winapp): its own crate, built and tested like health.
@@ -222,7 +222,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: live/winapp
+          workspaces: live
       - run: cd live/winapp && cargo fmt -- --check
       - run: cd live/winapp && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)
@@ -247,7 +247,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: live/keyring
+          workspaces: live
       - run: cd live/keyring && cargo fmt -- --check
       - run: cd live/keyring && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)
@@ -275,7 +275,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: live/files
+          workspaces: live
       - run: cd live/files && cargo fmt -- --check
       - run: cd live/files && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)
@@ -290,7 +290,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-files
-          path: live/files/target/debug/infynitae-files
+          path: live/target/debug/infynitae-files
 
   # The task manager (live/tasks) and what it shares with the edge: the readers (live/sysread) and
   # the settings' tables (live/settings).
@@ -306,7 +306,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          workspaces: live/tasks
+          workspaces: live
       - run: cd live/sysread && cargo fmt -- --check
       - run: cd live/sysread && cargo clippy --locked --all-targets -- -D warnings
       - run: cd live/sysread && cargo test --locked
@@ -340,7 +340,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
-            live/sandbox-socket
+            live
             .
       - run: cd live/sandbox-socket && cargo fmt -- --check
       - run: cd live/sandbox-socket && cargo clippy --locked --all-targets -- -D warnings
@@ -352,7 +352,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/machete.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/machete"
           PATH="$RUNNER_TEMP/machete:$PATH" cargo machete --with-metadata live/sandbox-socket
       - run: cd live/sandbox-socket && cargo build --locked
-      - run: INFYNITAE_SANDBOX_SOCKET="$PWD/live/sandbox-socket/target/debug/infynitae-sandbox-socket" cargo test --locked -p infynitae-backend-headless --test t1_trust -- --ignored
+      - run: INFYNITAE_SANDBOX_SOCKET="$PWD/live/target/debug/infynitae-sandbox-socket" cargo test --locked -p infynitae-backend-headless --test t1_trust -- --ignored
 
   # The edge from apps (docs/EDGE_APPS.md): its own crate in live/edge-apps
   edge-apps:
@@ -367,7 +367,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: live/edge-apps
+          workspaces: live
       - run: cd live/edge-apps && cargo fmt -- --check
       - run: cd live/edge-apps && cargo clippy --locked --all-targets -- -D warnings
       - name: Unused dependencies (cargo-machete)
@@ -382,7 +382,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infynitae-edge-apps
-          path: live/edge-apps/target/debug/infynitae-edge-apps
+          path: live/target/debug/infynitae-edge-apps
           retention-days: 7
 
   # OB-19: production architecture enforcement.

@@ -9,6 +9,3 @@ description = "CPU, memory, GPU and temperature readers from /proc and sysfs"
 
 [lib]
 path = "src/lib.rs"
-
-# not a member of the compositor's workspace
-[workspace]

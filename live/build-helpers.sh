@@ -78,16 +78,18 @@ build infynitae-wallpaper "wayland-client cairo gdk-pixbuf-2.0" \
     "$LIVE/wallpaper/xdg-shell-protocol.c" "$LIVE/wallpaper/viewporter-protocol.c" -- -lm
 # the edge was called the island before 2026-10-31: its old binary goes
 [ -x "$BIN/infynitae-edge" ] && rm -f "$BIN/infynitae-island"
-# build_rust <name> <crate dir> [cargo options]
+# Shared Cargo target directory for the unified live/ workspace (respects CARGO_TARGET_DIR so
+# builds can live on a secondary disk rather than wearing the system NVMe).
+RUST_TARGET="${CARGO_TARGET_DIR:-$LIVE/target}"
+
+# build_rust <binary/package name> [cargo options]
 build_rust() {
     _rust_name="$1"
-    _rust_dir="$2"
-    shift 2
-    _rust_target="${CARGO_TARGET_DIR:-$LIVE/target}"
+    shift
     if command -v cargo >/dev/null 2>&1; then
-        if cargo build --release --locked --quiet --manifest-path "$_rust_dir/Cargo.toml" \
-            --target-dir "$_rust_target" "$@" \
-            && cp -f "$_rust_target/release/$_rust_name" "$BIN/$_rust_name.new" \
+        if cargo build --release --locked --quiet --manifest-path "$LIVE/Cargo.toml" \
+            --target-dir "$RUST_TARGET" -p "$_rust_name" "$@" \
+            && cp -f "$RUST_TARGET/release/$_rust_name" "$BIN/$_rust_name.new" \
             && save_and_install_bin "$BIN/$_rust_name.new" "$BIN/$_rust_name"; then
             echo "==> Built $_rust_name"
         else
@@ -101,36 +103,67 @@ build_rust() {
     fi
 }
 
+# build_rust_batch <package name>... : builds all listed workspace binaries in one Cargo invocation
+# so shared crates compile once, falling back to per-package builds only if the batch fails.
+build_rust_batch() {
+    if ! command -v cargo >/dev/null 2>&1; then
+        for _pkg in "$@"; do
+            echo "[build-helpers] $_pkg: cargo is missing" >&2
+            FAILED="$FAILED $_pkg"
+        done
+        return
+    fi
+    set -- "$@"
+    _args=""
+    for _pkg in "$@"; do
+        _args="$_args -p $_pkg"
+    done
+    # shellcheck disable=SC2086
+    if cargo build --release --locked --quiet --manifest-path "$LIVE/Cargo.toml" \
+        --target-dir "$RUST_TARGET" $_args; then
+        for _pkg in "$@"; do
+            if cp -f "$RUST_TARGET/release/$_pkg" "$BIN/$_pkg.new" \
+                && save_and_install_bin "$BIN/$_pkg.new" "$BIN/$_pkg"; then
+                echo "==> Built $_pkg"
+            else
+                rm -f "$BIN/$_pkg.new"
+                echo "[build-helpers] $_pkg: install failed" >&2
+                FAILED="$FAILED $_pkg"
+            fi
+        done
+    else
+        for _pkg in "$@"; do
+            build_rust "$_pkg"
+        done
+    fi
+}
+
 # the edge (docs/EDGE_APPS.md), with the cards of the extras chosen (its Cargo features), and
 # infynitae-edge pointing at it (live/edge-pick)
 EDGE_FEATURES=""
 for f in games music chat; do
     chosen "$f" && EDGE_FEATURES="$EDGE_FEATURES $f"
 done
-build_rust infynitae-edge-apps "$LIVE/edge-apps" --no-default-features --features "$EDGE_FEATURES"
+build_rust infynitae-edge-apps --no-default-features --features "$EDGE_FEATURES"
 sh "$LIVE/edge-pick" "$BIN" || FAILED="$FAILED infynitae-edge"
 if chosen recorder; then
     build infynitae-record-stream "wayland-client" \
         "$LIVE/record/infynitae-record-stream.c" "$LIVE/record/wlr-screencopy-protocol.c" -- -pthread -lrt
 fi
-build_rust infynitae-shot "$LIVE/shot-rs"
-build_rust infynitae-files "$LIVE/files"
-# the task manager (Super+Shift+Escape)
-build_rust infynitae-tasks "$LIVE/tasks"
 # the process of an X11 window, from the X server (infynitae-xkill)
 build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
-# PC health collector and condensed event log (docs/HEALTH.md)
-build_rust infynitae-health "$LIVE/health"
+
+RUST_PKGS="infynitae-shot infynitae-files infynitae-tasks infynitae-health"
 if chosen keyring; then
     # Secret Service keyring (org.freedesktop.secrets)
-    build_rust infynitae-keyring "$LIVE/keyring"
+    RUST_PKGS="$RUST_PKGS infynitae-keyring"
 fi
 if chosen foreign-apps; then
-    # the Wayland socket of a sandboxed Windows program (live/windows-run)
-    build_rust infynitae-sandbox-socket "$LIVE/sandbox-socket"
-    # Windows apps in one folder: runner and Start menu watcher (docs/WINDOWS_APPS.md)
-    build_rust infynitae-winapp "$LIVE/winapp"
+    # the Wayland socket of a sandboxed Windows program (live/windows-run) and Windows apps runner
+    RUST_PKGS="$RUST_PKGS infynitae-sandbox-socket infynitae-winapp"
 fi
+# shellcheck disable=SC2086
+build_rust_batch $RUST_PKGS
 
 if [ -n "$FAILED" ]; then
     echo "[build-helpers] Not built:$FAILED" >&2

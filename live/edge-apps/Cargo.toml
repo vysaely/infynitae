@@ -34,12 +34,3 @@ zbus = "6"
 infynitae-settings = { path = "../settings" }
 # shared theme tokens, Cairo/Pango primitives, controls, and layout-aware search
 infynitae-ui = { path = "../ui" }
-
-[profile.release]
-opt-level = "s"
-lto = "thin"
-codegen-units = 1
-strip = true
-
-# not a member of the compositor's workspace
-[workspace]

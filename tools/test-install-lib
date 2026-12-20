@@ -913,15 +913,19 @@ exit 1
 EOF
 cat > "$bh_bin/cargo" <<EOF
 #!/bin/sh
+pkgs=""
+feats=""
 while [ \$# -gt 0 ]; do
     case "\$1" in
-        --manifest-path) printf '%s' "\$(basename "\$(dirname "\$2")")" >> "$TMP/bh.log" ;;
-        --features) printf ' [%s]' "\$(echo \$2)" >> "$TMP/bh.log" ;;
+        -p) shift; pkgs="\$pkgs \${1#infynitae-}" ;;
+        --features) shift; feats=" [\$(echo \$1)]" ;;
     esac
     shift
 done
-echo >> "$TMP/bh.log"
-exit 1
+for p in \$pkgs; do
+    printf '%s%s\n' "\$p" "\$feats" >> "$TMP/bh.log"
+done
+exit 0
 EOF
 chmod +x "$bh_bin/pkg-config" "$bh_bin/gcc" "$bh_bin/cargo"
 build_helpers() {
