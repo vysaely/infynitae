@@ -120,6 +120,10 @@ build_rust infynitae-tasks "$LIVE/tasks"
 build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
 # PC health collector and condensed event log (docs/HEALTH.md)
 build_rust infynitae-health "$LIVE/health"
+if chosen keyring; then
+    # Secret Service keyring (org.freedesktop.secrets)
+    build_rust infynitae-keyring "$LIVE/keyring"
+fi
 if chosen foreign-apps; then
     # the Wayland socket of a sandboxed Windows program (live/windows-run)
     build_rust infynitae-sandbox-socket "$LIVE/sandbox-socket"

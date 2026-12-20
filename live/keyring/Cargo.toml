@@ -1,0 +1,31 @@
+[workspace]
+
+[package]
+name = "infynitae-keyring"
+version = "0.1.0"
+edition = "2021"
+description = "The keyring of the Infynitae desktop: the Secret Service (org.freedesktop.secrets)"
+publish = false
+
+[dependencies]
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "macros", "sync", "process", "signal", "io-util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = { version = "0.3", default-features = false }
+# encryption at rest: a key from the password with Argon2id, the secrets with XChaCha20-Poly1305
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+zeroize = { version = "1.8", features = ["derive"] }
+getrandom = "0.2"
+# the transfer encryption libsecret asks for (dh-ietf1024-sha256-aes128-cbc-pkcs7)
+num-bigint = "0.4"
+hkdf = "0.12"
+sha2 = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true

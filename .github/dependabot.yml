@@ -13,6 +13,7 @@ updates:
       - "/live/sandbox-socket"
       - "/live/health"
       - "/live/winapp"
+      - "/live/keyring"
     schedule:
       interval: weekly
     groups:
