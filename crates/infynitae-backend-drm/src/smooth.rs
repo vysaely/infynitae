@@ -106,7 +106,41 @@ void valid_uv_bounds(mat3 m, vec2 dst_size, vec2 inv_tex, out vec2 uv_lo, out ve
 }
 "#;
 
-/// Final 4x4 derivative area-averaging shader template (compiled plain and with `ROUND_CORNERS`).
+/// Premultiplied-alpha sRGB <-> linear light conversion so zoomed-out downscaling preserves
+/// physical brightness and white-on-black text contrast without transparent-edge halos.
+const SRGB_LINEAR_FN: &str = r#"
+vec3 srgb_to_linear(vec3 c) {
+    vec3 lo = c / 12.92;
+    vec3 hi = pow(max((c + 0.055) / 1.055, vec3(1e-6)), vec3(2.4));
+    return mix(lo, hi, step(vec3(0.04045), c));
+}
+
+vec3 linear_to_srgb(vec3 c) {
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(vec3(0.0031308), c));
+}
+
+vec4 to_linear_premul(vec4 s) {
+    if (s.a <= 1e-5) {
+        return vec4(0.0);
+    }
+    vec3 straight = clamp(s.rgb / s.a, 0.0, 1.0);
+    return vec4(srgb_to_linear(straight) * s.a, s.a);
+}
+
+vec4 to_srgb_premul(vec4 lin) {
+    float a = clamp(lin.a, 0.0, 1.0);
+    if (a <= 1e-5) {
+        return vec4(0.0);
+    }
+    vec3 straight = clamp(lin.rgb / a, 0.0, 1.0);
+    return vec4(linear_to_srgb(straight) * a, a);
+}
+"#;
+
+/// Final 4x4 linear-light anti-ringing Lanczos-2 downscale shader template (compiled plain and
+/// with `ROUND_CORNERS`).
 const AVG_TEMPLATE: &str = r#"#version 100
 //_DEFINES_
 #extension GL_OES_standard_derivatives : enable
@@ -144,6 +178,7 @@ uniform float tint;
 #endif
 
 //_UV_BOUNDS_
+//_SRGB_LINEAR_
 
 void main() {
     vec2 uv_lo;
@@ -152,20 +187,32 @@ void main() {
 
     vec2 dx = dFdx(v_coords);
     vec2 dy = dFdy(v_coords);
+    // 4x4 windowed Lanczos-2 at offsets (-0.75, -0.25, +0.25, +0.75) in destination-pixel units.
+    // Normalized 1D weights: inner (+/-0.25) = +0.56245, outer (+/-0.75) = -0.06245 (sum = 1.0).
     vec4 color = vec4(0.0);
+    vec4 min_in = vec4(1.0);
+    vec4 max_in = vec4(0.0);
     for (int i = 0; i < 4; i++) {
+        float ox = (float(i) - 1.5) * 0.5;
+        float wx = (i == 1 || i == 2) ? 0.56245 : -0.06245;
         for (int j = 0; j < 4; j++) {
-            vec2 o = (vec2(float(i), float(j)) + 0.5) / 4.0 - 0.5;
-            vec2 uv = clamp(v_coords + dx * o.x + dy * o.y, uv_lo, uv_hi);
+            float oy = (float(j) - 1.5) * 0.5;
+            float wy = (j == 1 || j == 2) ? 0.56245 : -0.06245;
+            vec2 uv = clamp(v_coords + dx * ox + dy * oy, uv_lo, uv_hi);
             vec4 s = texture2D(tex, uv);
 #if defined(NO_ALPHA)
             s.a = 1.0;
 #endif
-            color += s;
+            vec4 lin = to_linear_premul(s);
+            color += lin * (wx * wy);
+            if ((i == 1 || i == 2) && (j == 1 || j == 2)) {
+                min_in = min(min_in, lin);
+                max_in = max(max_in, lin);
+            }
         }
     }
-    color /= 16.0;
-    color *= alpha;
+    // Clamp negative-lobe overshoot to the inner 2x2 footprint so high-contrast text never rings.
+    color = to_srgb_premul(clamp(color, min_in, max_in)) * alpha;
 
 #if defined(ROUND_CORNERS)
     vec2 b = v_coords - vec2(tex_matrix[2][0], tex_matrix[2][1]);
@@ -217,13 +264,14 @@ uniform float tint;
 #endif
 
 //_UV_BOUNDS_
+//_SRGB_LINEAR_
 
 vec4 sample_clamped(vec2 uv, vec2 lo, vec2 hi) {
     vec4 s = texture2D(tex, clamp(uv, lo, hi));
 #if defined(NO_ALPHA)
     s.a = 1.0;
 #endif
-    return s;
+    return to_linear_premul(s);
 }
 
 void main() {
@@ -236,7 +284,7 @@ void main() {
     vec4 c1 = sample_clamped(v_coords + vec2( h.x, -h.y), uv_lo, uv_hi);
     vec4 c2 = sample_clamped(v_coords + vec2(-h.x,  h.y), uv_lo, uv_hi);
     vec4 c3 = sample_clamped(v_coords + vec2( h.x,  h.y), uv_lo, uv_hi);
-    gl_FragColor = 0.25 * (c0 + c1 + c2 + c3) * alpha;
+    gl_FragColor = to_srgb_premul(0.25 * (c0 + c1 + c2 + c3)) * alpha;
 }
 "#;
 
@@ -726,7 +774,9 @@ impl ZoomPrograms {
             UniformName::new("u_radii", UniformType::_4f),
         ];
 
-        let avg_base = AVG_TEMPLATE.replace("//_UV_BOUNDS_", UV_BOUNDS_FN);
+        let avg_base = AVG_TEMPLATE
+            .replace("//_UV_BOUNDS_", UV_BOUNDS_FN)
+            .replace("//_SRGB_LINEAR_", SRGB_LINEAR_FN);
         let avg = renderer.compile_custom_texture_shader(
             avg_base.replace("//_EXTRA_DEFINES_", ""),
             &tex_dst_uniforms,
@@ -741,7 +791,9 @@ impl ZoomPrograms {
         )?;
 
         let downsample = renderer.compile_custom_texture_shader(
-            DOWNSAMPLE_SHADER.replace("//_UV_BOUNDS_", UV_BOUNDS_FN),
+            DOWNSAMPLE_SHADER
+                .replace("//_UV_BOUNDS_", UV_BOUNDS_FN)
+                .replace("//_SRGB_LINEAR_", SRGB_LINEAR_FN),
             &tex_dst_uniforms,
         )?;
         let easu = renderer.compile_custom_texture_shader(
@@ -1848,14 +1900,17 @@ mod tests {
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         let plain_q = draw_plain(&mut renderer, 64, 16);
         let mip_q = draw_mip(&mut renderer, &mut cache, 64, 16, 1);
+        // Linear-light 2x2 mip averaging turns 25% white pixels into 0.25 linear luminance,
+        // which encodes to ~0.537 sRGB (keeping thin white lines bright on dark backgrounds).
+        let expected_srgb = 1.055 * 0.25_f64.powf(1.0 / 2.4) - 0.055;
         assert!(
-            mip_q.iter().all(|v| (v - 0.25).abs() < 0.04),
-            "1/4 cached mip keeps every pixel ~0.25, got {:.3}..{:.3}",
+            mip_q.iter().all(|v| (v - expected_srgb).abs() < 0.04),
+            "1/4 cached mip keeps every pixel ~{expected_srgb:.3} (linear 0.25), got {:.3}..{:.3}",
             mip_q.iter().cloned().fold(1.0, f64::min),
             mip_q.iter().cloned().fold(0.0, f64::max)
         );
         assert!(
-            (mean(&plain_q) - 0.25).abs() > 0.1,
+            (mean(&plain_q) - expected_srgb).abs() > 0.2,
             "control: plain filtering loses 1px lines at 1/4 (mean {:.3})",
             mean(&plain_q)
         );
@@ -1863,8 +1918,8 @@ mod tests {
         // Reuse cached pyramid when deepening to 1/8 with the same CommitCounter.
         let mip_e = draw_mip(&mut renderer, &mut cache, 32, 8, 1);
         assert!(
-            mip_e.iter().all(|v| (v - 0.25).abs() < 0.04),
-            "1/8 cached mip keeps every pixel ~0.25, got {:.3}..{:.3}",
+            mip_e.iter().all(|v| (v - expected_srgb).abs() < 0.04),
+            "1/8 cached mip keeps every pixel ~{expected_srgb:.3} (linear 0.25), got {:.3}..{:.3}",
             mip_e.iter().cloned().fold(1.0, f64::min),
             mip_e.iter().cloned().fold(0.0, f64::max)
         );
@@ -1873,7 +1928,7 @@ mod tests {
         // Changing CommitCounter invalidates and rebuilds at the requested depth.
         let mip_q2 = draw_mip(&mut renderer, &mut cache, 64, 16, 2);
         assert_eq!(cache.mips.get(&id).unwrap().levels.len(), 2);
-        assert!(mip_q2.iter().all(|v| (v - 0.25).abs() < 0.04));
+        assert!(mip_q2.iter().all(|v| (v - expected_srgb).abs() < 0.04));
     }
 
     #[test]
@@ -2053,5 +2108,111 @@ mod tests {
         let mut cache = ZoomCache::default();
         cache.gc();
         assert!(cache.fsr.is_empty() && cache.mips.is_empty());
+    }
+
+    #[test]
+    fn lanczos_linear_downscale_preserves_contrast_and_alpha_without_ringing() {
+        use smithay::backend::renderer::gles::GlesRenderbuffer;
+        use smithay::backend::renderer::{ImportMem, Renderer};
+
+        let Some(mut renderer) = test_renderer() else {
+            eprintln!(
+                "no /dev/dri/renderD128 GPU render node in environment: Lanczos downscale test skipped"
+            );
+            return;
+        };
+        let progs = ZoomPrograms::compile(&mut renderer).expect("shaders compile");
+
+        // 64x48 input:
+        // - top band (0..16): crisp step edge (left half white, right half black)
+        // - mid band (16..32): 1px white vertical lines every 2px on OLED black (50% duty)
+        // - bot band (32..48): premultiplied semitransparent left half, transparent right half
+        let (sw, sh) = (64, 48);
+        let mut pixels = vec![0u8; sw * sh * 4];
+        for y in 0..sh {
+            for x in 0..sw {
+                let idx = (y * sw + x) * 4;
+                if y < 16 {
+                    let v = if x < 32 { 255 } else { 0 };
+                    pixels[idx..idx + 4].copy_from_slice(&[v, v, v, 255]);
+                } else if y < 32 {
+                    let v = if x % 2 == 0 { 255 } else { 0 };
+                    pixels[idx..idx + 4].copy_from_slice(&[v, v, v, 255]);
+                } else if x < 32 {
+                    pixels[idx..idx + 4].copy_from_slice(&[128, 128, 128, 128]);
+                } else {
+                    pixels[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
+                }
+            }
+        }
+        let tex = renderer
+            .import_memory(
+                &pixels,
+                Fourcc::Abgr8888,
+                (sw as i32, sh as i32).into(),
+                false,
+            )
+            .expect("texture");
+
+        let (dw, dh) = (44, 33); // ~0.69x zoom-out (direct AVG_TEMPLATE path, no mip level)
+        let mut buf: GlesRenderbuffer = renderer
+            .create_buffer(Fourcc::Abgr8888, (dw, dh).into())
+            .expect("buffer");
+        let mut target = renderer.bind(&mut buf).expect("bind");
+        {
+            let mut frame = renderer
+                .render(&mut target, (dw, dh).into(), Transform::Normal)
+                .expect("frame");
+            let dst = Rectangle::<i32, Physical>::from_size((dw, dh).into());
+            frame.clear([0.0, 0.0, 0.0, 0.0].into(), &[dst]).unwrap();
+            let uniforms = [
+                Uniform::new("u_inv_tex", (1.0 / sw as f32, 1.0 / sh as f32)),
+                Uniform::new("u_dst_size", (dw as f32, dh as f32)),
+            ];
+            frame
+                .render_texture_from_to(
+                    &tex,
+                    Rectangle::from_size((sw as f64, sh as f64).into()),
+                    dst,
+                    &[dst],
+                    &[dst],
+                    Transform::Normal,
+                    1.0,
+                    Some(&progs.avg),
+                    &uniforms,
+                )
+                .unwrap();
+            frame.finish().unwrap().wait().unwrap();
+        }
+        let out = readback_rgba(&mut renderer, &mut target, (dw, dh));
+
+        // 1. Premultiplied alpha invariant holds everywhere (zero transparent-edge halo).
+        for px in out.as_chunks::<4>().0 {
+            assert!(
+                px[0] <= px[3].saturating_add(1)
+                    && px[1] <= px[3].saturating_add(1)
+                    && px[2] <= px[3].saturating_add(1),
+                "premultiplied alpha violated: {px:?}"
+            );
+        }
+
+        // 2. Flat white / black interior of step-edge band stays exact (zero ringing).
+        let row_top = 5usize;
+        let flat_white = out[(row_top * dw as usize + 6) * 4];
+        let flat_black = out[(row_top * dw as usize + (dw as usize - 6)) * 4];
+        assert_eq!(flat_white, 255, "flat white must stay 255");
+        assert_eq!(flat_black, 0, "flat black must stay 0");
+
+        // 3. Linear-light Lanczos-2 downscale of 50% duty white-on-black lines stays brighter than
+        //    sRGB box averaging (~0.50) even through hardware GL_LINEAR sub-texel taps.
+        let row_mid = 16usize;
+        let mid_mean: f64 = (4..dw as usize - 4)
+            .map(|x| f64::from(out[(row_mid * dw as usize + x) * 4]) / 255.0)
+            .sum::<f64>()
+            / (dw as usize - 8) as f64;
+        assert!(
+            mid_mean > 0.53 && mid_mean < 0.82,
+            "50% white-on-black lines should stay brighter than sRGB box (0.50), got {mid_mean:.3}"
+        );
     }
 }
