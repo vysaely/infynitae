@@ -112,29 +112,20 @@ pids_of() {
 # so stop_helper does not race with automatic crash recovery.
 stop_supervisors_for() {
     want=$1
-    spids=""
-    for d in /proc/[0-9]*; do
-        [ -O "$d" ] || continue
-        [ "${d#/proc/}" = "$$" ] && continue
-        set -f
-        set -- $( { tr '\0' ' ' < "$d/cmdline"; } 2>/dev/null)
-        set +f
-        [ $# -ge 2 ] || continue
-        prog=${1##*/}
-        case "$prog" in
-            sh|bash|dash)
-                [ $# -ge 3 ] || continue
-                prog=${2##*/}
-                target=${3##*/}
-                ;;
-            *)
-                target=${2##*/}
-                ;;
-        esac
-        if [ "$prog" = "infynitae-supervise" ] && [ "$target" = "$want" ]; then
-            spids="$spids ${d#/proc/}"
-        fi
-    done
+    spids=$(ps -u "$(id -u)" -o pid=,args= 2>/dev/null | awk -v self="$$" -v want="$want" '
+        function base(s,    n, a) { n = split(s, a, "/"); return a[n] }
+        {
+            if ($1 == self || NF < 3) next
+            p = base($2)
+            if (p == "sh" || p == "bash" || p == "dash") {
+                if (NF < 4) next
+                p = base($3); t = base($4)
+            } else {
+                t = base($3)
+            }
+            if (p == "infynitae-supervise" && t == want) print $1
+        }
+    ')
     [ -n "$spids" ] && kill -TERM $spids 2>/dev/null || true
 }
 
@@ -154,40 +145,41 @@ stop_helper() {
     pids=$(pids_of "$1") || return 0
     kill -TERM $pids 2>/dev/null || true
     i=0
-    while pids_of "$1" >/dev/null && [ $i -lt 20 ]; do
+    while [ $i -lt 20 ]; do
+        alive=""
+        for p in $pids; do
+            kill -0 "$p" 2>/dev/null && alive="$alive $p"
+        done
+        [ -z "$alive" ] && return 0
+        pids=$alive
         sleep 0.1
         i=$((i + 1))
     done
-    pids=$(pids_of "$1") && kill -KILL $pids 2>/dev/null || true
+    kill -KILL $pids 2>/dev/null || true
 }
 
 # PIDs of a helper matching program $1 and arguments matching $2.
 pids_matching() {
-    found=1
     want_prog=$1
     want_arg=$2
-    for d in /proc/[0-9]*; do
-        [ -O "$d" ] || continue
-        [ "${d#/proc/}" = "$$" ] && continue
-        set -f
-        set -- $( { tr '\0' ' ' < "$d/cmdline"; } 2>/dev/null)
-        set +f
-        [ $# -ge 1 ] || continue
-        prog=${1##*/}
-        case "$prog" in
-            sh|bash|dash|python3|python) [ $# -ge 2 ] && prog=${2##*/} ;;
-        esac
-        if [ "$prog" = "$want_prog" ]; then
-            shift
-            case " $* " in
-                *" $want_arg "*)
-                    echo "${d#/proc/}"
-                    found=0
-                    ;;
-            esac
-        fi
-    done
-    return $found
+    out=$(ps -u "$(id -u)" -o pid=,args= 2>/dev/null | awk -v self="$$" -v wp="$want_prog" -v wa="$want_arg" '
+        function base(s,    n, a) { n = split(s, a, "/"); return a[n] }
+        {
+            if ($1 == self || NF < 2) next
+            p = base($2); start = 3
+            if (p == "sh" || p == "bash" || p == "dash" || p == "python3" || p == "python") {
+                if (NF >= 3) { p = base($3); start = 4 }
+            }
+            if (p != wp) next
+            args = ""
+            for (k = start; k <= NF; k++) args = args " " $k
+            args = args " "
+            if (index(args, " " wa " ") > 0) print $1
+        }
+    ')
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+    return 0
 }
 
 # Stop every running copy of helper $1 matching arguments $2, then wait up to 2 s for it to go.
@@ -195,11 +187,17 @@ stop_matching() {
     pids=$(pids_matching "$1" "$2") || return 0
     kill -TERM $pids 2>/dev/null || true
     i=0
-    while pids_matching "$1" "$2" >/dev/null && [ $i -lt 20 ]; do
+    while [ $i -lt 20 ]; do
+        alive=""
+        for p in $pids; do
+            kill -0 "$p" 2>/dev/null && alive="$alive $p"
+        done
+        [ -z "$alive" ] && return 0
+        pids=$alive
         sleep 0.1
         i=$((i + 1))
     done
-    pids=$(pids_matching "$1" "$2") && kill -KILL $pids 2>/dev/null || true
+    kill -KILL $pids 2>/dev/null || true
 }
 
 reload_settings() {

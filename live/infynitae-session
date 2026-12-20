@@ -88,6 +88,7 @@ SESSION_LOG="$STATE_DIR/session.log"
 LOG_MAX_BYTES=5242880
 FAST_FAIL_SECS=5
 MAX_FAST_FAILS=3
+_FIRST_LAUNCH=1
 
 BIN="$HOME/.local/bin/infynitae"
 SESSION_SCRIPT="$INFYNITAE_DIR/live/session.sh"
@@ -152,10 +153,11 @@ while true; do
     [ -f "$SESSION_LOG" ] && START_BYTES=$(wc -c < "$SESSION_LOG")
     echo "[infynitae-session] $(date '+%F %T') Starting Infynitae compositor..." >> "$SESSION_LOG"
 
-    # Refresh environment and drop stale auth before launch
-    if [ -f "$INFYNITAE_DIR/live/env.sh" ]; then
+    # Refresh environment on restarts (first launch already sourced env.sh above)
+    if [ "$_FIRST_LAUNCH" = "0" ] && [ -f "$INFYNITAE_DIR/live/env.sh" ]; then
         . "$INFYNITAE_DIR/live/env.sh"
     fi
+    _FIRST_LAUNCH=0
     if [ -n "$TTY_MODE" ]; then
         unset WAYLAND_DISPLAY DISPLAY
     fi

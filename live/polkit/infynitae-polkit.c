@@ -42,7 +42,7 @@ typedef struct {
     GtkWidget *btn_cancel;
     GtkWidget *lbl_error;
     GtkWidget *lbl_prompt;
-    guint cancel_idle_id;
+    gint cancel_idle_id;
 } AuthDialogData;
 
 static void free_auth_dialog(AuthDialogData *data) {
@@ -50,9 +50,10 @@ static void free_auth_dialog(AuthDialogData *data) {
         g_cancellable_disconnect(data->cancellable, data->cancellable_handler_id);
         data->cancellable_handler_id = 0;
     }
-    if (data->cancel_idle_id > 0) {
-        g_source_remove(data->cancel_idle_id);
-        data->cancel_idle_id = 0;
+    gint idle_id = g_atomic_int_get(&data->cancel_idle_id);
+    if (idle_id > 0) {
+        g_source_remove((guint)idle_id);
+        g_atomic_int_set(&data->cancel_idle_id, 0);
     }
     g_clear_object(&data->cancellable);
     if (data->window) {
@@ -228,7 +229,7 @@ static void on_session_completed(PolkitAgentSession *session,
 
 static gboolean on_cancellable_cancelled_idle(gpointer user_data) {
     AuthDialogData *data = (AuthDialogData *)user_data;
-    data->cancel_idle_id = 0;
+    g_atomic_int_set(&data->cancel_idle_id, 0);
     on_cancel_clicked(NULL, data);
     return G_SOURCE_REMOVE;
 }
@@ -238,8 +239,9 @@ static void on_cancellable_cancelled(GCancellable *cancellable, gpointer user_da
     AuthDialogData *data = (AuthDialogData *)user_data;
     /* GCancellable::cancelled can fire on a GDBus worker thread: dispatch GTK teardown onto
      * the default main loop instead of calling GTK or free_auth_dialog directly here. */
-    if (data->cancel_idle_id == 0) {
-        data->cancel_idle_id = g_idle_add(on_cancellable_cancelled_idle, data);
+    if (g_atomic_int_compare_and_exchange(&data->cancel_idle_id, 0, -1)) {
+        guint id = g_idle_add(on_cancellable_cancelled_idle, data);
+        g_atomic_int_set(&data->cancel_idle_id, (gint)id);
     }
 }
 
