@@ -89,6 +89,8 @@ enum Open {
     Setting(Page),
     /// the command that copies it back (cliphist fallback)
     Copy(String),
+    /// plain text copied natively over Wayland (`ext_data_control_v1`)
+    CopyText(String),
     /// shell-socket request that copies it back via the compositor's clipboard
     CopyOwn(String),
     Path(String),
@@ -559,7 +561,7 @@ fn calc_item(query: &str) -> Option<Item> {
     Some(Item {
         name: format!("= {value}"),
         note: "Copy".to_string(),
-        open: Open::Copy(format!("printf '%s' '{value}' | wl-copy")),
+        open: Open::CopyText(value),
     })
 }
 
@@ -1002,6 +1004,10 @@ impl ResultsCard {
             }
             Open::Copy(cmd) => {
                 out.push(Action::RunBackground(cmd.clone()));
+                out.push(Action::ClosePanel);
+            }
+            Open::CopyText(text) => {
+                out.push(Action::CopyText(text.clone()));
                 out.push(Action::ClosePanel);
             }
             Open::CopyOwn(req) => {
@@ -1930,10 +1936,7 @@ mod tests {
         assert!(c.event(&Event::Enter, &cx, &mut out));
         assert_eq!(
             out,
-            vec![
-                Action::RunBackground("printf '%s' '2073600' | wl-copy".into()),
-                Action::ClosePanel,
-            ]
+            vec![Action::CopyText("2073600".into()), Action::ClosePanel]
         );
     }
 }

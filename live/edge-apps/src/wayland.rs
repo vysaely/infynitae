@@ -754,6 +754,11 @@ impl App {
                         refresh_sources(&tx, prov, &keys);
                     });
                 }
+                Action::CopyText(text) => {
+                    std::thread::spawn(move || {
+                        let _ = infynitae_ui::clipboard::copy_text(&text);
+                    });
+                }
                 Action::Launch(id) => {
                     if let Some(app) = self.shell.apps.iter().find(|x| x.id == id) {
                         let cmd = if app.terminal {
