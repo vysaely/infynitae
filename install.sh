@@ -36,12 +36,12 @@ The system is installed; the extras below only when chosen (docs/DEFAULT_BUILD.m
                        system is on UTC; later: infynitae-settings timezone)
 
 Leave out a part:
-  --no-notifications   notifications (mako)
+  --no-notifications   notifications helper (libnotify; Edge serves notifications natively)
   --no-keyring         password store for apps (infynitae-keyring + libsecret)
   --no-automount       USB drives mounted when plugged in (udisks2)
-  --no-clipboard       clipboard history, Super+V (cliphist)
+  --no-clipboard       clipboard history, Super+V (built into the compositor)
   --no-fonts           fonts for other languages and emoji (Noto)
-  --no-terminal        a terminal when none is installed (alacritty)
+  --no-terminal        a terminal when none is installed (foot)
   --no-bluetooth       Bluetooth, even with an adapter
   --no-power-profiles  power modes on a laptop (power-profiles-daemon)
   --no-autorotate      screen rotation on convertibles (iio-sensor-proxy)

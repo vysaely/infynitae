@@ -2,10 +2,10 @@
 # leaves one out, --minimal all of them; infynitae-update keeps them out. The extras, out by
 # default: packages-extra.txt. Everything here is also optional at run time: the session starts
 # each one only when it is installed.
-notifications mako libnotify
+notifications libnotify
 keyring libsecret
 automount udisks2 exfatprogs dosfstools
-clipboard wl-clip-persist cliphist
+clipboard
 fonts noto-fonts noto-fonts-emoji
 autorotate iio-sensor-proxy wlr-randr
 osk squeekboard

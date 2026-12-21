@@ -29,7 +29,7 @@ machine_summary() {
 # A part's line in the list.
 part_label() {
     case "$1" in
-        notifications) echo "Notifications (mako)" ;;
+        notifications) echo "Notifications helper (libnotify; Edge serves natively)" ;;
         keyring) echo "Password store for apps (infynitae-keyring)" ;;
         automount) echo "USB drives mount when plugged in" ;;
         clipboard) echo "Clipboard history, Super+V" ;;
