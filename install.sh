@@ -31,7 +31,9 @@ Installs Infynitae on Arch Linux. In a terminal with no options, menus ask what 
 with any option it runs by itself. Asks for your password once; reboot when it is done.
 The system is installed; the extras below only when chosen (docs/DEFAULT_BUILD.md).
 
-  --defaults           no menus: what fits this machine (as the menus would tick it)
+  --defaults           no menus: minimal core + Infynitae native stack (default)
+  --full-system        also include optional hardware/system parts (automount, Noto fonts,
+                       Bluetooth, laptop power modes, autorotate, OSK, realtime, thermald)
   --timezone=AREA/CITY the time zone, e.g. --timezone=Europe/Kyiv (the menus ask while the
                        system is on UTC; later: infynitae-settings timezone)
 
@@ -49,7 +51,17 @@ Leave out a part:
   --no-realtime        real-time audio and desktop priority (rtkit, realtime-privileges)
   --no-thermal         Intel's thermal manager on Intel laptops (thermald)
   --no-disk-guard      btrfs cleanup/reserve and alerts when systemd-oomd closes an app
-  --minimal            all of the above
+  --minimal            strip even notifications, keyring, clipboard, and terminal
+
+Add an optional system part (off by default in the minimal default install):
+  --with-automount     USB automount (udisks2, exfatprogs, dosfstools)
+  --with-fonts         Noto fonts and emoji
+  --with-bluetooth     Bluetooth (bluez, bluez-utils)
+  --with-power-profiles laptop power modes (power-profiles-daemon)
+  --with-realtime      real-time audio priority (rtkit, realtime-privileges)
+  --with-autorotate    screen rotation on convertibles (iio-sensor-proxy, wlr-randr)
+  --with-osk           on-screen keyboard (squeekboard)
+  --with-thermal       Intel laptop thermald
 
 Add an extra (later too: infynitae-update --with-<extra>):
   --with-recorder      screen recording and replay clips (ffmpeg, gpu-screen-recorder)
@@ -92,17 +104,24 @@ FOREIGN_APPS=false
 # the file handlers take .exe and .apk files from another app only when the menu asked
 FOREIGN_DEFAULTS=false
 TERMINAL_PKG=true
-BLUETOOTH=true
-POWER_PROFILES=true
+BLUETOOTH=false
+POWER_PROFILES=false
 DISK_GUARD=true
 SNAP_PAC=false
-SKIP=""
+# Minimal by default: core Arch + Infynitae native stack (Edge notifications, infynitae-keyring,
+# compositor clipboard, foot). Optional third-party/hardware packages are opt-in or --full-system.
+SKIP="automount fonts autorotate osk realtime thermal"
 # the extras chosen (live/packages-extra.txt); "all" is read once the source is here
 WITH=""
 # menus: a person at a terminal, who gave no options
 MENU=false
 # (and a terminal that can draw them: without TERM, whiptail fails as if cancelled)
 [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && MENU=true
+_unskip() {
+    local out="" g
+    for g in $SKIP; do [ "$g" = "$1" ] || out="$out $g"; done
+    SKIP="${out# }"
+}
 for arg in "$@"; do
     case "$arg" in
         --no-notifications | --no-keyring | --no-automount | --no-clipboard | --no-fonts | --no-autorotate | --no-osk | --no-realtime | --no-thermal)
@@ -113,6 +132,12 @@ for arg in "$@"; do
         --no-bluetooth) BLUETOOTH=false ;;
         --no-power-profiles) POWER_PROFILES=false ;;
         --no-disk-guard) DISK_GUARD=false ;;
+        --full-system)
+            SKIP="" BLUETOOTH=true POWER_PROFILES=true ;;
+        --with-bluetooth) BLUETOOTH=true ;;
+        --with-power-profiles) POWER_PROFILES=true ;;
+        --with-notifications | --with-keyring | --with-automount | --with-clipboard | --with-fonts | --with-autorotate | --with-osk | --with-realtime | --with-thermal)
+            _unskip "${arg#--with-}" ;;
         --minimal)
             SKIP="notifications keyring automount clipboard fonts autorotate osk realtime thermal"
             TERMINAL_PKG=false BLUETOOTH=false POWER_PROFILES=false ;;

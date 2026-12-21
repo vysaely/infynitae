@@ -45,7 +45,7 @@ part_label() {
         games) echo "Steam card on the edge" ;;
         music) echo "Music card on the edge" ;;
         chat) echo "Chat card on the edge" ;;
-        terminal) echo "A terminal (alacritty)" ;;
+        terminal) echo "A terminal (foot)" ;;
         bluetooth) echo "Bluetooth" ;;
         power-profiles) echo "Power modes (power-profiles-daemon)" ;;
         gaming) echo "Gaming: 32-bit drivers for Steam, Wine (~400 MB)" ;;
@@ -88,18 +88,22 @@ $(machine_summary)
 Next: what to install. Nothing is changed before the last screen." "$MENU_H" "$MENU_W" \
         || { echo "==> Cancelled: nothing was changed."; exit 0; }
 
-    # the parts that fit this machine, ticked; the others are not offered
+    # Minimal by default: native Infynitae parts ticked; optional 3rd-party/hardware parts unticked
     for group in $(optional_groups); do
         group_applies "$group" || continue
-        items+=("$group" "$(part_label "$group")" "ON")
+        case "$group" in
+            notifications | keyring | clipboard) status=ON ;;
+            *) status=OFF ;;
+        esac
+        items+=("$group" "$(part_label "$group")" "$status")
     done
     if ! command -v kitty >/dev/null 2>&1 && ! command -v alacritty >/dev/null 2>&1 \
         && ! command -v foot >/dev/null 2>&1; then
         items+=(terminal "$(part_label terminal)" ON)
     fi
-    [ -n "$(ls /sys/class/bluetooth 2>/dev/null)" ] && items+=(bluetooth "$(part_label bluetooth)" ON)
+    [ -n "$(ls /sys/class/bluetooth 2>/dev/null)" ] && items+=(bluetooth "$(part_label bluetooth)" OFF)
     if ls -d /sys/class/power_supply/BAT* >/dev/null 2>&1 && ! pacman -Qi tlp >/dev/null 2>&1; then
-        items+=(power-profiles "$(part_label power-profiles)" ON)
+        items+=(power-profiles "$(part_label power-profiles)" OFF)
     fi
     if pacman -Qq steam wine wine-staging lutris 2>/dev/null | grep -q .; then status=ON; else status=OFF; fi
     items+=(gaming "$(part_label gaming)" "$status")
