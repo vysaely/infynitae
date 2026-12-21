@@ -18,12 +18,9 @@ pipewire-pulse
 pipewire-alsa
 fuzzel
 ttf-dejavu
-wl-clipboard
 xorg-xwayland
 xwayland-satellite
 clang
-xorg-xprop
-xorg-xwininfo
 libxcb
 xdg-user-dirs
 pacman-contrib

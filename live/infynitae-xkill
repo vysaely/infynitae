@@ -16,50 +16,72 @@ title=${2:-}
 session=${3:-}
 xres="$(dirname "$0")/infynitae-xres-pid"
 case "$session" in '' | *[!0-9]*) echo "infynitae-xkill: no session process given" >&2; exit 2 ;; esac
-[ -n "${DISPLAY:-}" ] && command -v xprop >/dev/null 2>&1 && [ -x "$xres" ] || exit 2
+[ -n "${DISPLAY:-}" ] && [ -x "$xres" ] || exit 2
 [ -n "$app" ] || exit 1
 
-lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-want_class=$(lower "$app")
-
-# the X11 windows: xwininfo's tree, else xdotool
-windows() {
-    if command -v xwininfo >/dev/null 2>&1; then
-        xwininfo -root -tree 2>/dev/null | awk '$1 ~ /^0x[0-9a-f]+$/ { print $1 }'
-    elif command -v xdotool >/dev/null 2>&1; then
-        xdotool search --name '' 2>/dev/null
-    fi
-}
-
-# the matching windows, each with the _NET_WM_PID it claims
-matches=""
-for w in $(windows); do
-    props=$(xprop -id "$w" WM_CLASS _NET_WM_NAME WM_NAME _NET_WM_PID 2>/dev/null) || continue
-    # WM_CLASS = "instance", "class": either may be the app id the satellite gave the toplevel
-    class_line=$(printf '%s\n' "$props" | grep '^WM_CLASS')
-    inst=$(lower "$(printf '%s' "$class_line" | cut -d'"' -f2)")
-    cls=$(lower "$(printf '%s' "$class_line" | cut -d'"' -f4)")
-    [ "$inst" = "$want_class" ] || [ "$cls" = "$want_class" ] || continue
-    name=$(printf '%s\n' "$props" | grep '^_NET_WM_NAME.* = ' | sed 's/^[^"]*"//; s/"$//')
-    [ -n "$name" ] || name=$(printf '%s\n' "$props" | grep '^WM_NAME.* = ' | sed 's/^[^"]*"//; s/"$//')
-    [ "$name" = "$title" ] || continue
-    claimed=$(printf '%s\n' "$props" | awk '/^_NET_WM_PID/ { print $3 }')
-    matches="$matches $w:${claimed:--}"
-done
-[ -n "$matches" ] || exit 1
-
 pids=""
-# shellcheck disable=SC2046
-answers=$("$xres" $(for m in $matches; do printf '%s ' "${m%%:*}"; done)) || exit 2
-for m in $matches; do
-    w=${m%%:*}
-    claimed=${m#*:}
-    pid=$(printf '%s\n' "$answers" | awk -v w="$w" '$1 == w { print $2 }')
-    case "$pid" in '' | *[!0-9]*) continue ;; esac
-    [ "$claimed" = "-" ] || [ "$claimed" = "$pid" ] \
-        || echo "infynitae-xkill: window $w says process $claimed, the X server says $pid" >&2
-    case " $pids " in *" $pid "*) ;; *) pids="$pids $pid" ;; esac
-done
+# Native XCB window-tree matching in infynitae-xres-pid (needs no xprop/xwininfo).
+# Falls back to xprop/xwininfo only when an older infynitae-xres-pid binary does not support --match.
+match_rc=0
+match_out=$("$xres" --match "$app" "$title" 2>/dev/null) || match_rc=$?
+case "$match_out" in
+    --match\ *) match_rc=1 ;;
+esac
+if [ "$match_rc" -eq 2 ]; then
+    exit 2
+elif [ "$match_rc" -eq 0 ]; then
+    [ -n "$match_out" ] || exit 1
+    while IFS=' ' read -r w pid claimed; do
+        case "$pid" in '' | *[!0-9]*) continue ;; esac
+        [ -z "${claimed:-}" ] || [ "$claimed" = "-" ] || [ "$claimed" = "$pid" ] \
+            || echo "infynitae-xkill: window $w says process $claimed, the X server says $pid" >&2
+        case " $pids " in *" $pid "*) ;; *) pids="$pids $pid" ;; esac
+    done <<EOF
+$match_out
+EOF
+else
+    command -v xprop >/dev/null 2>&1 || exit 2
+    lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+    want_class=$(lower "$app")
+
+    # the X11 windows: xwininfo's tree, else xdotool
+    windows() {
+        if command -v xwininfo >/dev/null 2>&1; then
+            xwininfo -root -tree 2>/dev/null | awk '$1 ~ /^0x[0-9a-f]+$/ { print $1 }'
+        elif command -v xdotool >/dev/null 2>&1; then
+            xdotool search --name '' 2>/dev/null
+        fi
+    }
+
+    # the matching windows, each with the _NET_WM_PID it claims
+    matches=""
+    for w in $(windows); do
+        props=$(xprop -id "$w" WM_CLASS _NET_WM_NAME WM_NAME _NET_WM_PID 2>/dev/null) || continue
+        # WM_CLASS = "instance", "class": either may be the app id the satellite gave the toplevel
+        class_line=$(printf '%s\n' "$props" | grep '^WM_CLASS')
+        inst=$(lower "$(printf '%s' "$class_line" | cut -d'"' -f2)")
+        cls=$(lower "$(printf '%s' "$class_line" | cut -d'"' -f4)")
+        [ "$inst" = "$want_class" ] || [ "$cls" = "$want_class" ] || continue
+        name=$(printf '%s\n' "$props" | grep '^_NET_WM_NAME.* = ' | sed 's/^[^"]*"//; s/"$//')
+        [ -n "$name" ] || name=$(printf '%s\n' "$props" | grep '^WM_NAME.* = ' | sed 's/^[^"]*"//; s/"$//')
+        [ "$name" = "$title" ] || continue
+        claimed=$(printf '%s\n' "$props" | awk '/^_NET_WM_PID/ { print $3 }')
+        matches="$matches $w:${claimed:--}"
+    done
+    [ -n "$matches" ] || exit 1
+
+    # shellcheck disable=SC2046
+    answers=$("$xres" $(for m in $matches; do printf '%s ' "${m%%:*}"; done)) || exit 2
+    for m in $matches; do
+        w=${m%%:*}
+        claimed=${m#*:}
+        pid=$(printf '%s\n' "$answers" | awk -v w="$w" '$1 == w { print $2 }')
+        case "$pid" in '' | *[!0-9]*) continue ;; esac
+        [ "$claimed" = "-" ] || [ "$claimed" = "$pid" ] \
+            || echo "infynitae-xkill: window $w says process $claimed, the X server says $pid" >&2
+        case " $pids " in *" $pid "*) ;; *) pids="$pids $pid" ;; esac
+    done
+fi
 
 parent() { awk '{ sub(/^.*\) /, ""); print $2 }' "/proc/$1/stat" 2>/dev/null; }
 

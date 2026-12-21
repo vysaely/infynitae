@@ -147,4 +147,22 @@ check "  its helper is gone" "$(gone "$app_helper")" yes
 check "  the satellite stays" "$(kill -0 "$satellite" 2>/dev/null && echo yes)" yes
 check "  the process outside stays" "$(kill -0 "$outside" 2>/dev/null && echo yes)" yes
 
+# Native --match path: works with NO xprop and NO xwininfo installed
+NATIVE_BIN="$TMP/native-bin"
+mkdir -p "$NATIVE_BIN"
+cp "$REPO_DIR/live/infynitae-xkill" "$NATIVE_BIN/infynitae-xkill"
+cat << EOF > "$NATIVE_BIN/infynitae-xres-pid"
+#!/bin/sh
+if [ "\$1" = "--match" ] && [ "\$2" = "NativeApp" ] && [ "\$3" = "Win" ]; then
+    echo "0xabc123 $outside $outside"
+    exit 0
+fi
+exit 0
+EOF
+chmod +x "$NATIVE_BIN/infynitae-xres-pid" "$NATIVE_BIN/infynitae-xkill"
+native_rc=0
+PATH="/usr/bin:/bin" DISPLAY=:99 INFYNITAE_XKILL_DRY=1 "$NATIVE_BIN/infynitae-xkill" NativeApp Win "$session" >/dev/null 2>&1 || native_rc=$?
+# outside is not under session, so exit 3 proves --match ran without xprop/xwininfo and enforced the session boundary
+check "native --match path runs without xprop/xwininfo" "$native_rc" "3"
+
 exit $fail
