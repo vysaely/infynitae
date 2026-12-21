@@ -441,7 +441,7 @@ wanted_pkgs() {
         group_applies "$group" || continue
         missing_pkgs $(group_pkgs "$group")
     done
-    want_terminal && echo alacritty
+    want_terminal && echo foot
     want_bluetooth && missing_pkgs bluez bluez-utils
     want_power_profiles && missing_pkgs power-profiles-daemon
     if want_foreign_apps; then
