@@ -23,8 +23,11 @@
 #include <pwd.h>
 #include <math.h>
 #include <poll.h>
+#include <errno.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 
 #include <wayland-client.h>
 #include <cairo.h>
@@ -39,6 +42,7 @@
 
 #define PASSWORD_MAX_LEN 256
 #define SHAKE_DURATION_MS 350
+#define PAM_TIMEOUT_MS 15000
 
 static int64_t monotonic_ms(void) {
     struct timespec ts;
@@ -95,6 +99,8 @@ typedef struct {
     _Atomic AuthState auth_state;
     pthread_t pam_thread;
     _Atomic bool pam_thread_active;
+    int pam_helper_fd;
+    pid_t pam_helper_pid;
 
     _Atomic int64_t shake_until_ms;
     int64_t pulse_start_ms;
@@ -296,22 +302,79 @@ static int pam_conv_func(int num_msg, const struct pam_message **msg,
     return PAM_SUCCESS;
 }
 
-static void *pam_worker_thread(void *arg) {
-    PamWorkerData *data = (PamWorkerData *)arg;
-    LockApp *app = data->app;
+typedef struct {
+    char username[128];
+    char password[PASSWORD_MAX_LEN];
+} PamHelperReq;
 
+typedef struct {
+    int rc;
+    int timed_out;
+    char service[32];
+    char detail[128];
+} PamHelperResp;
+
+static bool write_all_fd(int fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, p + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        off += (size_t)n;
+    }
+    return true;
+}
+
+static bool read_all_fd(int fd, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = read(fd, p + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        off += (size_t)n;
+    }
+    return true;
+}
+
+static bool poll_readable_ms(int fd, int timeout_ms) {
+    int64_t deadline = monotonic_ms() + timeout_ms;
+    for (;;) {
+        int64_t left = deadline - monotonic_ms();
+        if (left <= 0) return false;
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int ret = poll(&pfd, 1, (int)left);
+        if (ret < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (ret == 0) return false;
+        return (pfd.revents & (POLLIN | POLLHUP)) != 0;
+    }
+}
+
+static void run_pam_check(const char *username, char *password, PamHelperResp *resp) {
+    memset(resp, 0, sizeof(*resp));
     struct pam_conv conv = {
         .conv = pam_conv_func,
-        .appdata_ptr = data->password
+        .appdata_ptr = password
     };
 
     // pam_start() succeeds even when /etc/pam.d/<service> is missing: PAM then silently uses
     // /etc/pam.d/other, which denies everything on Arch. So pick the service by whether its
     // file exists, and use "login" (the user's console password) when ours is not installed.
     const char *service = access("/etc/pam.d/infynitae", R_OK) == 0 ? "infynitae" : "login";
-    pam_handle_t *pamh = NULL;
-    int rc = pam_start(service, data->username, &conv, &pamh);
+    snprintf(resp->service, sizeof(resp->service), "%s", service);
 
+    pam_handle_t *pamh = NULL;
+    int rc = pam_start(service, username, &conv, &pamh);
     if (rc == PAM_SUCCESS) {
         rc = pam_authenticate(pamh, 0);
         if (rc == PAM_SUCCESS) {
@@ -319,15 +382,187 @@ static void *pam_worker_thread(void *arg) {
         }
         pam_end(pamh, rc);
     }
+    resp->rc = rc;
+    if (rc != PAM_SUCCESS) {
+        snprintf(resp->detail, sizeof(resp->detail), "PAM service %s: %s",
+                 service, pam_strerror(NULL, rc));
+    }
+}
 
-    explicit_bzero(data->password, sizeof(data->password));
+/* Reap a PAM attempt child; kill its process group if it does not exit promptly. */
+static void kill_and_reap_pgrp(pid_t child, int grace_ms) {
+    if (child <= 0) return;
+    int64_t deadline = monotonic_ms() + grace_ms;
+    while (monotonic_ms() < deadline) {
+        pid_t r = waitpid(child, NULL, WNOHANG);
+        if (r == child || (r < 0 && errno == ECHILD)) return;
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000 };
+        nanosleep(&ts, NULL);
+    }
+    (void)kill(-child, SIGTERM);
+    deadline = monotonic_ms() + 300;
+    while (monotonic_ms() < deadline) {
+        pid_t r = waitpid(child, NULL, WNOHANG);
+        if (r == child || (r < 0 && errno == ECHILD)) return;
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000 };
+        nanosleep(&ts, NULL);
+    }
+    (void)kill(-child, SIGKILL);
+    while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+}
 
-    if (rc == PAM_SUCCESS) {
+/* Single-threaded PAM helper spawned before Wayland/Pango/threads exist.
+ * Calling pam_unix from a multithreaded process (where Pango/fontconfig runs a worker thread)
+ * can deadlock in unix_chkpwd's fork() before execve(). Running PAM inside a dedicated
+ * single-threaded child eliminates that fork() deadlock and enforces a hard timeout. */
+static void pam_helper_loop(int fd) {
+    (void)prctl(PR_SET_NAME, "infynitae-pam", 0, 0, 0);
+    (void)prctl(PR_SET_DUMPABLE, 0);
+    (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+    if (getppid() == 1) _exit(0);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL);
+
+    PamHelperReq req;
+    (void)mlock(&req, sizeof(req));
+    while (read_all_fd(fd, &req, sizeof(req))) {
+        req.username[sizeof(req.username) - 1] = '\0';
+        req.password[sizeof(req.password) - 1] = '\0';
+
+        PamHelperResp resp;
+        memset(&resp, 0, sizeof(resp));
+        resp.rc = PAM_AUTH_ERR;
+
+        int res_pipe[2] = { -1, -1 };
+        if (pipe2(res_pipe, O_CLOEXEC) != 0) {
+            run_pam_check(req.username, req.password, &resp);
+            explicit_bzero(&req, sizeof(req));
+        } else {
+            pid_t child = fork();
+            if (child < 0) {
+                close(res_pipe[0]);
+                close(res_pipe[1]);
+                run_pam_check(req.username, req.password, &resp);
+                explicit_bzero(&req, sizeof(req));
+            } else if (child == 0) {
+                (void)setpgid(0, 0);
+                (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+                close(fd);
+                close(res_pipe[0]);
+                run_pam_check(req.username, req.password, &resp);
+                explicit_bzero(&req, sizeof(req));
+                (void)write_all_fd(res_pipe[1], &resp, sizeof(resp));
+                close(res_pipe[1]);
+                _exit(0);
+            } else {
+                explicit_bzero(&req, sizeof(req));
+                close(res_pipe[1]);
+                if (poll_readable_ms(res_pipe[0], PAM_TIMEOUT_MS) &&
+                    read_all_fd(res_pipe[0], &resp, sizeof(resp))) {
+                    close(res_pipe[0]);
+                    kill_and_reap_pgrp(child, 500);
+                } else {
+                    close(res_pipe[0]);
+                    kill_and_reap_pgrp(child, 0);
+                    resp.rc = PAM_AUTH_ERR;
+                    resp.timed_out = 1;
+                    snprintf(resp.detail, sizeof(resp.detail),
+                             "PAM check timed out after %ds", PAM_TIMEOUT_MS / 1000);
+                }
+            }
+        }
+        if (!write_all_fd(fd, &resp, sizeof(resp))) break;
+    }
+    explicit_bzero(&req, sizeof(req));
+    munlock(&req, sizeof(req));
+    close(fd);
+    _exit(0);
+}
+
+static void start_pam_helper(LockApp *app) {
+    int sv[2] = { -1, -1 };
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) return;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(sv[0]);
+        close(sv[1]);
+        return;
+    }
+    if (pid == 0) {
+        close(sv[0]);
+        pam_helper_loop(sv[1]);
+    }
+    close(sv[1]);
+    app->pam_helper_fd = sv[0];
+    app->pam_helper_pid = pid;
+}
+
+static void stop_pam_helper(LockApp *app) {
+    if (app->pam_helper_fd >= 0) {
+        close(app->pam_helper_fd);
+        app->pam_helper_fd = -1;
+    }
+    if (app->pam_helper_pid > 0) {
+        int64_t deadline = monotonic_ms() + 300;
+        bool reaped = false;
+        while (monotonic_ms() < deadline) {
+            pid_t r = waitpid(app->pam_helper_pid, NULL, WNOHANG);
+            if (r == app->pam_helper_pid || (r < 0 && errno == ECHILD)) {
+                reaped = true;
+                break;
+            }
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000 };
+            nanosleep(&ts, NULL);
+        }
+        if (!reaped) {
+            (void)kill(app->pam_helper_pid, SIGTERM);
+            while (waitpid(app->pam_helper_pid, NULL, 0) < 0 && errno == EINTR) {}
+        }
+        app->pam_helper_pid = 0;
+    }
+}
+
+static void *pam_worker_thread(void *arg) {
+    PamWorkerData *data = (PamWorkerData *)arg;
+    LockApp *app = data->app;
+
+    PamHelperResp resp;
+    memset(&resp, 0, sizeof(resp));
+    resp.rc = PAM_AUTH_ERR;
+
+    if (app->pam_helper_fd >= 0) {
+        PamHelperReq req;
+        memset(&req, 0, sizeof(req));
+        (void)mlock(&req, sizeof(req));
+        snprintf(req.username, sizeof(req.username), "%s", data->username);
+        snprintf(req.password, sizeof(req.password), "%s", data->password);
+        explicit_bzero(data->password, sizeof(data->password));
+
+        bool ok = write_all_fd(app->pam_helper_fd, &req, sizeof(req));
+        explicit_bzero(&req, sizeof(req));
+        munlock(&req, sizeof(req));
+
+        if (!ok ||
+            !poll_readable_ms(app->pam_helper_fd, PAM_TIMEOUT_MS + 3000) ||
+            !read_all_fd(app->pam_helper_fd, &resp, sizeof(resp))) {
+            stop_pam_helper(app);
+            resp.rc = PAM_AUTH_ERR;
+            resp.timed_out = 1;
+            snprintf(resp.detail, sizeof(resp.detail), "PAM helper did not respond");
+        }
+    } else {
+        run_pam_check(data->username, data->password, &resp);
+        explicit_bzero(data->password, sizeof(data->password));
+    }
+
+    if (resp.rc == PAM_SUCCESS) {
         app->auth_state = AUTH_STATE_SUCCESS;
     } else {
-        char detail[128];
-        snprintf(detail, sizeof(detail), "PAM service %s: %s", service, pam_strerror(NULL, rc));
-        journal_write("unlock-failed", getpid(), detail, "denied");
+        journal_write("unlock-failed", getpid(),
+                      resp.detail[0] ? resp.detail : "PAM authentication failed", "denied");
+        if (resp.timed_out) {
+            snprintf(app->note_msg, sizeof(app->note_msg), "Password check timed out, try again");
+        }
         app->auth_state = AUTH_STATE_FAILED;
         app->shake_until_ms = monotonic_ms() + SHAKE_DURATION_MS;
     }
@@ -407,6 +642,7 @@ static void trigger_auth(LockApp *app) {
     // no memory: the state stays as it was, so the next Enter tries again
     if (!data) return;
     app->auth_state = AUTH_STATE_VERIFYING;
+    app->note_msg[0] = '\0';
     // kept out of swap while it holds the password (best effort: RLIMIT_MEMLOCK may refuse)
     (void)mlock(data, sizeof(*data));
 
@@ -1740,9 +1976,11 @@ static int render_to_png(LockApp *app, const char *size, const char *out) {
 }
 
 int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
     LockApp app = {0};
     app.running = true;
     app.osk_pressed = -1;
+    app.pam_helper_fd = -1;
     app.auth_state = AUTH_STATE_IDLE;
     app.repeat_rate = 25;
     app.repeat_delay = 400;
@@ -1801,9 +2039,13 @@ int main(int argc, char **argv) {
     resolve_display_name(&app);
     if (render_out) return render_to_png(&app, render_size, render_out);
 
+    /* Fork the single-threaded PAM helper before Wayland, Cairo, Pango, or any threads start. */
+    if (!app.greeter_mode) start_pam_helper(&app);
+
     app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (!app.xkb_ctx) {
         fprintf(stderr, "[infynitae-lock] Error: Failed to create XKB context\n");
+        stop_pam_helper(&app);
         return 1;
     }
 
@@ -1811,6 +2053,7 @@ int main(int argc, char **argv) {
     if (!app.display) {
         fprintf(stderr, "[infynitae-lock] Error: Cannot connect to Wayland display\n");
         xkb_context_unref(app.xkb_ctx);
+        stop_pam_helper(&app);
         return 1;
     }
 
@@ -1972,6 +2215,7 @@ int main(int argc, char **argv) {
     if (app.xkb_ctx) xkb_context_unref(app.xkb_ctx);
 
     explicit_bzero(app.password, sizeof(app.password));
+    stop_pam_helper(&app);
 
     /* greetd starts the session once this screen has exited */
     if (app.greeter_mode && app.auth_state == AUTH_STATE_SUCCESS) {
