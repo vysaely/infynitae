@@ -37,7 +37,7 @@ The system is installed; the extras below only when chosen (docs/DEFAULT_BUILD.m
 
 Leave out a part:
   --no-notifications   notifications (mako)
-  --no-keyring         password store for apps (gnome-keyring)
+  --no-keyring         password store for apps (infynitae-keyring + libsecret)
   --no-automount       USB drives mounted when plugged in (udisks2)
   --no-clipboard       clipboard history, Super+V (cliphist)
   --no-fonts           fonts for other languages and emoji (Noto)
