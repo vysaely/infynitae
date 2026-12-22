@@ -1136,11 +1136,7 @@ mod tests {
                         (false, false) => Some(KeyAction::FitToggle),
                         (false, true) => Some(KeyAction::ToggleFullscreen),
                     };
-                    assert_eq!(
-                        resolve_key_binding(KEY_F, mods, false),
-                        want,
-                        "{mods:?}"
-                    );
+                    assert_eq!(resolve_key_binding(KEY_F, mods, false), want, "{mods:?}");
                 }
             }
         }

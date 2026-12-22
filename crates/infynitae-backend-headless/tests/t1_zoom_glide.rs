@@ -9,9 +9,7 @@ use common::input::*;
 use common::{Lockstep, output_k};
 use infynitae_backend_headless::{keyboard_key, pointer_axis, set_focus, vblank_period};
 use infynitae_core::geom::Q16_ONE;
-use infynitae_core::input::keys::{
-    KEY_1, KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_SPACE, KEY_TAB,
-};
+use infynitae_core::input::keys::{KEY_1, KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_SPACE, KEY_TAB};
 use infynitae_core::input::{Axis, AxisSource};
 use infynitae_core::navigation::{CameraValue, ZoomFeel};
 use infynitae_core::stage::ElementRef;
