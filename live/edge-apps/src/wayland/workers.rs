@@ -1038,7 +1038,7 @@ mod tests {
         let sh = Shell::new(crate::config::Config::from_text(""), Vec::new());
         let (fetch_tx, fetch_rx) = channel::channel::<Fetched>();
         let (mut app, _eq) = init_app(&conn, sh, fetch_tx).unwrap();
-        app.locator = crate::locate::Locator::new(plocate.as_os_str());
+        app.locator = crate::locate::Locator::with_debounce(plocate.as_os_str(), Duration::ZERO);
         let target = app.key_target_output();
         assert!(app.shell.toggle_named_on(target, "apps"));
 
@@ -1048,8 +1048,16 @@ mod tests {
         app.shell.type_text("fast");
         app.run_actions();
         let data = located(&fetch_rx, Duration::from_secs(5)).expect("the answer for fast");
+        let wait_dead = |proc_path: &str| {
+            let t0 = Instant::now();
+            while std::path::Path::new(proc_path).exists() && t0.elapsed() < Duration::from_secs(2)
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            !std::path::Path::new(proc_path).exists()
+        };
         assert!(
-            !std::path::Path::new(&slow).exists(),
+            wait_dead(&slow),
             "the run for the keystroke before still goes"
         );
         assert!(app.shell.apply("apps", "located", data.as_ref()));
@@ -1081,10 +1089,7 @@ mod tests {
         let slow = wait_pid();
         app.shell.close();
         app.fetch_due(false);
-        assert!(
-            !std::path::Path::new(&slow).exists(),
-            "plocate outlived the panel"
-        );
+        assert!(wait_dead(&slow), "plocate outlived the panel");
         assert!(located(&fetch_rx, Duration::from_millis(300)).is_none());
         let _ = std::fs::remove_dir_all(plocate.parent().unwrap());
     }

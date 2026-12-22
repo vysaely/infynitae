@@ -12,12 +12,10 @@ name = "infynitae-edge-apps"
 path = "src/main.rs"
 
 # Optional extra cards (docs/DEFAULT_BUILD.md): off by default so the edge stays lean;
-# enabled only when requested via --with-music / --with-games / --with-chat.
+# enabled only when requested via --with-music.
 [features]
 default = []
 music = []
-games = []
-chat = []
 
 [dependencies]
 cairo-rs = { version = "0.22", features = ["png"] }

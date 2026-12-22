@@ -459,8 +459,6 @@ pub enum Action {
     Run(String),
     /// sh -c, off the UI thread, in its own process outside the card's queue
     RunBackground(String),
-    /// Copies plain text to the Wayland clipboard natively (`ext_data_control_v1`) off the UI thread.
-    CopyText(String),
     /// an app by id: its Exec line
     Launch(String),
     /// "steam://rungameid/730", a folder

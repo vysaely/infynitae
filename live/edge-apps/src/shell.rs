@@ -2299,10 +2299,9 @@ mod tests {
             .collect();
         let want: Vec<&str> = [
             ("music/playing", cfg!(feature = "music")),
-            ("steam/games", cfg!(feature = "games")),
+            ("steam/games", false),
             ("settings/power", true),
-            // no Discord installed: with the chat card built, the card that says so
-            ("discord/messages", cfg!(feature = "chat")),
+            ("discord/messages", false),
             ("calendar/clock", true),
         ]
         .into_iter()
@@ -2998,8 +2997,6 @@ mod tests {
         assert!(tiny_box.2 >= 0.0 && tiny_box.3 >= 0.0);
     }
 
-    // Discord's card is the chat card
-    #[cfg(feature = "chat")]
     #[test]
     fn new_app_in_desktop_folder_appears_when_panel_opens() {
         let dir = std::env::temp_dir().join(format!(
@@ -3009,8 +3006,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let apps_dir = dir.join("applications");
         std::fs::create_dir_all(&apps_dir).unwrap();
-        let cfg =
-            Config::from_text("PANEL_APPS=\"SUPER+A top right 380 apps/apps discord/messages\"\n");
+        let cfg = Config::from_text("PANEL_APPS=\"SUPER+A top right 380 apps/apps\"\n");
         let mut sh = Shell::new(cfg, crate::app::load(std::slice::from_ref(&apps_dir)));
         sh.set_app_dirs(vec![apps_dir.clone()]);
         assert!(sh.apps.is_empty());
@@ -3019,13 +3015,11 @@ mod tests {
             .iter()
             .position(|p| p.panel.name == "apps")
             .unwrap();
-        assert_eq!(sh.panels[idx].cards[1].provider.id(), "");
-        assert_eq!(sh.panels[idx].cards[1].app_id, None);
 
         // Add a new .desktop file while all panels are closed.
         std::fs::write(
-            apps_dir.join("discord.desktop"),
-            "[Desktop Entry]\nName=Discord\nExec=discord\n",
+            apps_dir.join("notes.desktop"),
+            "[Desktop Entry]\nName=Notes\nExec=notes\n",
         )
         .unwrap();
         let t1 = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
@@ -3041,14 +3035,12 @@ mod tests {
         assert!(sh.open_panel(idx, false, Instant::now()));
         assert_eq!(
             sh.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            vec!["discord"]
+            vec!["notes"]
         );
-        assert_eq!(sh.panels[idx].cards[1].provider.id(), "chat");
-        assert_eq!(sh.panels[idx].cards[1].app_id.as_deref(), Some("discord"));
 
-        // Removing the .desktop file updates sh.apps and card ownership on the next open too.
+        // Removing the .desktop file updates sh.apps on the next open too.
         assert!(sh.close_at(Instant::now()));
-        std::fs::remove_file(apps_dir.join("discord.desktop")).unwrap();
+        std::fs::remove_file(apps_dir.join("notes.desktop")).unwrap();
         let t2 = t1 + std::time::Duration::from_secs(5);
         std::fs::File::open(&apps_dir)
             .unwrap()
@@ -3056,8 +3048,6 @@ mod tests {
             .unwrap();
         assert!(sh.open_panel(idx, false, Instant::now()));
         assert!(sh.apps.is_empty());
-        assert_eq!(sh.panels[idx].cards[1].provider.id(), "");
-        assert_eq!(sh.panels[idx].cards[1].app_id, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

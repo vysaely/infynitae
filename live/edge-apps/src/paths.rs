@@ -16,46 +16,6 @@ pub(crate) fn home_from(val: Option<&OsStr>) -> Option<PathBuf> {
     val.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Expands a leading `~`, `$HOME`, or `${HOME}` (exact match or followed by `/`) against `home`,
-/// returning the trimmed input as a `PathBuf` when `home` is `None` or empty or no prefix matches.
-pub fn expand_home_with(raw: &str, home: Option<&Path>) -> PathBuf {
-    let trimmed = raw.trim();
-    let Some(base) = home.filter(|h| !h.as_os_str().is_empty()).map(clean_base) else {
-        return PathBuf::from(trimmed);
-    };
-    for prefix in ["$HOME", "${HOME}", "~"] {
-        if trimmed == prefix {
-            return base;
-        }
-        if let Some(rest) = trimmed
-            .strip_prefix(prefix)
-            .and_then(|s| s.strip_prefix('/'))
-        {
-            let rest = rest.trim_end_matches('/');
-            return if rest.is_empty() {
-                base
-            } else {
-                base.join(rest)
-            };
-        }
-    }
-    PathBuf::from(trimmed)
-}
-
-fn clean_base(p: &Path) -> PathBuf {
-    match p.to_str() {
-        Some(s) => {
-            let trimmed = s.trim_end_matches('/');
-            if trimmed.is_empty() && s.starts_with('/') {
-                PathBuf::from("/")
-            } else {
-                PathBuf::from(trimmed)
-            }
-        }
-        None => p.to_path_buf(),
-    }
-}
-
 /// `$XDG_RUNTIME_DIR`, or `/tmp` when unset or empty.
 pub fn runtime_dir() -> PathBuf {
     runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR").as_deref())
@@ -106,22 +66,7 @@ mod tests {
             Some(PathBuf::from("/home/alice"))
         );
 
-        // With unset or empty home, expand_home_with leaves prefixes unexpanded instead of
-        // stripping them into CWD-relative paths.
         for no_home in [None, Some(Path::new(""))] {
-            assert_eq!(
-                expand_home_with("~/Pictures/Shots", no_home),
-                PathBuf::from("~/Pictures/Shots")
-            );
-            assert_eq!(
-                expand_home_with("$HOME/.config", no_home),
-                PathBuf::from("$HOME/.config")
-            );
-            assert_eq!(
-                expand_home_with("${HOME}/Docs", no_home),
-                PathBuf::from("${HOME}/Docs")
-            );
-            assert_eq!(expand_home_with("~", no_home), PathBuf::from("~"));
             assert_eq!(
                 state_dir_from(None, no_home),
                 None,
@@ -133,46 +78,6 @@ mod tests {
                 "empty XDG_STATE_HOME falls back to HOME, yielding None when HOME is missing"
             );
         }
-    }
-
-    #[test]
-    fn expand_home_expands_tilde_and_home_vars() {
-        let home = Some(Path::new("/home/alice/"));
-        assert_eq!(expand_home_with("~", home), PathBuf::from("/home/alice"));
-        assert_eq!(expand_home_with("~/", home), PathBuf::from("/home/alice"));
-        assert_eq!(
-            expand_home_with("$HOME", home),
-            PathBuf::from("/home/alice")
-        );
-        assert_eq!(
-            expand_home_with("${HOME}/", home),
-            PathBuf::from("/home/alice")
-        );
-        assert_eq!(
-            expand_home_with("  ~/Videos/Clips  ", home),
-            PathBuf::from("/home/alice/Videos/Clips")
-        );
-        assert_eq!(
-            expand_home_with("$HOME/Pictures/Shots/", home),
-            PathBuf::from("/home/alice/Pictures/Shots")
-        );
-        assert_eq!(
-            expand_home_with("${HOME}/Documents", home),
-            PathBuf::from("/home/alice/Documents")
-        );
-        assert_eq!(
-            expand_home_with("/mnt/media/Recordings", home),
-            PathBuf::from("/mnt/media/Recordings")
-        );
-        // Must not expand partial prefix like ~other or $HOME2.
-        assert_eq!(
-            expand_home_with("~bob/file", home),
-            PathBuf::from("~bob/file")
-        );
-        assert_eq!(
-            expand_home_with("$HOME2/file", home),
-            PathBuf::from("$HOME2/file")
-        );
     }
 
     #[test]

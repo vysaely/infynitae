@@ -99,10 +99,6 @@ pub fn providers() -> &'static [&'static dyn Provider] {
         &crate::cards::calendar::Calendar,
         #[cfg(feature = "music")]
         &crate::cards::music::Music,
-        #[cfg(feature = "games")]
-        &crate::cards::steam::Steam,
-        #[cfg(feature = "chat")]
-        &crate::cards::chat::Chat,
         &crate::cards::notifications::Notifications,
         &crate::cards::windows::Windows,
         &crate::cards::clipboard::Clipboard,
@@ -150,12 +146,12 @@ pub fn resolve<'a>(
     owner_of(app).map(|p| (p, Some(app)))
 }
 
-/// The kinds of the extras' cards (docs/DEFAULT_BUILD.md), and whether this build has them: the
-/// installer turns a card's Cargo feature on only when its extra is chosen.
+/// The kinds of optional or retired extra cards (docs/DEFAULT_BUILD.md), and whether this build has
+/// them: keeping retired kinds as `false` keeps older user configs silently hiding them cleanly.
 const EXTRA_KINDS: &[(&str, bool)] = &[
     ("playing", cfg!(feature = "music")),
-    ("games", cfg!(feature = "games")),
-    ("messages", cfg!(feature = "chat")),
+    ("games", false),
+    ("messages", false),
 ];
 
 /// Whether `owner/kind` is the card of an extra this build left out: an extra's kind that no

@@ -141,7 +141,7 @@ build_rust_batch() {
 # the edge (docs/EDGE_APPS.md), with the cards of the extras chosen (its Cargo features), and
 # infynitae-edge pointing at it (live/edge-pick)
 EDGE_FEATURES=""
-for f in games music chat; do
+for f in music; do
     chosen "$f" && EDGE_FEATURES="$EDGE_FEATURES $f"
 done
 build_rust infynitae-edge-apps --no-default-features --features "$EDGE_FEATURES"
