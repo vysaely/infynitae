@@ -1135,8 +1135,13 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
             Err(e) => eprintln!("infynitae-edge-apps: notifications: not serving: {e}"),
         }
     }
-    // the tray's watcher, which the Background card reads (or another one's, see the module)
-    match crate::tray_watcher::start() {
+    // the tray's watcher, which the Background card reads (or another one's, see the module);
+    // reuse the notifications D-Bus connection when available to avoid a second zruntime thread
+    let tray_res = match app.notify_conn.clone() {
+        Some(conn) => crate::tray_watcher::start_on_connection(conn),
+        None => crate::tray_watcher::start(),
+    };
+    match tray_res {
         Ok(conn) => app.tray_conn = Some(conn),
         Err(e) => eprintln!("infynitae-edge-apps: tray: no watcher: {e}"),
     }

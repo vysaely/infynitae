@@ -643,8 +643,8 @@ impl Card for AppsListCard {
                 if self.query.is_empty() {
                     return false;
                 }
-                let (top, _) = search_app_indices_window(cx.apps, cx.recent, &self.query, Some(1));
-                let Some(&i) = top.first() else {
+                self.ensure_search(cx.apps, cx.recent);
+                let Some(i) = self.cache.borrow().search_indices.first().copied() else {
                     return false;
                 };
                 out.push(Action::Launch(cx.apps[i].id.clone()));
@@ -655,7 +655,8 @@ impl Card for AppsListCard {
                 let total = if self.query.is_empty() {
                     cx.apps.len()
                 } else {
-                    count_app_matches(cx.apps, &self.query, usize::MAX)
+                    self.ensure_search(cx.apps, cx.recent);
+                    self.cache.borrow().search_total
                 };
                 let max = total.saturating_sub(Self::max_rows(cx.size));
                 crate::card::scroll_rows(
@@ -1148,20 +1149,6 @@ fn score_app(app: &App, terms: &[(String, Option<String>)]) -> Option<u16> {
     Some(total)
 }
 
-fn count_app_matches(apps: &[App], query: &str, cap: usize) -> usize {
-    if cap == 0 {
-        return 0;
-    }
-    let terms = query_terms(query);
-    if terms.is_empty() {
-        return 0;
-    }
-    apps.iter()
-        .filter(|app| score_app(app, &terms).is_some())
-        .take(cap)
-        .count()
-}
-
 /// Returns `(indices, total)` for apps matching `query` in rank order. When `top_k` is `Some(k)`,
 /// only the top `k` indices are selected and sorted while `total` stays the full match count.
 fn search_app_indices_window(
@@ -1229,9 +1216,16 @@ pub fn search_apps<'a>(
         .collect()
 }
 
+#[derive(Default)]
+struct SearchCache {
+    key: Option<(u64, u64, String)>,
+    indices: Vec<usize>,
+}
+
 struct SearchCard {
     query: String,
     placeholder: &'static str,
+    cache: RefCell<SearchCache>,
 }
 
 impl Default for SearchCard {
@@ -1239,6 +1233,29 @@ impl Default for SearchCard {
         Self {
             query: String::new(),
             placeholder: "Search apps",
+            cache: RefCell::new(SearchCache::default()),
+        }
+    }
+}
+
+impl SearchCard {
+    fn ensure_matches(&self, cx: &Cx) {
+        let apps_fp = apps_fingerprint(cx.apps);
+        let recent_fp = cx.recent.fingerprint();
+        let mut c = self.cache.borrow_mut();
+        let hit = c
+            .key
+            .as_ref()
+            .is_some_and(|(a, r, q)| *a == apps_fp && *r == recent_fp && q == &self.query);
+        if !hit {
+            c.indices = search_app_indices_window(
+                cx.apps,
+                cx.recent,
+                &self.query,
+                Some(SEARCH_MAX_RESULTS),
+            )
+            .0;
+            c.key = Some((apps_fp, recent_fp, self.query.clone()));
         }
     }
 }
@@ -1265,7 +1282,8 @@ impl Card for SearchCard {
         if cx.size == Size::S || self.query.trim().is_empty() {
             return SEARCH_BAR_H;
         }
-        let shown = count_app_matches(cx.apps, &self.query, SEARCH_MAX_RESULTS);
+        self.ensure_matches(cx);
+        let shown = self.cache.borrow().indices.len();
         let results_h = if shown == 0 {
             ui::LIST_ROW_H
         } else {
@@ -1279,7 +1297,8 @@ impl Card for SearchCard {
         let trimmed = self.query.trim();
         let active = !trimmed.is_empty();
         let matches = if cx.size != Size::S && active {
-            search_app_indices_window(cx.apps, cx.recent, &self.query, Some(SEARCH_MAX_RESULTS)).0
+            self.ensure_matches(cx);
+            self.cache.borrow().indices.clone()
         } else {
             Vec::new()
         };
@@ -1425,8 +1444,8 @@ impl Card for SearchCard {
                 if cx.size == Size::S || self.query.is_empty() {
                     return false;
                 }
-                let (top, _) = search_app_indices_window(cx.apps, cx.recent, &self.query, Some(1));
-                let Some(&app_idx) = top.first() else {
+                self.ensure_matches(cx);
+                let Some(app_idx) = self.cache.borrow().indices.first().copied() else {
                     return false;
                 };
                 out.push(Action::Launch(cx.apps[app_idx].id.clone()));
@@ -1445,13 +1464,8 @@ impl Card for SearchCard {
                 if idx >= SEARCH_MAX_RESULTS {
                     return false;
                 }
-                let (matches, _) = search_app_indices_window(
-                    cx.apps,
-                    cx.recent,
-                    &self.query,
-                    Some(SEARCH_MAX_RESULTS),
-                );
-                let Some(&app_idx) = matches.get(idx) else {
+                self.ensure_matches(cx);
+                let Some(app_idx) = self.cache.borrow().indices.get(idx).copied() else {
                     return false;
                 };
                 out.push(Action::Launch(cx.apps[app_idx].id.clone()));
