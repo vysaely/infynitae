@@ -191,8 +191,8 @@ fn the_key_closes_a_row_and_each_window_keeps_its_side() {
     );
 }
 
-/// A tall window nearest the middle stays, a short one at its top right snaps flush and centre-aligned,
-/// and a small window from the right fills the pocket under it, flush with both.
+/// A tall window nearest the middle stays, a short one at its top right snaps flush keeping
+/// its top alignment, and a small window from the right fills the pocket under it, flush with both.
 #[test]
 fn a_pocket_a_small_window_fits_is_filled() {
     let after = magnet_of(
@@ -208,9 +208,9 @@ fn a_pocket_a_small_window_fits_is_filled() {
         after,
         [
             (0, 0, 400, 800),
-            (400, 20, 300, 380),
+            (400, 0, 300, 380),
             (-300, 0, 300, 800),
-            (400, 400, 250, 300),
+            (400, 380, 250, 300),
         ]
     );
 }
@@ -378,4 +378,24 @@ fn nothing_moves_without_the_key() {
     press_super_g(&mut r);
     assert_eq!(rect(&r, a), (0, 0, 400, 300));
     assert_eq!(rect(&r, b), (600, 0, 400, 300));
+}
+
+/// Two visible windows separated by more than the 300 px cluster gap (e.g. after closing a
+/// middle window) still snap flush when Super+Shift+G is pressed, while an off-screen window
+/// stays untouched.
+#[test]
+fn visible_windows_across_a_large_gap_snap_together_without_moving_offscreen() {
+    let mut r = Rig::new(Lockstep::new(Some(a_1080())));
+    let (left, _) = open(&mut r, "L", (400, 300), None);
+    let (right, _) = open(&mut r, "R", (400, 300), None);
+    let (far, _) = open(&mut r, "F", (400, 300), None);
+    place(&mut r, left, (-700, -150));
+    place(&mut r, right, (300, -150));
+    place(&mut r, far, (5000, 5000));
+    let element = eref(&r, left);
+    shell(&mut r, ShellCommand::Focus { element });
+    magnet_by_shell(&mut r);
+    assert_eq!(rect(&r, left), (-700, -150, 400, 300));
+    assert_eq!(rect(&r, right), (-300, -150, 400, 300));
+    assert_eq!(rect(&r, far), (5000, 5000, 400, 300));
 }
