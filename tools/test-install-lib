@@ -1218,4 +1218,28 @@ check "record_installed_pkgs keeps each package once, forget_installed_pkgs drop
         record_installed_pkgs a b; record_installed_pkgs b c; tr "\n" " " < "$INSTALLED_PKGS"
         forget_installed_pkgs a c; tr "\n" " " < "$INSTALLED_PKGS"' 2>/dev/null)" "a b c b "
 
+# 17. infynitae_binary_names completeness and retired binary pruning
+check "infynitae_binary_names lists infynitae-ctl" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-ctl' || true)" "1"
+check "infynitae_binary_names lists infynitae-bus-watch" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-bus-watch' || true)" "1"
+
+prune_bin="$TMP/prune-bin"
+mkdir -p "$prune_bin"
+for f in infynitae-edge-c infynitae-edge-c.previous infynitae-edge-rs infynitae-edge-rs.previous infynitae-island infynitae-island.previous infynitae-ctl; do
+    printf 'bin' > "$prune_bin/$f"
+    chmod +x "$prune_bin/$f"
+done
+# Without infynitae-edge-apps installed, retired edge binaries are kept
+bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; prune_retired_binaries "'"$prune_bin"'"' >/dev/null 2>&1 || true
+check "prune_retired_binaries keeps old edge binaries when infynitae-edge-apps is absent" \
+    "$([ -e "$prune_bin/infynitae-edge-c" ] && [ -e "$prune_bin/infynitae-edge-rs" ] && echo kept || echo gone)" "kept"
+# Once infynitae-edge-apps is present, retired edge binaries and their .previous backups are removed
+printf 'edge' > "$prune_bin/infynitae-edge-apps"
+chmod +x "$prune_bin/infynitae-edge-apps"
+bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; prune_retired_binaries "'"$prune_bin"'"' >/dev/null 2>&1 || true
+prune_left=$(ls "$prune_bin" | sort | tr '\n' ' ')
+check "prune_retired_binaries removes retired edge binaries and .previous when infynitae-edge-apps exists" \
+    "$prune_left" "infynitae-ctl infynitae-edge-apps "
+
 exit $fail
