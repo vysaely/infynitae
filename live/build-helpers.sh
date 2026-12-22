@@ -138,6 +138,11 @@ build_rust_batch() {
     fi
 }
 
+# Reclaim orphaned pre-workspace per-crate target/ directories now that live/ builds into live/target.
+for _old_crate in ctl edge-apps files health keyring sandbox-socket settings shot-rs sysread tasks ui winapp; do
+    [ -d "$LIVE/$_old_crate/target" ] && rm -rf "$LIVE/$_old_crate/target"
+done
+
 # the edge (docs/EDGE_APPS.md), with the cards of the extras chosen (its Cargo features), and
 # infynitae-edge pointing at it (live/edge-pick)
 EDGE_FEATURES=""

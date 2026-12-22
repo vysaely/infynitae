@@ -184,6 +184,20 @@ pub fn start() -> Result<Connection, String> {
     start_connected(conn, state)
 }
 
+/// Serves the watcher on an already-connected session bus (sharing the notifications daemon's
+/// connection to avoid opening a second D-Bus socket and `zruntime` thread).
+pub fn start_on_connection(conn: Connection) -> Result<Connection, String> {
+    let state = Arc::new(Mutex::new(State::default()));
+    zbus::block_on(conn.object_server().at(
+        PATH,
+        Watcher {
+            state: state.clone(),
+        },
+    ))
+    .map_err(|e| e.to_string())?;
+    start_connected(conn, state)
+}
+
 /// `start` on any bus (the tests run a private one).
 #[cfg(test)]
 pub fn start_on(builder: Builder<'_>) -> Result<Connection, String> {

@@ -16,6 +16,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+#[cfg(feature = "music")]
 use std::time::UNIX_EPOCH;
 
 const ICON_SUBDIRS: &[&str] = &[
@@ -153,8 +154,8 @@ pub struct DecodedImage {
     pub data: Vec<u8>,
 }
 
+#[cfg(feature = "music")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[allow(dead_code)]
 struct ThumbKey {
     path: PathBuf,
     width: i32,
@@ -163,14 +164,14 @@ struct ThumbKey {
 }
 
 /// Thread-safe thumbnail cache keyed by file path, metadata stamp, and target pixel size.
+#[cfg(feature = "music")]
 #[derive(Default)]
-#[allow(dead_code)]
 pub struct ThumbCache {
     entries: Mutex<HashMap<ThumbKey, Option<Arc<DecodedImage>>>>,
     decodes: AtomicUsize,
 }
 
-#[allow(dead_code)]
+#[cfg(feature = "music")]
 impl ThumbCache {
     pub fn get_or_decode_with<F>(
         &self,
@@ -224,7 +225,7 @@ impl ThumbCache {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(feature = "music")]
 fn file_stamp(path: &Path) -> Option<(u64, i64, u32)> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
@@ -722,7 +723,7 @@ pub fn set_display_scale(scale: f64) {
 }
 
 /// Active output scale for cover and thumbnail decoding (1.0 until set).
-#[allow(dead_code)]
+#[cfg(feature = "music")]
 pub fn display_scale() -> f64 {
     let s = f64::from(f32::from_bits(DISPLAY_SCALE_BITS.load(Ordering::Relaxed)));
     if s.is_finite() && s > 0.0 {
@@ -733,7 +734,7 @@ pub fn display_scale() -> f64 {
 }
 
 /// Logical size converted to rounded device pixels at `scale` (at least 1).
-#[allow(dead_code)]
+#[cfg(feature = "music")]
 pub fn scaled_px(logical: i32, scale: f64) -> i32 {
     let s = if scale.is_finite() && scale > 0.0 {
         scale
@@ -743,9 +744,13 @@ pub fn scaled_px(logical: i32, scale: f64) -> i32 {
     ((f64::from(logical) * s).round().max(1.0)) as i32
 }
 
-/// Clears the shared app-icon cache so theme, desktop-entry, or icon file changes are picked up.
+/// Clears the shared app-icon cache so theme, desktop-entry, or icon file changes are picked up,
+/// and purges any dead Cairo surfaces from the draw-thread cache immediately.
 pub fn clear_icon_cache() {
     global_icon_cache().clear();
+    DECODED_SURFACES.with(|cache| {
+        cache.borrow_mut().retain(|_, (w, _)| w.strong_count() > 0);
+    });
 }
 
 /// Registers a callback invoked on the worker thread whenever an icon finishes decoding.
@@ -919,6 +924,7 @@ mod tests {
         s.write_to_png(&mut File::create(path).unwrap()).unwrap();
     }
 
+    #[cfg(feature = "music")]
     #[test]
     fn thumb_cache_scales_cover_once_per_file_and_size_and_handles_broken() {
         let dir = std::env::temp_dir().join(format!("edge-apps-thumbs-{}", std::process::id()));
