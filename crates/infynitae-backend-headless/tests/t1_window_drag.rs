@@ -237,7 +237,7 @@ fn super_middle_during_a_move_pans_and_carries_the_window() {
 #[test]
 fn super_left_drag_takes_a_fullscreen_window_out_and_moves_it() {
     use infynitae_backend_headless::keyboard_key;
-    use infynitae_core::input::keys::{KEY_ENTER, KEY_LEFTMETA, KEY_LEFTSHIFT};
+    use infynitae_core::input::keys::{KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT};
     let mut r = Rig::x8();
     let w = element(&r);
     let fx =
@@ -250,8 +250,8 @@ fn super_left_drag_takes_a_fullscreen_window_out_and_moves_it() {
     for (key, pressed) in [
         (KEY_LEFTMETA, true),
         (KEY_LEFTSHIFT, true),
-        (KEY_ENTER, true),
-        (KEY_ENTER, false),
+        (KEY_F, true),
+        (KEY_F, false),
         (KEY_LEFTSHIFT, false),
         (KEY_LEFTMETA, false),
     ] {

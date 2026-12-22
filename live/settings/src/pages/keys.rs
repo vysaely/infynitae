@@ -32,11 +32,11 @@ const fn bind_needs(
 
 const WINDOWS: &[Setting] = &[
     bind("BIND_WINDOWS", "List open windows", &["SUPER+L"]),
-    bind("BIND_FIT", "Fit window to view", &["SUPER+RETURN"]),
+    bind("BIND_FIT", "Fit window to view", &["SUPER+F"]),
     bind(
         "BIND_FULLSCREEN",
         "Toggle window fullscreen",
-        &["SUPER+SHIFT+RETURN"],
+        &["SUPER+SHIFT+F"],
     ),
     bind("BIND_CLOSE", "Close focused window", &["SUPER+SHIFT+C"]),
     bind(

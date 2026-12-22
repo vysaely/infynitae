@@ -227,7 +227,7 @@ pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
             let flush_edges =
                 i64::from(placed.iter().any(|p| p.x == c.x || p.x + p.w == c.x + c.w))
                     + i64::from(placed.iter().any(|p| p.y == c.y || p.y + p.h == c.y + c.h));
-            let score = perim_added + 3 * move_px + center_px - touch / 2 - 24 * flush_edges;
+            let score = perim_added + 3 * move_px + center_px - touch / 2 - 160 * flush_edges;
             let key = [score, perim_added, move_px, -touch, c.y, c.x];
             if best.is_none_or(|(_, bk)| key < bk) {
                 best = Some((c, key));
@@ -671,6 +671,37 @@ mod tests {
                 cell(1000, 450, 800, 450),
             ]
         );
+        assert_eq!(magnet(&cells).unwrap(), cells);
+    }
+
+    /// Equal-sized windows that already touch neighbours with a ~15-40 px stagger snap straight
+    /// into clean flush rows and columns instead of preserving the stagger.
+    #[test]
+    fn magnet_straightens_staggered_touching_grid() {
+        let (w, h) = (1920, 1040);
+        let rects = [
+            cell(0, 24, w, h),
+            cell(w, 0, w, h),
+            cell(2 * w, 20, w, h),
+            cell(0, h + 24, w, h),
+            cell(w, h, w, h),
+            cell(2 * w, h + 20, w, h),
+            cell(0, 2 * h + 24, w, h),
+            cell(w, 2 * h, w, h),
+            cell(2 * w, 2 * h + 20, w, h),
+        ];
+        let cells = magnet(&rects).unwrap();
+        // Every row shares the exact same y, every column shares the exact same x.
+        for row in 0..3 {
+            let y = cells[row * 3].y;
+            assert_eq!(cells[row * 3 + 1].y, y, "row {row} middle aligned");
+            assert_eq!(cells[row * 3 + 2].y, y, "row {row} right aligned");
+        }
+        for col in 0..3 {
+            let x = cells[col].x;
+            assert_eq!(cells[col + 3].x, x, "col {col} middle aligned");
+            assert_eq!(cells[col + 6].x, x, "col {col} bottom aligned");
+        }
         assert_eq!(magnet(&cells).unwrap(), cells);
     }
 

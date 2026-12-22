@@ -17,7 +17,7 @@ use common::input::*;
 use common::{Lockstep, output};
 use infynitae_backend_headless::keyboard_key;
 use infynitae_core::geom::CanvasPos;
-use infynitae_core::input::keys::{KEY_ENTER, KEY_LEFTMETA};
+use infynitae_core::input::keys::{KEY_F, KEY_LEFTMETA};
 use infynitae_core::navigation::CameraValue;
 use infynitae_core::render::FrameEntry;
 use infynitae_wayland::convert;
@@ -37,8 +37,8 @@ fn combo(r: &mut Rig, _restore: bool) {
         r.ls.pump();
     };
     press(KEY_LEFTMETA, true);
-    press(KEY_ENTER, true);
-    press(KEY_ENTER, false);
+    press(KEY_F, true);
+    press(KEY_F, false);
     press(KEY_LEFTMETA, false);
     r.frame();
 }
@@ -99,7 +99,7 @@ fn fit_and_restore_through_the_keyboard_bindings() {
     );
     assert_eq!(r.anchor(), anchor, "INV-CAMERA-2: W moved");
     assert!(
-        !r.ls.probe.key_events.contains(&(KEY_ENTER, true)),
+        !r.ls.probe.key_events.contains(&(KEY_F, true)),
         "the binding's F reached the client"
     );
     let m1 = r.mark();

@@ -46,7 +46,7 @@ pub const TABLE: &[Setting] = &[
     },
     Setting {
         key: "SUPER_ENTER_ACTION",
-        name: "Super+Enter",
+        name: "Super+F",
         says: "",
         control: Control::Pick(&[("maximize", "Maximize"), ("fit", "Fit")]),
         after: After::Save,

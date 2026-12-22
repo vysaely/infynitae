@@ -17,7 +17,7 @@ mod common;
 use common::input::*;
 use common::{Lockstep, output};
 use infynitae_backend_headless::{keyboard_key, set_focus};
-use infynitae_core::input::keys::{KEY_ENTER, KEY_LEFTMETA, KEY_LEFTSHIFT};
+use infynitae_core::input::keys::{KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT};
 use infynitae_core::navigation::CameraValue;
 
 const KEY_LEFTCTRL: u32 = 29;
@@ -33,8 +33,8 @@ fn chord(r: &mut Rig, mods: &[u32]) {
     for &k in mods {
         press(k, true);
     }
-    press(KEY_ENTER, true);
-    press(KEY_ENTER, false);
+    press(KEY_F, true);
+    press(KEY_F, false);
     for &k in mods.iter().rev() {
         press(k, false);
     }
@@ -61,7 +61,7 @@ fn f_presses(r: &Rig) -> usize {
     r.ls.probe
         .key_events
         .iter()
-        .filter(|e| **e == (KEY_ENTER, true))
+        .filter(|e| **e == (KEY_F, true))
         .count()
 }
 

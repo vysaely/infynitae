@@ -64,7 +64,7 @@ def resolve_key_binding(key, logo, shift, alt, ctrl):
         return "SpawnSystemMonitor"
     if key == "ESC":
         return None
-    if key == "ENTER" and logo and not ctrl and not alt:
+    if key == "F" and logo and not ctrl and not alt:
         return "ToggleFullscreen" if shift else "FitToggle"
     if key in ("LEFT", "RIGHT", "UP", "DOWN") and logo and not shift and not ctrl and not alt:
         return "FocusDirection"

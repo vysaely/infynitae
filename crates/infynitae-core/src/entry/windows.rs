@@ -775,7 +775,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: true,
                     modifiers: logo,
                     mods_changed: false,
@@ -913,7 +913,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: true,
                     modifiers: logo_shift,
                     mods_changed: false,
@@ -934,7 +934,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: false,
                     modifiers: logo_shift,
                     mods_changed: false,
@@ -948,7 +948,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: true,
                     modifiers: logo_shift,
                     mods_changed: false,
@@ -1038,7 +1038,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: true,
                     modifiers: logo_shift,
                     mods_changed: false,
@@ -1241,7 +1241,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: true,
                     modifiers: logo_shift,
                     mods_changed: false,
@@ -1253,7 +1253,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: false,
                     modifiers: logo_shift,
                     mods_changed: false,
@@ -1292,7 +1292,7 @@ mod tests {
             .physical_input_vec(
                 &mut i,
                 crate::PhysicalEvent::KeyboardKey {
-                    key: crate::input::keys::KEY_ENTER,
+                    key: crate::input::keys::KEY_F,
                     pressed: true,
                     modifiers: logo_only,
                     mods_changed: false,

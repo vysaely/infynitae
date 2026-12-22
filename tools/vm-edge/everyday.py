@@ -253,7 +253,7 @@ def super_drag_and_maximize():
     c = snap()["outputs"][0]["camera"]["center"]; move(-3000, -3000, 40); move(int(960 + a0[0] - c[0] + s0[0] / 2), int(540 + a0[1] - c[1] + s0[1] / 2), 40); wait(.4)
     emit((1, KEYS["super"], 1)); wait(.1); emit((1, BTN["left"], 1)); wait(.1); move(150, 90, 30); wait(.2); emit((1, BTN["left"], 0)); wait(.1); emit((1, KEYS["super"], 0)); wait(.8); e = els()[0]; rec("Super + left drag moves a window", e["anchor"] != a0, f"{a0}->{e['anchor']}"); shot("s1-moved")
     a1, s1 = e["anchor"], e["size"]; emit((1, KEYS["super"], 1)); wait(.1); emit((1, BTN["right"], 1)); wait(.1); move(120, 80, 30); wait(.3); emit((1, BTN["right"], 0)); wait(.1); emit((1, KEYS["super"], 0)); wait(1); e = els()[0]; rec("Super + right drag resizes a window", e["size"] != s1, f"{s1}->{e['size']}"); shot("s2-resized")
-    s2 = e["size"]; chord("super+enter"); wait(1); e = els()[0]; shot("s3-fit"); rec("Super+Enter fills the view", e["size"] != s2, f"{s2}->{e['size']}"); chord("super+enter"); wait(1); e = els()[0]; rec("and Super+Enter again restores it", e["size"] == s2, f"{e['size']}"); close_all()
+    s2 = e["size"]; chord("super+f"); wait(1); e = els()[0]; shot("s3-fit"); rec("Super+F fills the view", e["size"] != s2, f"{s2}->{e['size']}"); chord("super+f"); wait(1); e = els()[0]; rec("and Super+F again restores it", e["size"] == s2, f"{e['size']}"); close_all()
 @test
 def zoom_overview():
     close_all(); run_bg("alacritty"); until(lambda: has("alacritty")); wait(1); z0 = snap()["outputs"][0]["camera"]["zoom"]; emit((1, KEYS["super"], 1)); emit((1, KEYS["shift"], 1)); wait(.05)

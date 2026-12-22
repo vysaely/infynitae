@@ -26,7 +26,7 @@ mod common;
 
 use common::input::*;
 use infynitae_backend_headless::{keyboard_key, set_focus};
-use infynitae_core::input::keys::{KEY_ENTER, KEY_LEFTMETA, KEY_LEFTSHIFT};
+use infynitae_core::input::keys::{KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT};
 use infynitae_core::pointer::{ConstraintKind, PointerState};
 use smithay::wayland::pointer_constraints::with_pointer_constraint;
 
@@ -39,8 +39,8 @@ fn combo(r: &mut Rig, _restore: bool) {
         r.ls.pump();
     };
     press(KEY_LEFTMETA, true);
-    press(KEY_ENTER, true);
-    press(KEY_ENTER, false);
+    press(KEY_F, true);
+    press(KEY_F, false);
     press(KEY_LEFTMETA, false);
     r.frame();
 }
@@ -272,7 +272,7 @@ fn no_fit_reconciliation_while_a_pan_owns_the_pointer() {
     r.button(BTN_MIDDLE, true, logo());
     r.motion((3.0, 2.0));
     let m = r.mark();
-    for keys in [&[KEY_ENTER][..], &[KEY_LEFTSHIFT, KEY_ENTER]] {
+    for keys in [&[KEY_F][..], &[KEY_LEFTSHIFT, KEY_F]] {
         for &(key, pressed) in keys
             .iter()
             .map(|k| (k, true))
