@@ -290,9 +290,9 @@ impl Core {
         self.stage.set_saved_floating(id, None);
         self.premap_fullscreen.retain(|(e, _)| *e != id);
         self.fullscreen.retain(|f| f.element != id);
-        self.canvas_fullscreen.retain(|(e, _, _)| *e != id);
         self.windowed_placement_pending.retain(|e| *e != id);
         self.restore_offers.retain(|(e, _)| *e != id);
+        self.canvas_fullscreen.retain(|(e, _, _)| *e != id);
     }
 
     /// Default windowed placement (F-PLACE-1), resolved once per element through `stage::place`.
@@ -1815,6 +1815,7 @@ mod tests {
     #[test]
     fn zoomed_out_fullscreen_keeps_multiple_windows_fullscreen_in_place() {
         let (mut c, mut i, mut s, mut t) = Core::new(PersistedCameras::default());
+        c.set_fullscreen_pan(true);
         let a = out(&mut c, &mut t, "A", (1920, 1080), 120);
         let w1 = map_win(&mut c, 1, 1920, 1040);
         let w2 = map_win(&mut c, 2, 1920, 1040);

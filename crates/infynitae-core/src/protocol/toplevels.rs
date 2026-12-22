@@ -173,7 +173,8 @@ impl Core {
                             // Zoomed out on the canvas: keep fullscreen in-place at the window's
                             // current canvas size so multiple windows (e.g. videos) can stay
                             // chrome-free side by side without hijacking the monitor.
-                            if state == Lifecycle::Mapped
+                            if self.fullscreen_pan
+                                && state == Lifecycle::Mapped
                                 && !before_first_map
                                 && !opening
                                 && self.fullscreen_of(id).is_none()
