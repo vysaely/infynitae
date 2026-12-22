@@ -391,6 +391,13 @@ load_install_choices() {
             is_skipped "$group" || WITH="$WITH $group"
         done
         WITH="${WITH# }"
+    else
+        # Silently drop retired extras (e.g. removed edge cards) from older install-choices files.
+        local group kept=""
+        for group in ${WITH:-}; do
+            extra_groups | grep -qx -- "$group" && kept="$kept $group"
+        done
+        WITH="${kept# }"
     fi
     return 0
 }

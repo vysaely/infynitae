@@ -1230,7 +1230,7 @@ def check_all(ui, skip_core):
     g = "all"
     rc, out = update_cmd("--with-all", timeout=900)
     choices = sh_out("cat ~/.local/state/infynitae/install-choices 2>/dev/null || true")
-    all_groups = ["recorder", "files", "viewers", "gamemode", "games", "music", "chat", "foreign-apps"]
+    all_groups = ["recorder", "files", "viewers", "gamemode", "music", "foreign-apps"]
     in_with = all(grp in choices for grp in all_groups)
     rc_cfg, out_cfg = sh("~/infynitae/live/config-check 2>&1")
     check(g, "infynitae-update --with-all installs every extra and passes config-check",
@@ -1284,7 +1284,7 @@ def check_all(ui, skip_core):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="recorder,files,viewers,gamemode,games,music,chat,foreign-apps,add-to-apps,all")
+    ap.add_argument("--only", default="recorder,files,viewers,gamemode,music,foreign-apps,add-to-apps,all")
     ap.add_argument("--skip-core", action="store_true")
     args = ap.parse_args()
     groups = [x.strip() for x in args.only.split(",") if x.strip()]
@@ -1304,9 +1304,7 @@ def main():
             "files": lambda: check_files(ui),
             "viewers": lambda: check_viewers(ui),
             "gamemode": lambda: check_gamemode(ui),
-            "games": lambda: check_games(ui),
             "music": lambda: check_music(ui),
-            "chat": lambda: check_chat(ui),
             "foreign-apps": lambda: check_foreign_apps(ui),
             "add-to-apps": lambda: check_add_to_apps(ui),
         }

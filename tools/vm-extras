@@ -10,7 +10,7 @@
 #   tools/vm-extras --dry-run                           print commands, create nothing, run no QEMU
 #   tools/vm-extras --sync-repo                         sync current worktree into ~/infynitae first
 #   tools/vm-extras --only LIST                         comma-separated groups:
-#                                                       recorder,files,viewers,gamemode,games,music,chat,foreign-apps,add-to-apps,all
+#                                                       recorder,files,viewers,gamemode,music,foreign-apps,add-to-apps,all
 #   tools/vm-extras --skip-core                         skip vm-fresh-install-checks.py after --with-all
 #   tools/vm-extras --out DIR                           directory for results.tsv and logs
 set -eu
@@ -22,7 +22,7 @@ BASE="$DEFAULT_BASE"
 INSTALLED=""
 SYNC_REPO=0
 DRY=0
-ONLY="recorder,files,viewers,gamemode,games,music,chat,foreign-apps,add-to-apps,all"
+ONLY="recorder,files,viewers,gamemode,music,foreign-apps,add-to-apps,all"
 SKIP_CORE=0
 OUT=""
 CPUS=4

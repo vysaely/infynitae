@@ -847,16 +847,23 @@ printf 'SKIP="fonts recorder"\nFOREIGN_APPS=false\n' > "$TMP/ex-legacy/infynitae
 check "an install from before: every extra it did not leave out" "$(XDG_STATE_HOME="$TMP/ex-legacy" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
-    echo "$WITH"')" "files viewers gamemode games music chat foreign-apps"
+    echo "$WITH"')" "files viewers gamemode music foreign-apps"
 check "its first update records them" "$(XDG_STATE_HOME="$TMP/ex-legacy" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
     save_install_choices'
-    grep '^WITH=' "$TMP/ex-legacy/infynitae/install-choices")" 'WITH="files viewers gamemode games music chat foreign-apps"'
+    grep '^WITH=' "$TMP/ex-legacy/infynitae/install-choices")" 'WITH="files viewers gamemode music foreign-apps"'
 check "an install with no choices file: every extra" "$(XDG_STATE_HOME="$TMP/ex-none" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
-    echo "$WITH"')" "recorder files viewers gamemode games music chat foreign-apps"
+    echo "$WITH"')" "recorder files viewers gamemode music foreign-apps"
+mkdir -p "$TMP/ex-retired/infynitae"
+printf 'WITH="recorder games music chat"\n' > "$TMP/ex-retired/infynitae/install-choices"
+check "retired extras in install-choices are dropped cleanly" "$(XDG_STATE_HOME="$TMP/ex-retired" bash -c '
+    . "'"$REPO_DIR"'/live/install-lib.sh"
+    load_install_choices
+    expand_extras
+    echo "$WITH"')" "recorder music"
 check "a new install with no extras stays without them" "$(XDG_STATE_HOME="$TMP/ex-new" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     WITH="" save_install_choices
@@ -875,7 +882,7 @@ check "--with-recorder --with-foreign-apps: their scripts" "$(extra_scripts "rec
     "infynitae-recorder infynitae-windows-run infynitae-android-run infynitae-settings "
 check "--with-all --with-music: every extra, each once" "$(WITH="music all" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras; echo "$WITH"')" \
-    "music recorder files viewers gamemode games chat foreign-apps"
+    "music recorder files viewers gamemode foreign-apps"
 check "--with-musik: refused" "$(WITH="musik" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras 2>/dev/null || echo refused')" refused
 check "infynitae-update --help lists the extras" \
@@ -938,7 +945,7 @@ check "build-helpers: no extra chosen" "$(build_helpers "")" "edge-apps []"
 check "build-helpers: the chosen extras" "$(build_helpers "music recorder foreign-apps")" \
     "edge-apps [music],infynitae-record-stream,sandbox-socket,winapp"
 check "build-helpers: every part without the argument" "$(build_helpers)" \
-    "edge-apps [games music chat],infynitae-record-stream,sandbox-socket,winapp"
+    "edge-apps [music],infynitae-record-stream,sandbox-socket,winapp"
 check "install.sh --help lists --with-all" \
     "$("$REPO_DIR/install.sh" --help | grep -c -- '--with-all' || true)" "1"
 

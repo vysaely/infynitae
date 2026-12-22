@@ -70,16 +70,14 @@ Add an extra (later too: infynitae-update --with-<extra>):
   --with-viewers       apps for videos and music (celluloid), pictures (ristretto) and text
                        (mousepad)
   --with-gamemode      the CPU at full speed while a fullscreen game runs (gamemode)
-  --with-games         the edge's Steam card
   --with-music         the edge's music card
-  --with-chat          the edge's chat card
   --with-foreign-apps  Windows programs (.exe, .msi), Android apps (.apk) and Flatpak apps, each in
                        a sandbox (umu-launcher, bubblewrap, fuse2, libsm, waydroid, flatpak with Flathub;
                        turns on --gaming). Android needs
                        `sudo waydroid init` once afterwards: it downloads Android (~1 GB)
   --with-all           every extra above
   --gaming             32-bit graphics drivers for Steam, Wine and 32-bit games (~400 MB), with
-                       the games and gamemode extras; later: infynitae-drivers --gaming.
+                       the gamemode extra; later: infynitae-drivers --gaming.
                        The drivers are automatic when Steam or Wine is installed
 
 Turn on:
@@ -144,7 +142,7 @@ for arg in "$@"; do
         --no-autologin) AUTOLOGIN=false ;;
         # the replay buffer records with the recorder
         --replay-buffer) REPLAY_BUFFER=true WITH="$WITH recorder" ;;
-        --gaming) GAMING=true WITH="$WITH games gamemode" ;;
+        --gaming) GAMING=true WITH="$WITH gamemode" ;;
         # umu-launcher is in [multilib], which --gaming turns on; Wine needs the 32-bit drivers.
         # --foreign-apps: the name before the extras
         --with-foreign-apps | --foreign-apps) FOREIGN_APPS=true GAMING=true WITH="$WITH foreign-apps" ;;

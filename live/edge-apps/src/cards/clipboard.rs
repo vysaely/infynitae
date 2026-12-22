@@ -84,18 +84,6 @@ fn own_request(cmd: &str, raw_line: &str, on: Option<bool>) -> Option<String> {
     ))
 }
 
-/// An entry put back through the compositor's own history (`infynitae msg clipboard use`); `None`
-/// with a compositor that keeps none (cliphist's then, through [`ClipItem::copy`]).
-pub(crate) trait CopyOwn {
-    fn copy_own(&self) -> Option<String>;
-}
-
-impl CopyOwn for ClipItem {
-    fn copy_own(&self) -> Option<String> {
-        own_request("clipboard_use", &self.raw_line, None)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClipboardData {
     installed: bool,

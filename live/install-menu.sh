@@ -42,9 +42,7 @@ part_label() {
         realtime) echo "Real-time audio and desktop: no sound crackle or stutter under load" ;;
         thermal) echo "Intel's thermal manager (thermald)" ;;
         viewers) echo "Video, picture and text apps" ;;
-        games) echo "Steam card on the edge" ;;
         music) echo "Music card on the edge" ;;
-        chat) echo "Chat card on the edge" ;;
         terminal) echo "A terminal (foot)" ;;
         bluetooth) echo "Bluetooth" ;;
         power-profiles) echo "Power modes (power-profiles-daemon)" ;;
