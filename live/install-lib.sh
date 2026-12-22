@@ -536,10 +536,20 @@ warn() { echo "==> $*" >&2; }
 infynitae_binary_names() {
     printf '%s\n' \
         infynitae xwayland-satellite \
-        infynitae-portal infynitae-polkit infynitae-lock \
+        infynitae-portal infynitae-bus-watch infynitae-polkit infynitae-lock \
         infynitae-wallpaper infynitae-record-stream infynitae-xres-pid \
-        infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks infynitae-sandbox-socket \
-        infynitae-health infynitae-winapp infynitae-keyring
+        infynitae-ctl infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks \
+        infynitae-sandbox-socket infynitae-health infynitae-winapp infynitae-keyring
+}
+
+# Remove compiled binaries that were retired from the repo (plus their .previous backups).
+prune_retired_binaries() {
+    local bin="${1:-$HOME/.local/bin}" b
+    if [ -x "$bin/infynitae-edge-apps" ]; then
+        for b in infynitae-island infynitae-edge-c infynitae-edge-rs; do
+            rm -f "$bin/$b" "$bin/$b.previous"
+        done
+    fi
 }
 
 # Scripts from the source into ~/.local/bin ($1 source, $2 bin dir); a third word names the extra
@@ -655,6 +665,7 @@ EOF
     # the C helpers (portal, bus watcher, polkit agent, lock screen, wallpaper, recorder stream, X11 window process)
     sh "$src/live/build-helpers.sh" "$src" "$bin" "${WITH:-}" \
         || warn "Some helpers were not built (see above); Infynitae runs without them"
+    prune_retired_binaries "$bin"
     while IFS= read -r b; do
         if [ -e "$bin/$b" ]; then
             sum=$(cksum < "$bin/$b")

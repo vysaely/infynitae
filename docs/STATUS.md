@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-28 (edge: docs/EDGE_APPS.md, settings: docs/EDGE_SETTINGS.md, window rules: docs/DECISIONS.md).
+Updated 2026-12-22 (edge: docs/EDGE_APPS.md, settings: docs/EDGE_SETTINGS.md, window rules: docs/DECISIONS.md).
 
 Infynitae is my daily desktop. It is young and has only run on my own machine, so expect rough
 edges on other hardware.
@@ -11,12 +11,12 @@ edges on other hardware.
   clusters, window slots, fullscreen you can pan out of, Super+Tab as Windows' Alt+Tab with
   the camera going to each window in place of thumbnails. The core is a pure state machine with
   no Wayland code in it, tested exactly.
-- **The test suite:** 1,398 `#[test]` in `crates/` (plus 489 in `live/edge-apps` and 37 in `live/shot-rs`, counted 2026-11-28), most of them real Wayland clients against a headless
+- **The test suite:** 1,445 `#[test]` in `crates/` and 707 `#[test]` across the unified `live/` workspace (counted 2026-12-22), most of them real Wayland clients against a headless
   compositor; the test harness isolates the launcher in a temporary directory so shortcuts and reload actions never reach the live desktop. `tools/verify-test-efficacy` seeds bugs on purpose to prove the tests catch them (sharing build paths so cargo rebuilds only what a seed touched),
   `tools/verify-architecture` checks that the architecture holds, and CI tests config defaults and README shortcuts against the code.
-- **The desktop:** lock screen, wallpaper, screenshots, clipboard history (kept in memory by the compositor), session restore,
-  recording and a replay buffer (defaulting to hevc), polkit prompts, notifications (the edge by default, else mako, swaync, dunst, or fnott), a keyring
-  (gnome-keyring, or infynitae-keyring once switched via `infynitae-keyring`'s `tools/switch.sh`), USB automount (infynitae-automount on udisks2: drives named by Roman numeral like drive letters, mounted at /mnt/V, `DRIVE_NAMES`, docs/DRIVES.md; encrypted drives ask for their passphrase, a notification opens or ejects a drive, `infynitae-automount eject` makes every drive safe to pull; right click a drive's folder in PCManFM-Qt, "Format drive...", to erase it as exFAT, FAT32 or ext4, `infynitae-format-drive` from a terminal), the control menu (Super+A: Wi-Fi, Bluetooth, volume
+- **The desktop:** lock screen (with a single-threaded PAM helper and 15 s timeout), wallpaper, screenshots (`infynitae-shot`), file manager (`infynitae-files`), task manager and settings (`infynitae-tasks`), CLI (`infynitae-ctl`), clipboard history (kept in memory by the compositor with native Wayland clipboard integration), session restore,
+  recording and a replay buffer (defaulting to hevc), polkit prompts, notifications (the edge by default), a built-in keyring
+  (`infynitae-keyring` in `live/keyring`), USB automount (`infynitae-automount` on udisks2: drives named by Roman numeral like drive letters, mounted at /mnt/V, `DRIVE_NAMES`, docs/DRIVES.md; encrypted drives ask for their passphrase, a notification opens or ejects a drive, `infynitae-automount eject` makes every drive safe to pull; `infynitae-format-drive` erases a drive as exFAT, FAT32 or ext4), the control menu (Super+A: Wi-Fi, Bluetooth, volume
   for all sound or one app, sound output, power mode), global shortcuts for
   apps, layer shell for bars, X11 apps through xwayland-satellite (can be disabled with `XWAYLAND=false`), VRR and direct scanout for
   games, idle screen-off and auto-lock. Shipped defaults match `config/config`: `FOCUS_FOLLOWS_MOUSE="strict"`, `FOCUS_ON_OPEN="user"`, `PAN_MODE="free"`, `CARD_OPACITY="100"`, `TEARING="true"`, `THEME_FROM_WALLPAPER="accent"`, `SESSION_RESTORE="restart"`, `EDGE_POSITION="bottom"`, `ICON_THEME="auto"`, `TOUCHPAD_TAP="true"`, `TOUCHPAD_GESTURES="true"`, and `SQUARE_CORNERS` unset (defaults to true).
@@ -200,13 +200,12 @@ These pass the test suite but have not run on a real screen or device yet:
   (80%) on laptops whose firmware supports it (ThinkPads and many others); a udev rule lets the
   user set it. Tested against a stand-in battery; read on a ThinkPad S1 Yoga 12.
 - **thermald** on Intel laptops (`--no-thermal`): Intel's thermal manager, running.
-- **Default apps** (extras: `--with-files`, `--with-viewers`): folders open in Thunar, videos and music
-  in Celluloid, pictures in Ristretto, text in Mousepad, set for the file types with no default of
-  yours in `~/.config/mimeapps.list` (install and update). Tested against a stand-in home; not yet
-  on a fresh install.
-- **Password store unlocked at login:** gnome-keyring (or infynitae-keyring once enabled with `infynitae-keyring`'s `tools/switch.sh`) starts before the start lock screen, and
-  the lock screen's password opens it (`pam_gnome_keyring`), so apps no longer ask for a second
-  password. Not yet tested on hardware.
+- **Default apps:** folders open in `infynitae-files` by default (Thunar is optional under `--with-files`);
+  with `--with-viewers`, videos and music open in Celluloid, pictures in Ristretto, and text in Mousepad,
+  set for file types with no default of yours in `~/.config/mimeapps.list` (install and update).
+- **Password store unlocked at login:** `infynitae-keyring` (folded into `live/keyring`, built by default)
+  starts before the start lock screen, and the lock screen's password opens it, so apps no longer ask for a
+  second password. Not yet tested on hardware.
 - **Laptop lid and handheld power key:** closing the lid with another screen connected moves everything to that screen
   until the lid opens. With no other screen, logind suspends as usual. On convertibles and touchscreen handhelds with a battery, the installer adds `50-infynitae-power-key.conf` so a short power-button press suspends and a long press shuts down (tested in `tools/test-install-lib`, not yet on handheld hardware).
 - **Night light, screen power,** the capture dot, single-window sharing.
@@ -221,8 +220,8 @@ These pass the test suite but have not run on a real screen or device yet:
   it. Display tools and VNC servers (wayvnc) can also drive the pointer
   (`zwlr_virtual_pointer_v1`). Tested end to end on a private bus against a headless compositor,
   not yet with a real app.
-- **System window** (2026-12-07, branch `claude/inf-system-window`): `infynitae-tasks` (Super+Shift+Escape)
-  has the Tasks pages and 12 Settings pages (Display, Appearance, Windows, Keyboard and mouse,
+- **System window** (2026-12-07..20): `infynitae-tasks` (Super+Shift+Escape)
+  has the Tasks pages (reworked System Monitor UI with area charts, active nav bar, and sort indicators) and 12 Settings pages (Display, Appearance, Windows, Keyboard and mouse,
   Shortcuts, Default apps, Games, Recording, Lock and sleep, Privacy, Advanced, About and updates)
   built from the shared tables in `live/settings`, and one search in the sidebar over settings,
   pages and running apps. `infynitae-tasks --page <id>` opens a page, or hands it to the open
@@ -231,8 +230,15 @@ These pass the test suite but have not run on a real screen or device yet:
   start, swap, open files and sockets; it can be given a lower priority (nice 10, then 19; raising
   is not offered), its command line copied, and its unit opened on Services. "Details" in the
   Processes header swaps the apps for a table of every process with sortable, chosen columns
-  (off by default). Tested by the crate tests of `live/tasks`,
-  `live/settings` and `live/edge-apps`; not tried on a screen.
+  (off by default).
+- **Debloat, unified `live/` workspace, and native helpers** (2026-12-20..21): all 12 `live/` Rust crates
+  share one Cargo workspace (`live/Cargo.toml`) and one target directory; `grim`, `slurp`, `gvfs`,
+  `gnome-keyring`, `mako`, `cliphist`, `wl-clip-persist`, `xprop`, `xwininfo`, and `wl-clipboard` were
+  dropped from the installer (replaced by `infynitae-shot`, `infynitae-files`, `infynitae-keyring`,
+  the edge, compositor clipboard, native XCB matching in `infynitae-xres-pid`, and native Wayland
+  clipboard in `live/ui`); `infynitae-ctl` provides CLI status and control without shell forks; DRM
+  zoomed-out downscaling uses linear-light mipmaps and an anti-ringing 4x4 Lanczos-2 filter; and
+  `infynitae-update` prunes retired edge binaries (`infynitae-island`, `infynitae-edge-c`, `infynitae-edge-rs`).
 - **Screen sharing and app screenshots without xdg-desktop-portal-wlr** (2026-11-28):
   `infynitae-portal` streams a screen or a window to PipeWire itself (GPU buffers when the app
   takes them) and takes an app's screenshot with `infynitae-shot`; wlr is no longer started.
@@ -252,7 +258,7 @@ These pass the test suite but have not run on a real screen or device yet:
 - **Security upkeep** (2026-11-28): CI runs `cargo-audit` against RustSec advisories on every push and nightly across all four shipped `Cargo.lock` files and `xwayland-satellite`; Dependabot opens weekly PRs; `tools/upstream-check` checks newer Smithay and `xwayland-satellite` releases.
 - **Replay buffer on disk or another drive** (2026-11-22..24): `REPLAY_STORAGE="disk"` keeps `gpu-screen-recorder`'s replay buffer on disk instead of RAM, and `REPLAY_DISK_DIR` places it on a chosen drive while saving clips into `CLIPS_DIR` (`tools/test-recorder-backend`).
 - **Drag-and-drop and frame-pacing protocols** (2026-11-24..26): Wayland drag-and-drop follows Core's pointer routing with drag icons; `wp_fifo_v1`, `wp_commit_timing_v1` and `linux-drm-syncobj-v1` explicit sync are offered (explicit sync not yet tried on NVIDIA hardware); shared-memory screencopy copies into client buffers on a worker thread.
-- **Window control and cluster sorting** (2026-11-22..24): `Super+Shift+Delete` force-closes Wayland and X11 apps (via `infynitae-xres-pid`) even while shortcuts are inhibited; unresponsive windows asked to close prompt after 5 s; `Super+Shift+G` sorts a cluster by app and `BIND_CLUSTER_LAYOUT` pulls it together around the window nearest its middle at the windows' own sizes (2026-11-29, in place of the grid that replaced spiral/tiles/line on 2026-11-28); nothing re-arranges by itself (`CLUSTER_SORT` "tidy" removed, "app" picks where a new window opens).
+- **Window control and cluster sorting** (2026-11-22..12-05): `Super+Shift+Delete` force-closes Wayland and X11 apps (via `infynitae-xres-pid`) even while shortcuts are inhibited; unresponsive windows asked to close prompt after 5 s; `Super+Shift+G` (`BIND_CLUSTER_LAYOUT`) pulls a cluster together (magnet) at the windows' own sizes and `BIND_CLUSTER_BY_APP` sorts by app (no default key); nothing re-arranges by itself (`CLUSTER_SORT` "tidy" removed, "app" picks where a new window opens).
 - **Windows apps in one folder** (2026-11-30): `.exe`/`.msi` files open with `infynitae-winapp`, which runs them in one Wine prefix (`WINDOWS_APPS_PREFIX`, `~/Games/Windows`) through umu-run and Proton (`WINDOWS_APPS_PROTON`), not sandboxed; a watcher turns the prefix's Start menu shortcuts into launcher entries with the programs' icons ([WINDOWS_APPS.md](WINDOWS_APPS.md); `live/winapp` tests, `tools/test-install-lib`). Not yet tried with a real installer under Proton. The launcher window of its own (part 2) is a design and mock-up for the owner.
 - **Windows and Android programs** (2026-11-20): `.exe`/`.msi` open via `infynitae-windows-run` (umu-run and Proton inside bubblewrap) and `.apk` via `infynitae-android-run` (Waydroid), both sandboxed through `infynitae-sandbox-socket` (`security-context-v1`, [SECURITY.md](SECURITY.md); `tools/test-windows-run`, `tools/test-android-run`).
 - **The session scripts and the C helpers** have the least test coverage of anything here.
