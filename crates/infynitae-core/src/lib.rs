@@ -479,6 +479,10 @@ pub struct Core {
     /// OBJ-19: the protocol-fullscreen states, at most one per output and one per element. The
     /// only store of fullscreen state; written by `core::protocol` alone (INV-PRES-1).
     fullscreen: Vec<protocol::FullscreenState>,
+    /// Mapped windows granted in-place fullscreen while zoomed out on the canvas: they receive
+    /// `xdg_toplevel.state::Fullscreen` at their current canvas size without taking over the
+    /// output exclusively or replacing other fullscreen windows.
+    pub(crate) canvas_fullscreen: Vec<(stage::ElementId, output::OutputId, geom::LocalSize)>,
     /// M2 pre-configure: toplevels that asked for fullscreen before their initial commit, with
     /// the output they named. Decided at the initial commit.
     premap_fullscreen: Vec<(stage::ElementId, Option<output::OutputId>)>,
@@ -666,6 +670,7 @@ impl Core {
                     .collect(),
                 on_top_view: Vec::new(),
                 fullscreen: Vec::new(),
+                canvas_fullscreen: Vec::new(),
                 premap_fullscreen: Vec::new(),
                 restore_offers: Vec::new(),
                 held_sizes: Vec::new(),

@@ -489,6 +489,18 @@ impl Core {
         let Some(id) = self.focus.target() else {
             return Vec::new();
         };
+        if self.is_canvas_fullscreen(id) {
+            let mut fx = Vec::new();
+            if let Ok((_, t_fx)) =
+                self.toplevel_request(id, crate::protocol::ToplevelRequest::UnsetFullscreen)
+            {
+                fx.extend(t_fx);
+            }
+            if let Some(o) = self.pointer_output() {
+                self.invalidate_frame(o);
+            }
+            return fx;
+        }
         let was_fullscreen = self.fullscreen_of(id).is_some();
         if was_fullscreen {
             return self.leave_fullscreen(id, None, None);

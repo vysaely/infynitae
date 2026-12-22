@@ -266,6 +266,16 @@ impl Core {
             .collect()
     }
 
+    /// Whether `output`'s camera is currently zoomed out below 100%, where fullscreen requests
+    /// from already-mapped windows stay in-place on the canvas so multiple windows (e.g. videos)
+    /// can be fullscreen side by side without hijacking the monitor.
+    pub(super) fn is_zoomed_out(&self, output: OutputId) -> bool {
+        self.cameras
+            .camera_for_output(output)
+            .and_then(|c| self.cameras.zoom(c))
+            .is_some_and(|z| z < 0.999)
+    }
+
     /// Forgets `id`'s fullscreen state and every pending piece of it — a recorded pre-map
     /// request, a postponed windowed placement — without telling the client (unmap and
     /// destruction: the protocol state went with the surface's role state). The caller reports
@@ -280,6 +290,7 @@ impl Core {
         self.stage.set_saved_floating(id, None);
         self.premap_fullscreen.retain(|(e, _)| *e != id);
         self.fullscreen.retain(|f| f.element != id);
+        self.canvas_fullscreen.retain(|(e, _, _)| *e != id);
         self.windowed_placement_pending.retain(|e| *e != id);
         self.restore_offers.retain(|(e, _)| *e != id);
     }
@@ -364,6 +375,14 @@ impl Core {
         while let Some(i) = self.fullscreen.iter().position(|f| f.output == output) {
             let old = self.fullscreen.remove(i);
             fx.push(self.fullscreen_ended(old));
+        }
+        while let Some(i) = self
+            .canvas_fullscreen
+            .iter()
+            .position(|(_, o, _)| *o == output)
+        {
+            let (element, _, size) = self.canvas_fullscreen.remove(i);
+            fx.push(Effect::ToplevelConfigureSize { element, size });
         }
         fx
     }
@@ -1788,5 +1807,90 @@ mod tests {
             Some(w2),
             "unfocused w1 remapping without user action raised itself over focused w2"
         );
+    }
+
+    /// Zoomed out on the canvas: multiple mapped windows can enter in-place fullscreen at their
+    /// own canvas sizes without replacing each other or taking over the monitor; at 100% zoom,
+    /// fullscreen stays exclusive on the output.
+    #[test]
+    fn zoomed_out_fullscreen_keeps_multiple_windows_fullscreen_in_place() {
+        let (mut c, mut i, mut s, mut t) = Core::new(PersistedCameras::default());
+        let a = out(&mut c, &mut t, "A", (1920, 1080), 120);
+        let w1 = map_win(&mut c, 1, 1920, 1040);
+        let w2 = map_win(&mut c, 2, 1920, 1040);
+
+        // Zoom out to 0.5 via the shell camera command.
+        c.shell_command(
+            &mut s,
+            crate::ShellCommand::Navigate {
+                output: a,
+                to: crate::NavigateTo::Canvas(0.0, 0.0),
+                zoom: Some(0.5),
+                stream: crate::ShellStream::End,
+            },
+        )
+        .unwrap();
+
+        focus(&mut c, &mut i, w1);
+        let (o1, fx1) = c
+            .toplevel_request(w1, ToplevelRequest::SetFullscreen { output: Some(a) })
+            .unwrap();
+        assert_eq!(o1, ToplevelDecision::Granted);
+        assert_eq!(fx1, vec![Effect::ToplevelConfigure(w1)]);
+        assert!(c.is_canvas_fullscreen(w1));
+        assert_eq!(c.presentation(a), None, "does not hijack the output");
+        let st1 = c.toplevel_configure_state(w1);
+        assert_eq!(st1.fullscreen, Some(a));
+        assert_eq!(st1.size, Some(LocalSize { w: 1920, h: 1040 }));
+
+        // Second window also goes fullscreen while zoomed out: first stays fullscreen too.
+        focus(&mut c, &mut i, w2);
+        let (o2, fx2) = c
+            .toplevel_request(w2, ToplevelRequest::SetFullscreen { output: Some(a) })
+            .unwrap();
+        assert_eq!(o2, ToplevelDecision::Granted);
+        assert_eq!(fx2, vec![Effect::ToplevelConfigure(w2)]);
+        assert!(c.is_canvas_fullscreen(w1), "w1 stays canvas-fullscreen");
+        assert!(c.is_canvas_fullscreen(w2), "w2 is also canvas-fullscreen");
+        assert_eq!(c.presentation(a), None);
+
+        // UnsetFullscreen on w1 releases only w1.
+        let (u1, ufx1) = c
+            .toplevel_request(w1, ToplevelRequest::UnsetFullscreen)
+            .unwrap();
+        assert_eq!(u1, ToplevelDecision::Released);
+        assert_eq!(
+            ufx1,
+            vec![Effect::ToplevelConfigureSize {
+                element: w1,
+                size: LocalSize { w: 1920, h: 1040 },
+            }]
+        );
+        assert!(!c.is_canvas_fullscreen(w1));
+        assert!(c.is_canvas_fullscreen(w2), "w2 untouched when w1 exits");
+        assert_eq!(c.toplevel_configure_state(w1).fullscreen, None);
+
+        // Destroying w2 cleans up its canvas_fullscreen state.
+        c.toplevel_destroyed(w2);
+        assert!(!c.is_canvas_fullscreen(w2));
+
+        // Back at 100% zoom: SetFullscreen grants exclusive presentation as usual.
+        c.shell_command(
+            &mut s,
+            crate::ShellCommand::Navigate {
+                output: a,
+                to: crate::NavigateTo::Canvas(0.0, 0.0),
+                zoom: Some(1.0),
+                stream: crate::ShellStream::End,
+            },
+        )
+        .unwrap();
+        focus(&mut c, &mut i, w1);
+        let (o3, _) = c
+            .toplevel_request(w1, ToplevelRequest::SetFullscreen { output: Some(a) })
+            .unwrap();
+        assert_eq!(o3, ToplevelDecision::Granted);
+        assert!(!c.is_canvas_fullscreen(w1));
+        assert_eq!(c.presentation(a), Some(w1));
     }
 }

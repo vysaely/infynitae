@@ -459,6 +459,11 @@ impl Core {
         self.fullscreen.iter().copied().find(|f| f.element == id)
     }
 
+    /// Whether `id` is in in-place canvas fullscreen (granted while zoomed out).
+    pub fn is_canvas_fullscreen(&self, id: ElementId) -> bool {
+        self.canvas_fullscreen.iter().any(|(e, _, _)| *e == id)
+    }
+
     /// Whether the window's geometry is the logical size of a screen (a game opening a window
     /// as large as the screen, the X11 way of going fullscreen): either rounding of a
     /// fractional size counts.
@@ -488,6 +493,17 @@ impl Core {
     pub fn toplevel_configure_state(&self, id: ElementId) -> ToplevelConfigureState {
         let resizing = self.resize.is_some_and(|r| r.element == id && !r.released);
         let Some(fs) = self.fullscreen_of(id) else {
+            if let Some(&(_, output, size)) =
+                self.canvas_fullscreen.iter().find(|(e, _, _)| *e == id)
+            {
+                return ToplevelConfigureState {
+                    fullscreen: Some(output),
+                    resizing,
+                    maximized: false,
+                    size: Some(size),
+                    held: None,
+                };
+            }
             return ToplevelConfigureState {
                 resizing,
                 maximized: self.maximized.iter().any(|(e, _)| *e == id),
@@ -526,7 +542,10 @@ impl Core {
     /// Ignored while `id` is fullscreen (its configures carry the output's size) and for an
     /// element that is not mapped.
     pub fn toplevel_size_offered(&mut self, id: ElementId, size: LocalSize) {
-        if self.fullscreen_of(id).is_some() || self.stage.mapped(id).is_none() {
+        if self.fullscreen_of(id).is_some()
+            || self.is_canvas_fullscreen(id)
+            || self.stage.mapped(id).is_none()
+        {
             return;
         }
         self.hold_size(id, size);
