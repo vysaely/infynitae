@@ -170,6 +170,28 @@ impl Core {
                         && !self.left_fullscreen.contains(&id);
                     match self.fullscreen_output(id, output).filter(|_| allowed) {
                         Some(o) => {
+                            // Zoomed out on the canvas: keep fullscreen in-place at the window's
+                            // current canvas size so multiple windows (e.g. videos) can stay
+                            // chrome-free side by side without hijacking the monitor.
+                            if self.fullscreen_pan
+                                && state == Lifecycle::Mapped
+                                && !before_first_map
+                                && !opening
+                                && self.fullscreen_of(id).is_none()
+                                && self.is_zoomed_out(o)
+                                && let Some((_, tree, _)) = self.stage.mapped(id)
+                            {
+                                let size = tree.geometry.size;
+                                if let Some(entry) =
+                                    self.canvas_fullscreen.iter_mut().find(|(e, _, _)| *e == id)
+                                {
+                                    entry.1 = o;
+                                } else {
+                                    self.canvas_fullscreen.push((id, o, size));
+                                }
+                                return Ok((Granted, vec![Effect::ToplevelConfigure(id)]));
+                            }
+                            self.canvas_fullscreen.retain(|(e, _, _)| *e != id);
                             // the last windowed size: one still on offer, else the geometry
                             let saved = self
                                 .restore_offers
@@ -203,6 +225,13 @@ impl Core {
                 }
                 Lifecycle::Unmapped => (Ignored, Vec::new()),
                 Lifecycle::AwaitingFirstBuffer | Lifecycle::Mapped => {
+                    if let Some(i) = self.canvas_fullscreen.iter().position(|(e, _, _)| *e == id) {
+                        let (_, _, size) = self.canvas_fullscreen.remove(i);
+                        return Ok((
+                            Released,
+                            vec![Effect::ToplevelConfigureSize { element: id, size }],
+                        ));
+                    }
                     match self.fullscreen.iter().position(|f| f.element == id) {
                         Some(i) => {
                             let before = self.presentations();
