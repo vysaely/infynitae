@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::{Lockstep, Probe, output};
 use infynitae_backend_headless::{keyboard_key, set_focus};
 use infynitae_core::input::keys::{
-    KEY_A, KEY_ENTER, KEY_LEFTALT, KEY_LEFTMETA, KEY_SYSRQ, KEY_T, KEY_TAB, KeyAction,
+    KEY_A, KEY_F, KEY_LEFTALT, KEY_LEFTMETA, KEY_SYSRQ, KEY_T, KEY_TAB, KeyAction,
     UserBindings, parse_chord,
 };
 use infynitae_core::stage::ElementId;
@@ -133,8 +133,8 @@ fn the_focused_window_takes_the_shortcuts_and_gives_them_back() {
         "inhibited: the window gets Print"
     );
     assert!(
-        !s.chord_reaches_client(KEY_ENTER),
-        "inhibited: Super+Enter stays a shortcut"
+        !s.chord_reaches_client(KEY_F),
+        "inhibited: Super+F stays a shortcut"
     );
 
     // Super+Tab stays yours, so a game cannot trap you in it (owner, 2026-11-01)

@@ -6,7 +6,7 @@ mod common;
 
 use common::input::*;
 use infynitae_backend_headless::keyboard_key;
-use infynitae_core::input::keys::{KEY_ENTER, KEY_LEFTMETA, KEY_LEFTSHIFT};
+use infynitae_core::input::keys::{KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT};
 use infynitae_core::navigation::CameraValue;
 use infynitae_core::{NavigateTo, ShellCommand, ShellStream};
 
@@ -20,8 +20,8 @@ fn chord(r: &mut Rig, mods: &[u32]) {
     for &k in mods {
         press(k, true);
     }
-    press(KEY_ENTER, true);
-    press(KEY_ENTER, false);
+    press(KEY_F, true);
+    press(KEY_F, false);
     for &k in mods.iter().rev() {
         press(k, false);
     }

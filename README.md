@@ -80,8 +80,8 @@ right.
 | `Super + Shift + 1..9` | Focus cluster slot 1..9 |
 | `Super + Space` | Center the focused window at 100% zoom |
 | `Super + Shift + Space` | Center the focused window, keep the zoom |
-| `Super + Enter` | Maximize the window, or fit the view to it (`SUPER_ENTER_ACTION`) |
-| `Super + Shift + Enter` | Fullscreen (you can still pan out of it) |
+| `Super + F` | Maximize the window, or fit the view to it (`SUPER_ENTER_ACTION`) |
+| `Super + Shift + F` | Fullscreen (you can still pan out of it) |
 | `Super + Tab` | Flip between the last two windows (a window asking for attention first) |
 | `Super + arrow` | Go to the nearest window that way on the canvas |
 | `Super + Shift + Tab` | Overview of all windows |

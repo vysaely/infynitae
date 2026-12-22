@@ -2921,7 +2921,7 @@ mod tests {
                 ..Default::default()
             };
             let mut fx = self.ev(PhysicalEvent::KeyboardKey {
-                key: input::keys::KEY_ENTER,
+                key: input::keys::KEY_F,
                 pressed: true,
                 modifiers,
                 mods_changed: false,
@@ -2929,7 +2929,7 @@ mod tests {
             });
             self.t += 1000;
             fx.extend(self.ev(PhysicalEvent::KeyboardKey {
-                key: input::keys::KEY_ENTER,
+                key: input::keys::KEY_F,
                 pressed: false,
                 modifiers,
                 mods_changed: false,

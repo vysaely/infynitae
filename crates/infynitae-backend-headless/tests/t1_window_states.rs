@@ -16,7 +16,7 @@ use common::{Lockstep, delta_to, output, output_k};
 use infynitae_backend_headless::{VirtualOutput, keyboard_key, set_focus};
 use infynitae_core::geom::{CanvasPoint, LocalSize};
 use infynitae_core::input::bindings::Modifiers;
-use infynitae_core::input::keys::{KEY_ENTER, KEY_LEFTMETA, KEY_LEFTSHIFT};
+use infynitae_core::input::keys::{KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT};
 use infynitae_core::output::Transform;
 use infynitae_core::stage::ElementId;
 use infynitae_core::{EnterMode, PlacementPolicy};
@@ -97,7 +97,7 @@ fn chord(r: &mut Rig, mods: &[u32], key: u32) {
 fn super_enter_on(r: &mut Rig, id: ElementId) {
     let d = delta_to(&r.ls, id, (40.0, 40.0));
     r.motion(d);
-    chord(r, &[KEY_LEFTMETA], KEY_ENTER);
+    chord(r, &[KEY_LEFTMETA], KEY_F);
 }
 
 /// The sizes the toplevel `idx` was configured with since configure number `from`.
@@ -432,13 +432,13 @@ fn super_shift_enter_fullscreen_moves_and_pushes_no_window() {
     let anchor = |r: &Rig, e| r.ls.state.core().stage().anchor(e).expect("anchor");
     let (a0, b0) = (anchor(&r, ea), anchor(&r, eb));
     focus(&mut r, ea);
-    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_ENTER);
+    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_F);
     assert!(r.ls.state.core().fullscreen_of(ea).is_some(), "fullscreen");
     let full = logical_floor(&r);
     draw(&mut r, a, full);
     assert_eq!(anchor(&r, eb), b0, "B stays where it was");
     assert_eq!(anchor(&r, ea), a0, "A keeps its place on the canvas");
-    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_ENTER);
+    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_F);
     assert!(r.ls.state.core().fullscreen_of(ea).is_none(), "back");
     assert_eq!(last_size(&r, a), Some((800, 600)), "its size before");
     draw(&mut r, a, (800, 600));
@@ -456,10 +456,10 @@ fn a_maximized_window_is_maximized_again_after_fullscreen() {
     let max = usable(&r);
     draw(&mut r, a, max);
     let at: CanvasPoint = r.ls.state.core().stage().anchor(ea).expect("anchor");
-    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_ENTER);
+    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_F);
     let full = logical_floor(&r);
     draw(&mut r, a, full);
-    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_ENTER);
+    chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_F);
     assert!(r.ls.state.core().fullscreen_of(ea).is_none());
     assert_eq!(last_size(&r, a), Some(max), "back at the maximized size");
     draw(&mut r, a, max);
@@ -668,10 +668,10 @@ fn back_from_fullscreen_by_the_key_keeps_or_finds_its_place() {
         let mut r = rig(a_1080());
         let (a, ea, eb) = two_side_by_side(&mut r);
         let (a0, b0) = (anchor_of(&r, ea), anchor_of(&r, eb));
-        chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_ENTER);
+        chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_F);
         let full = logical_floor(&r);
         draw(&mut r, a, full);
-        chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_ENTER);
+        chord(&mut r, &[KEY_LEFTMETA, KEY_LEFTSHIFT], KEY_F);
         draw(&mut r, a, size);
         assert_eq!(anchor_of(&r, eb), b0, "{size:?}: the neighbour stays");
         assert!(apart(&r, ea, eb), "{size:?}: no overlap");

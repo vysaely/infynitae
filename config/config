@@ -146,7 +146,7 @@ KEEP_ON_TOP="Picture-in-Picture, Picture in picture"
     # default: Picture-in-Picture, Picture in picture   (Firefox's and Chromium's)
 
 SUPER_ENTER_ACTION="maximize"
-    # Super+Enter
+    # Super+F
     # default: maximize (a config without this line: fit)
     #   maximize    the window grows into the nearest free space (the whole screen when alone in view)
     #    fit        zoom the camera to the window
@@ -849,7 +849,7 @@ RECORD_AUDIO="desktop"
 #           Super+Shift+O  tearing    Super+Shift+P  privacy
 #           Super+Shift+I  stay awake    Super+Alt+P  record    Super+Alt+C  replay clip
 #           Super+Shift+BackSpace  reload    Super+/  shortcuts
-#   Windows: Super+Enter  maximize or fit    Super+Shift+Enter  fullscreen
+#   Windows: Super+F      maximize or fit    Super+Shift+F      fullscreen
 #           Super+Shift+Space  centre, keep the zoom    Super+Shift+K  keep on top
 #     Super+Shift+G  pull the cluster together (magnet), sizes kept         Super+M  window menu
 #   Old keys kept as aliases: Super+Shift+R (region screenshot), Super+Shift+T (tearing),

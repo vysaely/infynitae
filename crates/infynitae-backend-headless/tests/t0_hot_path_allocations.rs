@@ -435,7 +435,7 @@ fn hot_path_allocations_do_not_grow() {
 
 fn nav_key(pressed: bool, shift: bool) -> PhysicalEvent {
     PhysicalEvent::KeyboardKey {
-        key: 28, // KEY_ENTER: Super+Enter fits, and restores at the fit (owner decision 2026-10-21)
+        key: 33, // KEY_F: Super+F fits, and restores at the fit (owner moved from Super+Enter on 2026-12-22)
         pressed,
         modifiers: Modifiers { shift, ..LOGO },
         mods_changed: false,

@@ -9,9 +9,7 @@ use common::input::*;
 use common::{Lockstep, output_k};
 use infynitae_backend_headless::{keyboard_key, pointer_axis, set_focus, vblank_period};
 use infynitae_core::geom::Q16_ONE;
-use infynitae_core::input::keys::{
-    KEY_1, KEY_ENTER, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_SPACE, KEY_TAB,
-};
+use infynitae_core::input::keys::{KEY_1, KEY_F, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_SPACE, KEY_TAB};
 use infynitae_core::input::{Axis, AxisSource};
 use infynitae_core::navigation::{CameraValue, ZoomFeel};
 use infynitae_core::stage::ElementRef;
@@ -311,7 +309,7 @@ fn fit_overview_slots_and_restore_glide_and_settle_verbatim() {
 
     // Move cursor over first window and Super+Enter -> Fit glides
     let initial = camera(&r);
-    tap_chord(&mut r, &[KEY_LEFTMETA], KEY_ENTER);
+    tap_chord(&mut r, &[KEY_LEFTMETA], KEY_F);
     assert!(r.ls.state.core().zoom_gliding(), "fit should glide");
     r.ls.run_until(r.ls.now + period);
     let mid_fit = camera(&r);

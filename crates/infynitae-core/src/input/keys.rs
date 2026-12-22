@@ -469,9 +469,9 @@ pub fn resolve_key_binding(
             None
         };
     }
-    // Logo+Enter fits or restores (a toggle), Logo+Shift+Enter toggles fullscreen; Ctrl or Alt held
-    // as well resolves neither; not during an interaction (the owner's bindings of 2026-10-21)
-    if key == KEY_ENTER && mods.logo && !mods.ctrl && !mods.alt && !interaction_active {
+    // Logo+F fits or restores (a toggle), Logo+Shift+F toggles fullscreen; Ctrl or Alt held
+    // as well resolves neither; not during an interaction (owner moved from Super+Enter on 2026-12-22)
+    if key == KEY_F && mods.logo && !mods.ctrl && !mods.alt && !interaction_active {
         return Some(match mods.shift {
             true => KeyAction::ToggleFullscreen,
             false => KeyAction::FitToggle,
@@ -1101,23 +1101,23 @@ mod tests {
             ..Modifiers::default()
         };
         assert_eq!(
-            resolve_key_binding(KEY_ENTER, logo, false),
+            resolve_key_binding(KEY_F, logo, false),
             Some(KeyAction::FitToggle)
         );
         assert_eq!(
-            resolve_key_binding(KEY_ENTER, logo_shift, false),
+            resolve_key_binding(KEY_F, logo_shift, false),
             Some(KeyAction::ToggleFullscreen)
         );
         assert_eq!(
-            resolve_key_binding(KEY_ENTER, Modifiers::default(), false),
+            resolve_key_binding(KEY_F, Modifiers::default(), false),
             None
         );
-        assert_eq!(resolve_key_binding(KEY_ENTER, shift, false), None);
-        assert_eq!(resolve_key_binding(KEY_ENTER, logo, true), None);
-        assert_eq!(resolve_key_binding(KEY_ENTER, logo_shift, true), None);
-        // Super+F was removed by the owner (2026-10-21): no duplicate of Super+Enter
-        assert_eq!(resolve_key_binding(KEY_F, logo, false), None);
-        assert_eq!(resolve_key_binding(KEY_F, logo_shift, false), None);
+        assert_eq!(resolve_key_binding(KEY_F, shift, false), None);
+        assert_eq!(resolve_key_binding(KEY_F, logo, true), None);
+        assert_eq!(resolve_key_binding(KEY_F, logo_shift, true), None);
+        // Super+Enter was replaced by Super+F (owner, 2026-12-22): no duplicate of Super+F
+        assert_eq!(resolve_key_binding(KEY_ENTER, logo, false), None);
+        assert_eq!(resolve_key_binding(KEY_ENTER, logo_shift, false), None);
     }
 
     #[test]
@@ -1136,11 +1136,7 @@ mod tests {
                         (false, false) => Some(KeyAction::FitToggle),
                         (false, true) => Some(KeyAction::ToggleFullscreen),
                     };
-                    assert_eq!(
-                        resolve_key_binding(KEY_ENTER, mods, false),
-                        want,
-                        "{mods:?}"
-                    );
+                    assert_eq!(resolve_key_binding(KEY_F, mods, false), want, "{mods:?}");
                 }
             }
         }
