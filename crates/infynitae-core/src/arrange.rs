@@ -98,31 +98,54 @@ pub(crate) fn apart_by(a: Cell, b: Cell, gap: i64) -> bool {
         || b.y + b.h + gap <= a.y
 }
 
-/// Where a span `[start, start + len)` lies against the line at `line2 / 2`: wholly before it
-/// (`Less`), across it (`Equal`) or wholly after it (`Greater`). A span ending on the line is
-/// before it, one starting on it after it.
-fn against(start: i64, len: i64, line2: i64) -> std::cmp::Ordering {
-    if 2 * (start + len) <= line2 {
-        std::cmp::Ordering::Less
-    } else if 2 * start >= line2 {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
+/// Integer square root of a non-negative `u128`, returned as `i64`.
+fn isqrt_u128(n: u128) -> i64 {
+    if n == 0 {
+        return 0;
+    }
+    let mut x = 1u128 << (n.ilog2() / 2 + 1);
+    loop {
+        let next = (x + n / x) / 2;
+        if next >= x {
+            return x as i64;
+        }
+        x = next;
     }
 }
 
-/// Magnet: `rects` at their own sizes gathered tight. The rect whose centre is nearest the
-/// middle of their bounding box stays; the others, nearest the middle first (reading order
-/// between equals), each take the spot `GAP` apart from every rect placed before it whose centre
-/// is nearest the staying rect's centre. A spot that keeps the rect where it was against that
-/// centre's lines (left, across or right; above, across or below) is taken before any other, so
-/// a row stays a row and a window above stays above; between equal spots, the one nearest its
-/// old place. Free space between placed rects is taken by a later rect that fits it when it is
-/// that rect's nearest spot on its side. The new places, index for index; `None` for no rects.
-///
-/// Measured from the staying rect, not from the middle itself: with the windows at the corners
-/// of a square, the middle is the empty centre, and the others would crowd onto its lines away
-/// from the one that stays.
+/// Euclidean distance in pixels between `(dx, dy)` using exact integer arithmetic.
+fn dist_px(dx: i64, dy: i64) -> i64 {
+    let dx = i128::from(dx);
+    let dy = i128::from(dy);
+    isqrt_u128((dx * dx + dy * dy) as u128)
+}
+
+/// Length of the flush shared border between `a` and `b` (0 when they do not share an edge
+/// or touch only at a corner).
+pub(crate) fn contact(a: Cell, b: Cell) -> i64 {
+    let mut len = 0;
+    if a.x + a.w == b.x || b.x + b.w == a.x {
+        let overlap = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+        if overlap > 0 {
+            len += overlap;
+        }
+    }
+    if a.y + a.h == b.y || b.y + b.h == a.y {
+        let overlap = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+        if overlap > 0 {
+            len += overlap;
+        }
+    }
+    len
+}
+
+/// Magnet: `rects` at their own sizes gathered flush edge-to-edge. The rect whose centre is
+/// nearest the middle of their bounding box stays; the others, nearest that staying rect first
+/// (reading order between equals), each snap flush against at least one already-placed rect
+/// with positive shared border length. Candidates align to any placed rect's edges (top, bottom,
+/// left, right, or centre) and are scored by bounding-box growth, distance from the rect's old
+/// position, distance from the staying rect's centre, and shared border length, so rows keep
+/// their alignment, edges snap flush, and pockets fill cleanly.
 pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
     // doubled coordinates, so that the middle and every centre are whole pixels
     let centre = |c: &Cell| (2 * c.x + c.w, 2 * c.y + c.h);
@@ -130,49 +153,107 @@ pub(crate) fn magnet(rects: &[Cell]) -> Option<Vec<Cell>> {
         rects.iter().map(|r| r.x).min()? + rects.iter().map(|r| r.x + r.w).max()?,
         rects.iter().map(|r| r.y).min()? + rects.iter().map(|r| r.y + r.h).max()?,
     );
-    let dist = |(ax, ay): (i64, i64), (bx, by): (i64, i64)| (ax - bx).pow(2) + (ay - by).pow(2);
+    let dist2 = |(ax, ay): (i64, i64), (bx, by): (i64, i64)| {
+        let dx = i128::from(ax) - i128::from(bx);
+        let dy = i128::from(ay) - i128::from(by);
+        dx * dx + dy * dy
+    };
     let mut order = reading_order(rects);
-    order.sort_by_key(|&i| dist(centre(&rects[i]), mid));
-    let (&lead, rest) = order.split_first()?;
+    order.sort_by_key(|&i| dist2(centre(&rects[i]), mid));
+    let (&lead, rest_slice) = order.split_first()?;
     let (lx, ly) = centre(&rects[lead]);
+    let mut rest = rest_slice.to_vec();
+    rest.sort_by_key(|&i| dist2(centre(&rects[i]), (lx, ly)));
+
     let mut cells = rects.to_vec();
     let mut placed = vec![rects[lead]];
-    for &i in rest {
+    let mut bx0 = rects[lead].x;
+    let mut by0 = rects[lead].y;
+    let mut bx1 = rects[lead].x + rects[lead].w;
+    let mut by1 = rects[lead].y + rects[lead].h;
+
+    for &i in &rest {
         let old = rects[i];
-        let side = (against(old.x, old.w, lx), against(old.y, old.h, ly));
-        // The nearest spot lies at the staying centre, on any placed neighbour's centre, or
-        // flush edge-to-edge against any placed rect.
-        let along = |line2: i64, size: i64, axis: fn(&Cell) -> (i64, i64)| {
-            let mut at = vec![
-                (line2 - size).div_euclid(2),
-                (line2 - size + 1).div_euclid(2),
-                line2.div_euclid(2) - size,
-                (line2 + 1).div_euclid(2),
-            ];
-            at.extend(placed.iter().map(axis).flat_map(|(p, len)| {
-                let p_mid2 = 2 * p + len;
-                [
-                    p + len,
-                    p - size,
-                    (p_mid2 - size).div_euclid(2),
-                    (p_mid2 - size + 1).div_euclid(2),
-                ]
-            }));
-            at
+        let old_perim = (bx1 - bx0) + (by1 - by0);
+
+        let mut align_x = Vec::with_capacity(placed.len() * 5);
+        let mut align_y = Vec::with_capacity(placed.len() * 5);
+        let mut flush_x = Vec::with_capacity(placed.len() * 2);
+        let mut flush_y = Vec::with_capacity(placed.len() * 2);
+        for p in &placed {
+            let rx = p.x + p.w;
+            let lx_p = p.x - old.w;
+            let cx = (2 * p.x + p.w - old.w).div_euclid(2);
+            flush_x.push(rx);
+            flush_x.push(lx_p);
+            align_x.extend([p.x, p.x + p.w - old.w, rx, lx_p, cx]);
+
+            let by = p.y + p.h;
+            let ty = p.y - old.h;
+            let cy = (2 * p.y + p.h - old.h).div_euclid(2);
+            flush_y.push(by);
+            flush_y.push(ty);
+            align_y.extend([p.y, p.y + p.h - old.h, by, ty, cy]);
+        }
+        flush_x.sort_unstable();
+        flush_x.dedup();
+        flush_y.sort_unstable();
+        flush_y.dedup();
+        align_x.sort_unstable();
+        align_x.dedup();
+        align_y.sort_unstable();
+        align_y.dedup();
+
+        let mut best: Option<(Cell, [i64; 6])> = None;
+        let mut consider = |x: i64, y: i64| {
+            let c = Cell { x, y, ..old };
+            if !placed.iter().all(|&p| apart_by(c, p, 0)) {
+                return;
+            }
+            let touch: i64 = placed.iter().map(|&p| contact(c, p)).sum();
+            if touch <= 0 {
+                return;
+            }
+            let nx0 = bx0.min(c.x);
+            let ny0 = by0.min(c.y);
+            let nx1 = bx1.max(c.x + c.w);
+            let ny1 = by1.max(c.y + c.h);
+            let perim_added = (nx1 - nx0 + ny1 - ny0) - old_perim;
+            let move_px = dist_px(c.x - old.x, c.y - old.y);
+            let (cx2, cy2) = centre(&c);
+            let center_px = dist_px(cx2 - lx, cy2 - ly) / 2;
+            // Small bonus when an outer edge lines up flush with a neighbour's edge, so slight
+            // misalignments snap straight without pulling already-packed windows out of place.
+            let flush_edges =
+                i64::from(placed.iter().any(|p| p.x == c.x || p.x + p.w == c.x + c.w))
+                    + i64::from(placed.iter().any(|p| p.y == c.y || p.y + p.h == c.y + c.h));
+            let score = perim_added + 3 * move_px + center_px - touch / 2 - 24 * flush_edges;
+            let key = [score, perim_added, move_px, -touch, c.y, c.x];
+            if best.is_none_or(|(_, bk)| key < bk) {
+                best = Some((c, key));
+            }
         };
-        let xs = along(lx, old.w, |p| (p.x, p.w));
-        let ys = along(ly, old.h, |p| (p.y, p.h));
-        // a spot always exists: beyond every placed rect
-        cells[i] = xs
-            .iter()
-            .flat_map(|&x| ys.iter().map(move |&y| Cell { x, y, ..old }))
-            .filter(|&c| placed.iter().all(|&p| apart_by(c, p, 0)))
-            .min_by_key(|c| {
-                let kept = (against(c.x, c.w, lx), against(c.y, c.h, ly)) == side;
-                let near = dist(centre(c), (lx, ly));
-                (!kept, near, dist((c.x, c.y), (old.x, old.y)), c.y, c.x)
-            })?;
-        placed.push(cells[i]);
+
+        // Keep an already-snapped window in place if it still touches a placed neighbour.
+        consider(old.x, old.y);
+        for &x in &flush_x {
+            for &y in &align_y {
+                consider(x, y);
+            }
+        }
+        for &y in &flush_y {
+            for &x in &align_x {
+                consider(x, y);
+            }
+        }
+
+        let chosen = best?.0;
+        cells[i] = chosen;
+        placed.push(chosen);
+        bx0 = bx0.min(chosen.x);
+        by0 = by0.min(chosen.y);
+        bx1 = bx1.max(chosen.x + chosen.w);
+        by1 = by1.max(chosen.y + chosen.h);
     }
     Some(cells)
 }
@@ -328,7 +409,27 @@ impl Core {
         if self.arranged(&[around]).is_empty() {
             return false;
         }
-        let cluster = self.cluster_for_element(around);
+        let mut cluster = self.cluster_for_element(around);
+        // When pulling windows together with magnet on a normal (non-overview) screen view, also
+        // include other visible windows on that same output so closing a middle window (> 300 px
+        // gap) does not strand the remaining visible windows in separate clusters.
+        if layout == ClusterLayout::Magnet
+            && let Some(output) = self
+                .pointer_output()
+                .or_else(|| self.outputs().first().map(|o| o.id))
+            && !self.overview_at.iter().any(|(o, _)| *o == output)
+            && self.view_covers(output, around)
+        {
+            for e in self.focusable_elements_in_creation_order() {
+                if !cluster.contains(&e) && self.view_covers(output, e) {
+                    for m in self.cluster_for_element(e) {
+                        if !cluster.contains(&m) {
+                            cluster.push(m);
+                        }
+                    }
+                }
+            }
+        }
         let Some(bounds) = self.arrange(&cluster, layout, out) else {
             return false;
         };
@@ -519,9 +620,9 @@ mod tests {
         );
     }
 
-    /// A tall window (nearest the middle) stays; the short one at its top right slides down to
-    /// its centre line flush edge-to-edge, and the small window from far right fills the pocket
-    /// under it, flush beside the tall one.
+    /// A tall window (nearest the middle) stays; the short one at its top right snaps flush
+    /// keeping its top alignment, and the small window from far right fills the pocket under it,
+    /// flush against both.
     #[test]
     fn magnet_fills_a_pocket_a_small_window_fits() {
         let rects = [
@@ -535,9 +636,9 @@ mod tests {
             cells,
             vec![
                 cell(0, 0, 400, 800),
-                cell(400, 20, 300, 380),
+                cell(400, 0, 300, 380),
                 cell(-300, 0, 300, 800),
-                cell(400, 400, 250, 300),
+                cell(400, 380, 250, 300),
             ]
         );
         assert!(
@@ -546,8 +647,31 @@ mod tests {
                 .enumerate()
                 .all(|(i, &a)| cells[i + 1..].iter().all(|&b| apart_by(a, b, 0)))
         );
+        // Pressing magnet a second time is idempotent.
+        assert_eq!(magnet(&cells).unwrap(), cells);
         assert_eq!(magnet(&rects[..1]).unwrap(), rects[..1]);
         assert_eq!(magnet(&[]), None);
+    }
+
+    /// A tall window beside two shorter windows packs into a single zero-waste rectangle with
+    /// flush top/bottom edges instead of centring the first short window and blocking the pocket.
+    #[test]
+    fn magnet_packs_tall_and_two_stacked_windows_flush() {
+        let rects = [
+            cell(0, 0, 1000, 900),
+            cell(1150, 50, 800, 450),
+            cell(1150, 550, 800, 450),
+        ];
+        let cells = magnet(&rects).unwrap();
+        assert_eq!(
+            cells,
+            vec![
+                cell(0, 0, 1000, 900),
+                cell(1000, 0, 800, 450),
+                cell(1000, 450, 800, 450),
+            ]
+        );
+        assert_eq!(magnet(&cells).unwrap(), cells);
     }
 
     #[test]
@@ -619,12 +743,12 @@ mod tests {
         let before: Vec<_> = [top, mini, full].map(|e| anchor(&d.c, e)).to_vec();
         let mut fx = Vec::new();
         assert!(d.c.arrange_cluster(q, ClusterLayout::Magnet, None, &mut fx));
-        // Q, nearest the middle, stays; P flush right of it, level with its centre
+        // Q, nearest the middle, stays; P flush right of it, keeping its top alignment
         assert_eq!(anchor(&d.c, q), (-500, 0));
-        assert_eq!(anchor(&d.c, p), (-500 + 800, 100));
+        assert_eq!(anchor(&d.c, p), (-500 + 800, 0));
         assert_eq!(
             anchor(&d.c, dialog),
-            (600 - 100, 150 + 100),
+            (600 - 100, 150),
             "the dialog moved with P"
         );
         let after: Vec<_> = [top, mini, full].map(|e| anchor(&d.c, e)).to_vec();
@@ -642,8 +766,8 @@ mod tests {
             .unwrap();
         assert!(d.c.arrange_cluster(dialog, ClusterLayout::Magnet, None, &mut fx));
         assert_eq!(anchor(&d.c, q), (-500, 0));
-        assert_eq!(anchor(&d.c, p), (300, 100));
-        assert_eq!(anchor(&d.c, dialog), (700 - 200, 100 + 150));
+        assert_eq!(anchor(&d.c, p), (300, 0));
+        assert_eq!(anchor(&d.c, dialog), (700 - 200, 100 + 50));
         for e in [p, q, dialog] {
             assert_eq!(asked(&fx, e), None, "no window is asked for another size");
         }
@@ -665,9 +789,33 @@ mod tests {
         assert_eq!(anchor(&d.c, b), (-700, -450));
         d.c.set_focus(&mut d.i, Some(b)).unwrap();
         d.c.shell_command(&mut d.s, cmd).unwrap();
-        // B, nearer the middle, stays; A flush left of it, level with its centre
+        // B, nearer the middle, stays; A flush left of it, aligned to its top edge
         assert_eq!(anchor(&d.c, b), (-700, -450));
-        assert_eq!(anchor(&d.c, a), (-700 - 400, -400));
+        assert_eq!(anchor(&d.c, a), (-700 - 400, -450));
+    }
+
+    /// Closing a middle window leaves a >300 px gap between two visible windows on screen:
+    /// magnet pulls the visible windows together while leaving a far off-screen cluster untouched.
+    #[test]
+    fn magnet_pulls_visible_windows_across_a_large_gap_without_touching_offscreen() {
+        let mut d = desk();
+        // Both visible inside the 1920x1080 screen centred at (0, 0), 600 px apart (> 300 px CLUSTER_GAP)
+        let left = open(&mut d, 1, "a", (400, 300), (-700, -150));
+        let right = open(&mut d, 2, "b", (400, 300), (300, -150));
+        let far = open(&mut d, 3, "c", (400, 300), (5000, 5000));
+        let mut fx = Vec::new();
+        assert!(d.c.arrange_cluster(left, ClusterLayout::Magnet, None, &mut fx));
+        assert_eq!(anchor(&d.c, left), (-700, -150));
+        assert_eq!(
+            anchor(&d.c, right),
+            (-300, -150),
+            "visible window across >300 px gap snapped flush"
+        );
+        assert_eq!(
+            anchor(&d.c, far),
+            (5000, 5000),
+            "off-screen cluster stayed untouched"
+        );
     }
 
     /// By app (owner, 2026-11-22): sizes kept, nothing asked to resize, one row per app.
