@@ -541,8 +541,12 @@ pub struct Core {
     /// Whether focus is cleared when pointer hovers over empty canvas (Strict vs Sloppy).
     pub focus_follows_mouse_strict: bool,
     /// The window under the pointer at the last motion: hover moves the focus only when this
-    /// changes, so a focus moved by keyboard stays until the pointer really goes somewhere.
+    /// changes, or once the pointer deliberately travels inside an unfocused hovered window
+    /// (`hover_travel`), so a 1 px nudge after a keyboard jump does not steal focus while
+    /// intentionally moving the mouse inside a window focuses it.
     hover_seen: Option<stage::ElementId>,
+    /// Accumulated pointer travel (logical px) inside an unfocused `hover_seen` window.
+    hover_travel: f64,
     /// The window the keyboard chose (Super+arrow, Super+Tab, Super+1..9, the window list, a
     /// window opened after a key opened the launcher or an app), until the pointer next moves:
     /// while it holds the focus, a window action by key acts on it wherever the pointer is
@@ -694,6 +698,7 @@ impl Core {
                 focus_follows_mouse: false,
                 focus_follows_mouse_strict: false,
                 hover_seen: None,
+                hover_travel: 0.0,
                 keyed_focus: None,
                 key_opened: false,
                 focus_cycle_navigate: false,
@@ -846,21 +851,28 @@ impl Core {
     /// The focused window `gone` went away (unmapped, destroyed, minimized; `live`: the windows
     /// that may take the focus). Strict focus: the successor is the window under the pointer, or
     /// none, never the last one used elsewhere on the canvas (Super+Shift+C next would close that
-    /// one); chosen before the focus moves, so it moves once. A panel holding the keyboard keeps
-    /// it (finding 7). Other modes: the last used live window.
+    /// one); chosen before the focus moves, so it moves once. Sloppy focus: the window under the
+    /// pointer when one is there, else the last used live window. A panel holding the keyboard
+    /// keeps it (finding 7). Click focus: the last used live window.
     pub(crate) fn lose_focus_target(
         &mut self,
         gone: stage::ElementId,
         live: &[stage::ElementId],
     ) -> Vec<protocol::Effect> {
-        let strict = self.focus_follows_mouse && self.focus_follows_mouse_strict;
-        let chosen = (strict && self.focus.target() == Some(gone)).then(|| {
+        let chosen = if self.focus_follows_mouse && self.focus.target() == Some(gone) {
             let hovered = self
                 .hovered_window()
                 .filter(|&e| e != gone && live.contains(&e));
             self.hover_seen = hovered;
-            hovered
-        });
+            self.hover_travel = 0.0;
+            if self.focus_follows_mouse_strict {
+                Some(hovered)
+            } else {
+                hovered.map(Some)
+            }
+        } else {
+            None
+        };
         self.focus.target_lost_to(gone, live, chosen)
     }
 
@@ -1101,6 +1113,7 @@ impl Core {
             return Ok(Vec::new());
         }
         let mut fx = self.focus.set_focus_at(self.input.clock.now_us(), target);
+        self.hover_travel = 0.0;
         fx.extend(self.reconcile_constraints());
         Ok(fx)
     }

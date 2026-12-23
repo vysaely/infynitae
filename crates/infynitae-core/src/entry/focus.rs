@@ -201,6 +201,7 @@ impl Core {
         }
         // what is under the pointer now is not a crossing: the camera moved, not the hand
         self.hover_seen = self.hovered_window();
+        self.hover_travel = 0.0;
         self.keyed_focus = Some(element);
     }
 
@@ -276,6 +277,7 @@ impl Core {
         }
         // what is under the pointer now is not a crossing: the camera moved, not the hand
         self.hover_seen = self.hovered_window();
+        self.hover_travel = 0.0;
         self.keyed_focus = Some(id);
     }
 
@@ -284,7 +286,11 @@ impl Core {
     /// FOCUS_CYCLE_NAVIGATE.
     pub(super) fn cycle_commit(&mut self, proof: authority::Authorized, out: &mut Vec<Effect>) {
         self.cycle_camera = None;
-        let Some(id) = self.focus.cycle_commit() else {
+        let stage = &self.stage;
+        let Some(id) = self
+            .focus
+            .cycle_commit(|e| stage.state(e) == Some(crate::stage::Lifecycle::Mapped))
+        else {
             return;
         };
         if self.stage.is_minimized(id) {
@@ -293,8 +299,9 @@ impl Core {
             if self.focus_cycle_navigate {
                 self.recenter(proof, false, true, out);
             }
-            self.hover_seen = self.hovered_window();
         }
+        self.hover_seen = self.hovered_window();
+        self.hover_travel = 0.0;
     }
 
     /// Escape while Super+Tab cycles: the focus goes back to the window focused before its first
@@ -325,6 +332,7 @@ impl Core {
             self.camera_written(output, camera, out);
         }
         self.hover_seen = self.hovered_window();
+        self.hover_travel = 0.0;
         self.keyed_focus = before;
     }
 
@@ -1477,5 +1485,132 @@ mod tests {
             center_x.abs() < 1000,
             "overview center x={center_x} must ignore minimized w2 at x=20000"
         );
+    }
+
+    /// Pointer motion crossing a third window while Super is held during Super+Tab must not steal
+    /// focus or drop the cycle commit.
+    #[test]
+    fn super_tab_ignores_hover_while_super_is_held() {
+        use crate::input::keys::{KEY_LEFTMETA, KEY_TAB};
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        c.set_focus_follows_mouse(true);
+        let ws = map_windows(&mut c, a, 3);
+        let [w1, w2, w3] = [ws[0], ws[1], ws[2]];
+        let mut fx = Vec::new();
+        c.place_by_user(w1, crate::geom::CanvasPoint { x: -800, y: -150 }, &mut fx)
+            .unwrap();
+        c.place_by_user(w2, crate::geom::CanvasPoint { x: -200, y: -150 }, &mut fx)
+            .unwrap();
+        c.place_by_user(w3, crate::geom::CanvasPoint { x: 400, y: -150 }, &mut fx)
+            .unwrap();
+        c.render_list(a).unwrap();
+        for w in [w1, w2, w3] {
+            c.set_focus(&mut i, Some(w)).unwrap();
+        }
+        // Start pointer on empty canvas near w1, then tap Super+Tab while moving mouse onto w1.
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (50.0, 540.0),
+        };
+        c.hover_seen = None;
+        press(&mut c, &mut i, KEY_LEFTMETA, true, true);
+        press(&mut c, &mut i, KEY_TAB, true, true);
+        press(&mut c, &mut i, KEY_TAB, false, true);
+        assert_eq!(c.focus().target(), Some(w2));
+        // Move mouse onto w1 while Super is STILL held.
+        c.physical_input_vec(
+            &mut i,
+            crate::PhysicalEvent::PointerMotion {
+                delta: (200.0, 0.0),
+                delta_unaccel: (200.0, 0.0),
+                time_us: 20_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            c.focus().target(),
+            Some(w2),
+            "hover must not steal focus while Super+Tab is cycling"
+        );
+        press(&mut c, &mut i, KEY_LEFTMETA, false, false);
+        assert_eq!(
+            c.focus().history()[..2],
+            [w2, w3],
+            "Super release must still commit w2 as most recent"
+        );
+        // Next singular Super+Tab returns to w3 (not w1).
+        super_tab(&mut c, &mut i);
+        assert_eq!(c.focus().target(), Some(w3));
+    }
+
+    /// Another non-Tab Super chord pressed while still holding Super after Super+Tab commits the
+    /// cycle so a subsequent Tab flips back instead of stepping to a 3rd window.
+    #[test]
+    fn other_super_chord_while_holding_super_commits_cycle() {
+        use crate::input::keys::{KEY_F, KEY_LEFTMETA, KEY_TAB};
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        let ws = map_windows(&mut c, a, 3);
+        let [w1, w2, w3] = [ws[0], ws[1], ws[2]];
+        for w in [w1, w2, w3] {
+            c.set_focus(&mut i, Some(w)).unwrap();
+        }
+        // Hold Super, press Tab (w3 -> w2), then Super+F, then Tab again: must return to w3.
+        press(&mut c, &mut i, KEY_LEFTMETA, true, true);
+        press(&mut c, &mut i, KEY_TAB, true, true);
+        press(&mut c, &mut i, KEY_TAB, false, true);
+        assert_eq!(c.focus().target(), Some(w2));
+        press(&mut c, &mut i, KEY_F, true, true);
+        press(&mut c, &mut i, KEY_F, false, true);
+        assert!(!c.focus().cycling(), "Super+F committed the open cycle");
+        press(&mut c, &mut i, KEY_TAB, true, true);
+        press(&mut c, &mut i, KEY_TAB, false, true);
+        assert_eq!(
+            c.focus().target(),
+            Some(w3),
+            "next Tab flips back to w3 instead of stepping to w1"
+        );
+        press(&mut c, &mut i, KEY_LEFTMETA, false, false);
+    }
+
+    /// In sloppy focus mode, closing a window focuses the live window sitting right under the
+    /// pointer instead of jumping to an off-screen window; over empty canvas it falls back to
+    /// history.
+    #[test]
+    fn sloppy_close_focuses_window_under_pointer() {
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        c.set_focus_follows_mouse(true);
+        c.set_focus_follows_mouse_strict(false);
+        let ws = map_windows(&mut c, a, 3);
+        let [w1, w2, w3] = [ws[0], ws[1], ws[2]];
+        let mut fx = Vec::new();
+        // w1 under pointer at centre, w2 far off-screen, w3 on top of w1.
+        c.place_by_user(w1, crate::geom::CanvasPoint { x: -200, y: -150 }, &mut fx)
+            .unwrap();
+        c.place_by_user(w2, crate::geom::CanvasPoint { x: 5000, y: 0 }, &mut fx)
+            .unwrap();
+        c.place_by_user(w3, crate::geom::CanvasPoint { x: -200, y: -150 }, &mut fx)
+            .unwrap();
+        c.render_list(a).unwrap();
+        for w in [w1, w2, w3] {
+            c.set_focus(&mut i, Some(w)).unwrap();
+        }
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (960.0, 540.0),
+        };
+        // Destroy w3: w1 is directly under the pointer, so sloppy mode focuses w1 (not off-screen w2).
+        let _ = c.toplevel_destroyed(w3);
+        assert_eq!(c.focus().target(), Some(w1));
+
+        // Move pointer to empty canvas and destroy w1: sloppy falls back to history (w2).
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (10.0, 10.0),
+        };
+        let _ = c.toplevel_destroyed(w1);
+        assert_eq!(c.focus().target(), Some(w2));
     }
 }

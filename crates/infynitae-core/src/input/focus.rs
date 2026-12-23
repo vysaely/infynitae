@@ -103,6 +103,7 @@ impl FocusModel {
     /// Sets keyboard focus directly via an explicit action (click-to-focus, activation, shell).
     pub fn set_focus(&mut self, next: Option<ElementId>) -> Vec<Effect> {
         self.hovered_since = None;
+        self.cycle = None;
         let fx = self.focus_to(next, true);
         // a click on the window the pointer had already focused: it is used now
         if let Some(id) = next
@@ -140,6 +141,16 @@ impl FocusModel {
             if let Some(id) = self.target {
                 self.record(id);
             }
+        }
+    }
+
+    /// Marks the currently hover-focused window as used immediately (e.g. when the user types or
+    /// scrolls in it before `HOVER_SETTLES_US` elapses).
+    pub fn settle_hover_now(&mut self) {
+        if self.hovered_since.take().is_some()
+            && let Some(id) = self.target
+        {
+            self.record(id);
         }
     }
 
@@ -256,12 +267,21 @@ impl FocusModel {
     }
 
     /// Super let go: the window the cycle stands on, if it still has the focus, becomes the most
-    /// recently used, the others keeping their order; it is returned.
-    pub(crate) fn cycle_commit(&mut self) -> Option<ElementId> {
+    /// recently used, the others keeping their order; it is returned. If the existing window
+    /// focused before the cycle (`before`) was not yet at the front of the history (e.g. brief
+    /// hover or closed-window successor) and is still `open`, it is placed right behind `chosen`
+    /// so a singular Super+Tab always flips between the existing window and the last accessed one.
+    pub(crate) fn cycle_commit(&mut self, open: impl Fn(ElementId) -> bool) -> Option<ElementId> {
         let cycle = self.cycle.take()?;
         let chosen = cycle.order.get(cycle.at?).copied()?;
         if self.target != Some(chosen) {
             return None;
+        }
+        if let Some(prev) = cycle.before
+            && prev != chosen
+            && open(prev)
+        {
+            self.record(prev);
         }
         self.record(chosen);
         Some(chosen)
@@ -657,8 +677,35 @@ mod tests {
     fn tap(fm: &mut FocusModel, live: &[ElementId]) -> (Option<ElementId>, Vec<Effect>) {
         let attention = fm.cycle_start(live, &[]);
         let fx = fm.cycle_step(false, |_| true).unwrap_or_default();
-        fm.cycle_commit();
+        fm.cycle_commit(|e| live.contains(&e));
         (attention, fx)
+    }
+
+    /// Singular Super+Tab from a window that was hovered briefly (< 300ms) or focused without
+    /// settling still flips between that existing window and the last accessed one (not the last
+    /// and next window).
+    #[test]
+    fn singular_super_tab_from_briefly_hovered_window_flips_with_last_used() {
+        let [a, b, c, _] = ids();
+        let live = [a, b, c];
+        let mut fm = FocusModel::default();
+        for e in [a, c, b] {
+            let _ = fm.set_focus(Some(e));
+        }
+        // history: [b, c, a]. User briefly hovers onto a (< 300ms) and taps Super+Tab.
+        let _ = fm.hover_focus(Some(a), 1_000_000);
+        fm.settle_hover(1_100_000); // < 300ms
+        assert_eq!(fm.target(), Some(a));
+        // Tap 1: jumps from existing window (a) to last accessed (b).
+        tap(&mut fm, &live);
+        assert_eq!(fm.target(), Some(b));
+        // Tap 2: must return to existing window (a), NOT jump to next window (c).
+        tap(&mut fm, &live);
+        assert_eq!(fm.target(), Some(a));
+        // Tap 3: back to b.
+        tap(&mut fm, &live);
+        assert_eq!(fm.target(), Some(b));
+        assert_eq!(fm.history(), &[b, a, c]);
     }
 
     /// Super+Tab tapped (Super let go each time) goes to the window used before the focused one:
@@ -707,7 +754,7 @@ mod tests {
             let _ = fm.cycle_step(true, |_| true);
             assert_eq!(fm.target(), Some(expected), "Shift+Tab steps back");
         }
-        assert_eq!(fm.cycle_commit(), Some(b));
+        assert_eq!(fm.cycle_commit(|_| true), Some(b));
         assert!(!fm.cycling());
         assert_eq!(fm.history(), &[b, d, c, a], "the others keep their order");
     }
@@ -736,7 +783,7 @@ mod tests {
             "the focus before the first Tab"
         );
         assert!(!fm.cycling());
-        assert_eq!(fm.cycle_commit(), None, "nothing left to commit");
+        assert_eq!(fm.cycle_commit(|_| true), None, "nothing left to commit");
         assert_eq!(fm.history(), &[c, b, a, d]);
     }
 
