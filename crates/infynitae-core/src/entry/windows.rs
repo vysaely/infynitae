@@ -71,51 +71,173 @@ impl Core {
         }
     }
 
-    /// Whether the canvas rect `(x, y, w, h)` lies wholly inside `output`'s current usable
-    /// viewport (within 1 px tolerance).
-    fn rect_in_view(
-        &mut self,
-        output: OutputId,
-        usable: (f64, f64, f64, f64),
-        rect: (i64, i64, i64, i64),
-    ) -> bool {
-        if self.current_frame(output).is_none() {
-            let _ = self.render_list(output);
+    /// Plans a gentle outward Smart Placement push for neighbours blocking `target = (x, y, w, h)`
+    /// (keeping the 12 px tiling gap). Refuses (`None`) if any bumped window is maximized,
+    /// fullscreen, or keep-on-top, or if more than `max_moved` windows would have to move.
+    fn plan_smart_push(
+        &self,
+        element: crate::stage::ElementId,
+        orig_rect: (i64, i64, i64, i64),
+        target: (i64, i64, i64, i64),
+        max_moved: usize,
+    ) -> Option<
+        Vec<(
+            crate::stage::ElementId,
+            crate::geom::CanvasPoint,
+            crate::geom::CanvasPoint,
+        )>,
+    > {
+        const GAP: i64 = 12;
+        #[derive(Clone, Copy)]
+        struct BoxWin {
+            id: crate::stage::ElementId,
+            orig: crate::geom::CanvasPoint,
+            x: i64,
+            y: i64,
+            w: i64,
+            h: i64,
+            locked: bool,
+            moved: bool,
         }
-        self.current_frame(output).is_some_and(|frame| {
-            let tl = frame.view.unproject(crate::geom::OutputLogicalPoint {
-                x: usable.0,
-                y: usable.1,
-            });
-            let br = frame.view.unproject(crate::geom::OutputLogicalPoint {
-                x: usable.0 + usable.2,
-                y: usable.1 + usable.3,
-            });
-            let q = crate::geom::Q16_ONE;
-            let (vx0, vy0) = (tl.x.min(br.x), tl.y.min(br.y));
-            let (vx1, vy1) = (tl.x.max(br.x), tl.y.max(br.y));
-            let (x0, y0) = (rect.0 * q, rect.1 * q);
-            let (x1, y1) = (x0 + rect.2 * q, y0 + rect.3 * q);
-            x0 >= vx0 - q && y0 >= vy0 - q && x1 <= vx1 + q && y1 <= vy1 + q
-        })
+        let mut wins: Vec<BoxWin> = self
+            .stage
+            .mapped_elements()
+            .into_iter()
+            .filter(|&e| {
+                e != element
+                    && self.toplevel_parent(e) != Some(element)
+                    && !self.stage.is_minimized(e)
+            })
+            .filter_map(|e| {
+                let (a, t) = (self.stage.anchor(e)?, self.stage.tree(e)?);
+                let (w, h) = (i64::from(t.geometry.size.w), i64::from(t.geometry.size.h));
+                (w > 0 && h > 0).then_some(BoxWin {
+                    id: e,
+                    orig: a,
+                    x: a.x,
+                    y: a.y,
+                    w,
+                    h,
+                    locked: self.is_maximized(e)
+                        || self.fullscreen_of(e).is_some()
+                        || self.stage.is_above(e),
+                    moved: false,
+                })
+            })
+            .collect();
+
+        let overlaps_gap = |a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)| {
+            !(a.0 + a.2 + GAP <= b.0
+                || a.0 >= b.0 + b.2 + GAP
+                || a.1 + a.3 + GAP <= b.1
+                || a.1 >= b.1 + b.3 + GAP)
+        };
+        let push_away =
+            |win: &mut BoxWin, blocker: (i64, i64, i64, i64), ref_box: (i64, i64, i64, i64)| {
+                let left = (blocker.0 - GAP) - (win.x + win.w);
+                let right = (blocker.0 + blocker.2 + GAP) - win.x;
+                let up = (blocker.1 - GAP) - (win.y + win.h);
+                let down = (blocker.1 + blocker.3 + GAP) - win.y;
+                // Push along the side of `ref_box` where `win` sits so a right neighbour always
+                // slides right, a left neighbour slides left, top goes up, and bottom goes down.
+                let dx_rel = (win.x * 2 + win.w) - (ref_box.0 * 2 + ref_box.2);
+                let dy_rel = (win.y * 2 + win.h) - (ref_box.1 * 2 + ref_box.3);
+                let (dx, dy) = if dx_rel == 0 && dy_rel == 0 {
+                    [(left, 0), (right, 0), (0, up), (0, down)]
+                        .into_iter()
+                        .min_by_key(|&(dx, dy)| dx.abs() + dy.abs())
+                        .unwrap()
+                } else if i128::from(dx_rel.abs()) * i128::from(ref_box.3.max(1))
+                    >= i128::from(dy_rel.abs()) * i128::from(ref_box.2.max(1))
+                {
+                    if dx_rel >= 0 { (right, 0) } else { (left, 0) }
+                } else if dy_rel >= 0 {
+                    (0, down)
+                } else {
+                    (0, up)
+                };
+                win.x += dx;
+                win.y += dy;
+                win.moved = true;
+            };
+
+        let mut moved_count = 0usize;
+        for _round in 0..16 {
+            let mut changed = false;
+            // 1. Push any window overlapping the target maximize rect outward.
+            for w in &mut wins {
+                if overlaps_gap((w.x, w.y, w.w, w.h), target) {
+                    if w.locked {
+                        return None;
+                    }
+                    if !w.moved {
+                        moved_count += 1;
+                        if moved_count > max_moved {
+                            return None;
+                        }
+                    }
+                    push_away(w, target, orig_rect);
+                    changed = true;
+                }
+            }
+            // 2. Cascade: if a moved window now bumps another window, push the other window outward.
+            for i in 0..wins.len() {
+                if !wins[i].moved {
+                    continue;
+                }
+                let bi = (wins[i].x, wins[i].y, wins[i].w, wins[i].h);
+                for (j, wj) in wins.iter_mut().enumerate() {
+                    if i == j {
+                        continue;
+                    }
+                    let bj = (wj.x, wj.y, wj.w, wj.h);
+                    if overlaps_gap(bi, bj) {
+                        if wj.locked {
+                            return None;
+                        }
+                        if !wj.moved {
+                            moved_count += 1;
+                            if moved_count > max_moved {
+                                return None;
+                            }
+                        }
+                        push_away(wj, bi, bi);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                let result: Vec<_> = wins
+                    .into_iter()
+                    .filter(|w| w.moved && (w.x != w.orig.x || w.y != w.orig.y))
+                    .map(|w| (w.id, w.orig, crate::geom::CanvasPoint { x: w.x, y: w.y }))
+                    .collect();
+                return Some(result);
+            }
+        }
+        None
     }
 
-    /// Viewport fill toggle (EnterMode::Maximize): maximizes the window to fill
-    /// the usable screen area, or restores it.
-    /// Without `proof` (an app's own button) no camera is written: apps never move it, so at
-    /// another zoom than 1 the window stays as it is and the app is only answered.
-    /// With `proof` (user pressed `Super+F`, owner 2026-12-23):
-    /// - First tries expanding the window around itself into free directions up to usable screen
-    ///   size without hitting neighbours' borders (keeping the 12 px gap, spilling past the screen
-    ///   edge if free), so a window with an open side stays right beside its cluster.
-    /// - If neighbours block it from reaching full usable screen size in place, moves it to the
-    ///   nearest free spot on the canvas at full usable screen size.
-    /// - Always glides the camera directly onto the maximized window at zoom 1.0, and glides back
-    ///   to the restored window on unmaximize when its original anchor is outside the current view.
+    /// Smart Placement maximize toggle (`EnterMode::Maximize`): maximizes a window to usable
+    /// screen size on the canvas, or restores it — without ever moving or zooming the camera
+    /// (owner, 2026-12-23: camera stays free; use `Super+Space` to center on the window).
     ///
-    /// `into_free`: the window takes the screen's size where it covers no other window, out of
-    /// view if need be; otherwise it fills the usable area where the view is (a window opening
-    /// maximized, which `maximize_opened` then moves to free canvas).
+    /// Without `proof` (an app's own button), at zoom != 1 the window stays as it is and the app
+    /// is only answered.
+    ///
+    /// With `proof` (user pressed `Super+F`), anchors around the window's own canvas position with
+    /// Smart Placement's 3-tier priority:
+    /// 1. **Free space first:** expand around the window into free directions up to full usable
+    ///    screen size without moving any neighbour (keeping the 12 px tiling gap).
+    /// 2. **Part small clusters:** if boxed in between <= 4 normal neighbours, expand in place and
+    ///    gently slide neighbours outward along their natural side (snapping them back on
+    ///    unmaximize unless the user moved them or another window took their spot).
+    /// 3. **Step out for big clusters / locked neighbours:** if > 4 windows or a maximized,
+    ///    fullscreen, or keep-on-top window would be bumped, place at the nearest free canvas spot.
+    ///
+    /// `into_free`: the window takes the screen's size where it covers no other window; otherwise
+    /// it fills the usable area where the view is (`maximize_opened`, which then moves to free
+    /// canvas).
     pub(super) fn maximize_toggle(
         &mut self,
         proof: Option<authority::Authorized>,
@@ -127,6 +249,7 @@ impl Core {
         if self.stage.mapped(element).is_none() {
             return;
         }
+        let user_initiated = proof.is_some();
         if let Some((orig_anchor, orig_size)) = self.stage.saved_floating(element) {
             // moved while maximized (a title bar drag keeps the maximize): it comes back at its
             // size before, centred where it is now, not at the place it left (owner, 2026-11-06)
@@ -145,6 +268,12 @@ impl Core {
                 },
                 _ => orig_anchor,
             };
+            let pushed = self
+                .pushed_by_maximize
+                .iter()
+                .position(|(e, _)| *e == element)
+                .map(|idx| self.pushed_by_maximize.swap_remove(idx).1)
+                .unwrap_or_default();
             self.stage.set_saved_floating(element, None);
             self.set_maximized(element, None);
             let _ = self.place_by_shell(element, back_to, out);
@@ -152,39 +281,51 @@ impl Core {
                 element,
                 size: orig_size,
             });
-            // When the user pressed Super+F to unmaximize and the window returned to its original
-            // spot outside the current view (because maximizing had moved both window and camera to
-            // a free spot), follow the window back so it never vanishes off-screen.
-            if let (Some(proof), false, Some(camera), Some(extent), Some(usable)) = (
-                proof,
-                moved,
-                self.cameras.camera_for_output(output),
-                self.output(output).map(|m| m.logical_extent()),
-                self.usable_area(output),
-            ) {
-                let g = (
-                    back_to.x,
-                    back_to.y,
-                    i64::from(orig_size.w),
-                    i64::from(orig_size.h),
-                );
-                if !self.rect_in_view(output, usable, g) {
-                    let (target_zoom, area) =
-                        crate::navigation::recenter_zoom(extent, usable, g.2, g.3);
-                    if let Some(center) =
-                        crate::navigation::recenter_target(extent, area, target_zoom, g)
+            // Smart Placement snap-back: pull neighbours that were parted aside back to their
+            // original places as long as the user didn't move them and their original spot is
+            // still free (never overlap).
+            if !pushed.is_empty() {
+                let mut restored_rects: Vec<(crate::stage::ElementId, (i64, i64, i64, i64))> =
+                    vec![(
+                        element,
+                        (
+                            back_to.x,
+                            back_to.y,
+                            back_to.x + i64::from(orig_size.w),
+                            back_to.y + i64::from(orig_size.h),
+                        ),
+                    )];
+                for (nid, orig_a, pushed_a) in pushed {
+                    if self.stage.mapped(nid).is_none()
+                        || self.is_maximized(nid)
+                        || self.fullscreen_of(nid).is_some()
+                        || self.stage.anchor(nid) != Some(pushed_a)
                     {
-                        self.cameras.glide_to(
-                            proof,
-                            camera,
-                            crate::navigation::CameraValue {
-                                center,
-                                zoom: target_zoom,
-                            },
-                            false,
-                            self.zoom_feel,
-                        );
-                        self.camera_written(output, camera, out);
+                        continue;
+                    }
+                    let Some(sz) = self.stage.tree(nid).map(|t| t.geometry.size) else {
+                        continue;
+                    };
+                    let (w, h) = (i64::from(sz.w), i64::from(sz.h));
+                    let others: Vec<(i64, i64, i64, i64)> = self
+                        .stage
+                        .mapped_elements()
+                        .into_iter()
+                        .filter(|&e| e != nid && !self.stage.is_minimized(e))
+                        .filter_map(|e| {
+                            if let Some((_, r)) = restored_rects.iter().find(|(id, _)| *id == e) {
+                                return Some(*r);
+                            }
+                            let (a, t) = (self.stage.anchor(e)?, self.stage.tree(e)?);
+                            let (ew, eh) =
+                                (i64::from(t.geometry.size.w), i64::from(t.geometry.size.h));
+                            (ew > 0 && eh > 0).then_some((a.x, a.y, a.x + ew, a.y + eh))
+                        })
+                        .collect();
+                    if !crate::protocol::overlaps_any(&others, (orig_a.x, orig_a.y, w, h)) {
+                        let _ = self.place_by_shell(nid, orig_a, out);
+                        restored_rects
+                            .push((nid, (orig_a.x, orig_a.y, orig_a.x + w, orig_a.y + h)));
                     }
                 }
             }
@@ -208,15 +349,15 @@ impl Core {
             // answered at zoom 1.0 so apps never move a zoomed camera; a newly opening window
             // (maximize_opened, into_free == false) still maximizes on the canvas without moving
             // the camera.
-            if zoomed && proof.is_none() && into_free {
+            if zoomed && !user_initiated && into_free {
                 return;
             }
 
             let canvas_w = usable.2.round().max(1.0) as i32;
             let canvas_h = usable.3.round().max(1.0) as i32;
-            let mut tl = if zoomed && proof.is_some() {
-                // Zoomed user maximize: anchor around the window itself rather than the old camera
-                // center so the window stays near where the user picked it.
+            let mut tl = if user_initiated {
+                // Canvas-first maximize: anchor around the window's own canvas center rather than
+                // tying it to the viewport (owner, 2026-12-23).
                 crate::geom::CanvasPoint {
                     x: anchor.x + i64::from(orig_size.w) / 2 - i64::from(canvas_w) / 2,
                     y: anchor.y + i64::from(orig_size.h) / 2 - i64::from(canvas_h) / 2,
@@ -237,6 +378,11 @@ impl Core {
                 };
                 tl
             };
+            let mut planned_pushes: Vec<(
+                crate::stage::ElementId,
+                crate::geom::CanvasPoint,
+                crate::geom::CanvasPoint,
+            )> = Vec::new();
             if into_free {
                 // its own dialogs do not count: they sit over it
                 let others: Vec<_> = self
@@ -256,29 +402,27 @@ impl Core {
                     .collect();
                 let size = (i64::from(canvas_w), i64::from(canvas_h));
                 if crate::protocol::overlaps_any(&others, (tl.x, tl.y, size.0, size.1)) {
-                    // On Super+F, first try growing the window around itself into free directions
-                    // up to full usable screen size (keeping the 12 px gap from neighbours) so it
-                    // stays anchored right beside its cluster when an open side allows full size;
-                    // if neighbours block full size in place, jump to the nearest free spot.
-                    let in_place_full = proof
-                        .is_some()
-                        .then(|| {
-                            expand_in_gap(
-                                &others,
-                                (
-                                    anchor.x,
-                                    anchor.y,
-                                    i64::from(orig_size.w),
-                                    i64::from(orig_size.h),
-                                ),
-                                size,
-                                (tl.x, tl.y),
-                            )
-                        })
+                    let orig_rect = (
+                        anchor.x,
+                        anchor.y,
+                        i64::from(orig_size.w),
+                        i64::from(orig_size.h),
+                    );
+                    let in_place_full = user_initiated
+                        .then(|| expand_in_gap(&others, orig_rect, size, (tl.x, tl.y)))
                         .flatten()
                         .filter(|&(_, _, gw, gh)| gw == size.0 && gh == size.1);
                     if let Some((gx, gy, _, _)) = in_place_full {
                         tl = crate::geom::CanvasPoint { x: gx, y: gy };
+                    } else if user_initiated
+                        && let Some(pushes) = self.plan_smart_push(
+                            element,
+                            orig_rect,
+                            (tl.x, tl.y, size.0, size.1),
+                            4,
+                        )
+                    {
+                        planned_pushes = pushes;
                     } else {
                         let (x, y) = self
                             .free_spot_near(&others, size, (tl.x, tl.y))
@@ -293,8 +437,13 @@ impl Core {
             // it follows the output's changes (INV-OUTPUT-2, amended 2026-10-31)
             self.set_maximized(element, Some(output));
             self.maximized_at.push((element, tl));
+            if !planned_pushes.is_empty() {
+                for &(nid, _, pushed_a) in &planned_pushes {
+                    let _ = self.place_by_shell(nid, pushed_a, out);
+                }
+                self.pushed_by_maximize.push((element, planned_pushes));
+            }
             let _ = self.place_by_shell(element, tl, out);
-            // no other window moves (owner, 2026-11-06), and none is covered (2026-11-09)
             out.push(Effect::ToplevelConfigureSize {
                 element,
                 size: crate::geom::LocalSize {
@@ -302,40 +451,6 @@ impl Core {
                     h: canvas_h,
                 },
             });
-            // When the user pressed Super+F, move the camera specifically onto the maximized
-            // window at zoom 1.0 (owner, 2026-12-23) instead of leaving the view behind or
-            // zooming to the old camera center.
-            if let (Some(proof), Some(camera), Some(extent)) = (
-                proof,
-                camera,
-                self.output(output).map(|m| m.logical_extent()),
-            ) {
-                let g = (tl.x, tl.y, i64::from(canvas_w), i64::from(canvas_h));
-                if let Some(target_center) =
-                    crate::navigation::recenter_target(extent, usable, 1.0, g)
-                {
-                    let cur = self.cameras.effective_value(camera);
-                    let half_px = crate::geom::Q16_ONE / 2;
-                    let already_there = cur.is_some_and(|v| {
-                        (v.zoom - 1.0).abs() <= 0.001
-                            && (v.center.x - target_center.x).abs() <= half_px
-                            && (v.center.y - target_center.y).abs() <= half_px
-                    });
-                    if !already_there {
-                        self.cameras.glide_to(
-                            proof,
-                            camera,
-                            crate::navigation::CameraValue {
-                                center: target_center,
-                                zoom: 1.0,
-                            },
-                            true,
-                            self.zoom_feel,
-                        );
-                        self.camera_written(output, camera, out);
-                    }
-                }
-            }
             self.invalidate_frame(output);
             out.extend(self.visibility_pass());
         }
@@ -1048,25 +1163,16 @@ mod tests {
         );
         let cam = c.cameras().camera_for_output(a).unwrap();
         let val = c.cameras().effective_value(cam).unwrap();
-        let q = crate::geom::Q16_ONE as f64;
         assert!(
-            (val.zoom - 1.0).abs() < 1e-6,
-            "Super+F keeps zoom at 1.0, got {}",
-            val.zoom
-        );
-        assert!(
-            (val.center.x as f64 / q - (anchor_w1.x as f64 + 960.0)).abs() < 1.0
-                && (val.center.y as f64 / q - (anchor_w1.y as f64 + 540.0)).abs() < 1.0,
-            "Super+F moves the camera onto w1's maximized rect (anchor={anchor_w1:?}, center={:?})",
-            val.center
+            (val.zoom - 1.0).abs() < 1e-6 && val.center.x == 0 && val.center.y == 0,
+            "Super+F leaves the camera completely untouched: {val:?}"
         );
     }
 
-    /// Owner, 2026-12-23: pressing Super+F while zoomed out maximizes the chosen window near its
-    /// own canvas position and moves the camera directly onto it at zoom 1.0 (instead of zooming
-    /// in at the old camera center).
+    /// Owner, 2026-12-23: pressing Super+F while zoomed out maximizes the chosen window around
+    /// its own canvas position while leaving the camera center and zoom completely untouched.
     #[test]
-    fn super_f_while_zoomed_centers_camera_on_the_maximized_window() {
+    fn super_f_while_zoomed_maximizes_around_window_without_moving_camera() {
         let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
         let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
         let ws = map_windows(&mut c, a, 2);
@@ -1086,14 +1192,10 @@ mod tests {
             output: a,
             p: (w / 2.0, h / 2.0),
         };
-        // Zoom out via overview so camera zoom < 1.0 and camera center is away from ws[1].
         press_overview(&mut c, &mut i);
         let cam = c.cameras().camera_for_output(a).unwrap();
-        assert!(
-            c.cameras().zoom(cam).is_some_and(|z| z < 0.99),
-            "overview should zoom out"
-        );
-        // Keep focus on ws[1] while pointer sits over empty space.
+        let cam_before = c.cameras().effective_value(cam).unwrap();
+        assert!(cam_before.zoom < 0.99, "overview should zoom out");
         c.set_focus(&mut i, Some(ws[1])).unwrap();
         c.pointer = PointerState::Located {
             output: a,
@@ -1118,31 +1220,22 @@ mod tests {
             .unwrap();
 
         let anchor = c.stage().anchor(ws[1]).unwrap();
-        let val = c.cameras().effective_value(cam).unwrap();
-        let q = crate::geom::Q16_ONE as f64;
-        assert!(
-            (val.zoom - 1.0).abs() < 1e-6,
-            "Super+F restores zoom to 1.0, got {}",
-            val.zoom
-        );
-        // ws[1] was centered around (3200, 1650); maximizing around it puts it near (2240, 1110).
         assert!(
             anchor.x > 1500 && anchor.y > 500,
-            "ws[1] maximizes near its own position, not the old camera center: {anchor:?}"
+            "ws[1] maximizes around its own canvas position: {anchor:?}"
         );
-        assert!(
-            (val.center.x as f64 / q - (anchor.x as f64 + w / 2.0)).abs() < 1.0
-                && (val.center.y as f64 / q - (anchor.y as f64 + h / 2.0)).abs() < 1.0,
-            "camera moves straight onto ws[1] (anchor={anchor:?}, center={:?})",
-            val.center
+        assert_eq!(
+            c.cameras().effective_value(cam).unwrap(),
+            cam_before,
+            "Super+F never moves or zooms the camera"
         );
     }
 
-    /// Owner, 2026-12-23 (Option A): when only one side is blocked by a neighbour, Super+F grows
-    /// the window into free directions up to full usable screen size right beside its neighbour
-    /// (keeping the 12 px gap) instead of jumping away, and moves the camera straight onto it.
+    /// Owner, 2026-12-23 (Smart Placement, Priority 1 — Free Space First): when only one side is
+    /// blocked by a neighbour (e.g. maximizing the RIGHT window of a pair), Super+F grows into
+    /// free space right beside its neighbour without touching the neighbour or the camera.
     #[test]
-    fn super_f_grows_in_place_beside_one_sided_neighbour_to_full_screen() {
+    fn super_f_grows_right_window_into_free_space_without_moving_left_or_camera() {
         let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
         let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
         let ws = map_windows(&mut c, a, 2);
@@ -1152,11 +1245,13 @@ mod tests {
         c.place_by_shell(ws[1], crate::geom::CanvasPoint { x: 412, y: 0 }, &mut out)
             .unwrap();
         c.set_enter_mode(crate::EnterMode::Maximize);
-        c.set_focus(&mut i, Some(ws[0])).unwrap();
+        c.set_focus(&mut i, Some(ws[1])).unwrap();
         c.pointer = PointerState::Located {
             output: a,
             p: (10.0, 10.0),
         };
+        let cam = c.cameras().camera_for_output(a).unwrap();
+        let cam_before = c.cameras().effective_value(cam).unwrap();
         let logo = Modifiers {
             logo: true,
             ..Default::default()
@@ -1177,50 +1272,52 @@ mod tests {
         assert!(
             fx.iter().any(
                 |e| matches!(e, Effect::ToplevelConfigureSize { element, size }
-                if *element == ws[0] && (size.w, size.h) == (w as i32, h as i32))
+                if *element == ws[1] && (size.w, size.h) == (w as i32, h as i32))
             ),
             "reaches full screen size in 1 tap: {fx:?}"
         );
-        let anchor = c.stage().anchor(ws[0]).unwrap();
         assert_eq!(
-            anchor.x + w as i64,
-            400,
-            "right edge stays flush at 12 px left of ws[1] (x=412): {anchor:?}"
+            c.stage().anchor(ws[1]).unwrap().x,
+            412,
+            "left edge stays flush at 12 px right of ws[0]"
         );
-        let cam = c.cameras().camera_for_output(a).unwrap();
-        let val = c.cameras().effective_value(cam).unwrap();
-        let q = crate::geom::Q16_ONE as f64;
-        assert!(
-            (val.center.x as f64 / q - (anchor.x as f64 + w / 2.0)).abs() < 1.0
-                && (val.center.y as f64 / q - (anchor.y as f64 + h / 2.0)).abs() < 1.0,
-            "camera moved straight onto ws[0] beside its neighbour"
+        assert_eq!(
+            c.stage().anchor(ws[0]),
+            Some(crate::geom::CanvasPoint { x: 0, y: 0 }),
+            "ws[0] is untouched"
+        );
+        assert_eq!(
+            c.cameras().effective_value(cam).unwrap(),
+            cam_before,
+            "camera stays completely untouched"
         );
     }
 
-    /// Owner, 2026-12-23 (Option A): when neighbours block a window from reaching full usable
-    /// screen size in place, 1st Super+F jumps straight to full screen in the nearest free spot
-    /// and glides the camera onto it; 2nd Super+F restores it and glides the camera back.
+    /// Owner, 2026-12-23 (Smart Placement, Priority 2 — Part Small Cluster & Snap Back):
+    /// maximizing the middle window of a 3-window row parts LEFT strictly left and RIGHT strictly
+    /// right without moving the camera. On unmaximize, unmoved neighbours snap back to their
+    /// original spots while any neighbour the user moved stays where the user put it.
     #[test]
-    fn super_f_when_hemmed_in_jumps_to_free_space_and_restores_back() {
+    fn super_f_parts_small_cluster_and_snaps_back_unless_moved() {
         let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
         let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
-        let ws = map_windows(&mut c, a, 4);
+        let ws = map_windows(&mut c, a, 3);
         let mut out = Vec::new();
-        // Surround ws[0] on left, right, and below so full screen does not fit in place.
-        c.place_by_shell(ws[0], crate::geom::CanvasPoint { x: 0, y: 0 }, &mut out)
+        // 3 in a row: LEFT (-412, 0), MIDDLE (0, 0), RIGHT (412, 0) — each 400x300.
+        c.place_by_shell(ws[0], crate::geom::CanvasPoint { x: -412, y: 0 }, &mut out)
             .unwrap();
-        c.place_by_shell(ws[1], crate::geom::CanvasPoint { x: 450, y: 0 }, &mut out)
+        c.place_by_shell(ws[1], crate::geom::CanvasPoint { x: 0, y: 0 }, &mut out)
             .unwrap();
-        c.place_by_shell(ws[2], crate::geom::CanvasPoint { x: -450, y: 0 }, &mut out)
-            .unwrap();
-        c.place_by_shell(ws[3], crate::geom::CanvasPoint { x: 0, y: 350 }, &mut out)
+        c.place_by_shell(ws[2], crate::geom::CanvasPoint { x: 412, y: 0 }, &mut out)
             .unwrap();
         c.set_enter_mode(crate::EnterMode::Maximize);
-        c.set_focus(&mut i, Some(ws[0])).unwrap();
+        c.set_focus(&mut i, Some(ws[1])).unwrap();
         c.pointer = PointerState::Located {
             output: a,
             p: (10.0, 10.0),
         };
+        let cam = c.cameras().camera_for_output(a).unwrap();
+        let cam_before = c.cameras().effective_value(cam).unwrap();
         let logo = Modifiers {
             logo: true,
             ..Default::default()
@@ -1252,81 +1349,82 @@ mod tests {
             fx
         };
 
-        let cam = c.cameras().camera_for_output(a).unwrap();
         let (w, h) = c.output(a).unwrap().logical_extent();
-        let q = crate::geom::Q16_ONE as f64;
-
-        // 1st Super+F: jumps straight to full usable screen size in nearest free space + camera.
         let fx1 = press_super_f(&mut c, &mut i, 2000);
+        assert!(fx1.iter().any(
+            |e| matches!(e, Effect::ToplevelConfigureSize { element, size }
+            if *element == ws[1] && (size.w, size.h) == (w as i32, h as i32))
+        ));
+        let mid_a = c.stage().anchor(ws[1]).unwrap();
+        let left_a = c.stage().anchor(ws[0]).unwrap();
+        let right_a = c.stage().anchor(ws[2]).unwrap();
+        assert_eq!(left_a.y, 0, "LEFT parts strictly horizontally");
         assert!(
-            fx1.iter().any(
-                |e| matches!(e, Effect::ToplevelConfigureSize { element, size }
-                if *element == ws[0] && (size.w, size.h) == (w as i32, h as i32))
-            ),
-            "1st press jumps straight to full screen size: {fx1:?}"
+            left_a.x + 400 + 12 <= mid_a.x,
+            "LEFT cleared MIDDLE with 12 px gap: left={left_a:?}, mid={mid_a:?}"
         );
-        assert!(c.is_maximized(ws[0]));
-        let max_anchor = c.stage().anchor(ws[0]).unwrap();
-        let max_cam = c.cameras().effective_value(cam).unwrap();
+        assert_eq!(right_a.y, 0, "RIGHT parts strictly horizontally");
         assert!(
-            (max_cam.center.x as f64 / q - (max_anchor.x as f64 + w / 2.0)).abs() < 1.0
-                && (max_cam.center.y as f64 / q - (max_anchor.y as f64 + h / 2.0)).abs() < 1.0,
-            "camera moved straight onto full maximized ws[0] (anchor={max_anchor:?}, cam={:?})",
-            max_cam.center
+            right_a.x >= mid_a.x + w as i64 + 12,
+            "RIGHT cleared MIDDLE with 12 px gap: right={right_a:?}, mid={mid_a:?}"
+        );
+        assert_eq!(
+            c.cameras().effective_value(cam).unwrap(),
+            cam_before,
+            "camera stays untouched on maximize"
         );
 
-        // 2nd Super+F: restores ws[0] to its original anchor (0, 0) and follows it back.
-        let fx2 = press_super_f(&mut c, &mut i, 4000);
-        assert!(
-            fx2.iter().any(
-                |e| matches!(e, Effect::ToplevelConfigureSize { element, size }
-                if *element == ws[0] && (size.w, size.h) == (400, 300))
-            ),
-            "2nd press restores original size: {fx2:?}"
+        // User manually relocates RIGHT while MIDDLE is maximized.
+        let manual_right = crate::geom::CanvasPoint { x: 5000, y: 200 };
+        c.place_by_user(ws[2], manual_right, &mut out).unwrap();
+
+        // Unmaximize MIDDLE: LEFT snaps back to (-412, 0), RIGHT stays at manual_right.
+        let _ = press_super_f(&mut c, &mut i, 4000);
+        assert_eq!(
+            c.stage().anchor(ws[1]),
+            Some(crate::geom::CanvasPoint { x: 0, y: 0 }),
+            "MIDDLE restored"
         );
         assert_eq!(
             c.stage().anchor(ws[0]),
-            Some(crate::geom::CanvasPoint { x: 0, y: 0 }),
-            "ws[0] returned to its original saved anchor"
+            Some(crate::geom::CanvasPoint { x: -412, y: 0 }),
+            "unmoved LEFT snapped back"
         );
-        let restored_cam = c.cameras().effective_value(cam).unwrap();
-        let cx = restored_cam.center.x as f64 / q;
-        let cy = restored_cam.center.y as f64 / q;
-        let vx0 = cx - (w / 2.0) / restored_cam.zoom;
-        let vx1 = cx + (w / 2.0) / restored_cam.zoom;
-        let vy0 = cy - (h / 2.0) / restored_cam.zoom;
-        let vy1 = cy + (h / 2.0) / restored_cam.zoom;
-        assert!(
-            vx0 <= 1.0 && vx1 >= 399.0 && vy0 <= 1.0 && vy1 >= 299.0,
-            "restored window must be visible in the camera viewport: cam={restored_cam:?}, view=({vx0}..{vx1}, {vy0}..{vy1})"
+        assert_eq!(
+            c.stage().anchor(ws[2]),
+            Some(manual_right),
+            "manually moved RIGHT stayed where the user put it"
+        );
+        assert_eq!(
+            c.cameras().effective_value(cam).unwrap(),
+            cam_before,
+            "camera stays untouched on unmaximize"
         );
     }
 
-    /// Owner, 2026-12-23: when a window is tightly boxed in on all 4 sides, 1st Super+F jumps
-    /// straight to full screen in free space and moves the camera onto it.
+    /// Owner, 2026-12-23 (Smart Placement, Priority 3 — Step Out for Big Clusters):
+    /// when more than 4 neighbours would have to move, Smart Placement refuses to bulldoze them
+    /// and steps the window out to the nearest free canvas spot without moving any neighbour or
+    /// the camera.
     #[test]
-    fn super_f_boxed_in_on_all_sides_jumps_straight_to_free_space() {
+    fn super_f_big_cluster_steps_out_without_bulldozing_or_moving_camera() {
         let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
         let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
-        let ws = map_windows(&mut c, a, 5);
+        let ws = map_windows(&mut c, a, 6);
         let mut out = Vec::new();
-        // Tightly box ws[0] (400x300 at 0,0) with 12 px gaps on all four sides.
-        c.place_by_shell(ws[0], crate::geom::CanvasPoint { x: 0, y: 0 }, &mut out)
-            .unwrap();
-        c.place_by_shell(ws[1], crate::geom::CanvasPoint { x: 412, y: 0 }, &mut out)
-            .unwrap();
-        c.place_by_shell(ws[2], crate::geom::CanvasPoint { x: -412, y: 0 }, &mut out)
-            .unwrap();
-        c.place_by_shell(ws[3], crate::geom::CanvasPoint { x: 0, y: 312 }, &mut out)
-            .unwrap();
-        c.place_by_shell(ws[4], crate::geom::CanvasPoint { x: 0, y: -312 }, &mut out)
-            .unwrap();
+        let pts = [(0, 0), (412, 0), (-412, 0), (0, 312), (0, -312), (412, 312)];
+        for (idx, (x, y)) in pts.iter().enumerate() {
+            c.place_by_shell(ws[idx], crate::geom::CanvasPoint { x: *x, y: *y }, &mut out)
+                .unwrap();
+        }
         c.set_enter_mode(crate::EnterMode::Maximize);
         c.set_focus(&mut i, Some(ws[0])).unwrap();
         c.pointer = PointerState::Located {
             output: a,
             p: (10.0, 10.0),
         };
+        let cam = c.cameras().camera_for_output(a).unwrap();
+        let cam_before = c.cameras().effective_value(cam).unwrap();
         let logo = Modifiers {
             logo: true,
             ..Default::default()
@@ -1344,22 +1442,21 @@ mod tests {
             )
             .unwrap();
         let (w, h) = c.output(a).unwrap().logical_extent();
-        assert!(
-            fx.iter().any(
-                |e| matches!(e, Effect::ToplevelConfigureSize { element, size }
-                if *element == ws[0] && (size.w, size.h) == (w as i32, h as i32))
-            ),
-            "tightly boxed window jumps straight to full screen: {fx:?}"
-        );
-        assert!(c.is_maximized(ws[0]));
-        let anchor = c.stage().anchor(ws[0]).unwrap();
-        let cam = c.cameras().camera_for_output(a).unwrap();
-        let val = c.cameras().effective_value(cam).unwrap();
-        let q = crate::geom::Q16_ONE as f64;
-        assert!(
-            (val.center.x as f64 / q - (anchor.x as f64 + w / 2.0)).abs() < 1.0
-                && (val.center.y as f64 / q - (anchor.y as f64 + h / 2.0)).abs() < 1.0,
-            "camera jumped straight onto the free-space maximized window"
+        assert!(fx.iter().any(
+            |e| matches!(e, Effect::ToplevelConfigureSize { element, size }
+            if *element == ws[0] && (size.w, size.h) == (w as i32, h as i32))
+        ));
+        for (idx, (x, y)) in pts.iter().enumerate().skip(1) {
+            assert_eq!(
+                c.stage().anchor(ws[idx]),
+                Some(crate::geom::CanvasPoint { x: *x, y: *y }),
+                "neighbour {idx} stays untouched in a >4-neighbour cluster"
+            );
+        }
+        assert_eq!(
+            c.cameras().effective_value(cam).unwrap(),
+            cam_before,
+            "camera stays untouched"
         );
     }
 
