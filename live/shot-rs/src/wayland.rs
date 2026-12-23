@@ -1681,11 +1681,20 @@ impl KeyboardHandler for App {
         if self.cancelled {
             return;
         }
+        let ctrl_key = if self.modifiers.ctrl {
+            event
+                .keysym
+                .key_char()
+                .and_then(infynitae_ui::search::shortcut_latin)
+        } else {
+            None
+        };
+        if ctrl_key == Some('a') {
+            let idx = self.pointer_output.unwrap_or(0);
+            self.accept(FinalSelection::Output(idx));
+            return;
+        }
         match event.keysym {
-            Keysym::a | Keysym::A if self.modifiers.ctrl => {
-                let idx = self.pointer_output.unwrap_or(0);
-                self.accept(FinalSelection::Output(idx));
-            }
             Keysym::Escape => {
                 self.cancelled = true;
             }
@@ -1830,7 +1839,13 @@ impl PointerHandler for App {
                             }
                         }
                     } else {
+                        let prev_hover = self.hovered_window;
                         self.update_hover();
+                        if self.mode == Mode::Window && self.hovered_window != prev_hover {
+                            if let Some((_, serial)) = self.last_pointer_enter {
+                                self.update_cursor_shape(serial);
+                            }
+                        }
                     }
                 }
                 PointerEventKind::Press { button, .. } => {
@@ -1901,6 +1916,11 @@ impl App {
                 self.editor_on_control = editor.control_at(x, y);
                 self.update_cursor_shape(serial);
                 return;
+            }
+            PointerEventKind::Leave { .. } => {
+                self.editor_on_control = false;
+                let step = editor.leave();
+                Ok(step)
             }
             PointerEventKind::Motion { .. } => {
                 let step = editor.motion(x, y);

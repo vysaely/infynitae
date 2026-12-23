@@ -818,6 +818,14 @@ fn draw_path_bar(
     let _ = cr.restore();
 }
 
+fn clip_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.w).min(b.x + b.w);
+    let y1 = (a.y + a.h).min(b.y + b.h);
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
 fn draw_places(
     cr: &Context,
     look: &Look,
@@ -866,9 +874,9 @@ fn draw_places(
                 text: "Recent",
             },
         );
-        if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+        if let Some(hit_r) = clip_rect(row_r, r) {
             hits.push(
-                row_r,
+                hit_r,
                 ManagerHit::Place(ManagerPlaceTarget::Recent),
                 CursorKind::Pointer,
             );
@@ -915,9 +923,9 @@ fn draw_places(
                     text: &folder.name,
                 },
             );
-            if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+            if let Some(hit_r) = clip_rect(row_r, r) {
                 hits.push(
-                    row_r,
+                    hit_r,
                     ManagerHit::Place(ManagerPlaceTarget::Folder(fi)),
                     CursorKind::Pointer,
                 );
@@ -956,9 +964,9 @@ fn draw_places(
                 text: "Trash",
             },
         );
-        if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+        if let Some(hit_r) = clip_rect(row_r, r) {
             hits.push(
-                row_r,
+                hit_r,
                 ManagerHit::Place(ManagerPlaceTarget::Trash),
                 CursorKind::Pointer,
             );
@@ -1071,9 +1079,9 @@ fn draw_places(
                 );
             }
 
-            if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+            if let Some(hit_r) = clip_rect(row_r, r) {
                 hits.push(
-                    row_r,
+                    hit_r,
                     ManagerHit::Place(ManagerPlaceTarget::Drive(di)),
                     CursorKind::Pointer,
                 );
@@ -1897,9 +1905,10 @@ fn draw_pane(
             + total_rows as f64 * m.tile_h
             + total_rows.saturating_sub(1) as f64 * m.gap;
         max_scroll = (total_h - list_r.h).max(0.0);
+        let list_scroll = pane.list_scroll.clamp(0.0, max_scroll);
 
         let stride_y = m.tile_h + m.gap;
-        let first_row = ((pane.list_scroll - m.pad).max(0.0) / stride_y).floor() as usize;
+        let first_row = ((list_scroll - m.pad).max(0.0) / stride_y).floor() as usize;
         let vis_rows = (list_r.h / stride_y).ceil() as usize + 2;
         let end_row = (first_row + vis_rows).min(total_rows);
         let first_idx = first_row * m.cols;
@@ -1909,7 +1918,7 @@ fn draw_pane(
             let Some(entry) = pane.visible_entry(vi) else {
                 continue;
             };
-            let tile_r = grid_tile_rect(list_r, m, vi, pane.list_scroll);
+            let tile_r = grid_tile_rect(list_r, m, vi, list_scroll);
             let is_sel = pane.selected.contains(&vi);
             let is_cur =
                 is_active_pane && pane.cursor == Some(vi) && state.focus == ManagerFocus::FileList;
@@ -2040,18 +2049,17 @@ fn draw_pane(
                 },
             );
 
-            hits.push(
-                tile_r,
-                ManagerHit::FileRow(pane_id, vi),
-                CursorKind::Pointer,
-            );
+            if let Some(hit_r) = clip_rect(tile_r, list_r) {
+                hits.push(hit_r, ManagerHit::FileRow(pane_id, vi), CursorKind::Pointer);
+            }
         }
     } else {
         let pad_top = 4.0;
         let total_h = pad_top * 2.0 + pane.visible.len() as f64 * row_h;
         max_scroll = (total_h - list_r.h).max(0.0);
+        let list_scroll = pane.list_scroll.clamp(0.0, max_scroll);
 
-        let first_idx = ((pane.list_scroll - pad_top).max(0.0) / row_h).floor() as usize;
+        let first_idx = ((list_scroll - pad_top).max(0.0) / row_h).floor() as usize;
         let max_vis = (list_r.h / row_h).ceil() as usize + 2;
         let end_idx = (first_idx + max_vis).min(pane.visible.len());
 
@@ -2059,7 +2067,7 @@ fn draw_pane(
             let Some(entry) = pane.visible_entry(vi) else {
                 continue;
             };
-            let ry = list_r.y + pad_top + vi as f64 * row_h - pane.list_scroll;
+            let ry = list_r.y + pad_top + vi as f64 * row_h - list_scroll;
             let row_r = Rect::new(list_r.x + 6.0, ry, list_r.w - 12.0, row_h);
             let is_sel = pane.selected.contains(&vi);
             let is_cur =
@@ -2194,7 +2202,9 @@ fn draw_pane(
                 );
             }
 
-            hits.push(row_r, ManagerHit::FileRow(pane_id, vi), CursorKind::Pointer);
+            if let Some(hit_r) = clip_rect(row_r, list_r) {
+                hits.push(hit_r, ManagerHit::FileRow(pane_id, vi), CursorKind::Pointer);
+            }
         }
     }
 
@@ -2203,7 +2213,7 @@ fn draw_pane(
         list_r.x + list_r.w,
         list_r.y,
         list_r.h,
-        pane.list_scroll,
+        pane.list_scroll.clamp(0.0, max_scroll),
         max_scroll,
         list_r.h,
         look.muted,

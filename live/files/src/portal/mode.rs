@@ -1536,6 +1536,9 @@ impl PickerState {
         }
 
         // Text-field focused handling.
+        if matches!(key, Key::Char('r' | 'R')) && mods.alt && self.overwrite.is_some() {
+            return self.confirm_overwrite_rename_colliding();
+        }
         if self.focus == Focus::PathEdit && self.path_editing {
             return self.handle_path_edit_key(key, mods);
         }

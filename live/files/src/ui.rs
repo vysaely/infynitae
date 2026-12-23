@@ -711,6 +711,14 @@ pub(crate) fn draw_icon_button(
     draw::icon(cr, ic, r.x + 6.0, r.y + 6.0, col);
 }
 
+fn clip_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.w).min(b.x + b.w);
+    let y1 = (a.y + a.h).min(b.y + b.h);
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
 fn draw_places(
     cr: &Context,
     look: &Look,
@@ -758,9 +766,9 @@ fn draw_places(
                 text: "Recent",
             },
         );
-        if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+        if let Some(hit_r) = clip_rect(row_r, r) {
             hits.push(
-                row_r,
+                hit_r,
                 HitAction::Place(PlaceTarget::Recent),
                 CursorKind::Pointer,
             );
@@ -807,9 +815,9 @@ fn draw_places(
                     text: &folder.name,
                 },
             );
-            if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+            if let Some(hit_r) = clip_rect(row_r, r) {
                 hits.push(
-                    row_r,
+                    hit_r,
                     HitAction::Place(PlaceTarget::Folder(fi)),
                     CursorKind::Pointer,
                 );
@@ -899,9 +907,9 @@ fn draw_places(
                 );
             }
 
-            if row_r.y + row_r.h > r.y && row_r.y < r.y + r.h {
+            if let Some(hit_r) = clip_rect(row_r, r) {
                 hits.push(
-                    row_r,
+                    hit_r,
                     HitAction::Place(PlaceTarget::Drive(di)),
                     CursorKind::Pointer,
                 );
@@ -1234,14 +1242,15 @@ fn draw_main_area(
         let pad_top = 4.0;
         let total_h = pad_top * 2.0 + state.visible.len() as f64 * row_h;
         hits.list_max_scroll = (total_h - list_r.h).max(0.0);
+        let list_scroll = state.list_scroll.clamp(0.0, hits.list_max_scroll);
 
-        let first_idx = ((state.list_scroll - pad_top).max(0.0) / row_h).floor() as usize;
+        let first_idx = ((list_scroll - pad_top).max(0.0) / row_h).floor() as usize;
         let max_vis = (list_r.h / row_h).ceil() as usize + 2;
         let end_idx = (first_idx + max_vis).min(state.visible.len());
 
         for vi in first_idx..end_idx {
             let entry = &state.raw_entries[state.visible[vi]];
-            let ry = list_r.y + pad_top + vi as f64 * row_h - state.list_scroll;
+            let ry = list_r.y + pad_top + vi as f64 * row_h - list_scroll;
             let row_r = Rect::new(list_r.x + 6.0, ry, list_r.w - 12.0, row_h);
             let is_sel = state.selected.contains(&vi);
             let is_cur = state.cursor == Some(vi) && state.focus == Focus::FileList;
@@ -1369,7 +1378,9 @@ fn draw_main_area(
                 );
             }
 
-            hits.push(row_r, HitAction::FileRow(vi), CursorKind::Pointer);
+            if let Some(hit_r) = clip_rect(row_r, list_r) {
+                hits.push(hit_r, HitAction::FileRow(vi), CursorKind::Pointer);
+            }
         }
     }
 
@@ -1378,7 +1389,7 @@ fn draw_main_area(
         list_r.x + list_r.w,
         list_r.y,
         list_r.h,
-        state.list_scroll,
+        state.list_scroll.clamp(0.0, hits.list_max_scroll),
         hits.list_max_scroll,
         list_r.h,
         look.muted,

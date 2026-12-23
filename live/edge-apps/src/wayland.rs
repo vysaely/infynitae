@@ -1180,7 +1180,7 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
                 }
                 channel::Event::Msg(Fetched::Pasted(target, clip)) => {
                     if app.shell.apply_paste(target, &clip) {
-                        app.redraw_open_outputs();
+                        app.sync_all();
                     }
                     return;
                 }

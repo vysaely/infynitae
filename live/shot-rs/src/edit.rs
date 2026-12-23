@@ -274,6 +274,14 @@ impl Editor {
         Ok(Step::Redraw)
     }
 
+    pub fn leave(&mut self) -> Step {
+        if self.hovered.take().is_some() {
+            Step::Redraw
+        } else {
+            Step::Nothing
+        }
+    }
+
     pub fn motion(&mut self, x: f64, y: f64) -> Step {
         let at = self.to_image(x, y);
         let Some(stroke) = &mut self.stroke else {
@@ -498,9 +506,14 @@ impl Editor {
                 Keysym::_2 => Hit::Color(1),
                 Keysym::_3 => Hit::Color(2),
                 _ => {
-                    let Some(key) = text.map(|t| t.to_uppercase()) else {
+                    let latin = sym
+                        .key_char()
+                        .or_else(|| text.and_then(|t| t.chars().next()))
+                        .and_then(infynitae_ui::search::shortcut_latin);
+                    let Some(ch) = latin else {
                         return Ok(Step::Nothing);
                     };
+                    let key = ch.to_ascii_uppercase().to_string();
                     match TOOLS.into_iter().find(|t| t.key() == key) {
                         Some(t) => Hit::Tool(t),
                         None => return Ok(Step::Nothing),
@@ -1419,5 +1432,19 @@ mod tests {
         for (r, h) in e.hits() {
             assert!(r.x >= 0.0 && r.right() <= 400.0, "{h:?} {r:?}");
         }
+    }
+
+    #[test]
+    fn cyrillic_tool_shortcuts_and_pointer_leave_work() {
+        let mut e = editor();
+        // Cyrillic 'ф' sits on physical 'A' (Arrow), 'с' on 'C' (Crop).
+        e.key(Keysym::Cyrillic_ef, Some("ф"), false).unwrap();
+        assert_eq!(e.tool, Tool::Arrow);
+        e.key(Keysym::Cyrillic_es, Some("с"), false).unwrap();
+        assert_eq!(e.tool, Tool::Crop);
+        e.hovered = Some(Hit::Undo);
+        assert_eq!(e.leave(), Step::Redraw);
+        assert_eq!(e.hovered, None);
+        assert_eq!(e.leave(), Step::Nothing);
     }
 }

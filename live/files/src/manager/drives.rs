@@ -550,15 +550,19 @@ pub fn resolve_eject_plan(drive: &DrivePlace, search_dirs: &[PathBuf]) -> Option
         .then_some(drive.device.as_str());
     let mount_str = drive.mount_point.to_string_lossy().into_owned();
 
-    if let Some(automount) = find_executable("infynitae-automount", search_dirs) {
-        let arg = dev_target.unwrap_or(&mount_str).to_string();
-        return Some(EjectPlan {
-            steps: vec![LaunchCmd {
-                program: automount,
-                args: vec!["eject".to_string(), arg],
-            }],
-            best_effort_tail: false,
-        });
+    if drive.removable {
+        if let (Some(automount), Some(dev)) = (
+            find_executable("infynitae-automount", search_dirs),
+            dev_target,
+        ) {
+            return Some(EjectPlan {
+                steps: vec![LaunchCmd {
+                    program: automount,
+                    args: vec!["eject".to_string(), dev.to_string()],
+                }],
+                best_effort_tail: false,
+            });
+        }
     }
 
     if let (Some(udisksctl), Some(dev)) = (find_executable("udisksctl", search_dirs), dev_target) {
@@ -1120,6 +1124,13 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
 
         // Fixed non-root mount gets unmount only (no power-off).
         let plan_fixed = resolve_eject_plan(&fixed_mnt, &dirs2).expect("udisksctl fixed plan");
+        // Non-removable fixed mounts must NOT use infynitae-automount eject even when installed.
+        let plan_fixed_with_auto = resolve_eject_plan(&fixed_mnt, &dirs1);
+        assert!(
+            plan_fixed_with_auto
+                .is_none_or(|p| !p.steps[0].program.ends_with("infynitae-automount")),
+            "non-removable mount should skip infynitae-automount eject"
+        );
         assert!(!plan_fixed.best_effort_tail);
         assert_eq!(plan_fixed.steps.len(), 1);
         assert_eq!(

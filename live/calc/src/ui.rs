@@ -35,6 +35,9 @@ pub struct Layout {
     /// Editor text area `(x, y, w, h)` in logical coordinates.
     pub editor_rect: (f64, f64, f64, f64),
     pub max_scroll: f64,
+    /// Sidebar list area `(x, y, w, h)` when open.
+    pub sidebar_rect: Option<(f64, f64, f64, f64)>,
+    pub sidebar_max_scroll: f64,
 }
 
 impl Layout {
@@ -84,7 +87,16 @@ pub fn render(
         // ---- Top bar (sidebar toggle + active page title) ----
         let main_x = side_w;
         let main_w = (w - side_w).max(1.0);
-        draw_topbar(cr, look, state, main_x, main_w, hover, &mut layout);
+        draw_topbar(
+            cr,
+            look,
+            state,
+            main_x,
+            main_w,
+            side_w > 0.0,
+            hover,
+            &mut layout,
+        );
         draw::hline(cr, main_x, TOP_H, main_w, look.edge);
 
         // ---- Main scratchpad + live answer column ----
@@ -165,12 +177,25 @@ fn draw_sidebar(
 
     draw::hline(cr, 0.0, TOP_H, w, look.edge);
 
-    // Page list
-    let mut y = TOP_H + 6.0;
+    // Page list (scrollable when there are many pages)
+    let list_y = TOP_H + 1.0;
+    let list_h = (h - list_y).max(1.0);
     let row_h = 30.0;
+    let stride = row_h + 2.0;
+    let content_h = 12.0 + state.nb.pages.len() as f64 * stride;
+    let side_max = (content_h - list_h).max(0.0);
+    let side_scroll = state.sidebar_scroll.clamp(0.0, side_max);
+    layout.sidebar_rect = Some((0.0, list_y, w, list_h));
+    layout.sidebar_max_scroll = side_max;
+
+    let _ = cr.save();
+    cr.rectangle(0.0, list_y, w, list_h);
+    cr.clip();
+
     for (idx, page) in state.nb.pages.iter().enumerate() {
-        if y + row_h > h {
-            break;
+        let y = list_y + 5.0 + idx as f64 * stride - side_scroll;
+        if y + row_h <= list_y || y >= h {
+            continue;
         }
         let active = idx == state.nb.active;
         let row_hot = hover == Some(Hit::Page(idx)) || hover == Some(Hit::DeletePage(idx));
@@ -182,7 +207,11 @@ fn draw_sidebar(
             draw::fill_round_rect(cr, rx, y, rw, row_h, 6.0, look.hover_fill());
         }
 
-        layout.push(rx, y, rw, row_h, Hit::Page(idx));
+        let hy0 = y.max(list_y);
+        let hy1 = (y + row_h).min(h);
+        if hy1 > hy0 {
+            layout.push(rx, hy0, rw, hy1 - hy0, Hit::Page(idx));
+        }
 
         let is_renaming = state.renaming.as_ref().is_some_and(|(ri, _)| *ri == idx);
         if is_renaming {
@@ -210,7 +239,9 @@ fn draw_sidebar(
                 draw::set(cr, look.accent);
                 cr.rectangle(cx, y + 6.0, 1.5, row_h - 12.0);
                 let _ = cr.fill();
-                layout.push(rx, y, rw, row_h, Hit::RenameField);
+                if hy1 > hy0 {
+                    layout.push(rx, hy0, rw, hy1 - hy0, Hit::RenameField);
+                }
             }
         } else {
             let show_del = row_hot || (active && state.nb.pages.len() > 1);
@@ -252,20 +283,34 @@ fn draw_sidebar(
                 };
                 let (_, dh) = draw::measure(cr, &dt);
                 draw::text_center(cr, dx + 10.0, y + (row_h - dh) / 2.0, &dt);
-                layout.push(dx, y, del_w, row_h, Hit::DeletePage(idx));
+                if hy1 > hy0 {
+                    layout.push(dx, hy0, del_w, hy1 - hy0, Hit::DeletePage(idx));
+                }
             }
         }
-
-        y += row_h + 2.0;
     }
+    let _ = cr.restore();
+    controls::draw_scrollbar(
+        cr,
+        w,
+        list_y,
+        list_h,
+        side_scroll,
+        side_max,
+        list_h,
+        look.muted,
+        false,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_topbar(
     cr: &Context,
     look: &Look,
     state: &State,
     x: f64,
     w: f64,
+    sidebar_visible: bool,
     hover: Option<Hit>,
     layout: &mut Layout,
 ) {
@@ -279,7 +324,7 @@ fn draw_topbar(
         draw::fill_round_rect(cr, bx, by, bw, bh, 6.0, look.hover_fill());
     }
     let ic = Text {
-        text: if state.sidebar_open { "«" } else { "»" },
+        text: if sidebar_visible { "«" } else { "»" },
         size: draw::SIZE_BODY,
         bold: true,
         color: if hot { look.text } else { look.muted },
@@ -288,22 +333,57 @@ fn draw_topbar(
     draw::text_center(cr, bx + bw / 2.0, by + (bh - ih) / 2.0, &ic);
     layout.push(bx, by, bw, bh, Hit::ToggleSidebar);
 
-    // Active page title
-    let title = &state.active_page().title;
-    let tt = Text {
-        text: title,
-        size: draw::SIZE_BODY,
-        bold: true,
-        color: look.text,
-    };
-    let (_, th) = draw::measure(cr, &tt);
-    draw::text_max(
-        cr,
-        bx + bw + 8.0,
-        (TOP_H - th) / 2.0,
-        (w - 130.0).max(40.0),
-        &tt,
-    );
+    // Active page title (or inline rename box when sidebar is hidden/narrow)
+    let title_x = bx + bw + 8.0;
+    let title_max_w = (w - 130.0).max(40.0);
+    if !sidebar_visible {
+        if let Some((_, ref draft)) = state.renaming {
+            let rx = title_x;
+            let ry = (TOP_H - 26.0) / 2.0;
+            let rw = title_max_w;
+            let rh = 26.0;
+            draw::stroke_round_rect(cr, rx, ry, rw, rh, 5.0, look.accent);
+            let rt = Text {
+                text: draft,
+                size: draw::SIZE_SMALL,
+                bold: false,
+                color: look.text,
+            };
+            let (tw, th) = draw::measure(cr, &rt);
+            draw::text_max(
+                cr,
+                rx + 8.0,
+                ry + (rh - th) / 2.0,
+                (rw - 16.0).max(16.0),
+                &rt,
+            );
+            let cx = (rx + 8.0 + tw).min(rx + rw - 8.0);
+            draw::set(cr, look.accent);
+            cr.rectangle(cx, ry + 5.0, 1.5, rh - 10.0);
+            let _ = cr.fill();
+            layout.push(rx, ry, rw, rh, Hit::RenameField);
+        } else {
+            let title = &state.active_page().title;
+            let tt = Text {
+                text: title,
+                size: draw::SIZE_BODY,
+                bold: true,
+                color: look.text,
+            };
+            let (_, th) = draw::measure(cr, &tt);
+            draw::text_max(cr, title_x, (TOP_H - th) / 2.0, title_max_w, &tt);
+        }
+    } else {
+        let title = &state.active_page().title;
+        let tt = Text {
+            text: title,
+            size: draw::SIZE_BODY,
+            bold: true,
+            color: look.text,
+        };
+        let (_, th) = draw::measure(cr, &tt);
+        draw::text_max(cr, title_x, (TOP_H - th) / 2.0, title_max_w, &tt);
+    }
 
     // DEG indicator pill on top-right
     let pill_w = 42.0;
@@ -450,7 +530,7 @@ fn draw_editor(
                 }
             }
 
-            // Right-aligned live result or error
+            // Right-aligned live result or error (clipped strictly inside the answer column)
             match eval {
                 Some(LineEval::Value { formatted, .. }) => {
                     let ans_hot = hover == Some(Hit::Answer(idx));
@@ -472,8 +552,16 @@ fn draw_editor(
                         color: if ans_hot { look.text } else { look.accent_text },
                     };
                     let (_, ah) = draw::measure(cr, &at);
+                    let _ = cr.save();
+                    cr.rectangle(div_x + 6.0, y, (ans_w - 12.0).max(0.0), h);
+                    cr.clip();
                     draw::text_right(cr, x + w - 14.0, ry + (ROW_H - ah) / 2.0, &at);
-                    layout.push(div_x + 2.0, ry.max(y), ans_w - 4.0, ROW_H, Hit::Answer(idx));
+                    let _ = cr.restore();
+                    let hy0 = ry.max(y);
+                    let hy1 = (ry + ROW_H).min(y + h);
+                    if hy1 > hy0 {
+                        layout.push(div_x + 2.0, hy0, ans_w - 4.0, hy1 - hy0, Hit::Answer(idx));
+                    }
                 }
                 Some(LineEval::Error(err)) => {
                     let et = Text {
@@ -483,7 +571,11 @@ fn draw_editor(
                         color: look.alert.alpha(0.85),
                     };
                     let (_, eh) = draw::measure(cr, &et);
+                    let _ = cr.save();
+                    cr.rectangle(div_x + 6.0, y, (ans_w - 12.0).max(0.0), h);
+                    cr.clip();
                     draw::text_right(cr, x + w - 14.0, ry + (ROW_H - eh) / 2.0, &et);
+                    let _ = cr.restore();
                 }
                 _ => {}
             }
@@ -542,7 +634,8 @@ fn draw_footer(cr: &Context, look: &Look, state: &State, x: f64, y: f64, w: f64,
 /// Maps a logical `(x, y)` click inside `layout.editor_rect` to a UTF-8 byte offset in `state.text()`.
 pub fn hit_test_editor(look: &Look, state: &State, layout: &Layout, x: f64, y: f64) -> usize {
     let (ex, ey, _, _) = layout.editor_rect;
-    let rel_y = (y - ey + state.scroll - EDITOR_PAD_Y).max(0.0);
+    let scroll = state.scroll.clamp(0.0, layout.max_scroll);
+    let rel_y = (y - ey + scroll - EDITOR_PAD_Y).max(0.0);
     let line_idx = (rel_y / ROW_H).floor() as usize;
     let line_idx = line_idx.min(state.line_count().saturating_sub(1));
     let (ls, le) = state.line_byte_range(line_idx);

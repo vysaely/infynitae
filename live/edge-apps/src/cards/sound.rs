@@ -518,6 +518,10 @@ pub struct VolumeCard {
 }
 
 impl VolumeCard {
+    fn shows_input_choice(v: &VolumeData) -> bool {
+        !v.sources.is_empty() && (v.mic.is_none() || v.sources.len() > 1)
+    }
+
     /// The "Input" row with the microphone in use, and the list to choose another, from `y`;
     /// returns the `y` under them.
     #[allow(clippy::too_many_arguments)]
@@ -529,11 +533,11 @@ impl VolumeCard {
         body: Rect,
         mut y: f64,
         v: &VolumeData,
-        mic: &DeviceInfo,
+        mic: Option<&DeviceInfo>,
     ) -> f64 {
         let row_r: Rect = (body.0, y, body.2, ui::ROW_H);
         let right_x = body.0 + body.2 - 8.0;
-        let name = mic.display_name();
+        let name = mic.map_or("None", DeviceInfo::display_name);
         let tw = draw::measure(
             cr,
             &Text {
@@ -587,7 +591,7 @@ impl VolumeCard {
                         rr,
                         src.display_name(),
                         "",
-                        src.name == mic.name,
+                        mic.is_some_and(|m| src.name == m.name),
                         None,
                     );
                 }
@@ -810,7 +814,7 @@ impl Card for VolumeCard {
                 if d.sinks.len() <= 1 {
                     self.output_list = ui::List::default();
                 }
-                if d.sources.len() <= 1 {
+                if !Self::shows_input_choice(d) {
                     self.input_list = ui::List::default();
                 }
                 self.volume = Some(d.clone());
@@ -855,10 +859,14 @@ impl Card for VolumeCard {
         } else if !v.output.is_empty() {
             h += OUTPUT_ROW;
         }
-        if v.mic.is_some() {
-            h += DIVIDER_H + ui::ROW_H + MIC_SLIDE_H;
-            if v.sources.len() > 1 {
+        let show_input = Self::shows_input_choice(v);
+        if v.mic.is_some() || show_input {
+            h += DIVIDER_H;
+            if show_input {
                 h += ui::ROW_H + self.input_list.height(v.sources.len());
+            }
+            if v.mic.is_some() {
+                h += ui::ROW_H + MIC_SLIDE_H;
             }
         }
         if !v.apps.is_empty() {
@@ -1043,14 +1051,16 @@ impl Card for VolumeCard {
             y += OUTPUT_ROW;
         }
 
-        if let Some(mic) = &v.mic {
+        let show_input = Self::shows_input_choice(v);
+        if v.mic.is_some() || show_input {
             draw_divider(cr, th, body, y);
             y += DIVIDER_H;
-            let right_x = body.0 + body.2 - 8.0;
-            let choose = v.sources.len() > 1;
-            if choose {
-                y = self.draw_input_choice(cr, cx, hits, body, y, v, mic);
+            if show_input {
+                y = self.draw_input_choice(cr, cx, hits, body, y, v, v.mic.as_ref());
             }
+        }
+        if let Some(mic) = &v.mic {
+            let right_x = body.0 + body.2 - 8.0;
             let val_str = format_level(mic.level, mic.muted);
             let val_t = Text {
                 size: 13.0,
@@ -1073,7 +1083,7 @@ impl Card for VolumeCard {
                 &ui::Row {
                     icon: None,
                     name: "Microphone",
-                    state: if choose { "" } else { &mic.description },
+                    state: if show_input { "" } else { &mic.description },
                     on: false,
                     right: 30.0 + 8.0 + val_w + 8.0,
                 },
@@ -1207,7 +1217,7 @@ impl Card for VolumeCard {
                         return true;
                     }
                     H_INPUT => {
-                        if !self.volume.as_ref().is_some_and(|v| v.sources.len() > 1) {
+                        if !self.volume.as_ref().is_some_and(Self::shows_input_choice) {
                             return false;
                         }
                         self.input_list.toggle();
@@ -1454,6 +1464,36 @@ mod tests {
             "scroll up: +5"
         );
         assert_eq!(c.volume.as_ref().unwrap().level, Some(30));
+        // Input selector stays reachable even when default source is a monitor (mic == None).
+        let mut monitor_card = VolumeCard::default();
+        let monitor_vol = VolumeData {
+            level: Some(50),
+            muted: false,
+            output: "Headphones".into(),
+            default_sink: "sink1".into(),
+            sinks: vec![],
+            mic: None,
+            sources: vec![DeviceInfo {
+                name: "mic.usb".into(),
+                description: "USB Mic".into(),
+                level: Some(80),
+                muted: false,
+            }],
+            apps: vec![],
+        };
+        monitor_card.apply("volume", &monitor_vol);
+        assert!(monitor_card.height(&cx, 320.0) > SLIDER_ROW + OUTPUT_ROW);
+        let mut out = Vec::new();
+        assert!(monitor_card.event(
+            &Event::Press {
+                hit: H_INPUT,
+                button: Button::Left,
+                at: (0.0, 0.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert!(monitor_card.input_list.open);
         let mut out = Vec::new();
         assert!(c.event(
             &Event::Press {

@@ -259,6 +259,7 @@ pub enum ManagerEffect {
     ClearPreview,
     SetTextClipboard(String),
     RequestTextPaste,
+    RequestFilePaste,
     SetFileClipboard {
         mode: ClipboardMode,
         paths: Vec<PathBuf>,
@@ -660,6 +661,7 @@ pub struct ManagerState {
     pub thumbs: ThumbCache,
 
     pub clipboard: Option<FileClipboard>,
+    pub has_external_file_clipboard: bool,
     pub undo: UndoStack,
     pub inline_bar: Option<InlineBar>,
     pub context_menu: Option<ContextMenuState>,
@@ -729,6 +731,7 @@ impl ManagerState {
             preview: PreviewContent::Empty,
             thumbs: ThumbCache::default(),
             clipboard: None,
+            has_external_file_clipboard: false,
             undo: UndoStack::new(),
             inline_bar: None,
             context_menu: None,
@@ -2619,7 +2622,9 @@ impl ManagerState {
         let pane = self.active_pane();
         let in_trash = pane.in_trash();
         let in_dir = matches!(pane.location, PaneLocation::Dir(_));
-        let has_paste = self.clipboard.as_ref().is_some_and(|c| !c.paths.is_empty()) && in_dir;
+        let has_paste = (self.clipboard.as_ref().is_some_and(|c| !c.paths.is_empty())
+            || self.has_external_file_clipboard)
+            && in_dir;
 
         let mut items = Vec::new();
         let mut target_paths = Vec::new();
@@ -2965,18 +2970,19 @@ impl ManagerState {
         }
         let fallback = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
         let mut fx = Vec::new();
-        let tab_idx = self.active_tab;
-        for pane_id in [PaneId::Left, PaneId::Right] {
-            let cur_dir = self.tabs[tab_idx]
-                .pane(pane_id)
-                .and_then(|p| match &p.location {
-                    PaneLocation::Dir(d) => Some(d.clone()),
-                    _ => None,
-                });
-            if let Some(dir) = cur_dir {
-                let on_removed = removed.iter().any(|m| dir == *m || dir.starts_with(m));
-                if on_removed && !dir.exists() {
-                    fx.extend(self.navigate_pane_to(tab_idx, pane_id, fallback.clone()));
+        for tab_idx in 0..self.tabs.len() {
+            for pane_id in [PaneId::Left, PaneId::Right] {
+                let cur_dir = self.tabs[tab_idx]
+                    .pane(pane_id)
+                    .and_then(|p| match &p.location {
+                        PaneLocation::Dir(d) => Some(d.clone()),
+                        _ => None,
+                    });
+                if let Some(dir) = cur_dir {
+                    let on_removed = removed.iter().any(|m| dir == *m || dir.starts_with(m));
+                    if on_removed {
+                        fx.extend(self.navigate_pane_to(tab_idx, pane_id, fallback.clone()));
+                    }
                 }
             }
         }
@@ -3121,7 +3127,13 @@ impl ManagerState {
             }
             ContextMenuAction::Copy => self.copy_or_cut_selected(ClipboardMode::Copy),
             ContextMenuAction::Cut => self.copy_or_cut_selected(ClipboardMode::Cut),
-            ContextMenuAction::Paste => self.paste_into_active(),
+            ContextMenuAction::Paste => {
+                if self.has_external_file_clipboard {
+                    vec![ManagerEffect::RequestFilePaste]
+                } else {
+                    self.paste_into_active()
+                }
+            }
             ContextMenuAction::Rename => {
                 self.start_rename();
                 Vec::new()

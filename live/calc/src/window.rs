@@ -249,6 +249,11 @@ impl App {
             |cr, lw, lh| ui::render(cr, look, state, lw, lh, hover_hit, focused),
         ) {
             self.layout = layout;
+            self.state.scroll = self.state.scroll.clamp(0.0, self.layout.max_scroll);
+            self.state.sidebar_scroll = self
+                .state
+                .sidebar_scroll
+                .clamp(0.0, self.layout.sidebar_max_scroll);
             if let Some((px, py)) = self.hover {
                 self.hover_hit = self.layout.at(px, py);
                 self.update_cursor();
@@ -876,10 +881,26 @@ impl PointerHandler for App {
                         vertical.absolute
                     };
                     if dy.abs() > 0.01 {
-                        let next = (self.state.scroll + dy).clamp(0.0, self.layout.max_scroll);
-                        if (next - self.state.scroll).abs() > 0.01 {
-                            self.state.scroll = next;
-                            self.dirty = true;
+                        let in_sidebar =
+                            self.layout.sidebar_rect.is_some_and(|(sx, sy, sw, sh)| {
+                                ev.position.0 >= sx
+                                    && ev.position.0 <= sx + sw
+                                    && ev.position.1 >= sy
+                                    && ev.position.1 <= sy + sh
+                            });
+                        if in_sidebar {
+                            let next = (self.state.sidebar_scroll + dy)
+                                .clamp(0.0, self.layout.sidebar_max_scroll);
+                            if (next - self.state.sidebar_scroll).abs() > 0.01 {
+                                self.state.sidebar_scroll = next;
+                                self.dirty = true;
+                            }
+                        } else {
+                            let next = (self.state.scroll + dy).clamp(0.0, self.layout.max_scroll);
+                            if (next - self.state.scroll).abs() > 0.01 {
+                                self.state.scroll = next;
+                                self.dirty = true;
+                            }
                         }
                     }
                 }

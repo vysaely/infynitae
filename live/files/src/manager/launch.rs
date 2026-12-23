@@ -235,9 +235,11 @@ pub fn spawn_open_file(path: PathBuf) -> Result<(), String> {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             if i + 1 < plan.len() {
-                // Run the first opener and fall through to fallback only if it fails immediately.
+                // Fall through only when the opener itself failed to spawn or reported no
+                // handler / missing binary (xdg-open exit 3/4, shell 126/127) — not when a
+                // real app ran and exited non-zero.
                 if let Ok(status) = proc.status() {
-                    if status.success() {
+                    if status.success() || !matches!(status.code(), Some(3 | 4 | 126 | 127)) {
                         return;
                     }
                 }
