@@ -774,6 +774,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "infynitae-calc"
+version = "0.1.0"
+dependencies = [
+ "cairo-rs",
+ "infynitae-ui",
+ "smithay-client-toolkit",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
 name = "infynitae-ctl"
 version = "0.1.0"
 
