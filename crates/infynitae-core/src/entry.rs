@@ -158,6 +158,19 @@ impl Core {
                     self.zoom_axis(proof, axis, out);
                     return Ok(());
                 }
+                if self.focus_follows_mouse
+                    && !self.focus.cycling()
+                    && let Some(under) = self.hovered_window()
+                {
+                    if self.focus.target() != Some(under) {
+                        out.extend(self.focus.set_focus_at(time_us, Some(under)));
+                        out.extend(self.reconcile_constraints());
+                    } else {
+                        self.focus.settle_hover_now();
+                    }
+                    self.hover_seen = Some(under);
+                    self.hover_travel = 0.0;
+                }
                 out.extend([
                     Effect::PointerAxis {
                         axis,
@@ -189,6 +202,19 @@ impl Core {
                 if pressed {
                     self.closed_windows.clear();
                     self.opening = None;
+                    // Any other non-modifier key while Super is held (e.g. Super+F or Super+Space
+                    // right after Super+Tab without releasing Super) commits the cycle first so a
+                    // later Tab starts fresh.
+                    if self.focus.cycling()
+                        && !self.is_capturing_key()
+                        && self.input.key_ownership.owner(key).is_none()
+                        && !mods_changed
+                        && !keys::is_modifier_key(key)
+                        && key != keys::KEY_TAB
+                        && key != keys::KEY_ESC
+                    {
+                        self.cycle_commit(authority::Authorized::mint(), out);
+                    }
                     // a press bound to fit or restore mutates a camera: its proof is minted here
                     let navigation = (!self.is_capturing_key()
                         && matches!(
@@ -456,6 +482,7 @@ impl Core {
             // what is under the pointer now is not a crossing: the camera moved, not the hand. Left
             // stale, the next 1 px nudge moved the focus to it (AUDIT_FOCUS_HOVER finding 5)
             self.hover_seen = self.hovered_window();
+            self.hover_travel = 0.0;
         }
         if on_it && !self.input.interaction.active() {
             out.extend(self.reconcile_constraints());

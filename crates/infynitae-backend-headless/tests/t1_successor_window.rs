@@ -52,8 +52,8 @@ fn an_apps_next_window_takes_the_place_of_the_one_that_closed() {
     r.ls.pump();
     r.frame();
 
-    // the login window, of another size: centred where the updater was
-    let (_, login) = open(&mut r, "L", "steam", (400, 200));
+    // the login window, of another size that still fits without touching W: centred where the updater was
+    let (_, login) = open(&mut r, "L", "steam", (300, 260));
     assert_eq!(
         centre(&r, login),
         place,
@@ -135,13 +135,34 @@ fn a_place_another_window_has_taken_since_is_not_covered() {
     );
 }
 
-/// Closes a window away from the cursor, gives the input, reopens: at the cursor, not the old place.
+/// Closes a window moved away from the default smart-placement spot, gives the input, and reopens:
+/// without input the successor keeps the closed window's spot; with a click or key press it clears
+/// the remembered spot and falls back to Smart Placement.
 fn reopened_after(input: impl FnOnce(&mut Rig)) -> ((i64, i64), (i64, i64)) {
+    use infynitae_core::stage::ElementRef;
+    use infynitae_core::{ShellCommand, ShellStream};
     let mut r = Rig::x8();
     r.ls.state
         .core_mut()
         .set_placement_policy(infynitae_core::PlacementPolicy::ClusterTiling);
     let (first, f) = open(&mut r, "A", "mousepad", (300, 200));
+    let instance = r.ls.state.core().stage().instance();
+    let _ =
+        r.ls.state
+            .core_mut()
+            .shell_command(
+                &mut r.ls.shell,
+                ShellCommand::MoveElement {
+                    element: ElementRef {
+                        instance,
+                        element: f,
+                    },
+                    to: (550.0, 200.0),
+                    stream: ShellStream::Atomic,
+                },
+            )
+            .unwrap();
+    r.frame();
     let place = centre(&r, f);
     r.ls.probe.destroy_toplevel(first);
     r.ls.pump();
@@ -161,19 +182,19 @@ fn moving_the_cursor_alone_keeps_the_place() {
 }
 
 #[test]
-fn a_click_before_reopening_opens_it_near_the_cursor() {
+fn a_click_before_reopening_uses_smart_placement() {
     let (place, at) = reopened_after(|r| {
         r.button(BTN_LEFT, true, none());
         r.button(BTN_LEFT, false, none());
     });
     assert!(
         (at.0 - place.0).abs() > 100 || (at.1 - place.1).abs() > 100,
-        "away from {place:?}, at the cursor: {at:?}"
+        "away from closed place {place:?}, using smart placement: {at:?}"
     );
 }
 
 #[test]
-fn a_key_press_before_reopening_opens_it_near_the_cursor() {
+fn a_key_press_before_reopening_uses_smart_placement() {
     let (place, at) = reopened_after(|r| {
         r.t += 1000;
         let key = infynitae_core::input::keys::KEY_LEFTMETA;
@@ -185,7 +206,7 @@ fn a_key_press_before_reopening_opens_it_near_the_cursor() {
     });
     assert!(
         (at.0 - place.0).abs() > 100 || (at.1 - place.1).abs() > 100,
-        "away from {place:?}, at the cursor: {at:?}"
+        "away from closed place {place:?}, using smart placement: {at:?}"
     );
 }
 

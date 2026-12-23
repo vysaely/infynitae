@@ -82,11 +82,16 @@ impl Core {
                     .any(|(_, owner)| *owner == Owner::Client);
                 if self.focus_follows_mouse
                     && !client_holds_button
+                    && !self.focus.cycling()
                     && let PointerState::Located {
                         output: cur_o,
                         p: cur_p,
                     } = self.pointer
                 {
+                    /// Deliberate pointer travel (logical px) inside an already-hovered unfocused
+                    /// window before reclaiming focus (ignores 1 px nudges after Super+Tab or a
+                    /// camera pan while ensuring moving the mouse inside a hovered app focuses it).
+                    const HOVER_RECLAIM_PX: f64 = 16.0;
                     // Single pass: route once for both hover-focus and motion delivery.
                     if let Some((target, location, under, over_above_layer)) =
                         self.route_point_with_element(cur_o, cur_p)
@@ -95,8 +100,10 @@ impl Core {
                         // counts as a crossing again (finding 2)
                         if over_above_layer {
                             self.hover_seen = None;
+                            self.hover_travel = 0.0;
                         } else if under != self.hover_seen {
                             self.hover_seen = under;
+                            self.hover_travel = 0.0;
                             let focus_target = self.focus.target();
                             // a clicked panel holding the keyboard gives it back when the pointer
                             // crosses into a window, also the one focused before it (finding 2)
@@ -114,6 +121,15 @@ impl Core {
                                 // starts now, as after any focus change (finding 4)
                                 out.extend(self.reconcile_constraints());
                             }
+                        } else if under.is_some() && under != self.focus.target() {
+                            self.hover_travel += delta.0.hypot(delta.1);
+                            if self.hover_travel >= HOVER_RECLAIM_PX {
+                                self.hover_travel = 0.0;
+                                out.extend(self.focus.hover_focus(under, time_us));
+                                out.extend(self.reconcile_constraints());
+                            }
+                        } else {
+                            self.hover_travel = 0.0;
                         }
                         out.extend([
                             Effect::PointerMotion {
@@ -869,6 +885,7 @@ impl Core {
         }
         // a pan or a move put other windows under the pointer: no crossing either (finding 5)
         self.hover_seen = self.hovered_window();
+        self.hover_travel = 0.0;
         let mut fx = Vec::new();
         if resized {
             self.end_resize(&mut fx);
@@ -2385,5 +2402,83 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.take_desktop_menu(), None);
+    }
+
+    /// Deliberate pointer movement (>= 16 px) inside an unfocused hovered window reclaims focus
+    /// (e.g. after a camera pan or a window opening elsewhere), while a 1 px nudge still does not.
+    #[test]
+    fn deliberate_motion_inside_hovered_window_reclaims_focus() {
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        c.set_focus_follows_mouse(true);
+        let ws = map_windows(&mut c, a, 2);
+        let mut fx = Vec::new();
+        c.place_by_user(
+            ws[0],
+            crate::geom::CanvasPoint { x: -200, y: -150 },
+            &mut fx,
+        )
+        .unwrap();
+        c.place_by_user(ws[1], crate::geom::CanvasPoint { x: 400, y: -150 }, &mut fx)
+            .unwrap();
+        c.render_list(a).unwrap();
+
+        // Pointer sits on ws[0] (already hover_seen), while ws[1] holds keyboard focus.
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (960.0, 540.0),
+        };
+        c.hover_seen = Some(ws[0]);
+        c.set_focus(&mut i, Some(ws[1])).unwrap();
+
+        // A 1 px nudge stays on ws[1].
+        mouse_move(&mut c, &mut i, (1.0, 0.0));
+        assert_eq!(c.focus().target(), Some(ws[1]));
+
+        // Deliberate movement inside ws[0] (>= 16 px) focuses ws[0].
+        mouse_move(&mut c, &mut i, (20.0, 0.0));
+        assert_eq!(c.focus().target(), Some(ws[0]));
+    }
+
+    /// Scrolling over an unfocused hovered window in focus-follows-mouse mode focuses and settles
+    /// it immediately.
+    #[test]
+    fn scrolling_over_hovered_window_focuses_it() {
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        c.set_focus_follows_mouse(true);
+        let ws = map_windows(&mut c, a, 2);
+        let mut fx = Vec::new();
+        c.place_by_user(
+            ws[0],
+            crate::geom::CanvasPoint { x: -200, y: -150 },
+            &mut fx,
+        )
+        .unwrap();
+        c.place_by_user(ws[1], crate::geom::CanvasPoint { x: 400, y: -150 }, &mut fx)
+            .unwrap();
+        c.render_list(a).unwrap();
+
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (960.0, 540.0),
+        };
+        c.hover_seen = Some(ws[0]);
+        c.set_focus(&mut i, Some(ws[1])).unwrap();
+
+        c.physical_input_vec(
+            &mut i,
+            crate::PhysicalEvent::PointerAxis {
+                axis: crate::input::Axis {
+                    amount: (0.0, 15.0),
+                    v120: (0, 120),
+                    source: crate::input::AxisSource::Wheel,
+                },
+                time_us: 10_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(c.focus().target(), Some(ws[0]));
+        assert_eq!(c.focus().history().first(), Some(&ws[0]));
     }
 }

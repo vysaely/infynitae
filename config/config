@@ -126,8 +126,8 @@ FOCUS_CYCLE_NAVIGATE="true"
 PLACEMENT_POLICY="cluster"
     # Where a new window goes
     # default: cluster
-    #   cluster    beside the windows nearest the pointer, on screen; the first one in the
-    #              middle of the view
+    #   cluster    beside the focused window or the cluster nearest the screen centre; the first
+    #              one in the middle of the view (never follows the mouse pointer)
     #    center    the middle of the view
     #    origin    the canvas origin
 
@@ -135,7 +135,7 @@ CLUSTER_SORT="off"
     # Where a new window of an app opens; nothing moves the windows already open. Windows near
     # each other (a cluster) are sorted only by hand: Super+Shift+G or BIND_CLUSTER_LAYOUT (pulled
     # together around the window nearest the cluster's middle) or BIND_CLUSTER_BY_APP (by app)
-    # default: off   (beside the windows nearest the pointer, by PLACEMENT_POLICY)
+    # default: off   (beside the focused window or screen centre, by PLACEMENT_POLICY)
     #   app         a new window opens beside its app's window in view instead of at the pointer
 
 KEEP_ON_TOP="Picture-in-Picture, Picture in picture"

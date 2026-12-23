@@ -82,7 +82,9 @@ impl Core {
             self.apply_key_action(action, navigation, out);
             out.push(Effect::KeyboardIntercept { key });
         } else {
-            // Client-owned press: forwarded
+            // Client-owned press: forwarded; typing into a hover-focused window counts as using it
+            // immediately so singular Super+Tab remembers it without waiting 300 ms.
+            self.focus.settle_hover_now();
             self.input.key_ownership.press(key, Owner::Client);
             out.push(Effect::KeyboardForward {
                 key,
@@ -164,6 +166,7 @@ impl Core {
                     self.recenter(p, action == KeyAction::RecenterKeepZoom, false, out);
                     // what is under the pointer now is not a crossing: the camera moved, not the hand
                     self.hover_seen = self.hovered_window();
+                    self.hover_travel = 0.0;
                 }
                 return;
             }

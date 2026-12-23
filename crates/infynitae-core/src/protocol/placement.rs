@@ -353,8 +353,12 @@ impl Core {
             return Some(center_anchor);
         }
 
-        // PlacementPolicy::ClusterTiling (owner, 2026-11-22)
+        // PlacementPolicy::ClusterTiling — Smart Placement (no spawn-on-pointer):
+        // empty view → middle of usable view; otherwise beside the focused window (or cluster
+        // nearest the middle of the view), filling toward the open screen centre (or to the right
+        // when already centred), never overlapping or moving existing windows.
         let (view, pointer) = self.placement_view()?;
+        let _ = pointer;
         let size = (
             i64::from(tree.geometry.size.w),
             i64::from(tree.geometry.size.h),
@@ -388,16 +392,51 @@ impl Core {
         }
         // no window in this view: the middle of the usable view, wherever the pointer rests
         // (owner, 2026-11-22: "in the middle of the viewport if it's the first in that viewport")
-        let Some(cluster) = self.anchor_cluster(id, view, pointer.unwrap_or(middle)) else {
+        let Some(cluster) = self.anchor_cluster(id, view, middle) else {
             let (x, y) = centred_at(middle);
             return Some(CanvasPoint { x, y });
         };
-        // beside that cluster, on its side nearest the pointer: the nearest free spot touching
-        // it, one wholly on screen first, else beyond the view, still touching it. Only free
-        // Canvas is taken: no other window moves (owner, 2026-11-22)
-        let target = centred_at(pointer.unwrap_or(middle));
-        let (x, y) = self
-            .free_spot_beside(&cluster, &existing, size, target)
+        // Smart target: pull toward the open middle of the view when the anchor is off-centre,
+        // or to the right (clean reading order) when the anchor already sits at the middle.
+        let smart_target = |rect: (i64, i64, i64, i64)| -> (i64, i64) {
+            let rc = ((rect.0 + rect.2) / 2, (rect.1 + rect.3) / 2);
+            if (rc.0 - middle.0).abs() > 32 || (rc.1 - middle.1).abs() > 32 {
+                centred_at(middle)
+            } else {
+                (rect.2.saturating_add(GAP), rect.1)
+            }
+        };
+        let focused_rect = self.focus.target().and_then(|f| {
+            if f == id
+                || self.stage.is_above(f)
+                || self.stage.is_minimized(f)
+                || self.fullscreen_of(f).is_some()
+            {
+                return None;
+            }
+            let (a, t) = (self.stage.anchor(f)?, self.stage.tree(f)?);
+            let (w, h) = (i64::from(t.geometry.size.w), i64::from(t.geometry.size.h));
+            if w <= 0 || h <= 0 {
+                return None;
+            }
+            let r = (a.x, a.y, a.x.saturating_add(w), a.y.saturating_add(h));
+            (r.0 < view.2 && r.2 > view.0 && r.1 < view.3 && r.3 > view.1).then_some(r)
+        });
+        let cluster_box = cluster
+            .iter()
+            .copied()
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+        let target = focused_rect
+            .or(cluster_box)
+            .map(smart_target)
+            .unwrap_or_else(|| centred_at(middle));
+        let in_view = self.wholly_in_view(size);
+        let beside_focused = focused_rect.and_then(|fr| {
+            self.free_spot_beside(&[fr], &existing, size, target)
+                .filter(|&(x, y)| in_view(x, y))
+        });
+        let (x, y) = beside_focused
+            .or_else(|| self.free_spot_beside(&cluster, &existing, size, target))
             .or_else(|| self.free_spot_near(&existing, size, target))
             .unwrap_or_else(|| beside_all(&existing, target));
         Some(CanvasPoint { x, y })
@@ -432,6 +471,7 @@ impl Core {
     /// until then the keys went to the window it hid.
     pub(super) fn focus_opener(&mut self, id: ElementId) -> Vec<Effect> {
         let mut fx = self.focus.set_focus_at(self.input.clock.now_us(), Some(id));
+        self.hover_travel = 0.0;
         fx.extend(self.reconcile_constraints());
         fx
     }
@@ -1716,28 +1756,80 @@ mod tests {
             }
         }
 
-        /// The cluster nearest the pointer gets the window, on its side nearest the pointer.
-        /// Before, a window opened centred on the pointer when that spot was free, touching no
-        /// window (between the two clusters here).
+        /// Smart Placement ignores the pointer position on screen: without a focused window, it
+        /// picks the cluster nearest the middle of the view and opens on its side facing the open
+        /// centre, regardless of where the pointer sits.
         #[test]
-        fn a_new_window_opens_beside_the_cluster_nearest_the_pointer() {
-            let Desk { mut c, .. } = desk(1.0, (0, 0));
-            put(&mut c, 1, 400, 300, (-900, -400));
-            put(&mut c, 2, 400, 300, (-900, -88));
-            let right = put(&mut c, 3, 400, 300, (500, -150));
-            let r = (500, -150, 900, 150);
-            // right of the middle, nearer the right window, left of it
-            pointer_at(&mut c, (1100.0, 560.0));
-            let (_, b) = open(&mut c, 4, 300, 200);
-            assert!(touching(b, r), "B {b:?} touches the right window {r:?}");
+        fn a_new_window_ignores_pointer_and_opens_beside_cluster_nearest_middle() {
+            let mut results = Vec::new();
+            for p in [(100.0, 100.0), (1850.0, 950.0), (1100.0, 560.0)] {
+                let Desk { mut c, .. } = desk(1.0, (0, 0));
+                put(&mut c, 1, 400, 300, (-900, -400));
+                put(&mut c, 2, 400, 300, (-900, -88));
+                let right = put(&mut c, 3, 400, 300, (350, -150));
+                let r = (350, -150, 750, 150); // closer to middle (0,0) than left cluster (-500)
+                pointer_at(&mut c, p);
+                let (_, b) = open(&mut c, 4, 300, 200);
+                assert!(
+                    touching(b, r),
+                    "B {b:?} touches the nearer-to-middle window {r:?}"
+                );
+                assert!(
+                    b.2 <= r.0,
+                    "B {b:?} opens on the side facing the open screen centre"
+                );
+                assert!(wholly_on(on_screen(&c, b), 1920.0));
+                assert_eq!(
+                    c.stage().anchor(right),
+                    Some(CanvasPoint { x: 350, y: -150 })
+                );
+                results.push(b);
+            }
             assert!(
-                b.2 <= r.0,
-                "B {b:?} on the right window's side facing the pointer"
+                results.windows(2).all(|w| w[0] == w[1]),
+                "pointer position must not change where a new window spawns: {results:?}"
             );
-            assert!(wholly_on(on_screen(&c, b), 1920.0));
-            assert_eq!(
-                c.stage().anchor(right),
-                Some(CanvasPoint { x: 500, y: -150 })
+        }
+
+        /// Smart Placement combines focused-window affinity with screen-centre balance:
+        /// - focused window on the left → opens on its right (toward open middle)
+        /// - focused window on the right → opens on its left (toward open middle)
+        /// - focused window centred → opens to its right (reading order)
+        ///
+        /// All completely independent of where the pointer rests.
+        #[test]
+        fn smart_spawn_ignores_pointer_and_fills_open_side_of_focused_window() {
+            // Left-side focused window: opens to its right even with pointer at far left.
+            let Desk { mut c, mut i } = desk(1.0, (0, 0));
+            let left = put(&mut c, 1, 400, 300, (-700, -150));
+            c.set_focus(&mut i, Some(left)).unwrap();
+            pointer_at(&mut c, (10.0, 10.0));
+            let (_, b) = open(&mut c, 2, 400, 300);
+            assert!(
+                b.0 >= -300,
+                "left focused window should spawn new window to its right toward centre: {b:?}"
+            );
+
+            // Right-side focused window: opens to its left even with pointer at far right.
+            let Desk { mut c, mut i } = desk(1.0, (0, 0));
+            let right = put(&mut c, 1, 400, 300, (300, -150));
+            c.set_focus(&mut i, Some(right)).unwrap();
+            pointer_at(&mut c, (1910.0, 1070.0));
+            let (_, b) = open(&mut c, 2, 400, 300);
+            assert!(
+                b.2 <= 300,
+                "right focused window should spawn new window to its left toward centre: {b:?}"
+            );
+
+            // Centred focused window: opens to its right (reading order) even with pointer at far left.
+            let Desk { mut c, mut i } = desk(1.0, (0, 0));
+            let mid = put(&mut c, 1, 400, 300, (-200, -150));
+            c.set_focus(&mut i, Some(mid)).unwrap();
+            pointer_at(&mut c, (10.0, 540.0));
+            let (_, b) = open(&mut c, 2, 400, 300);
+            assert!(
+                b.0 >= 200,
+                "centred focused window should spawn new window to its right: {b:?}"
             );
         }
 
@@ -1805,7 +1897,7 @@ mod tests {
             }
             assert!(
                 rects[1].0 > rects[0].2,
-                "the second on the side nearest the pointer"
+                "the second opens to the right of the centred first window"
             );
         }
 
