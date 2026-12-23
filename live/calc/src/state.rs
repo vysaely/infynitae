@@ -37,6 +37,7 @@ pub struct State {
     pub cursor: usize,
     pub anchor: Option<usize>,
     pub scroll: f64,
+    pub sidebar_scroll: f64,
     pub sidebar_open: bool,
     /// Inline page rename buffer: `Some((page_idx, draft_title))`.
     pub renaming: Option<(usize, String)>,
@@ -60,6 +61,7 @@ impl State {
             cursor,
             anchor: None,
             scroll: 0.0,
+            sidebar_scroll: 0.0,
             sidebar_open: true,
             renaming: None,
             toast: None,
@@ -531,9 +533,10 @@ impl State {
     }
 
     pub fn ensure_cursor_visible(&mut self, row_h: f64, view_h: f64) {
+        let pad_y = 10.0;
         let (line, _) = self.line_col(self.cursor);
         let top = line as f64 * row_h;
-        let bot = top + row_h;
+        let bot = pad_y * 2.0 + (line + 1) as f64 * row_h;
         if top < self.scroll {
             self.scroll = top;
         } else if bot > self.scroll + view_h {

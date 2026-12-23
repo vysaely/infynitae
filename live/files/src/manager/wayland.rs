@@ -809,6 +809,9 @@ impl ManagerApp {
                 ManagerEffect::RequestTextPaste => {
                     self.request_text_paste();
                 }
+                ManagerEffect::RequestFilePaste => {
+                    self.request_file_paste_or_local();
+                }
                 ManagerEffect::SetFileClipboard { mode, paths } => {
                     self.set_file_clipboard(mode, paths);
                 }
@@ -1006,8 +1009,24 @@ impl ManagerApp {
         });
     }
 
+    fn has_external_file_offer(&self) -> bool {
+        let Some(dd) = &self.data_device else {
+            return false;
+        };
+        let Some(offer) = dd.data().selection_offer() else {
+            return false;
+        };
+        offer.with_mime_types(|mimes| {
+            mimes
+                .iter()
+                .any(|m| m == "x-special/gnome-copied-files" || m == "text/uri-list")
+        })
+    }
+
     fn request_file_paste_or_local(&mut self) {
-        if self.copy_source.is_some() {
+        if self.copy_source.is_some()
+            && matches!(self.clipboard_payload, ClipboardPayload::Files { .. })
+        {
             let fx = self.state.paste_into_active();
             self.apply_effects(fx);
             self.dirty = true;
@@ -1313,9 +1332,13 @@ impl ManagerApp {
             .cloned();
         let effects = match hit.map(|h| h.action) {
             Some(ManagerHit::FileRow(pane, vi)) => {
+                self.state.has_external_file_clipboard = self.has_external_file_offer();
                 self.state.open_context_menu(pane, Some(vi), pos)
             }
-            Some(ManagerHit::PaneBackground(pane)) => self.state.open_context_menu(pane, None, pos),
+            Some(ManagerHit::PaneBackground(pane)) => {
+                self.state.has_external_file_clipboard = self.has_external_file_offer();
+                self.state.open_context_menu(pane, None, pos)
+            }
             Some(ManagerHit::Place(target)) => {
                 self.state.open_place_context_menu(target, pos);
                 Vec::new()

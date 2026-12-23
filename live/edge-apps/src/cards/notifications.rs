@@ -40,7 +40,8 @@ impl Provider for Notifications {
         KINDS
     }
     fn card(&self, kind: &str, argument: Option<&str>) -> Option<Box<dyn Card>> {
-        (kind == "list" && argument.is_none()).then(|| Box::new(ListCard) as Box<dyn Card>)
+        (kind == "list" && argument.is_none())
+            .then(|| Box::new(ListCard::default()) as Box<dyn Card>)
     }
     fn source(&self, _: &str) -> Option<Box<dyn Source>> {
         None
@@ -139,7 +140,21 @@ fn draw_x(cr: &Context, cx: &Cx, r: Rect, lit: bool) {
     let _ = cr.stroke();
 }
 
-pub struct ListCard;
+#[derive(Default)]
+pub struct ListCard {
+    last_text_w: std::cell::Cell<f64>,
+}
+
+impl ListCard {
+    fn text_w(&self) -> f64 {
+        let w = self.last_text_w.get();
+        if w > 0.0 {
+            w
+        } else {
+            DEFAULT_TEXT_W
+        }
+    }
+}
 
 impl Card for ListCard {
     fn apply(&mut self, _: &str, _: &dyn Any) -> bool {
@@ -159,12 +174,13 @@ impl Card for ListCard {
     }
 
     fn title(&self, cx: &Cx) -> Option<String> {
-        let more = cx.notes.len().saturating_sub(shown(cx, DEFAULT_TEXT_W));
+        let more = cx.notes.len().saturating_sub(shown(cx, self.text_w()));
         (more > 0).then(|| format!("Notifications \u{b7} {} more", more))
     }
 
     fn height(&self, cx: &Cx, width: f64) -> f64 {
         let text_w = (width - 16.0).max(1.0);
+        self.last_text_w.set(text_w);
         let n = shown(cx, text_w);
         if n == 0 {
             return 0.0;
@@ -175,6 +191,7 @@ impl Card for ListCard {
     fn draw(&self, cr: &Context, cx: &Cx, body: Rect, hits: &mut Hits) {
         // the body keeps 8 px each side for the lights; the text lines up with the header's
         let (x, mut y, w) = (body.0 + 8.0, body.1, body.2 - 16.0);
+        self.last_text_w.set(w.max(1.0));
         let th = cx.theme;
         let notes = cx.notes;
         for i in 0..shown(cx, w) {
@@ -282,7 +299,7 @@ impl Card for ListCard {
     }
 
     fn event(&mut self, ev: &Event, cx: &Cx, out: &mut Vec<Action>) -> bool {
-        let n = shown(cx, DEFAULT_TEXT_W);
+        let n = shown(cx, self.text_w());
         match ev {
             Event::Press {
                 hit,
@@ -354,14 +371,15 @@ mod tests {
     fn hidden_with_none_and_ready_with_some() {
         let th = Theme::from_config(&crate::config::Config::from_text(""));
         let cx = test_cx(&th);
-        assert_eq!(ListCard.status(&cx), Status::Hidden);
-        assert_eq!(ListCard.height(&cx, 300.0), 0.0);
+        let card = ListCard::default();
+        assert_eq!(card.status(&cx), Status::Hidden);
+        assert_eq!(card.height(&cx, 300.0), 0.0);
         let notes = [note(1, "Firefox", "")];
         let cx = Cx {
             notes: &notes,
             ..test_cx(&th)
         };
-        assert_eq!(ListCard.status(&cx), Status::Ready);
+        assert_eq!(card.status(&cx), Status::Ready);
     }
 
     #[test]
@@ -392,17 +410,18 @@ mod tests {
             ..test_cx(&th)
         };
         let mut out = Vec::new();
-        assert!(ListCard.event(&press(H_NOTE + 1), &cx, &mut out));
+        let mut card = ListCard::default();
+        assert!(card.event(&press(H_NOTE + 1), &cx, &mut out));
         assert_eq!(out, vec![Action::Invoke(5, "default".into())]);
         out.clear();
-        assert!(ListCard.event(&press(H_X), &cx, &mut out));
+        assert!(card.event(&press(H_X), &cx, &mut out));
         assert_eq!(out, vec![Action::Dismiss(7)]);
         out.clear();
-        assert!(ListCard.event(&press(H_CLEAR), &cx, &mut out));
+        assert!(card.event(&press(H_CLEAR), &cx, &mut out));
         assert_eq!(out, vec![Action::Dismiss(7), Action::Dismiss(5)]);
         out.clear();
         // a hit past the shown ones does nothing
-        assert!(!ListCard.event(&press(H_NOTE + 2), &cx, &mut out));
+        assert!(!card.event(&press(H_NOTE + 2), &cx, &mut out));
         assert!(out.is_empty());
     }
 
@@ -414,9 +433,10 @@ mod tests {
             notes: &notes,
             ..test_cx(&th)
         };
+        let card = ListCard::default();
         assert_eq!(shown(&cx, DEFAULT_TEXT_W), 4);
         assert_eq!(
-            ListCard.title(&cx).as_deref(),
+            card.title(&cx).as_deref(),
             Some("Notifications \u{b7} 2 more")
         );
         let cx = Cx {
@@ -425,8 +445,8 @@ mod tests {
             ..test_cx(&th)
         };
         assert_eq!(shown(&cx, DEFAULT_TEXT_W), 6);
-        assert_eq!(ListCard.title(&cx), None);
-        assert_eq!(ListCard.height(&cx, 300.0), 6.0 * 36.0 + 5.0 * GAP + FOOT_H);
+        assert_eq!(card.title(&cx), None);
+        assert_eq!(card.height(&cx, 300.0), 6.0 * 36.0 + 5.0 * GAP + FOOT_H);
     }
 
     #[test]
@@ -440,7 +460,8 @@ mod tests {
         let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 300).unwrap();
         let cr = Context::new(&surf).unwrap();
         let mut hits = Hits::new(None, None);
-        ListCard.draw(&cr, &cx, (10.0, 10.0, 320.0, 200.0), &mut hits);
+        let card = ListCard::default();
+        card.draw(&cr, &cx, (10.0, 10.0, 320.0, 200.0), &mut hits);
         let ids: Vec<u32> = hits.list.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, vec![H_NOTE, H_X, H_NOTE + 1, H_X + 1, H_CLEAR]);
     }

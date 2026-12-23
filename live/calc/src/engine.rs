@@ -360,7 +360,11 @@ impl<'a> Parser<'a> {
     fn eat_word_ci(&mut self, word: &str) -> bool {
         self.skip_ws();
         let rest = &self.src[self.pos..];
-        if rest.len() >= word.len() && rest[..word.len()].eq_ignore_ascii_case(word) {
+        if rest
+            .as_bytes()
+            .get(..word.len())
+            .is_some_and(|b| b.eq_ignore_ascii_case(word.as_bytes()))
+        {
             let after = &rest[word.len()..];
             if after
                 .chars()
@@ -478,7 +482,11 @@ impl<'a> Parser<'a> {
         if ch.is_alphabetic() || ch == '_' {
             // Do not treat keyword `of` as implicit multiplication.
             let rest = &self.src[self.pos..];
-            if rest.len() >= 2 && rest[..2].eq_ignore_ascii_case("of") {
+            if rest
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"of"))
+            {
                 let after = &rest[2..];
                 if after
                     .chars()
@@ -932,7 +940,12 @@ fn call_function(name: &str, args: &[f64]) -> Result<f64, String> {
         }
         "clamp" => {
             expect_arity(name, args, 3)?;
-            args[0].clamp(args[1], args[2])
+            let (x, lo, hi) = (args[0], args[1], args[2]);
+            if !lo.is_finite() || !hi.is_finite() {
+                return Err("clamp bounds must be finite".into());
+            }
+            let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+            x.clamp(lo, hi)
         }
         "sum" => args.iter().sum(),
         "avg" | "mean" => {
@@ -1116,5 +1129,22 @@ sum
         );
         assert!(matches!(&sheet.lines[5], LineEval::Value { raw_copy, .. } if raw_copy == "7"));
         assert!(matches!(&sheet.lines[6], LineEval::Value { raw_copy, .. } if raw_copy == "10"));
+    }
+
+    #[test]
+    fn non_ascii_input_and_reversed_clamp_never_panic() {
+        let sheet = evaluate_sheet(
+            "\
+10% привет
+2привет
+clamp(5, 10, 1)
+clamp(15, 10, 1)
+clamp(5, 1e308 * 2, 1)
+",
+        );
+        // Must never panic on multi-byte UTF-8 after `%` or numbers, or inverted/infinite clamp bounds.
+        assert!(matches!(&sheet.lines[2], LineEval::Value { raw_copy, .. } if raw_copy == "5"));
+        assert!(matches!(&sheet.lines[3], LineEval::Value { raw_copy, .. } if raw_copy == "10"));
+        assert!(matches!(&sheet.lines[4], LineEval::Error(_)));
     }
 }

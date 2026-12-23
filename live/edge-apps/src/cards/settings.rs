@@ -761,7 +761,8 @@ impl BluetoothCard {
         })
     }
     fn rows(&self) -> usize {
-        self.shown().len() + 1
+        let powered = self.data.as_ref().is_some_and(|d| d.powered);
+        self.shown().len() + usize::from(powered)
     }
 }
 
@@ -782,12 +783,17 @@ impl Card for BluetoothCard {
         }
     }
     fn height(&self, cx: &Cx, _: f64) -> f64 {
+        let rows = self.rows();
         ui::ROW_H
             + self.error.height()
             + if cx.size == Size::M {
-                self.rows() as f64 * ui::LIST_ROW_H + 8.0
+                if rows > 0 {
+                    rows as f64 * ui::LIST_ROW_H + 8.0
+                } else {
+                    0.0
+                }
             } else {
-                self.list.height(self.rows())
+                self.list.height(rows)
             }
     }
     fn draw(&self, cr: &Context, cx: &Cx, body: Rect, hits: &mut Hits) {
@@ -857,7 +863,7 @@ impl Card for BluetoothCard {
         if let (Some(er), Some(msg)) = (err_r, &self.error.message) {
             ui::error_line(cr, cx, er, msg);
         }
-        if list_r.3 > 1.0 {
+        if list_r.3 > 1.0 && self.rows() > 0 {
             cr.save().ok();
             cr.rectangle(list_r.0, list_r.1, list_r.2, list_r.3);
             cr.clip();
@@ -884,22 +890,24 @@ impl Card for BluetoothCard {
                 );
                 y += ui::LIST_ROW_H;
             }
-            let find = if self.scanning {
-                "Looking for devices nearby"
-            } else {
-                "Find new devices"
-            };
-            ui::list_row(
-                cr,
-                cx,
-                hits,
-                H_FIND,
-                (list_r.0, y, list_r.2, ui::LIST_ROW_H),
-                find,
-                "",
-                false,
-                None,
-            );
+            if d.powered {
+                let find = if self.scanning {
+                    "Looking for devices nearby"
+                } else {
+                    "Find new devices"
+                };
+                ui::list_row(
+                    cr,
+                    cx,
+                    hits,
+                    H_FIND,
+                    (list_r.0, y, list_r.2, ui::LIST_ROW_H),
+                    find,
+                    "",
+                    false,
+                    None,
+                );
+            }
             cr.restore().ok();
         }
     }

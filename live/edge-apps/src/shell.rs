@@ -2077,32 +2077,38 @@ impl Shell {
 
     /// What is drawn on a `w x h` screen: the question's card while it asks, the window menu,
     /// the shortcut help overlay, else the open panel's box, or a closing panel's box.
+    /// Unions with any open text context menu so its pop-up is never clipped or left with ghosts.
     pub fn shown_box(&self, w: f64, h: f64) -> Option<Rect> {
-        if self.ask.ask.on {
-            return Some(self.ask.ask.geometry(w, h));
-        }
-        if let Some(r) = self.window_menu_rect(w, h) {
-            return Some(r);
-        }
-        if let Some(r) = self.desktop_menu_rect(w, h) {
-            return Some(r);
-        }
-        if self.shortcuts.open {
-            return Some(crate::shortcuts::rect(
+        let base = if self.ask.ask.on {
+            Some(self.ask.ask.geometry(w, h))
+        } else if let Some(r) = self.window_menu_rect(w, h) {
+            Some(r)
+        } else if let Some(r) = self.desktop_menu_rect(w, h) {
+            Some(r)
+        } else if self.shortcuts.open {
+            Some(crate::shortcuts::rect(
                 w,
                 h,
                 &self.cfg.keys,
                 &self.shortcuts.query,
-            ));
+            ))
+        } else if let Some(idx) = self.open {
+            Some(self.layout_local(idx, w, h).0)
+        } else {
+            let c = self.closing.as_ref()?;
+            let ps = c.transient.as_ref().or_else(|| self.panels.get(c.idx))?;
+            Some(draw::with_font(&self.theme.font, || {
+                self.layout_panel_local(ps, w, h).0
+            }))
+        }?;
+        if let Some(mr) = self.text_menu_rect(w, h) {
+            let x0 = base.0.min(mr.0);
+            let y0 = base.1.min(mr.1);
+            let x1 = (base.0 + base.2).max(mr.0 + mr.2);
+            let y1 = (base.1 + base.3).max(mr.1 + mr.3);
+            return Some((x0, y0, x1 - x0, y1 - y0));
         }
-        if let Some(idx) = self.open {
-            return Some(self.layout_local(idx, w, h).0);
-        }
-        let c = self.closing.as_ref()?;
-        let ps = c.transient.as_ref().or_else(|| self.panels.get(c.idx))?;
-        Some(draw::with_font(&self.theme.font, || {
-            self.layout_panel_local(ps, w, h).0
-        }))
+        Some(base)
     }
 
     /// A request in the ask file (SIGRTMIN+3), or a cancel: loaded, queued after one already
