@@ -406,6 +406,9 @@ pub const RELIEF_FPS: u32 = 60;
 /// A camera's centre and the bits of its zoom, to tell whether it has moved.
 pub(crate) type CameraView = (Option<geom::CanvasPos>, Option<u64>);
 
+/// A neighbour displaced by Smart Placement: `(element, original_anchor, pushed_anchor)`.
+pub(crate) type PushedNeighbour = (stage::ElementId, geom::CanvasPoint, geom::CanvasPoint);
+
 pub struct Core {
     id: u64,
     stage: stage::Stage,
@@ -568,6 +571,9 @@ pub struct Core {
     /// Where each maximized window was put (by Super+Enter or a refit): one found elsewhere when
     /// it is restored was moved by the user, and is restored where it is now.
     pub(crate) maximized_at: Vec<(stage::ElementId, geom::CanvasPoint)>,
+    /// Neighbours gently parted aside by Smart Placement on maximize `(maximizer, pushed)`,
+    /// pulled back on unmaximize unless the user moved them or another window took their spot.
+    pub(crate) pushed_by_maximize: Vec<(stage::ElementId, Vec<PushedNeighbour>)>,
     pub(crate) overview_at: Vec<(output::OutputId, CameraView)>,
     /// Whether Super+Middle pan or camera navigation moves out of fullscreen presentation.
     pub fullscreen_pan: bool,
@@ -696,6 +702,7 @@ impl Core {
                 presentation_suppressed: Vec::new(),
                 overview_at: Vec::new(),
                 maximized_at: Vec::new(),
+                pushed_by_maximize: Vec::new(),
                 left_fullscreen: Vec::new(),
                 opening: None,
                 fullscreen_pan: false,

@@ -287,6 +287,7 @@ impl Core {
         self.returning.retain(|e| *e != id);
         self.maximized.retain(|(e, _)| *e != id);
         self.maximized_at.retain(|(e, _)| *e != id);
+        self.pushed_by_maximize.retain(|(e, _)| *e != id);
         self.left_fullscreen.retain(|e| *e != id);
         self.stage.set_saved_floating(id, None);
         self.premap_fullscreen.retain(|(e, _)| *e != id);
@@ -455,6 +456,7 @@ impl Core {
     pub(crate) fn set_maximized(&mut self, id: ElementId, output: Option<OutputId>) {
         self.maximized.retain(|(e, _)| *e != id);
         self.maximized_at.retain(|(e, _)| *e != id);
+        self.pushed_by_maximize.retain(|(e, _)| *e != id);
         if let Some(o) = output {
             self.maximized.push((id, o));
         }
