@@ -307,7 +307,19 @@ pub struct ProcReader {
     seen: Vec<(u64, u64)>,
     /// the clients of the process being read
     mine: Vec<(u64, u64)>,
+    /// last seen `(pid, start, comm_hash)` per process, to detect `execve()` without reallocating
+    comms: Vec<(u32, u64, u64)>,
+    spare_comms: Vec<(u32, u64, u64)>,
     kfd: Kfd,
+}
+
+fn comm_hash(comm: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in comm.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 impl ProcReader {
@@ -326,6 +338,8 @@ impl ProcReader {
             buf: String::new(),
             seen: Vec::new(),
             mine: Vec::new(),
+            comms: Vec::new(),
+            spare_comms: Vec::new(),
             kfd: Kfd::new(kfd_dir),
         }
     }
@@ -374,9 +388,14 @@ impl ProcReader {
         let mut stats = std::mem::take(&mut self.spare_stats);
         stats.clear();
         let mut kept = old_stats.drain(..).peekable();
+        let mut old_comms = std::mem::take(&mut self.comms);
+        let mut comms = std::mem::take(&mut self.spare_comms);
+        comms.clear();
+        let mut comm_iter = old_comms.drain(..).peekable();
         for &pid in &pids {
             while old_iter.next_if(|p| p.pid < pid).is_some() {}
             while kept.next_if(|s| s.0 < pid).is_some() {}
+            while comm_iter.next_if(|c| c.0 < pid).is_some() {}
             // a kept file stays with its process: for a later one with the same pid its read
             // fails, and that one's file is opened
             let mut file = kept
@@ -406,9 +425,25 @@ impl ProcReader {
                 stat.rss_pages,
             );
             let before = old_iter.next_if(|p| p.pid == pid && p.start == start);
+            let prev_comm = comm_iter
+                .next_if(|c| c.0 == pid && c.1 == start)
+                .map(|c| c.2);
+            let cur_comm_hash = comm_hash(stat.comm);
             let fresh = before.is_none();
             let mut p = match before {
                 Some(mut p) => {
+                    if prev_comm != Some(cur_comm_hash) {
+                        let comm = stat.comm.to_string();
+                        self.set_path(pid, "cmdline");
+                        let cmdline = std::fs::read(&self.path).unwrap_or_default();
+                        let name = display_name(&comm, &cmdline);
+                        p.desktop = if p.uid == m.uid {
+                            desktop.find(&name)
+                        } else {
+                            None
+                        };
+                        p.name = Rc::from(name);
+                    }
                     if elapsed_s > 0.0 {
                         let d = ticks.saturating_sub(p.cpu_ticks) as f64;
                         p.cpu = Some(
@@ -484,10 +519,14 @@ impl ProcReader {
                     p.gpu = Some((p.gpu.unwrap_or(0.0) + c).min(100.0));
                 }
             }
+            comms.push((pid, start, cur_comm_hash));
             new.push(p);
         }
         drop(old_iter);
         drop(kept);
+        drop(comm_iter);
+        self.spare_comms = old_comms;
+        self.comms = comms;
         self.spare_stats = old_stats;
         self.stats = stats;
         self.spare = old;

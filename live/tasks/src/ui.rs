@@ -292,6 +292,64 @@ impl Paint<'_> {
         w
     }
 
+    /// Like [`Self::button`], left-aligned and ellipsized to fit within `max_w`.
+    fn button_max(&mut self, x: f64, y: f64, max_w: f64, word: Word, hit: Hit) -> f64 {
+        let t = Text {
+            size: SIZE_BODY,
+            bold: word.bold,
+            color: word.color,
+            text: word.text,
+        };
+        let natural = draw::measure(self.cr, &t).0;
+        let w = natural.min(max_w.max(0.0));
+        let (bx, by, bw, bh) = (x - 6.0, y - 5.0, w + 12.0, 28.0);
+        if self.hovered(bx, by, bw, bh) {
+            draw::fill_round_rect(
+                self.cr,
+                bx,
+                by,
+                bw,
+                bh,
+                self.look.small_radius,
+                self.look.hover_fill(),
+            );
+        }
+        draw::text_max(self.cr, x, y, w, &t);
+        self.hits.add(bx, by, bw, bh, hit);
+        w
+    }
+
+    /// Draws an actively edited text field clipped inside `rect`, scrolling the text leftward so
+    /// the trailing caret always stays visible when the string exceeds `max_w`.
+    fn text_input_tail(
+        &self,
+        rect: (f64, f64, f64, f64),
+        text_y: f64,
+        size: f64,
+        color: Rgba,
+        s: &str,
+    ) -> f64 {
+        let (x, clip_y, max_w, clip_h) = rect;
+        let t = Text {
+            size,
+            bold: false,
+            color,
+            text: s,
+        };
+        let full_w = draw::measure(self.cr, &t).0;
+        let _ = self.cr.save();
+        self.cr.rectangle(x, clip_y, max_w.max(0.0), clip_h);
+        self.cr.clip();
+        let draw_x = if full_w > max_w {
+            x - (full_w - max_w)
+        } else {
+            x
+        };
+        draw::text(self.cr, draw_x, text_y, &t);
+        let _ = self.cr.restore();
+        full_w.min(max_w)
+    }
+
     /// A bordered pill action button (`primary` fills with chosen_fill; otherwise subtle edge).
     fn pill_button(
         &mut self,
@@ -489,33 +547,51 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
     draw::fill_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, look.box_fill());
     draw::stroke_round_rect(p.cr, PAD, sy, NAV_W, sh, look.corners, edge);
     draw::search_icon(p.cr, PAD + 17.0, sy + 14.0, 4.5, look.muted);
-    let (shown, color) = if state.search.is_empty() {
-        ("Search", look.muted)
+    if state.search.is_empty() {
+        p.text(
+            PAD + 34.0,
+            sy + 6.0,
+            NAV_W - 44.0,
+            SIZE_BODY,
+            look.muted,
+            "Search",
+        );
     } else {
-        (state.search.as_str(), look.text)
-    };
-    p.text(PAD + 34.0, sy + 6.0, NAV_W - 44.0, SIZE_BODY, color, shown);
+        p.text_input_tail(
+            (PAD + 34.0, sy, NAV_W - 44.0, sh),
+            sy + 6.0,
+            SIZE_BODY,
+            look.text,
+            &state.search,
+        );
+    }
     p.hits.add(PAD, sy, NAV_W, sh, Hit::Search);
-    let mut y = sy + sh + 10.0;
+    let mut y = sy + sh + 8.0;
+    let head_h = 24.0;
+    let divider_h = 6.0;
+    let avail = (height - PAD - y - 2.0 * head_h - divider_h).max(0.0);
+    let row_h = (avail / Page::ALL.len() as f64).clamp(24.0, LINE_H);
+    let text_dy = ((row_h - 17.0) * 0.5).max(3.0);
+    let icon_dy = ((row_h - 16.0) * 0.5).max(3.0);
     for (heading, task) in [("Tasks", true), ("Settings", false)] {
         if !task {
             draw::hline(p.cr, PAD + 10.0, y + 3.0, NAV_W - 20.0, look.edge);
-            y += 6.0;
+            y += divider_h;
         }
-        p.bold(PAD + 12.0, y + 12.0, NAV_W, SIZE_SMALL, look.muted, heading);
-        y += LINE_H;
+        p.bold(PAD + 12.0, y + 6.0, NAV_W, SIZE_SMALL, look.muted, heading);
+        y += head_h;
         for tab in Page::ALL.into_iter().filter(|t| t.is_task() == task) {
             let on = state.tab == tab && state.search.is_empty();
-            if on || p.hovered(PAD, y, NAV_W, LINE_H) {
+            if on || p.hovered(PAD, y, NAV_W, row_h) {
                 let fill = if on {
                     look.chosen_fill()
                 } else {
                     look.hover_fill()
                 };
-                draw::fill_round_rect(p.cr, PAD, y, NAV_W, LINE_H, look.small_radius, fill);
+                draw::fill_round_rect(p.cr, PAD, y, NAV_W, row_h, look.small_radius, fill);
             }
             if on {
-                draw::fill_round_rect(p.cr, PAD, y + 6.0, 3.0, LINE_H - 12.0, 1.5, look.accent);
+                draw::fill_round_rect(p.cr, PAD, y + 5.0, 3.0, row_h - 10.0, 1.5, look.accent);
             }
             let color = if on { look.accent_text } else { look.text };
             let tab_icons: &[&str] = match tab.title() {
@@ -538,29 +614,26 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
                 p.cr,
                 tab_icons,
                 PAD + 10.0,
-                y + 8.0,
+                y + icon_dy,
                 16.0,
                 2.0,
                 if on { 1.0 } else { 0.85 },
             );
             let tx = if drew_ic { PAD + 32.0 } else { PAD + 12.0 };
             let tw = if drew_ic { NAV_W - 80.0 } else { NAV_W - 60.0 };
-            p.text(tx, y + 7.0, tw, SIZE_BODY, color, tab.title());
+            p.text(tx, y + text_dy, tw, SIZE_BODY, color, tab.title());
             let (hint, alert) = tab_hint(state, facts, tab);
             let hint_color = if alert { look.alert } else { look.muted };
-            p.right(PAD + NAV_W - 12.0, y + 8.0, SIZE_SMALL, hint_color, &hint);
-            p.hits.add(PAD, y, NAV_W, LINE_H, Hit::Tab(tab));
-            y += LINE_H;
+            p.right(
+                PAD + NAV_W - 12.0,
+                y + text_dy + 1.0,
+                SIZE_SMALL,
+                hint_color,
+                &hint,
+            );
+            p.hits.add(PAD, y, NAV_W, row_h, Hit::Tab(tab));
+            y += row_h;
         }
-    }
-    if let Some(m) = &state.message {
-        draw::text_wrapped_clipped(
-            p.cr,
-            (PAD + 12.0, y + 16.0, NAV_W - 24.0, height - y - 28.0),
-            SIZE_SMALL,
-            look.alert,
-            m,
-        );
     }
 }
 
@@ -898,6 +971,20 @@ fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
             } else {
                 look.muted
             };
+            let btn_w = draw::measure(
+                p.cr,
+                &Text {
+                    size: SIZE_BODY,
+                    bold: false,
+                    color,
+                    text: d.title(),
+                },
+            )
+            .0;
+            if cx > name_x && cx + btn_w > right {
+                cx = name_x;
+                head_y += 28.0;
+            }
             cx += p.button(
                 cx,
                 head_y,
@@ -908,10 +995,20 @@ fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
         }
         head_y += 34.0;
     }
-    let shown: Vec<Detail> = state.columns.iter().copied().filter(offered).collect();
+    const MIN_NAME_W: f64 = 120.0;
     let gap = 14.0;
-    let mut cx = right - shown.iter().map(|&d| detail_width(d) + gap).sum::<f64>() + gap;
-    let mut columns = vec![(Detail::Name, name_x, (cx - gap - name_x).max(0.0))];
+    let avail = (right - name_x - MIN_NAME_W).max(0.0);
+    let mut used = 0.0;
+    let mut shown: Vec<Detail> = Vec::new();
+    for &d in state.columns.iter().filter(|d| offered(d)) {
+        let need = detail_width(d) + gap;
+        if used + need <= avail {
+            shown.push(d);
+            used += need;
+        }
+    }
+    let mut cx = right - used + gap;
+    let mut columns = vec![(Detail::Name, name_x, (cx - gap - name_x).max(MIN_NAME_W))];
     for &d in &shown {
         columns.push((d, cx, detail_width(d)));
         cx += detail_width(d) + gap;
@@ -1048,13 +1145,17 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
         &g.name,
         if stopped { "Stopped" } else { "Running" },
     );
-    let bottom = y + h - 70.0;
+    let bottom = if state.confirm.is_some() {
+        y + h - 104.0
+    } else {
+        y + h - 70.0
+    };
     let chosen = facts
         .details
         .filter(|d| state.chosen == Some((d.pid, d.start)));
     let child = chosen.and_then(|d| facts.procs.iter().find(|pr| pr.pid == d.pid));
     if let (Some(d), Some(pr)) = (chosen, child) {
-        process_details(p, facts, pr, d, (ix, y + 54.0, iw), bottom);
+        process_details(p, facts, pr, d, state.uid, (ix, y + 54.0, iw), bottom);
     } else {
         let mut cy = y + 54.0;
         p.text(ix, cy, iw, SIZE_SMALL, look.muted, "CPU, last minute");
@@ -1108,7 +1209,12 @@ fn aside(p: &mut Paint, state: &State, facts: &Facts, x: f64, h: f64) {
     }
 
     let by = y + h - 56.0;
-    draw::hline(p.cr, ix, by - 14.0, iw, look.edge);
+    let divider_y = if state.confirm.is_some() {
+        by - 40.0
+    } else {
+        by - 14.0
+    };
+    draw::hline(p.cr, ix, divider_y, iw, look.edge);
     if state.confirm.is_some() {
         let ask = format!("Kill {}? Unsaved work is lost.", g.name);
         p.text(ix, by - 32.0, iw, SIZE_SMALL, look.alert, &ask);
@@ -1165,6 +1271,7 @@ fn process_details(
     facts: &Facts,
     pr: &Proc,
     d: &Details,
+    uid: u32,
     (ix, top, iw): (f64, f64, f64),
     bottom: f64,
 ) {
@@ -1249,7 +1356,7 @@ fn process_details(
         }
         cy += 19.0;
     }
-    if let Some(n) = d.nice.filter(|&n| lower(n).is_some()) {
+    if let Some(n) = d.nice.filter(|&n| pr.uid == uid && lower(n).is_some()) {
         if cy + 34.0 > bottom {
             return;
         }
@@ -1267,7 +1374,7 @@ fn process_details(
         if cy + 38.0 > bottom {
             return;
         }
-        let link = k == "Unit";
+        let link = k == "Unit" && v.ends_with(".service");
         let color = if link { look.accent_text } else { look.text };
         p.text(ix, cy, iw, SIZE_SMALL, look.muted, k);
         p.text(ix, cy + 17.0, iw, SIZE_SMALL, color, v);
@@ -1860,13 +1967,22 @@ fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top:
         undo.map(|u| (u, Act::Undo)),
     ];
     for (word, act) in buttons.iter().flatten() {
-        bx += p.button(
-            bx,
-            y + 7.0,
-            Side::Left,
-            quiet(word, look.text),
-            Hit::Run(*act),
-        ) + 24.0;
+        let natural = draw::measure(
+            p.cr,
+            &Text {
+                size: SIZE_BODY,
+                bold: false,
+                color: look.text,
+                text: word,
+            },
+        )
+        .0;
+        if bx > tx && bx + natural > right {
+            bx = tx;
+            y += LINE_H;
+        }
+        let max_w = (right - bx).max(40.0);
+        bx += p.button_max(bx, y + 7.0, max_w, quiet(word, look.text), Hit::Run(*act)) + 24.0;
     }
     y += LINE_H;
     if let Some(name) = &a.saved {
@@ -1879,53 +1995,97 @@ fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top:
 
 /// Each screen's name and what it shows, then a line per field with its choices in a row,
 /// wrapped where the card ends; the choice in effect in the accent colour.
-fn screens_block(p: &mut Paint, state: &State, x: f64, w: f64, top: f64) -> f64 {
+/// Returns `(next_y, total_screen_rows)` so Display settings rows scroll smoothly beneath it.
+fn screens_block(
+    p: &mut Paint,
+    state: &State,
+    x: f64,
+    w: f64,
+    top: f64,
+    bottom: f64,
+) -> (f64, usize) {
     let look = p.look;
     let (tx, vx, right) = (x + INSET_X, x + INSET_X + 140.0, x + w - INSET_X);
     let (Some(screens), Some(cfg)) = (&state.screens, &state.config) else {
-        p.text(tx, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
-        return top + LINE_H;
+        if state.scroll == 0 && top + LINE_H <= bottom {
+            p.text(tx, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+            return (top + LINE_H, 1);
+        }
+        return (top, 1);
     };
     let mut y = top;
+    let mut row_idx = 0usize;
+    let alone = screens.len() == 1;
     for (i, s) in screens.iter().enumerate() {
-        let used = p.text(tx, y + 7.0, w, SIZE_BODY, look.text, &s.title());
-        p.text(
-            tx + used + 16.0,
-            y + 7.0,
-            right - tx - used - 16.0,
-            SIZE_BODY,
-            look.muted,
-            &s.model,
-        );
-        y += LINE_H;
-        for field in Field::ALL {
-            let Some(choices) = s.choices(field, cfg, screens.len() == 1) else {
-                continue;
-            };
-            p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, field.name());
-            let mut bx = vx;
-            for (c, (_, word)) in choices.words.iter().enumerate() {
-                let t = Text {
-                    size: SIZE_BODY,
-                    bold: false,
-                    color: look.text,
-                    text: word,
-                };
-                if bx > vx && bx + draw::measure(p.cr, &t).0 > right {
-                    (bx, y) = (vx, y + LINE_H);
-                }
-                let word = if choices.on == Some(c) {
-                    strong(word, look.accent_text)
-                } else {
-                    quiet(word, look.text)
-                };
-                bx += p.button(bx, y + 7.0, Side::Left, word, Hit::Screen(i, field, c)) + 24.0;
-            }
+        if row_idx >= state.scroll && y + LINE_H <= bottom {
+            let used = p.text(tx, y + 7.0, w, SIZE_BODY, look.text, &s.title());
+            p.text(
+                tx + used + 16.0,
+                y + 7.0,
+                right - tx - used - 16.0,
+                SIZE_BODY,
+                look.muted,
+                &s.model,
+            );
             y += LINE_H;
         }
-        y += 8.0;
+        row_idx += 1;
+        let mut drew_any_field = false;
+        for field in Field::ALL {
+            let Some(choices) = s.choices(field, cfg, alone) else {
+                continue;
+            };
+            if row_idx >= state.scroll {
+                // Pre-measure how many wrapped lines this field takes so we never clip mid-row.
+                let mut lines_needed = 1usize;
+                let mut sim_bx = vx;
+                for (_, word) in &choices.words {
+                    let t = Text {
+                        size: SIZE_BODY,
+                        bold: false,
+                        color: look.text,
+                        text: word,
+                    };
+                    let tw = draw::measure(p.cr, &t).0;
+                    if sim_bx > vx && sim_bx + tw > right {
+                        sim_bx = vx;
+                        lines_needed += 1;
+                    }
+                    sim_bx += tw + 24.0;
+                }
+                let field_h = lines_needed as f64 * LINE_H;
+                if y + field_h <= bottom {
+                    drew_any_field = true;
+                    p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, field.name());
+                    let mut bx = vx;
+                    for (c, (_, word)) in choices.words.iter().enumerate() {
+                        let t = Text {
+                            size: SIZE_BODY,
+                            bold: false,
+                            color: look.text,
+                            text: word,
+                        };
+                        if bx > vx && bx + draw::measure(p.cr, &t).0 > right {
+                            (bx, y) = (vx, y + LINE_H);
+                        }
+                        let word = if choices.on == Some(c) {
+                            strong(word, look.accent_text)
+                        } else {
+                            quiet(word, look.text)
+                        };
+                        bx += p.button(bx, y + 7.0, Side::Left, word, Hit::Screen(i, field, c))
+                            + 24.0;
+                    }
+                    y += LINE_H;
+                }
+            }
+            row_idx += 1;
+        }
+        if drew_any_field && y + 8.0 <= bottom {
+            y += 8.0;
+        }
     }
-    y
+    (y, row_idx)
 }
 
 /// The open Settings page: its rows under their headings, each with its control at the right.
@@ -1934,27 +2094,35 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
     let y = PAD;
     p.card(x, y, w, h);
     p.title(x, y, w, state.tab.title(), "");
-    let top = y + 50.0;
-    let top = match state.tab {
-        Page::About => about_facts(p, state, facts, x, w, top),
-        Page::Display => screens_block(p, state, x, w, top),
-        _ => top,
-    };
+    let content_top = y + 50.0;
     let bottom = y + h - 8.0;
-    p.hits.page = ((bottom - top) / SETTING_H).floor().max(1.0) as usize;
+    let (top, screen_rows) = match state.tab {
+        Page::About => (about_facts(p, state, facts, x, w, content_top), 0),
+        Page::Display => screens_block(p, state, x, w, content_top, bottom),
+        _ => (content_top, 0),
+    };
+    let page_top = if state.tab == Page::Display {
+        content_top
+    } else {
+        top
+    };
+    p.hits.page = ((bottom - page_top) / SETTING_H).floor().max(1.0) as usize;
     let Some(cfg) = &state.config else {
-        p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        if top + LINE_H <= bottom {
+            p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, "Reading");
+        }
         return;
     };
     let lines = state.lines();
-    if lines.is_empty() {
+    if lines.is_empty() && screen_rows == 0 {
         let none = "Nothing on this page applies to this computer";
         p.text(x + INSET_X, top + 12.0, w, SIZE_BODY, look.muted, none);
     }
     let (lx, lw) = (x + 8.0, w - 16.0);
     let right = x + w - INSET_X;
     let mut ly = top;
-    for line in lines.iter().skip(state.scroll) {
+    let lines_skip = state.scroll.saturating_sub(screen_rows);
+    for line in lines.iter().skip(lines_skip) {
         let lh = match line {
             Line::Setting(_) => SETTING_H,
             _ => LINE_H,
@@ -1970,7 +2138,8 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
                 let r = &state.shown[i];
                 let (value, word) = r.choices()[c];
                 let on = cfg.value(r.key) == value;
-                row_light(p, lx + 24.0, ly, lw - 24.0, LINE_H - 2.0, on);
+                let lit = on || (state.open_pick == Some(r.key) && state.pick_sel == Some(c));
+                row_light(p, lx + 24.0, ly, lw - 24.0, LINE_H - 2.0, lit);
                 let color = if on { look.accent_text } else { look.text };
                 p.text(x + INSET_X + 24.0, ly + 7.0, w, SIZE_BODY, color, word);
                 p.hits
@@ -2093,8 +2262,13 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
                                 look.small_radius,
                                 look.accent,
                             );
-                            let used =
-                                p.text(bx + 10.0, by + 5.0, bw - 24.0, SIZE_SMALL, look.text, text);
+                            let used = p.text_input_tail(
+                                (bx + 10.0, by, bw - 24.0, 26.0),
+                                by + 5.0,
+                                SIZE_SMALL,
+                                look.text,
+                                text,
+                            );
                             draw::vline(p.cr, bx + 11.0 + used, by + 5.0, 16.0, look.text);
                             p.hits.add(row.0, row.1, row.2, row.3, Hit::Type(r.key));
                         }
@@ -2112,6 +2286,22 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
             }
         }
         ly += lh;
+    }
+    let total_rows = screen_rows + lines.len();
+    if total_rows > p.hits.page && p.hits.page > 0 {
+        let view_h = (bottom - page_top).max(SETTING_H);
+        let max_scroll = (total_rows - p.hits.page) as f64 * SETTING_H;
+        let _ = infynitae_ui::controls::draw_scrollbar(
+            p.cr,
+            x + w,
+            page_top,
+            view_h,
+            state.scroll as f64 * SETTING_H,
+            max_scroll,
+            view_h,
+            look.muted,
+            false,
+        );
     }
 }
 
@@ -2180,6 +2370,7 @@ fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) 
     p.title(x, y, w, "Search", "Enter opens, Escape clears");
     let top = y + 50.0;
     let bottom = y + h - 8.0;
+    p.hits.page = (((bottom - top) / SETTING_H).floor().max(1.0)) as usize;
     if state.found.is_empty() {
         let none = if state.config.is_none() {
             "Reading"
@@ -2199,14 +2390,23 @@ fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) 
         tops.push(ly);
         ly += SETTING_H;
     }
-    // the result Enter opens stays in sight
-    let shift = (tops[state.found_at] + SETTING_H - (bottom - top)).max(0.0);
+    let first_idx = state.scroll.min(state.found.len().saturating_sub(1));
+    let scroll_shift = if first_idx == 0 {
+        0.0
+    } else if state.found[first_idx - 1].group != state.found[first_idx].group {
+        tops[first_idx] - LINE_H
+    } else {
+        tops[first_idx]
+    };
+    let view_h = (bottom - top).max(SETTING_H);
+    let max_shift = (ly - view_h).max(0.0);
+    let shift = scroll_shift.min(max_shift);
     let right = x + w - INSET_X;
     for (n, f) in state.found.iter().enumerate() {
         let ry = top + tops[n] - shift;
         if n == 0 || state.found[n - 1].group != f.group {
             let hy = ry - LINE_H;
-            if hy >= top {
+            if hy >= top && hy + LINE_H <= bottom {
                 let heading = match f.group {
                     Heading::Settings => "Settings",
                     Heading::Tasks => "Tasks",
@@ -2231,6 +2431,20 @@ fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) 
         let name_w = right - value_w - 20.0 - (x + INSET_X);
         name_and_note(p, x + INSET_X, ry, name_w, &name, &note, look.text);
         p.hits.add(x + 8.0, ry, w - 16.0, SETTING_H, Hit::Found(n));
+    }
+    if state.found.len() > p.hits.page && p.hits.page > 0 {
+        let max_scroll = (state.found.len() - p.hits.page) as f64 * SETTING_H;
+        let _ = infynitae_ui::controls::draw_scrollbar(
+            p.cr,
+            x + w,
+            top,
+            view_h,
+            state.scroll as f64 * SETTING_H,
+            max_scroll,
+            view_h,
+            look.muted,
+            false,
+        );
     }
 }
 
@@ -2355,7 +2569,8 @@ pub fn render(
         nav(&mut p, state, facts, height);
         let x = PAD + NAV_W + PAD;
         let w = width - x - PAD;
-        let h = height - 2.0 * PAD;
+        let banner_h = if state.message.is_some() { 40.0 } else { 0.0 };
+        let h = height - 2.0 * PAD - if banner_h > 0.0 { banner_h + 8.0 } else { 0.0 };
         if !state.search.is_empty() {
             results(&mut p, state, facts, x, w, h);
         } else {
@@ -2371,6 +2586,27 @@ pub fn render(
                 }
                 _ => settings_page(&mut p, state, facts, x, w, h),
             }
+        }
+        if let Some(m) = &state.message {
+            let by = height - PAD - banner_h;
+            let a = look.alert;
+            draw::fill_round_rect(cr, x, by, w, banner_h, look.corners, look.box_fill());
+            draw::stroke_round_rect(
+                cr,
+                x,
+                by,
+                w,
+                banner_h,
+                look.corners,
+                Rgba(a.0, a.1, a.2, 0.55),
+            );
+            draw::text_wrapped_clipped(
+                cr,
+                (x + INSET_X, by + 6.0, w - 2.0 * INSET_X, banner_h - 12.0),
+                SIZE_SMALL,
+                look.alert,
+                m,
+            );
         }
         if let Some(menu) = &state.menu {
             draw_context_menu(&mut p, menu, width, height);
@@ -2842,5 +3078,92 @@ mod tests {
         assert!(mx + mw <= 1280.0 - 4.0);
         assert!(my + mh <= 820.0 - 4.0);
         assert!(hits.center_of(Hit::Search).is_some());
+    }
+
+    #[test]
+    fn all_nav_tabs_and_error_banner_fit_at_min_size() {
+        let (mut state, procs) = with_config();
+        state.message = Some("Could not change DARK: test error".into());
+        let hits = no_facts(&procs, |f| {
+            let surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, MIN_W as i32, MIN_H as i32)
+                    .unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(
+                &cr,
+                &Look::default(),
+                &state,
+                f,
+                MIN_W as f64,
+                MIN_H as f64,
+                None,
+            )
+        });
+        for tab in Page::ALL {
+            let (x, y) = hits
+                .center_of(Hit::Tab(tab))
+                .unwrap_or_else(|| panic!("tab {tab:?} missing at MIN_H"));
+            assert!(y < MIN_H as f64, "tab {tab:?} clipped below MIN_H at {y}");
+            assert_eq!(hits.at(x, y), Some(Hit::Tab(tab)));
+        }
+    }
+
+    #[test]
+    fn multi_monitor_display_scrolls_to_settings_and_table_clamps_columns() {
+        let (mut state, procs) = with_config();
+        state.open_page(Page::Display);
+        let snapshot = r#"{"outputs":[
+            {"name":"DP-1","mode":[2560,1440],"refresh_mhz":144000,"scale":1.0},
+            {"name":"DP-2","mode":[1920,1080],"refresh_mhz":60000,"scale":1.0},
+            {"name":"HDMI-A-1","mode":[1920,1080],"refresh_mhz":60000,"scale":1.0}]}"#;
+        let wlr = r#"[
+            {"name":"DP-1","modes":[{"width":2560,"height":1440,"refresh":144.0},{"width":1920,"height":1080,"refresh":60.0}]},
+            {"name":"DP-2","modes":[{"width":1920,"height":1080,"refresh":60.0},{"width":1280,"height":720,"refresh":60.0}]},
+            {"name":"HDMI-A-1","modes":[{"width":1920,"height":1080,"refresh":60.0},{"width":1280,"height":720,"refresh":60.0}]}]"#;
+        state.screens = crate::screens::parse(snapshot, wlr);
+        let header_rows = state.display_header_rows();
+        assert!(header_rows >= 9);
+        state.scroll = header_rows;
+        let hits = no_facts(&procs, |f| {
+            let surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, MIN_W as i32, MIN_H as i32)
+                    .unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(
+                &cr,
+                &Look::default(),
+                &state,
+                f,
+                MIN_W as f64,
+                MIN_H as f64,
+                None,
+            )
+        });
+        assert!(
+            hits.center_of(Hit::Slide("NIGHT_LIGHT_TEMP")).is_some(),
+            "scrolling past monitors must reveal Display settings"
+        );
+
+        // Details table with all columns enabled at MIN_W must keep Name width >= 120px.
+        let (mut ts, tprocs) = sample();
+        ts.click(Hit::Table, &tprocs);
+        ts.columns = Detail::CHOICES.to_vec();
+        let thits = no_facts(&tprocs, |f| {
+            let surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, MIN_W as i32, MIN_H as i32)
+                    .unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(
+                &cr,
+                &Look::default(),
+                &ts,
+                f,
+                MIN_W as f64,
+                MIN_H as f64,
+                None,
+            )
+        });
+        let (_, _, name_w, _) = thits.rect_of(Hit::SortTable(Detail::Name)).unwrap();
+        assert!(name_w >= 120.0, "Name column shrunk to {name_w}");
     }
 }

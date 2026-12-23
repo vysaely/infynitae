@@ -351,6 +351,8 @@ pub struct State {
     /// the text row being typed in, and what is typed
     pub typing: Option<(&'static str, String)>,
     pub open_pick: Option<&'static str>,
+    /// keyboard-highlighted choice index inside `open_pick`
+    pub pick_sel: Option<usize>,
     /// rows changed here that take effect at the next start or login
     pub waiting: Vec<&'static str>,
     /// the shortcut waiting for the next keys pressed
@@ -427,6 +429,7 @@ impl State {
             list_sel: None,
             typing: None,
             open_pick: None,
+            pick_sel: None,
             waiting: Vec::new(),
             capturing: None,
             conflict: None,
@@ -448,6 +451,13 @@ impl State {
             self.lines.retain(|k, _| live.contains(k));
         }
         self.groups = groups;
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|k| self.group_of(k).is_none())
+        {
+            self.confirm = None;
+        }
         let target = (self.selected.clone(), self.chosen);
         if !procs.iter().any(|p| Some((p.pid, p.start)) == self.chosen) {
             self.chosen = None;
@@ -595,6 +605,7 @@ impl State {
             return;
         };
         if let Some(at) = list.iter().position(|s| &s.unit == unit) {
+            self.list_sel = Some(at);
             self.scroll = at;
         }
     }
@@ -609,6 +620,7 @@ impl State {
         self.search.clear();
         self.found.clear();
         self.found_at = 0;
+        self.scroll = 0;
     }
 
     /// The command for a screen's new choice; none for the choice already in effect.
@@ -629,10 +641,14 @@ impl State {
         self.tab = tab;
         self.scroll = 0;
         self.confirm = None;
+        self.conflict = None;
+        self.menu = None;
+        self.capturing = None;
         self.marked = None;
         self.list_sel = None;
         self.typing = None;
         self.open_pick = None;
+        self.pick_sel = None;
         match tab {
             Page::Startup | Page::Services | Page::History => vec![Effect::Load(tab)],
             Page::Processes | Page::Performance => Vec::new(),
@@ -643,6 +659,26 @@ impl State {
             _ if self.config.is_none() => vec![Effect::ReadConfig],
             _ => Vec::new(),
         }
+    }
+
+    /// Number of scrollable monitor header/field rows shown above settings on the Display page.
+    pub fn display_header_rows(&self) -> usize {
+        if self.tab != Page::Display {
+            return 0;
+        }
+        let (Some(screens), Some(cfg)) = (&self.screens, &self.config) else {
+            return 1;
+        };
+        let alone = screens.len() == 1;
+        screens
+            .iter()
+            .map(|s| {
+                1 + Field::ALL
+                    .iter()
+                    .filter(|&&f| s.choices(f, cfg, alone).is_some())
+                    .count()
+            })
+            .sum()
     }
 
     pub fn list_len(&self) -> usize {
@@ -656,7 +692,7 @@ impl State {
             Page::Startup => self.startup.as_ref().map_or(0, |s| s.items.len()),
             Page::Services => self.services.as_ref().map_or(0, Vec::len),
             Page::History => self.history.as_ref().map_or(0, |h| h.apps.len()),
-            _ => self.lines().len(),
+            _ => self.display_header_rows() + self.lines().len(),
         }
     }
 
@@ -784,11 +820,21 @@ impl State {
 
     fn searched(&mut self, procs: &[Proc]) -> Vec<Effect> {
         self.found_at = 0;
+        self.scroll = 0;
         self.find(procs);
         if self.config.is_none() && !self.search.is_empty() {
             vec![Effect::ReadConfig]
         } else {
             Vec::new()
+        }
+    }
+
+    fn keep_found_visible(&mut self, page: usize) {
+        let vis = page.max(1);
+        if self.found_at < self.scroll {
+            self.scroll = self.found_at;
+        } else if self.found_at >= self.scroll + vis {
+            self.scroll = self.found_at + 1 - vis;
         }
     }
 
@@ -802,28 +848,32 @@ impl State {
             Answer::Setting(page, key) => {
                 let fx = self.open_tab(page);
                 self.marked = Some(key);
+                let offset = self.display_header_rows();
                 self.scroll = self
                     .lines()
                     .iter()
                     .position(|l| matches!(l, Line::Setting(i) if self.shown[*i].key == key))
-                    .map_or(0, |n| n.saturating_sub(1));
+                    .map_or(0, |n| (offset + n).saturating_sub(1));
                 fx
             }
             Answer::Page(page) => self.open_tab(page),
             Answer::File(i) => vec![Effect::OpenFile(self.file_keys[i].key.clone())],
             Answer::App(key) => {
                 let fx = self.open_tab(Page::Processes);
+                self.table_on = false;
                 self.selected = Some(key);
                 self.scroll = self.selected_row().map_or(0, |r| r.saturating_sub(1));
                 fx
             }
             Answer::Service(i) => {
                 let fx = self.open_tab(Page::Services);
+                self.list_sel = Some(i);
                 self.scroll = i;
                 fx
             }
             Answer::Start(i) => {
                 let fx = self.open_tab(Page::Startup);
+                self.list_sel = Some(i);
                 self.scroll = i;
                 fx
             }
@@ -853,7 +903,14 @@ impl State {
             return Vec::new();
         };
         let chord = match got {
-            Ok(Some(c)) => keys::normalize_chord(&c),
+            Ok(Some(c)) => {
+                let norm = keys::normalize_chord(&c);
+                if norm.is_empty() {
+                    self.message = Some(format!("Unsupported shortcut key: {}", c.trim()));
+                    return Vec::new();
+                }
+                norm
+            }
             Ok(None) => return Vec::new(),
             Err(e) => {
                 self.message = Some(e);
@@ -881,14 +938,18 @@ impl State {
         let mine = keys::shortcut_rows(&config.now)
             .into_iter()
             .find(|r| r.key == c.key)?;
+        let replacement = mine.chords.first().map_or("", String::as_str);
+        if c.other.exec_command.is_some() && replacement.is_empty() {
+            self.message = Some(format!(
+                "Cannot swap with {}: {} has no shortcut to give it",
+                c.other.name, mine.name
+            ));
+            return None;
+        }
         let freed = Change {
             key: c.other.key.clone(),
             old: config.now.get(&c.other.key).cloned(),
-            new: keys::swap_target_value(
-                &c.other,
-                &c.chord,
-                mine.chords.first().map_or("", String::as_str),
-            ),
+            new: keys::swap_target_value(&c.other, &c.chord, replacement),
             after: After::Save,
         };
         config.now.insert(freed.key.clone(), freed.new.clone());
@@ -917,10 +978,49 @@ impl State {
         let config = self.config.as_mut()?;
         let change = settings::slid(&r, config, part)?;
         config.now.insert(r.key.to_string(), change.new.clone());
-        if matches!(change.after, After::Restart | After::Login) && !self.waiting.contains(&r.key) {
-            self.waiting.push(r.key);
-        }
         Some(change)
+    }
+
+    /// Records a committed slider change in `self.waiting` when it requires a restart or re-login.
+    pub fn note_slider_committed(&mut self, key: &'static str, after: After) {
+        if matches!(after, After::Restart | After::Login) && !self.waiting.contains(&key) {
+            self.waiting.push(key);
+        }
+    }
+
+    /// Keeps the currently open `Pick` (and its highlighted choice or expanded choices) in view.
+    pub fn ensure_pick_visible(&mut self, page: usize) {
+        let Some(key) = self.open_pick else {
+            return;
+        };
+        let lines = self.lines();
+        let offset = self.display_header_rows();
+        let Some(first) = lines
+            .iter()
+            .position(|l| matches!(l, Line::Setting(i) if self.shown[*i].key == key))
+        else {
+            return;
+        };
+        let last = lines
+            .iter()
+            .rposition(|l| matches!(l, Line::Choice(i, _) if self.shown[*i].key == key))
+            .unwrap_or(first);
+        let focus = self
+            .pick_sel
+            .and_then(|sel| {
+                lines.iter().position(
+                    |l| matches!(l, Line::Choice(i, c) if self.shown[*i].key == key && *c == sel),
+                )
+            })
+            .unwrap_or(last);
+        let vis = page.max(1);
+        let top = offset + first;
+        let bot = offset + focus;
+        if top < self.scroll {
+            self.scroll = top;
+        } else if bot >= self.scroll + vis {
+            self.scroll = (bot + 1 - vis).min(top);
+        }
     }
 
     pub fn scroll_by(&mut self, rows: isize, page: usize) {
@@ -956,13 +1056,15 @@ impl State {
         };
         let (line_idx, key) = rows[next];
         self.marked = Some(key);
-        let top =
-            line_idx - usize::from(line_idx > 0 && matches!(lines[line_idx - 1], Line::Heading(_)));
+        let offset = self.display_header_rows();
+        let top = offset + line_idx
+            - usize::from(line_idx > 0 && matches!(lines[line_idx - 1], Line::Heading(_)));
+        let abs = offset + line_idx;
         let vis = page.max(1);
         if top < self.scroll {
             self.scroll = top;
-        } else if line_idx >= self.scroll + vis {
-            self.scroll = line_idx + 1 - vis;
+        } else if abs >= self.scroll + vis {
+            self.scroll = abs + 1 - vis;
         }
         true
     }
@@ -1075,21 +1177,35 @@ impl State {
             self.move_in_table(by, page, procs);
             return;
         }
-        let groups: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| matches!(self.rows[i], Row::Group(_)))
+        let selectable: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| matches!(self.rows[i], Row::Group(_) | Row::Proc(_)))
             .collect();
-        if groups.is_empty() {
+        if selectable.is_empty() {
             return;
         }
-        let at = self
-            .selected_row()
-            .and_then(|r| groups.iter().position(|&i| i == r))
+        let cur_row = self
+            .chosen
+            .and_then(|chosen| {
+                self.rows.iter().position(|r| {
+                    matches!(r, Row::Proc(i) if procs.get(*i).is_some_and(|p| (p.pid, p.start) == chosen))
+                })
+            })
+            .or_else(|| self.selected_row());
+        let at = cur_row
+            .and_then(|r| selectable.iter().position(|&i| i == r))
             .unwrap_or(0);
-        let row = groups[at.saturating_add_signed(by).min(groups.len() - 1)];
-        if let Row::Group(i) = self.rows[row] {
-            self.selected = Some(self.groups[i].key.clone());
+        let row = selectable[at.saturating_add_signed(by).min(selectable.len() - 1)];
+        match self.rows[row] {
+            Row::Group(i) => {
+                self.selected = Some(self.groups[i].key.clone());
+                self.chosen = None;
+            }
+            Row::Proc(i) => {
+                self.selected = self.open.clone();
+                self.chosen = procs.get(i).map(|p| (p.pid, p.start));
+            }
+            Row::Head(_) => {}
         }
-        self.chosen = None;
         self.confirm = None;
         // the selected row stays in sight, with its heading when it is the first of its list
         let top = row - usize::from(row > 0 && matches!(self.rows[row - 1], Row::Head(_)));
@@ -1146,58 +1262,7 @@ impl State {
         self.confirm = None;
         match hit {
             Some(Hit::Row(r)) => match self.rows.get(r).copied() {
-                Some(Row::Group(i)) => {
-                    let key = self.groups[i].key.clone();
-                    let multi = self.groups[i].procs.len() > 1;
-                    let own = self.groups[i].own;
-                    let can_end = Self::may_end(&self.groups[i]);
-                    let has_procs = !self.groups[i].procs.is_empty();
-                    let expanded = self.open.as_ref() == Some(&key);
-                    self.selected = Some(key);
-                    self.chosen = None;
-                    let mut items = Vec::new();
-                    if multi {
-                        items.push(ContextItem {
-                            label: if expanded {
-                                "Hide processes"
-                            } else {
-                                "Show processes"
-                            },
-                            action: ContextAction::ToggleExpand,
-                            enabled: true,
-                            danger: false,
-                            separator_before: false,
-                        });
-                    }
-                    items.push(ContextItem {
-                        label: "Open folder",
-                        action: ContextAction::OpenFolder,
-                        enabled: own && has_procs,
-                        danger: false,
-                        separator_before: false,
-                    });
-                    items.push(ContextItem {
-                        label: "End",
-                        action: ContextAction::End,
-                        enabled: can_end,
-                        danger: false,
-                        separator_before: true,
-                    });
-                    items.push(ContextItem {
-                        label: "Kill",
-                        action: ContextAction::Kill,
-                        enabled: can_end,
-                        danger: true,
-                        separator_before: false,
-                    });
-                    self.menu = Some(ContextMenu {
-                        pos,
-                        items,
-                        selected: None,
-                        hovered: None,
-                        text_target: None,
-                    });
-                }
+                Some(Row::Group(i)) => self.open_group_menu(i, pos),
                 Some(Row::Proc(i)) => {
                     self.selected = self.open.clone();
                     self.chosen = procs.get(i).map(|p| (p.pid, p.start));
@@ -1225,6 +1290,63 @@ impl State {
             }
             _ => self.menu = None,
         }
+    }
+
+    fn open_group_menu(&mut self, i: usize, pos: (f64, f64)) {
+        let Some(g) = self.groups.get(i) else {
+            self.menu = None;
+            return;
+        };
+        let key = g.key.clone();
+        let multi = g.procs.len() > 1;
+        let own = g.own;
+        let can_end = Self::may_end(g);
+        let has_procs = !g.procs.is_empty();
+        let expanded = self.open.as_ref() == Some(&key);
+        self.selected = Some(key);
+        self.chosen = None;
+        let mut items = Vec::new();
+        if multi {
+            items.push(ContextItem {
+                label: if expanded {
+                    "Hide processes"
+                } else {
+                    "Show processes"
+                },
+                action: ContextAction::ToggleExpand,
+                enabled: true,
+                danger: false,
+                separator_before: false,
+            });
+        }
+        items.push(ContextItem {
+            label: "Open folder",
+            action: ContextAction::OpenFolder,
+            enabled: own && has_procs,
+            danger: false,
+            separator_before: false,
+        });
+        items.push(ContextItem {
+            label: "End",
+            action: ContextAction::End,
+            enabled: can_end,
+            danger: false,
+            separator_before: true,
+        });
+        items.push(ContextItem {
+            label: "Kill",
+            action: ContextAction::Kill,
+            enabled: can_end,
+            danger: true,
+            separator_before: false,
+        });
+        self.menu = Some(ContextMenu {
+            pos,
+            items,
+            selected: None,
+            hovered: None,
+            text_target: None,
+        });
     }
 
     fn open_proc_menu(&mut self, pos: (f64, f64)) {
@@ -1338,13 +1460,7 @@ impl State {
                 Vec::new()
             }
             ContextAction::OpenFolder => self
-                .chosen
-                .map(|(pid, _)| pid)
-                .or_else(|| {
-                    self.selected_group()
-                        .and_then(|g| g.procs.first())
-                        .map(|&i| procs[i].pid)
-                })
+                .folder_pid(procs)
                 .map(Effect::OpenFolder)
                 .into_iter()
                 .collect(),
@@ -1389,6 +1505,19 @@ impl State {
                 None => Vec::new(),
             },
         }
+    }
+
+    fn folder_pid(&self, procs: &[Proc]) -> Option<u32> {
+        self.chosen.map(|(pid, _)| pid).or_else(|| {
+            self.selected_group().and_then(|g| {
+                g.procs
+                    .iter()
+                    .map(|&i| &procs[i])
+                    .find(|p| p.uid == self.uid)
+                    .or_else(|| g.procs.first().map(|&i| &procs[i]))
+                    .map(|p| p.pid)
+            })
+        })
     }
 
     fn menu_key(&mut self, press: Press, procs: &[Proc]) -> Vec<Effect> {
@@ -1459,10 +1588,14 @@ impl State {
                 self.open_text_menu(TextTarget::Setting(key), anchor);
             } else if !self.search.is_empty() {
                 self.open_text_menu(TextTarget::Search, anchor);
-            } else if self.tab == Page::Processes
-                && (self.chosen.is_some() || self.selected.is_some())
-            {
-                self.open_proc_menu(anchor);
+            } else if self.tab == Page::Processes {
+                if self.chosen.is_some() {
+                    self.open_proc_menu(anchor);
+                } else if let Some(sel) = &self.selected {
+                    if let Some(i) = self.groups.iter().position(|g| &g.key == sel) {
+                        self.open_group_menu(i, anchor);
+                    }
+                }
             }
             return Vec::new();
         }
@@ -1491,7 +1624,105 @@ impl State {
             return Vec::new();
         }
         let searching = !self.search.is_empty();
-        let processes = self.tab == Page::Processes && !searching;
+        if searching {
+            match press {
+                Press::Char(c) => {
+                    self.search.push(c);
+                    return self.searched(procs);
+                }
+                Press::Backspace => {
+                    self.search.pop();
+                    return self.searched(procs);
+                }
+                Press::BackspaceWord => {
+                    if pop_word(&mut self.search) {
+                        return self.searched(procs);
+                    }
+                }
+                Press::ClearInput | Press::Escape => {
+                    self.search.clear();
+                    return self.searched(procs);
+                }
+                Press::Up => {
+                    self.found_at = self.found_at.saturating_sub(1);
+                    self.keep_found_visible(page);
+                }
+                Press::Down => {
+                    self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
+                    self.keep_found_visible(page);
+                }
+                Press::PageUp => {
+                    self.found_at = self.found_at.saturating_sub(page.max(1));
+                    self.keep_found_visible(page);
+                }
+                Press::PageDown => {
+                    self.found_at =
+                        (self.found_at + page.max(1)).min(self.found.len().saturating_sub(1));
+                    self.keep_found_visible(page);
+                }
+                Press::Home => {
+                    self.found_at = 0;
+                    self.scroll = 0;
+                }
+                Press::End => {
+                    self.found_at = self.found.len().saturating_sub(1);
+                    self.keep_found_visible(page);
+                }
+                Press::Enter => return self.open_answer(self.found_at),
+                Press::NextTab => {
+                    let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
+                    return self.open_page(Page::ALL[(at + 1) % Page::ALL.len()]);
+                }
+                Press::PrevTab => {
+                    let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
+                    let prev = (at + Page::ALL.len() - 1) % Page::ALL.len();
+                    return self.open_page(Page::ALL[prev]);
+                }
+                Press::TabNumber(n) => {
+                    if let Some(&t) = TABS.get(n) {
+                        return self.open_page(t);
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        let processes = self.tab == Page::Processes;
+        if let Some(pick_key) = self.open_pick {
+            let count = self
+                .shown
+                .iter()
+                .find(|r| r.key == pick_key)
+                .map_or(0, |r| r.choices().len());
+            match press {
+                Press::Up if count > 0 => {
+                    let next = self.pick_sel.map_or(count - 1, |i| i.saturating_sub(1));
+                    self.pick_sel = Some(next);
+                    self.ensure_pick_visible(page);
+                    return Vec::new();
+                }
+                Press::Down if count > 0 => {
+                    let next = self.pick_sel.map_or(0, |i| (i + 1).min(count - 1));
+                    self.pick_sel = Some(next);
+                    self.ensure_pick_visible(page);
+                    return Vec::new();
+                }
+                Press::Enter => {
+                    if let Some(sel) = self.pick_sel.filter(|&i| i < count) {
+                        return self.click(Hit::Choice(pick_key, sel), procs);
+                    }
+                    self.open_pick = None;
+                    self.pick_sel = None;
+                    return Vec::new();
+                }
+                Press::Escape => {
+                    self.open_pick = None;
+                    self.pick_sel = None;
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
         if let Some(key) = self.confirm.clone() {
             match press {
                 Press::Enter => {
@@ -1510,31 +1741,7 @@ impl State {
                 self.search.push(c);
                 return self.searched(procs);
             }
-            Press::Backspace if searching => {
-                self.search.pop();
-                return self.searched(procs);
-            }
-            Press::BackspaceWord if searching => {
-                if pop_word(&mut self.search) {
-                    return self.searched(procs);
-                }
-            }
-            Press::ClearInput if searching => {
-                self.search.clear();
-                return self.searched(procs);
-            }
-            Press::Escape if searching => {
-                self.search.clear();
-                return self.searched(procs);
-            }
-            Press::Up if searching => self.found_at = self.found_at.saturating_sub(1),
-            Press::Down if searching => {
-                self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
-            }
-            Press::Home if searching => self.found_at = 0,
-            Press::End if searching => self.found_at = self.found.len().saturating_sub(1),
-            Press::Enter if searching => return self.open_answer(self.found_at),
-            Press::Enter if processes => {
+            Press::Enter if processes && !self.table_on => {
                 if let Some(key) = self.selected.clone() {
                     self.open_or_close(key);
                 }
@@ -1547,7 +1754,13 @@ impl State {
                     .into_iter()
                     .collect();
             }
-            Press::Enter if self.marked.is_some() => return self.activate_marked_setting(procs),
+            Press::Enter if self.marked.is_some() => {
+                let fx = self.activate_marked_setting(procs);
+                if self.open_pick.is_some() {
+                    self.ensure_pick_visible(page);
+                }
+                return fx;
+            }
             Press::Enter if self.list_sel.is_some() => return self.activate_list_sel(),
             Press::Right if self.tab == Page::Services => {
                 if let Some(i) = self.list_sel {
@@ -1572,7 +1785,10 @@ impl State {
             }
             Press::Left => return self.nudge_marked_setting(-1),
             Press::Right => return self.nudge_marked_setting(1),
-            Press::Escape if self.open_pick.is_some() => self.open_pick = None,
+            Press::Escape if self.open_pick.is_some() => {
+                self.open_pick = None;
+                self.pick_sel = None;
+            }
             Press::Escape if self.conflict.is_some() => self.conflict = None,
             Press::Up => self.move_selection(-1, page, procs),
             Press::Down => self.move_selection(1, page, procs),
@@ -1639,6 +1855,10 @@ impl State {
         let conflict = self.conflict.take();
         if !matches!(hit, Hit::Type(_)) {
             self.typing = None;
+        }
+        if !matches!(hit, Hit::Pick(_) | Hit::Choice(_, _)) {
+            self.open_pick = None;
+            self.pick_sel = None;
         }
         let effect = match hit {
             Hit::Tab(t) => return self.open_page(t),
@@ -1714,10 +1934,7 @@ impl State {
             Hit::MenuItem(_, act) => return self.run_menu_action(act, procs),
             Hit::Run(act) => Some(Effect::Run(act)),
             Hit::Screen(i, field, c) => self.screen_change(i, field, c),
-            Hit::OpenFolder => self
-                .selected_group()
-                .and_then(|g| g.procs.first())
-                .map(|&i| Effect::OpenFolder(procs[i].pid)),
+            Hit::OpenFolder => self.folder_pid(procs).map(Effect::OpenFolder),
             Hit::End => self
                 .selected
                 .as_ref()
@@ -1734,22 +1951,42 @@ impl State {
             Hit::Found(i) => return self.open_answer(i),
             Hit::Switch(key) => self.write(key, settings::toggled),
             Hit::Pick(key) => {
-                self.open_pick = (self.open_pick != Some(key)).then_some(key);
+                if self.open_pick == Some(key) {
+                    self.open_pick = None;
+                    self.pick_sel = None;
+                } else {
+                    self.open_pick = Some(key);
+                    self.pick_sel = self
+                        .shown
+                        .iter()
+                        .find(|r| r.key == key)
+                        .and_then(|r| {
+                            let cur = self.config.as_ref()?.value(r.key);
+                            r.choices().iter().position(|(v, _)| *v == cur)
+                        })
+                        .or(Some(0));
+                }
                 None
             }
             Hit::Choice(key, i) => {
                 self.open_pick = None;
+                self.pick_sel = None;
                 self.write(key, |r, c| settings::picked(r, c, i))
             }
             Hit::Step(key, by) => self.write(key, |r, c| settings::stepped(r, c, by)),
             // the window takes it to `slide`, with where the pointer is
             Hit::Slide(_) => None,
             Hit::Type(key) => {
-                let now = self.config.as_ref().map(|c| c.value(key).to_string());
-                self.typing = now.map(|v| (key, v));
+                if self.typing.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let now = self.config.as_ref().map(|c| c.value(key).to_string());
+                    self.typing = now.map(|v| (key, v));
+                }
                 None
             }
             Hit::Capture(key) => {
+                if self.capturing.is_some() {
+                    return Vec::new();
+                }
                 self.capturing = Some(key);
                 Some(Effect::Capture)
             }
@@ -2118,7 +2355,8 @@ pub mod tests {
             s.press(Press::Enter, 10, &procs)[..],
             [Effect::Signal(Signal::Kill, ..)]
         ));
-        // the compositor's group is the session: never ended
+        // the compositor's group is the session: never ended (collapse Firefox first after Enter expanded it)
+        s.press(Press::Left, 10, &procs);
         s.press(Press::Down, 10, &procs);
         assert_eq!(s.selected_group().unwrap().name.as_ref(), "infynitae");
         assert!(s
@@ -2542,6 +2780,98 @@ pub mod tests {
         s.marked = Some("FOCUS_FOLLOWS_MOUSE");
         s.press(Press::Enter, 10, &procs);
         assert_eq!(s.open_pick, Some("FOCUS_FOLLOWS_MOUSE"));
+        // Arrow keys and Enter navigate and choose inside the open pick.
+        s.press(Press::Down, 10, &procs);
+        let fx = s.press(Press::Enter, 10, &procs);
+        assert_eq!(s.open_pick, None);
+        assert!(
+            !fx.is_empty(),
+            "Enter inside open pick should commit choice"
+        );
+    }
+
+    #[test]
+    fn search_swallows_navigation_keys_without_leaking_to_hidden_tabs() {
+        let (mut s, procs) = with_config();
+        s.open_page(Page::Windows);
+        s.marked = Some("FOCUS_CYCLE_NAVIGATE");
+        typed(&mut s, "dark", &procs);
+        assert!(!s.found.is_empty());
+        // Left/Right/Tab/Delete must NOT mutate hidden settings while searching.
+        assert!(s.press(Press::Left, 10, &procs).is_empty());
+        assert!(s.press(Press::Right, 10, &procs).is_empty());
+        assert!(s.press(Press::Tab { shift: false }, 10, &procs).is_empty());
+        assert!(s
+            .press(Press::Delete { shift: false }, 10, &procs)
+            .is_empty());
+        // PageDown / PageUp move within search results.
+        s.press(Press::PageDown, 2, &procs);
+        assert!(s.found_at < s.found.len());
+    }
+
+    #[test]
+    fn clicking_active_text_field_preserves_edits_and_capture_guards_races() {
+        let (mut s, procs) = with_config();
+        s.open_page(Page::Appearance);
+        s.click(Hit::Type("FONT_NAME"), &procs);
+        s.press(Press::Char('X'), 10, &procs);
+        let edited = s.typing.as_ref().unwrap().1.clone();
+        // Clicking the same active text field must NOT wipe edits.
+        s.click(Hit::Type("FONT_NAME"), &procs);
+        assert_eq!(s.typing.as_ref().unwrap().1, edited);
+
+        // Second capture click while capturing is ignored; empty normalized chord is rejected.
+        s.open_page(Page::Shortcuts);
+        assert_eq!(
+            s.click(Hit::Capture("BIND_LOCK"), &procs),
+            [Effect::Capture]
+        );
+        assert!(s.click(Hit::Capture("BIND_TERMINAL"), &procs).is_empty());
+        assert_eq!(s.capturing, Some("BIND_LOCK"));
+        assert!(s.captured(Ok(Some("SUPER+UNKNOWN_KEY".into()))).is_empty());
+        assert!(s.message.is_some());
+
+        // Switching tabs clears conflict, menu, and capturing.
+        s.capturing = Some("BIND_LOCK");
+        s.open_page(Page::Windows);
+        assert_eq!(s.capturing, None);
+        assert_eq!(s.conflict, None);
+        assert_eq!(s.menu, None);
+    }
+
+    #[test]
+    fn details_table_enter_noop_and_expanded_process_keyboard_nav_and_menu() {
+        let (mut s, procs) = sample();
+        let firefox = row_of(&s, "Firefox");
+        s.click(Hit::Row(firefox), &procs);
+        // Menu key on a group row shows the group menu with "Show processes".
+        s.press(Press::Menu, 10, &procs);
+        assert!(
+            s.menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .any(|i| i.action == ContextAction::ToggleExpand),
+            "Menu key on group row should open group menu"
+        );
+        s.press(Press::Escape, 10, &procs);
+
+        // Expand Firefox and step down into its child processes with Down.
+        s.press(Press::Enter, 10, &procs);
+        s.press(Press::Down, 10, &procs);
+        assert_eq!(s.chosen, Some((20, 20)));
+        s.press(Press::Down, 10, &procs);
+        assert_eq!(s.chosen, Some((21, 21)));
+        // OpenFolder prefers the chosen process PID.
+        assert_eq!(s.click(Hit::OpenFolder, &procs), [Effect::OpenFolder(21)]);
+
+        // Enter in Details table does NOT clear chosen or toggle hidden groups.
+        s.click(Hit::Table, &procs);
+        s.click(Hit::TableRow(0), &procs);
+        let chosen_before = s.chosen;
+        s.press(Press::Enter, 10, &procs);
+        assert_eq!(s.chosen, chosen_before);
     }
 
     #[test]

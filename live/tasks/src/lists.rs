@@ -382,7 +382,9 @@ pub fn set_startup(source: &Source, on: bool) -> Result<(), String> {
     match source {
         Source::Autostart { file, path } => {
             let config = config_home().ok_or("Neither XDG_CONFIG_HOME nor HOME is set")?;
-            write_autostart(&config.join("autostart"), file, path, on)
+            let dirs = autostart_dirs(&config);
+            let system_dirs = dirs.get(1..).unwrap_or(&[]);
+            write_autostart_with_system(&config.join("autostart"), system_dirs, file, path, on)
         }
         Source::Script(path) => {
             use std::os::unix::fs::PermissionsExt;
@@ -400,12 +402,50 @@ pub fn set_startup(source: &Source, on: bool) -> Result<(), String> {
     }
 }
 
+/// Whether `[Desktop Entry]` has an `Exec=` line.
+fn has_exec(text: &str) -> bool {
+    let mut in_entry = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            in_entry = line.trim_end() == "[Desktop Entry]";
+        } else if in_entry
+            && line
+                .strip_prefix("Exec=")
+                .is_some_and(|v| !v.trim().is_empty())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Writes the user's copy of an autostart file, turned on or off. The system's file is never
-/// touched.
+/// touched. When re-enabling a `Hidden=true` override stub that has no `Exec=` line and shadows a
+/// system autostart file, removes the user stub so the system entry takes effect again.
+#[cfg(test)]
 pub fn write_autostart(user_dir: &Path, file: &str, from: &Path, on: bool) -> Result<(), String> {
+    write_autostart_with_system(
+        user_dir,
+        &[PathBuf::from("/etc/xdg/autostart")],
+        file,
+        from,
+        on,
+    )
+}
+
+pub fn write_autostart_with_system(
+    user_dir: &Path,
+    system_dirs: &[PathBuf],
+    file: &str,
+    from: &Path,
+    on: bool,
+) -> Result<(), String> {
     let to = user_dir.join(file);
     let fail = |e: std::io::Error| format!("Could not write {}: {e}", to.display());
     let text = std::fs::read_to_string(from).map_err(fail)?;
+    if on && from == to && !has_exec(&text) && system_dirs.iter().any(|d| d.join(file).is_file()) {
+        return std::fs::remove_file(&to).map_err(fail);
+    }
     std::fs::create_dir_all(user_dir).map_err(fail)?;
     let tmp = user_dir.join(format!(".{file}.tmp"));
     std::fs::write(&tmp, set_autostart(&text, on)).map_err(fail)?;
@@ -516,7 +556,21 @@ mod tests {
         let copy = user.join("discord.desktop");
         write_autostart(&user, "discord.desktop", &copy, true).unwrap();
         assert!(autostart_items(&dirs, "infynitae")[0].on);
-        assert_eq!(std::fs::read_to_string(copy).unwrap(), entry);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), entry);
+
+        // Re-enabling a Hidden=true override stub without Exec= removes the user stub so the
+        // system entry takes effect again.
+        std::fs::write(&copy, "[Desktop Entry]\nHidden=true\n").unwrap();
+        write_autostart_with_system(
+            &user,
+            std::slice::from_ref(&sys),
+            "discord.desktop",
+            &copy,
+            true,
+        )
+        .unwrap();
+        assert!(!copy.exists(), "stub override should be removed");
+        assert!(autostart_items(&dirs, "infynitae")[0].on);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

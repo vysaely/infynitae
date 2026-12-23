@@ -168,9 +168,12 @@ fn turn(t: &str) -> &str {
 }
 
 impl Screen {
-    /// "DP-1": the prefix of its config keys, OUTPUT_DP_1_*.
+    /// "DP-1" or "eDP-1": the prefix of its config keys, OUTPUT_DP_1_* / OUTPUT_EDP_1_*.
     fn key(&self, what: &str) -> String {
-        format!("OUTPUT_{}_{what}", self.name.replace('-', "_"))
+        format!(
+            "OUTPUT_{}_{what}",
+            self.name.replace('-', "_").to_ascii_uppercase()
+        )
     }
 
     pub fn title(&self) -> String {
@@ -231,21 +234,25 @@ impl Screen {
                 (key, words, on)
             }
             Field::Scale => {
-                let key = if alone {
+                let per_key = self.key("SCALE");
+                let key = if alone && !cfg.now.contains_key(&per_key) {
                     SCALE_KEY.to_string()
                 } else {
-                    self.key("SCALE")
+                    per_key
                 };
                 let words: Vec<(String, String)> = SCALES
                     .iter()
                     .map(|s| (s.to_string(), s.to_string()))
                     .collect();
-                let cfg_scale = cfg.value(&key).trim().to_string();
-                let want = cfg_scale.parse::<f64>().unwrap_or(self.scale);
+                let want = cfg
+                    .now
+                    .get(&key)
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(self.scale);
                 let on = words.iter().position(|(v, _)| same_scale(v, want));
                 (key, words, on)
             }
-            Field::Turned if listed => {
+            Field::Turned => {
                 let key = self.key("TRANSFORM");
                 let words: Vec<(String, String)> = TURNS
                     .iter()
@@ -279,23 +286,39 @@ impl Screen {
                 sq(value)
             )
         };
-        let mode = |new: String| {
+        let mode = |new: String, clear_rate: bool| {
             let Mode { w, h, mhz } = self.now;
-            let back = format!("{w}x{h}@{}Hz", rate(mhz));
+            let back = if mhz > 0 {
+                format!("{w}x{h}@{}Hz", rate(mhz))
+            } else {
+                format!("{w}x{h}")
+            };
+            let keep_cmd = if clear_rate {
+                let rate_key = self.key("RATE");
+                format!(
+                    "{write} && sh \"$_d/live/settings.sh\" unset {} >/dev/null 2>&1",
+                    sq(&rate_key)
+                )
+            } else {
+                write.clone()
+            };
             format!(
                 "wlr-randr --output {out} --mode {} >/dev/null 2>&1 || exit 1; \
                  if [ -x \"$HOME/.local/bin/infynitae-edge\" ]; then EDGE=\"$HOME/.local/bin/infynitae-edge\"; else EDGE=infynitae-edge; fi; \
+                 if ! command -v \"$EDGE\" >/dev/null 2>&1 || [ ! -f \"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}/infynitae-edge.features\" ]; then \
+                 wlr-randr --output {out} --mode {} >/dev/null 2>&1 || true; exit 1; fi; \
                  ans=$(printf 'Keep\\nBack\\n' | timeout 10 \"$EDGE\" ask 'Keep this? 10' 2>/dev/null) || ans=''; \
-                 if [ \"$ans\" = 'Keep' ]; then {{ {write}; }}; \
+                 if [ \"$ans\" = 'Keep' ]; then {{ {keep_cmd}; }}; \
                  else wlr-randr --output {out} --mode {} >/dev/null 2>&1 || true; fi",
                 sq(&new),
+                sq(&back),
                 sq(&back),
             )
         };
         match field {
-            Field::Resolution => mode(value.to_string()),
-            Field::Rate => mode(format!("{}x{}@{value}Hz", self.now.w, self.now.h)),
-            Field::Scale if self.modes.is_empty() => write,
+            Field::Resolution => mode(value.to_string(), true),
+            Field::Rate => mode(format!("{}x{}@{value}Hz", self.now.w, self.now.h), false),
+            Field::Scale | Field::Turned if self.modes.is_empty() => write,
             Field::Scale => wlr("--scale"),
             Field::Turned => wlr("--transform"),
         }
@@ -390,5 +413,34 @@ mod tests {
         let bare = &parse(SNAPSHOT, "").unwrap()[0];
         let only = bare.command(Field::Scale, SCALE_KEY, None, "2");
         assert!(!only.contains("wlr-randr"), "{only}");
+        let turned = bare.command(Field::Turned, "OUTPUT_DP_1_TRANSFORM", None, "90");
+        assert!(!turned.contains("wlr-randr"), "{turned}");
+        assert!(
+            turned.contains("set OUTPUT_DP_1_TRANSFORM '90'"),
+            "{turned}"
+        );
+    }
+
+    #[test]
+    fn laptop_connector_keys_uppercase_and_zero_mhz_back_omits_rate() {
+        let snap = r#"{"outputs":[{"name":"eDP-1","mode":[1920,1080],"refresh_mhz":0,"scale":1.5,"transform":"normal"}]}"#;
+        let wlr = r#"[{"name":"eDP-1","modes":[{"width":1920,"height":1080,"refresh":60.0},{"width":1280,"height":720,"refresh":60.0}]}]"#;
+        let s = &parse(snap, wlr).unwrap()[0];
+        let res = s.choices(Field::Resolution, &cfg(&[]), true).unwrap();
+        assert_eq!(res.key, "OUTPUT_EDP_1_MODE");
+        let cmd = s.command(Field::Resolution, &res.key, None, "1280x720");
+        assert!(cmd.contains("--mode '1920x1080'"), "{cmd}");
+        assert!(!cmd.contains("@0Hz"), "{cmd}");
+        assert!(cmd.contains("unset 'OUTPUT_EDP_1_RATE'"), "{cmd}");
+        // Single-screen Scale prefers existing per-output key and uses live scale over shipped default.
+        let mut with_default = cfg(&[]);
+        with_default.default.insert(SCALE_KEY.into(), "1.0".into());
+        let sc = s.choices(Field::Scale, &with_default, true).unwrap();
+        assert_eq!(sc.key, SCALE_KEY);
+        assert_eq!(sc.on, Some(2)); // live 1.5, not default 1.0
+        let with_per = cfg(&[("OUTPUT_EDP_1_SCALE", "2")]);
+        let sc2 = s.choices(Field::Scale, &with_per, true).unwrap();
+        assert_eq!(sc2.key, "OUTPUT_EDP_1_SCALE");
+        assert_eq!(sc2.on, Some(3));
     }
 }

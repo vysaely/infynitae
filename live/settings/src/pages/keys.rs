@@ -310,6 +310,11 @@ fn canonical_key_token(token: &str) -> Option<&'static str> {
         "PAGEDOWN" => "PAGEDOWN",
         "INSERT" => "INSERT",
         "DELETE" => "DELETE",
+        "BTN_LEFT" | "MOUSE_LEFT" => "BTN_LEFT",
+        "BTN_RIGHT" | "MOUSE_RIGHT" => "BTN_RIGHT",
+        "BTN_MIDDLE" | "MOUSE_MIDDLE" => "BTN_MIDDLE",
+        "BTN_SIDE" | "MOUSE_SIDE" => "BTN_SIDE",
+        "BTN_EXTRA" | "MOUSE_EXTRA" => "BTN_EXTRA",
         _ => return None,
     })
 }
@@ -395,6 +400,11 @@ pub fn cap_label(token: &str) -> &str {
         "COMMA" => ",",
         "PERIOD" => ".",
         "SLASH" => "/",
+        "BTN_LEFT" => "Left click",
+        "BTN_RIGHT" => "Right click",
+        "BTN_MIDDLE" => "Middle click",
+        "BTN_SIDE" => "Mouse back",
+        "BTN_EXTRA" => "Mouse forward",
         other => other,
     }
 }
@@ -454,7 +464,12 @@ pub fn row_value_for_chord(row: &KeyRow, chord: &str) -> String {
 
 pub fn swap_target_value(other: &KeyRow, taken_chord: &str, replacement: &str) -> String {
     if let Some(cmd) = &other.exec_command {
-        return format!("{replacement}:{cmd}");
+        let chord = if replacement.is_empty() {
+            taken_chord
+        } else {
+            replacement
+        };
+        return format!("{chord}:{cmd}");
     }
     let mut updated = Vec::new();
     for c in &other.chords {
@@ -553,6 +568,15 @@ mod tests {
             "SUPER+SLASH, SUPER+Q"
         );
         assert_eq!(swap_target_value(windows, "SUPER+F1", ""), "SUPER+SLASH");
+        let web = by_key(&rows, "EXEC_WEB");
+        assert_eq!(
+            swap_target_value(web, "SUPER+B", ""),
+            "SUPER+B:firefox",
+            "swapping an empty chord onto EXEC_* must not produce invalid ':cmd'"
+        );
+        assert_eq!(normalize_chord("super + btn_left"), "SUPER+BTN_LEFT");
+        assert_eq!(normalize_chord("alt + mouse_right"), "ALT+BTN_RIGHT");
+        assert_eq!(chord_words("SUPER+BTN_LEFT"), "Super+Left click");
         let web = by_key(&rows, "EXEC_WEB");
         assert_eq!(
             swap_target_value(web, "SUPER+B", "SUPER+Q"),
