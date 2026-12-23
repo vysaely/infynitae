@@ -54,14 +54,31 @@ pub fn edit(r: &Row) -> Edit {
     }
 }
 
+/// Whether sysfs exposes a battery charge threshold (`BAT*/charge_control_end_threshold`).
+fn has_battery_limit(power_supply: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(power_supply) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        e.file_name().to_str().is_some_and(|n| n.starts_with("BAT"))
+            && e.path().join("charge_control_end_threshold").exists()
+    })
+}
+
 /// The rows of a Settings page this machine shows: those whose programs are on PATH and whose
 /// part is installed (the wallpaper helper, Papirus icons, fc-list), as the edge cards showed them.
 pub fn shown(page: Page, cfg: &ConfigData, home: &Path) -> Vec<Row> {
+    shown_with_power(page, cfg, home, Path::new("/sys/class/power_supply"))
+}
+
+fn shown_with_power(page: Page, cfg: &ConfigData, home: &Path, power_supply: &Path) -> Vec<Row> {
     let wallpaper_bin = home.join(".local/bin/infynitae-wallpaper").is_file();
+    let battery_limit = page == Page::Lock && has_battery_limit(power_supply);
     pages::rows_of(page)
         .filter(|r| {
             r.needs.iter().all(|n| cfg.has(n))
                 && (r.heading != "Wallpaper" || wallpaper_bin)
+                && (r.key != "BATTERY_LIMIT" || battery_limit)
                 && part_is_there(r.hide, cfg, home, wallpaper_bin)
         })
         .collect()
@@ -471,5 +488,24 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    #[test]
+    fn battery_limit_is_hidden_without_sysfs_charge_threshold() {
+        let root = std::env::temp_dir().join(format!("infynitae_tasks_bat_{}", std::process::id()));
+        let empty_power = root.join("empty");
+        let laptop_power = root.join("laptop");
+        std::fs::create_dir_all(&empty_power).unwrap();
+        std::fs::create_dir_all(laptop_power.join("BAT0")).unwrap();
+        std::fs::write(laptop_power.join("BAT0/charge_control_end_threshold"), "80").unwrap();
+        let home = Path::new("/nonexistent");
+        let c = cfg(&[]);
+        assert!(!shown_with_power(Page::Lock, &c, home, &empty_power)
+            .iter()
+            .any(|r| r.key == "BATTERY_LIMIT"));
+        assert!(shown_with_power(Page::Lock, &c, home, &laptop_power)
+            .iter()
+            .any(|r| r.key == "BATTERY_LIMIT"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

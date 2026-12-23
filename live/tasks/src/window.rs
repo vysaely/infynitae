@@ -84,6 +84,79 @@ enum Loaded {
     Pasted(crate::state::TextTarget, Result<String, String>),
 }
 
+/// A serialized settings write job run on a dedicated FIFO worker thread so rapid clicks,
+/// slider releases, saves, display changes, and Ctrl+Z undos never race on `config` or
+/// `settings-changes`.
+enum WriteJob {
+    Change(Vec<settings::Change>),
+    Undo,
+    Save,
+    Screen(String, String),
+}
+
+struct SliderDrag {
+    key: &'static str,
+    tx: f64,
+    tw: f64,
+    orig_old: Option<String>,
+    orig_val: String,
+    pending: Option<settings::Change>,
+}
+
+fn spawn_writer(tx: Sender<Loaded>) -> std::sync::mpsc::Sender<WriteJob> {
+    let (wtx, wrx) = std::sync::mpsc::channel::<WriteJob>();
+    std::thread::spawn(move || {
+        while let Ok(job) = wrx.recv() {
+            match job {
+                WriteJob::Change(changes) => {
+                    let failed = changes.iter().find_map(|c| {
+                        let line = change_command(&c.key, c.old.as_deref(), &c.new, c.after);
+                        actions::run_waiting(&line, &format!("Could not change {}", c.key)).err()
+                    });
+                    if tx.send(Loaded::Changed(failed)).is_err() {
+                        break;
+                    }
+                }
+                WriteJob::Undo => {
+                    let failed = match std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .and_then(|h| about::read_last_change(&h))
+                    {
+                        Some((key, old)) => {
+                            let line = about::undo_command(&key, &old);
+                            actions::run_waiting(
+                                &line,
+                                &format!("Could not undo the change of {key}"),
+                            )
+                            .err()
+                        }
+                        None => Some("Nothing to undo".into()),
+                    };
+                    if tx.send(Loaded::About(read_about(), failed)).is_err() {
+                        break;
+                    }
+                }
+                WriteJob::Save => {
+                    let failed =
+                        actions::run_waiting(about::SAVE_COMMAND, "Could not save the settings")
+                            .err();
+                    if tx.send(Loaded::About(read_about(), failed)).is_err() {
+                        break;
+                    }
+                }
+                WriteJob::Screen(line, key) => {
+                    let failed =
+                        actions::run_waiting(&line, &format!("Could not change {key}")).err();
+                    if tx.send(Loaded::Screens(screens::read(), failed)).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    wtx
+}
+
 /// Reads a list off the window's thread, after `change` if there is one: systemctl takes a
 /// while, and a system unit waits for the password.
 fn load(
@@ -351,13 +424,14 @@ struct App {
     hover: Option<(f64, f64)>,
     hover_hit: Option<Hit>,
     scroll_accum: f64,
-    dragging_slider: Option<(&'static str, f64, f64, Option<crate::settings::Change>)>,
+    dragging_slider: Option<SliderDrag>,
     hits: Hits,
 
     look: Look,
     state: State,
     readers: Readers,
     loads: Sender<Loaded>,
+    writes: std::sync::mpsc::Sender<WriteJob>,
     handle: LoopHandle<'static, App>,
     qh: QueueHandle<App>,
 }
@@ -438,6 +512,7 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
     }
 
     let (loads, loaded) = channel();
+    let writes = spawn_writer(loads.clone());
     handle
         .insert_source(loaded, |event, _, app| {
             if let Event::Msg(l) = event {
@@ -515,6 +590,7 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         state,
         readers,
         loads,
+        writes,
         handle,
         qh,
     };
@@ -623,10 +699,24 @@ impl App {
                 self.state.history = Some(h);
                 None
             }
-            Loaded::Startup(Err(e), failed) | Loaded::Services(Err(e), failed) => {
+            Loaded::Startup(Err(e), failed) => {
+                if self.state.startup.is_none() {
+                    self.state.startup = Some(Startup::default());
+                }
                 Some(failed.unwrap_or(e))
             }
-            Loaded::History(Err(e)) => Some(e),
+            Loaded::Services(Err(e), failed) => {
+                if self.state.services.is_none() {
+                    self.state.services = Some(Vec::new());
+                }
+                Some(failed.unwrap_or(e))
+            }
+            Loaded::History(Err(e)) => {
+                if self.state.history.is_none() {
+                    self.state.history = Some(History::default());
+                }
+                Some(e)
+            }
             // an undo changes the config: read again with the facts
             Loaded::About(about, failed) => match about {
                 Ok(a) => {
@@ -635,7 +725,12 @@ impl App {
                         .err()
                         .or(failed)
                 }
-                Err(e) => Some(failed.unwrap_or(e)),
+                Err(e) => {
+                    if self.state.about.is_none() {
+                        self.state.about = Some(About::default());
+                    }
+                    Some(failed.unwrap_or(e))
+                }
             },
             // a change writes the config: read again with the screens
             Loaded::Screens(read, failed) => match read {
@@ -651,9 +746,16 @@ impl App {
                 }
             },
             // the file is read again: what was shown at once is now what it holds
-            Loaded::Changed(failed) => read_config(&mut self.state, &self.readers.procs.procs)
-                .err()
-                .or(failed),
+            Loaded::Changed(failed) => {
+                if let (Some(about), Some(home)) =
+                    (self.state.about.as_mut(), std::env::var_os("HOME"))
+                {
+                    about.last_change = about::read_last_change(Path::new(&home));
+                }
+                read_config(&mut self.state, &self.readers.procs.procs)
+                    .err()
+                    .or(failed)
+            }
             Loaded::Captured(got) => {
                 let fx = self.state.captured(got);
                 self.apply(fx);
@@ -685,7 +787,11 @@ impl App {
                     actions::send(Path::new("/proc"), sig, &name, &pids)
                 }
                 Effect::Lower(pid, start, nice) => {
-                    actions::lower_priority(Path::new("/proc"), pid, start, nice).err()
+                    let res = actions::lower_priority(Path::new("/proc"), pid, start, nice);
+                    if res.is_ok() {
+                        self.readers.last_chosen = None;
+                    }
+                    res.err()
                 }
                 Effect::OpenFolder(pid) => actions::program_folder(Path::new("/proc"), pid)
                     .and_then(|dir| actions::open_folder(&dir))
@@ -714,16 +820,7 @@ impl App {
                 }
                 Effect::ReadConfig => read_config(&mut self.state, &self.readers.procs.procs).err(),
                 Effect::Change(changes) => {
-                    let tx = self.loads.clone();
-                    std::thread::spawn(move || {
-                        let failed = changes.iter().find_map(|c| {
-                            let line = change_command(&c.key, c.old.as_deref(), &c.new, c.after);
-                            actions::run_waiting(&line, &format!("Could not change {}", c.key))
-                                .err()
-                        });
-                        // the window closed while this ran: nobody is left to tell
-                        let _ = tx.send(Loaded::Changed(failed));
-                    });
+                    let _ = self.writes.send(WriteJob::Change(changes));
                     None
                 }
                 Effect::Capture => {
@@ -734,9 +831,7 @@ impl App {
                     None
                 }
                 Effect::Screen(line, key) => {
-                    load(&self.loads, Page::Display, move || {
-                        actions::run_waiting(&line, &format!("Could not change {key}"))
-                    });
+                    let _ = self.writes.send(WriteJob::Screen(line, key));
                     None
                 }
                 Effect::OpenFile(key) => open_config_at(Some(&key)).err(),
@@ -745,26 +840,11 @@ impl App {
                 }
                 Effect::Run(Act::OpenConfig) => open_config_at(None).err(),
                 Effect::Run(Act::Save) => {
-                    load(&self.loads, Page::About, || {
-                        actions::run_waiting(about::SAVE_COMMAND, "Could not save the settings")
-                    });
+                    let _ = self.writes.send(WriteJob::Save);
                     None
                 }
                 Effect::Run(Act::Undo) => {
-                    if let Some((key, old)) = self
-                        .state
-                        .about
-                        .as_ref()
-                        .and_then(|a| a.last_change.clone())
-                    {
-                        load(&self.loads, Page::About, move || {
-                            let line = about::undo_command(&key, &old);
-                            actions::run_waiting(
-                                &line,
-                                &format!("Could not undo the change of {key}"),
-                            )
-                        });
-                    }
+                    let _ = self.writes.send(WriteJob::Undo);
                     None
                 }
                 Effect::Log(i) => self
@@ -816,6 +896,8 @@ impl App {
             return;
         }
         if ctrl_key == Some('v') {
+            self.state.menu = None;
+            self.state.confirm = None;
             let target = match self.state.typing {
                 Some((key, _)) => crate::state::TextTarget::Setting(key),
                 None => crate::state::TextTarget::Search,
@@ -824,6 +906,7 @@ impl App {
             std::thread::spawn(move || {
                 let _ = tx.send(Loaded::Pasted(target, actions::paste()));
             });
+            self.dirty = true;
             return;
         }
         if ctrl_key == Some('c') {
@@ -849,7 +932,13 @@ impl App {
             }
         }
         if ctrl_key == Some('z') {
-            self.changed(vec![Effect::Run(crate::state::Act::Undo)]);
+            if self.state.typing.is_none()
+                && self.state.search.is_empty()
+                && self.state.menu.is_none()
+                && self.state.capturing.is_none()
+            {
+                self.changed(vec![Effect::Run(crate::state::Act::Undo)]);
+            }
             return;
         }
         let press = match event.keysym {
@@ -907,15 +996,53 @@ impl App {
 
     fn click(&mut self, pos: (f64, f64)) {
         let Some(hit) = self.hits.at(pos.0, pos.1) else {
+            let cleared = self.state.typing.take().is_some()
+                | self.state.open_pick.take().is_some()
+                | self.state.pick_sel.take().is_some()
+                | self.state.confirm.take().is_some()
+                | self.state.conflict.take().is_some()
+                | self.state.menu.take().is_some()
+                | self.state.message.take().is_some();
+            if cleared {
+                self.dirty = true;
+            }
             return;
         };
         let fx = match hit {
             Hit::Slide(key) => {
+                self.state.typing = None;
+                self.state.open_pick = None;
+                self.state.pick_sel = None;
+                self.state.confirm = None;
+                self.state.conflict = None;
+                self.state.menu = None;
+                self.state.message = None;
                 if let Some((tx, _, tw, _)) = self.hits.rect_of(Hit::Slide(key)) {
                     if tw > 0.0 {
+                        let orig_old = self
+                            .state
+                            .config
+                            .as_ref()
+                            .and_then(|c| c.now.get(key).cloned());
+                        let orig_val = self
+                            .state
+                            .config
+                            .as_ref()
+                            .map(|c| c.value(key).to_string())
+                            .unwrap_or_default();
                         let part = ((pos.0 - tx) / tw).clamp(0.0, 1.0);
-                        let pending = self.state.slide_preview(key, part);
-                        self.dragging_slider = Some((key, tx, tw, pending));
+                        let pending = self.state.slide_preview(key, part).map(|mut ch| {
+                            ch.old = orig_old.clone();
+                            ch
+                        });
+                        self.dragging_slider = Some(SliderDrag {
+                            key,
+                            tx,
+                            tw,
+                            orig_old,
+                            orig_val,
+                            pending,
+                        });
                         Vec::new()
                     } else {
                         self.state.slide(key, self.hits.along(pos.0, pos.1))
@@ -942,9 +1069,40 @@ impl App {
                 }
                 Vec::new()
             }
-            _ => self.state.click(hit, &self.readers.procs.procs),
+            _ => {
+                let fx = self.state.click(hit, &self.readers.procs.procs);
+                if matches!(hit, Hit::Pick(_)) && self.state.open_pick.is_some() {
+                    self.state.ensure_pick_visible(self.hits.page);
+                }
+                fx
+            }
         };
         self.changed(fx);
+    }
+
+    fn finish_slider_drag(&mut self) {
+        let Some(drag) = self.dragging_slider.take() else {
+            return;
+        };
+        if let Some(ch) = drag.pending {
+            if ch.new != drag.orig_val {
+                self.state.note_slider_committed(drag.key, ch.after);
+                self.changed(vec![Effect::Change(vec![ch])]);
+            } else {
+                if let Some(cfg) = self.state.config.as_mut() {
+                    match drag.orig_old {
+                        Some(v) => {
+                            cfg.now.insert(drag.key.to_string(), v);
+                        }
+                        None => {
+                            cfg.now.remove(drag.key);
+                        }
+                    }
+                }
+                self.dirty = true;
+            }
+        }
+        self.update_cursor();
     }
 
     fn scroll(&mut self, rows_delta: f64) {
@@ -1215,6 +1373,7 @@ impl PointerHandler for App {
                     self.dirty = true;
                 }
                 PointerEventKind::Leave { .. } => {
+                    self.finish_slider_drag();
                     self.pointer_serial = None;
                     self.last_cursor = None;
                     self.hover = None;
@@ -1227,24 +1386,32 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Motion { .. } => {
                     self.hover = Some(ev.position);
-                    if let Some((key, tx, tw, ref mut pending)) = self.dragging_slider {
-                        let part = ((ev.position.0 - tx) / tw).clamp(0.0, 1.0);
-                        if let Some(ch) = self.state.slide_preview(key, part) {
-                            *pending = Some(ch);
+                    if let Some(ref mut drag) = self.dragging_slider {
+                        let part = ((ev.position.0 - drag.tx) / drag.tw).clamp(0.0, 1.0);
+                        if let Some(mut ch) = self.state.slide_preview(drag.key, part) {
+                            ch.old = drag.orig_old.clone();
+                            drag.pending = Some(ch);
                             self.dirty = true;
                         }
                         continue;
                     }
                     // redrawn only when what is under the pointer changes
                     let hit = self.hits.at(ev.position.0, ev.position.1);
+                    let mut menu_changed = false;
                     if let Some(menu) = self.state.menu.as_mut() {
-                        menu.selected = None;
-                        menu.hovered = match hit {
+                        if menu.selected.take().is_some() {
+                            menu_changed = true;
+                        }
+                        let new_hov = match hit {
                             Some(Hit::MenuItem(i, _)) => Some(i),
                             _ => None,
                         };
+                        if menu.hovered != new_hov {
+                            menu.hovered = new_hov;
+                            menu_changed = true;
+                        }
                     }
-                    if hit != self.hover_hit {
+                    if hit != self.hover_hit || menu_changed {
                         self.hover_hit = hit;
                         self.update_cursor();
                         self.dirty = true;
@@ -1277,12 +1444,7 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Release { button, .. } => {
                     if button == BTN_LEFT {
-                        if let Some((_, _, _, pending)) = self.dragging_slider.take() {
-                            if let Some(ch) = pending {
-                                self.changed(vec![Effect::Change(vec![ch])]);
-                            }
-                            self.update_cursor();
-                        }
+                        self.finish_slider_drag();
                     }
                 }
             }

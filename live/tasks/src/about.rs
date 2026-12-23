@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use infynitae_settings::config::sq;
+use infynitae_settings::config::{sq, RESOLVE_CHECKOUT_SH};
+use infynitae_settings::{pages, After};
 
 /// The page's facts; None where the file or command gave nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,7 +32,7 @@ pub struct Updates {
 }
 
 pub const UPDATE_COMMAND: &str = r#"sh "$HOME/.local/bin/xdg-terminal-exec" infynitae-update"#;
-pub const SAVE_COMMAND: &str = r#"sh "${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh" export"#;
+pub const SAVE_COMMAND: &str = r#"_d="${INFYNITAE_DIR:-}"; if [ -z "$_d" ] && [ -r "$HOME/.config/infynitae/checkout" ]; then read -r _d < "$HOME/.config/infynitae/checkout"; fi; _d="${_d:-$HOME/infynitae}"; sh "$_d/live/settings.sh" export"#;
 
 fn state_dir(home: &Path) -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
@@ -165,11 +166,18 @@ pub fn undo_words(key: &str, old: &str) -> String {
     format!("Undo {key} (back to {old})")
 }
 
-/// Puts the key back and drops the log's last line, only while that line is still the change
-/// the button shows: the page was read when it opened, and undoing an older change would lose
+/// Reads the latest logged Settings change directly from `settings-changes`.
+pub fn read_last_change(home: &Path) -> Option<(String, String)> {
+    std::fs::read_to_string(changes_file(home))
+        .ok()
+        .and_then(|t| last_change(&t))
+}
+
+/// Puts the key back, reloads its desktop part when it needs one, and drops the log's last line,
+/// only while that line is still the change the button shows: undoing an older change would lose
 /// the record of a newer one.
 pub fn undo_command(key: &str, old: &str) -> String {
-    let script = r#"sh "${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh""#;
+    let script = r#"sh "$_d/live/settings.sh""#;
     let restore = match (key, old) {
         ("FACE", "-") => r#"rm -f "$HOME/.face""#.to_string(),
         ("FACE", _) => {
@@ -178,9 +186,18 @@ pub fn undo_command(key: &str, old: &str) -> String {
         (_, "-") => format!("{script} unset {} >/dev/null 2>&1", sq(key)),
         _ => format!("{script} set {} {} >/dev/null 2>&1", sq(key), sq(old)),
     };
+    let reload = pages::rows()
+        .find(|r| r.key == key)
+        .and_then(|r| match r.after {
+            After::Reload(part) => Some(format!(
+                r#" && sh "$_d/live/infynitae-reload" {part} >/dev/null 2>&1"#
+            )),
+            _ => None,
+        })
+        .unwrap_or_default();
     let (k, o) = (sq(key), sq(old));
     format!(
-        r#"p="${{XDG_STATE_HOME:-$HOME/.local/state}}/infynitae/settings-changes"; if [ "$(tail -n 1 "$p" | cut -f 2-)" = "$(printf '%s\t%s' {k} {o})" ] && {restore}; then t="$p.tmp.$$"; sed '$d' "$p" > "$t" && mv "$t" "$p" || rm -f "$t"; else exit 1; fi"#
+        r#"{RESOLVE_CHECKOUT_SH}; p="${{XDG_STATE_HOME:-$HOME/.local/state}}/infynitae/settings-changes"; if [ "$(tail -n 1 "$p" | cut -f 2-)" = "$(printf '%s\t%s' {k} {o})" ] && {restore}; then t="$p.tmp.$$"; (sed '$d' "$p" > "$t" && mv "$t" "$p" || rm -f "$t"){reload}; else exit 1; fi"#
     )
 }
 
@@ -233,5 +250,14 @@ mod tests {
         let cmd = undo_command("DARK", "true");
         assert!(cmd.contains("settings.sh\" set 'DARK' 'true'"), "{cmd}");
         assert!(undo_command("DARK", "-").contains("settings.sh\" unset 'DARK'"));
+        assert!(
+            cmd.contains(".config/infynitae/checkout"),
+            "undo must resolve the recorded checkout path: {cmd}"
+        );
+        let reload_cmd = undo_command("LOCK_WHEN_AWAY", "true");
+        assert!(
+            reload_cmd.contains("infynitae-reload\" sleep-lock"),
+            "undoing a reload key must reload its part: {reload_cmd}"
+        );
     }
 }

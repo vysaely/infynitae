@@ -132,17 +132,21 @@ impl ConfigData {
     }
 }
 
+/// Shell snippet that resolves `_d` to the active Infynitae checkout: `$INFYNITAE_DIR` if set,
+/// else the first line of `~/.config/infynitae/checkout`, else `~/infynitae`.
+pub const RESOLVE_CHECKOUT_SH: &str = r#"_d="${INFYNITAE_DIR:-}"; if [ -z "$_d" ] && [ -r "$HOME/.config/infynitae/checkout" ]; then read -r _d < "$HOME/.config/infynitae/checkout"; fi; _d="${_d:-$HOME/infynitae}""#;
+
 /// The command a change runs: the old value logged (Undo reads it), the new one set, then the
 /// key's reload.
 pub fn change_command(key: &str, old: Option<&str>, new: &str, after: After) -> String {
-    let s = "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/settings.sh\"";
+    let s = "sh \"$_d/live/settings.sh\"";
     let old = old.map_or("-".to_string(), sq);
     let mut cmd = format!(
-        "{s} log {key} {old} && {s} set {key} {} >/dev/null 2>&1",
+        "{RESOLVE_CHECKOUT_SH}; {s} log {key} {old} && {s} set {key} {} >/dev/null 2>&1",
         sq(new)
     );
     if let After::Reload(part) = after {
-        cmd += &format!(" && sh \"${{INFYNITAE_DIR:-$HOME/infynitae}}/live/infynitae-reload\" {part} >/dev/null 2>&1");
+        cmd += &format!(" && sh \"$_d/live/infynitae-reload\" {part} >/dev/null 2>&1");
     }
     cmd
 }

@@ -166,7 +166,10 @@ pub fn open_log(unit: &str, system: bool) -> Result<(), String> {
     let checkout = std::env::var_os("INFYNITAE_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join("infynitae")))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|h| infynitae_settings::config::checkout_dir(Path::new(&h)))
+        })
         .ok_or("Neither INFYNITAE_DIR nor HOME is set")?;
     let launch = checkout.join("live/launch.sh");
     if !launch.is_file() {
