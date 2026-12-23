@@ -75,9 +75,12 @@ impl Core {
     /// the usable screen area, or restores it.
     /// Without `proof` (an app's own button) no camera is written: apps never move it, so at
     /// another zoom than 1 the window stays as it is and the app is only answered.
+    /// With `proof` (user pressed `Super+F`), the camera glides directly onto the maximized
+    /// window when it had to move to a free spot or zoom was not 1.0, and glides back to the
+    /// restored window on unmaximize when its original place is out of view (owner, 2026-12-23).
     /// `into_free`: the window takes the screen's size where it covers no other window, out of
-    /// view if need be (owner, 2026-11-10); otherwise it fills the usable area where the view is
-    /// (a window opening maximized, which `maximize_opened` then moves to free canvas).
+    /// view if need be; otherwise it fills the usable area where the view is (a window opening
+    /// maximized, which `maximize_opened` then moves to free canvas).
     pub(super) fn maximize_toggle(
         &mut self,
         proof: Option<authority::Authorized>,
@@ -114,6 +117,64 @@ impl Core {
                 element,
                 size: orig_size,
             });
+            // When the user pressed Super+F to unmaximize and the window returned to its original
+            // spot outside the current view (because maximizing had moved both window and camera to
+            // a free spot), follow the window back so it never vanishes off-screen.
+            if let (Some(proof), false, Some(camera), Some(extent), Some(usable)) = (
+                proof,
+                moved,
+                self.cameras.camera_for_output(output),
+                self.output(output).map(|m| m.logical_extent()),
+                self.usable_area(output),
+            ) {
+                if self.current_frame(output).is_none() {
+                    let _ = self.render_list(output);
+                }
+                let in_view = self.current_frame(output).is_some_and(|frame| {
+                    let tl = frame.view.unproject(crate::geom::OutputLogicalPoint {
+                        x: usable.0,
+                        y: usable.1,
+                    });
+                    let br = frame.view.unproject(crate::geom::OutputLogicalPoint {
+                        x: usable.0 + usable.2,
+                        y: usable.1 + usable.3,
+                    });
+                    let q = crate::geom::Q16_ONE;
+                    let (vx0, vy0) = (tl.x.min(br.x), tl.y.min(br.y));
+                    let (vx1, vy1) = (tl.x.max(br.x), tl.y.max(br.y));
+                    let (x0, y0) = (back_to.x * q, back_to.y * q);
+                    let (x1, y1) = (
+                        x0 + i64::from(orig_size.w) * q,
+                        y0 + i64::from(orig_size.h) * q,
+                    );
+                    x0 >= vx0 - q && y0 >= vy0 - q && x1 <= vx1 + q && y1 <= vy1 + q
+                });
+                if !in_view {
+                    let g = (
+                        back_to.x,
+                        back_to.y,
+                        i64::from(orig_size.w),
+                        i64::from(orig_size.h),
+                    );
+                    let (target_zoom, area) =
+                        crate::navigation::recenter_zoom(extent, usable, g.2, g.3);
+                    if let Some(center) =
+                        crate::navigation::recenter_target(extent, area, target_zoom, g)
+                    {
+                        self.cameras.glide_to(
+                            proof,
+                            camera,
+                            crate::navigation::CameraValue {
+                                center,
+                                zoom: target_zoom,
+                            },
+                            false,
+                            self.zoom_feel,
+                        );
+                        self.camera_written(output, camera, out);
+                    }
+                }
+            }
             self.invalidate_frame(output);
             out.extend(self.visibility_pass());
         } else {
@@ -127,43 +188,42 @@ impl Core {
                 return;
             };
 
-            // If camera zoom is not 1.0, reset camera zoom to 1.0 when the user asked (proof).
+            let camera = self.cameras.camera_for_output(output);
+            let zoom = camera.and_then(|c| self.cameras.zoom(c)).unwrap_or(1.0);
+            let zoomed = (zoom - 1.0).abs() > 0.001;
             // Without proof, an already-open app's maximize button (into_free == true) is only
-            // answered while zoomed; a newly opening window (maximize_opened, into_free == false)
-            // still maximizes on the canvas without moving the camera.
-            if let Some(camera) = self.cameras.camera_for_output(output) {
-                let zoom = self.cameras.zoom(camera).unwrap_or(1.0);
-                if (zoom - 1.0).abs() > 0.001 {
-                    if let Some(proof) = proof {
-                        if let Some(center) = self.cameras.center(camera) {
-                            self.cameras.set_zoom_and_center(proof, camera, 1.0, center);
-                            self.camera_written(output, camera, out);
-                        }
-                    } else if into_free {
-                        return;
-                    }
-                }
-            }
-
-            if self.current_frame(output).is_none() {
-                let _ = self.render_list(output);
-            }
-            let Some(frame) = self.current_frame(output) else {
+            // answered at zoom 1.0 so apps never move a zoomed camera; a newly opening window
+            // (maximize_opened, into_free == false) still maximizes on the canvas without moving
+            // the camera.
+            if zoomed && proof.is_none() && into_free {
                 return;
-            };
-            let view = frame.view;
-
-            let top_left_logical = crate::geom::OutputLogicalPoint {
-                x: usable.0,
-                y: usable.1,
-            };
-            let Some(tl) = view.unproject(top_left_logical).round_to_point() else {
-                return;
-            };
+            }
 
             let canvas_w = usable.2.round().max(1.0) as i32;
             let canvas_h = usable.3.round().max(1.0) as i32;
-            let mut tl = tl;
+            let mut tl = if zoomed && proof.is_some() {
+                // Zoomed user maximize: anchor around the window itself rather than the old camera
+                // center so the window stays near where the user picked it.
+                crate::geom::CanvasPoint {
+                    x: anchor.x + i64::from(orig_size.w) / 2 - i64::from(canvas_w) / 2,
+                    y: anchor.y + i64::from(orig_size.h) / 2 - i64::from(canvas_h) / 2,
+                }
+            } else {
+                if self.current_frame(output).is_none() {
+                    let _ = self.render_list(output);
+                }
+                let Some(frame) = self.current_frame(output) else {
+                    return;
+                };
+                let top_left_logical = crate::geom::OutputLogicalPoint {
+                    x: usable.0,
+                    y: usable.1,
+                };
+                let Some(tl) = frame.view.unproject(top_left_logical).round_to_point() else {
+                    return;
+                };
+                tl
+            };
             if into_free {
                 // its own dialogs do not count: they sit over it
                 let others: Vec<_> = self
@@ -182,9 +242,7 @@ impl Core {
                     })
                     .collect();
                 // the screen's size, where it covers no other window: the view's top left when
-                // that is free, else the nearest free spot on the canvas, out of view if need be
-                // (owner, 2026-11-10: "it's supposed to go out of the viewport so I could Super+Space
-                // to it and it would be fullscreen"); the camera stays where it is
+                // that is free, else the nearest free spot on the canvas.
                 let size = (i64::from(canvas_w), i64::from(canvas_h));
                 if crate::protocol::overlaps_any(&others, (tl.x, tl.y, size.0, size.1)) {
                     let (x, y) = self
@@ -208,6 +266,40 @@ impl Core {
                     h: canvas_h,
                 },
             });
+            // When the user pressed Super+F, move the camera specifically onto the maximized
+            // window at zoom 1.0 (owner, 2026-12-23) instead of leaving the view behind or
+            // zooming to the old camera center.
+            if let (Some(proof), Some(camera), Some(extent)) = (
+                proof,
+                camera,
+                self.output(output).map(|m| m.logical_extent()),
+            ) {
+                let g = (tl.x, tl.y, i64::from(canvas_w), i64::from(canvas_h));
+                if let Some(target_center) =
+                    crate::navigation::recenter_target(extent, usable, 1.0, g)
+                {
+                    let cur = self.cameras.effective_value(camera);
+                    let half_px = crate::geom::Q16_ONE / 2;
+                    let already_there = cur.is_some_and(|v| {
+                        (v.zoom - 1.0).abs() <= 0.001
+                            && (v.center.x - target_center.x).abs() <= half_px
+                            && (v.center.y - target_center.y).abs() <= half_px
+                    });
+                    if !already_there {
+                        self.cameras.glide_to(
+                            proof,
+                            camera,
+                            crate::navigation::CameraValue {
+                                center: target_center,
+                                zoom: 1.0,
+                            },
+                            true,
+                            self.zoom_feel,
+                        );
+                        self.camera_written(output, camera, out);
+                    }
+                }
+            }
             self.invalidate_frame(output);
             out.extend(self.visibility_pass());
         }
@@ -818,6 +910,183 @@ mod tests {
             (anchor_w2.x, anchor_w2.y),
             (812, 0),
             "w2 stays where it was"
+        );
+        let cam = c.cameras().camera_for_output(a).unwrap();
+        let val = c.cameras().effective_value(cam).unwrap();
+        let q = crate::geom::Q16_ONE as f64;
+        assert!(
+            (val.zoom - 1.0).abs() < 1e-6,
+            "Super+F keeps zoom at 1.0, got {}",
+            val.zoom
+        );
+        assert!(
+            (val.center.x as f64 / q - (anchor_w1.x as f64 + 960.0)).abs() < 1.0
+                && (val.center.y as f64 / q - (anchor_w1.y as f64 + 540.0)).abs() < 1.0,
+            "Super+F moves the camera onto w1's maximized rect (anchor={anchor_w1:?}, center={:?})",
+            val.center
+        );
+    }
+
+    /// Owner, 2026-12-23: pressing Super+F while zoomed out maximizes the chosen window near its
+    /// own canvas position and moves the camera directly onto it at zoom 1.0 (instead of zooming
+    /// in at the old camera center).
+    #[test]
+    fn super_f_while_zoomed_centers_camera_on_the_maximized_window() {
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        let ws = map_windows(&mut c, a, 2);
+        let mut out = Vec::new();
+        c.place_by_shell(ws[0], crate::geom::CanvasPoint { x: 0, y: 0 }, &mut out)
+            .unwrap();
+        c.place_by_shell(
+            ws[1],
+            crate::geom::CanvasPoint { x: 3000, y: 1500 },
+            &mut out,
+        )
+        .unwrap();
+        c.set_enter_mode(crate::EnterMode::Maximize);
+        c.set_focus(&mut i, Some(ws[1])).unwrap();
+        let (w, h) = c.output(a).unwrap().logical_extent();
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (w / 2.0, h / 2.0),
+        };
+        // Zoom out via overview so camera zoom < 1.0 and camera center is away from ws[1].
+        press_overview(&mut c, &mut i);
+        let cam = c.cameras().camera_for_output(a).unwrap();
+        assert!(
+            c.cameras().zoom(cam).is_some_and(|z| z < 0.99),
+            "overview should zoom out"
+        );
+        // Keep focus on ws[1] while pointer sits over empty space.
+        c.set_focus(&mut i, Some(ws[1])).unwrap();
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (10.0, 10.0),
+        };
+
+        let logo = Modifiers {
+            logo: true,
+            ..Default::default()
+        };
+        let _ = c
+            .physical_input_vec(
+                &mut i,
+                crate::PhysicalEvent::KeyboardKey {
+                    key: crate::input::keys::KEY_F,
+                    pressed: true,
+                    modifiers: logo,
+                    mods_changed: false,
+                    time_us: 3000,
+                },
+            )
+            .unwrap();
+
+        let anchor = c.stage().anchor(ws[1]).unwrap();
+        let val = c.cameras().effective_value(cam).unwrap();
+        let q = crate::geom::Q16_ONE as f64;
+        assert!(
+            (val.zoom - 1.0).abs() < 1e-6,
+            "Super+F restores zoom to 1.0, got {}",
+            val.zoom
+        );
+        // ws[1] was centered around (3200, 1650); maximizing around it puts it near (2240, 1110).
+        assert!(
+            anchor.x > 1500 && anchor.y > 500,
+            "ws[1] maximizes near its own position, not the old camera center: {anchor:?}"
+        );
+        assert!(
+            (val.center.x as f64 / q - (anchor.x as f64 + w / 2.0)).abs() < 1.0
+                && (val.center.y as f64 / q - (anchor.y as f64 + h / 2.0)).abs() < 1.0,
+            "camera moves straight onto ws[1] (anchor={anchor:?}, center={:?})",
+            val.center
+        );
+    }
+
+    /// Owner, 2026-12-23: when Super+F moved a window and camera to a free spot, pressing Super+F
+    /// again to unmaximize returns the window to its saved anchor and glides the camera back onto
+    /// it when the saved anchor is outside the current view.
+    #[test]
+    fn super_f_unmaximize_follows_window_back_when_original_place_is_offscreen() {
+        let (mut c, mut i, _, mut t) = Core::new(PersistedCameras::default());
+        let (a, _) = c.output_connected(&mut t, desc("A")).unwrap();
+        let ws = map_windows(&mut c, a, 4);
+        let mut out = Vec::new();
+        // Surround ws[0] on left, right, and below so maximizing pushes it well away from (0, 0).
+        c.place_by_shell(ws[0], crate::geom::CanvasPoint { x: 0, y: 0 }, &mut out)
+            .unwrap();
+        c.place_by_shell(ws[1], crate::geom::CanvasPoint { x: 450, y: 0 }, &mut out)
+            .unwrap();
+        c.place_by_shell(ws[2], crate::geom::CanvasPoint { x: -450, y: 0 }, &mut out)
+            .unwrap();
+        c.place_by_shell(ws[3], crate::geom::CanvasPoint { x: 0, y: 350 }, &mut out)
+            .unwrap();
+        c.set_enter_mode(crate::EnterMode::Maximize);
+        c.set_focus(&mut i, Some(ws[0])).unwrap();
+        c.pointer = PointerState::Located {
+            output: a,
+            p: (10.0, 10.0),
+        };
+        let logo = Modifiers {
+            logo: true,
+            ..Default::default()
+        };
+        let press_super_f = |c: &mut Core, i: &mut crate::InputPort, time_us: u64| {
+            c.physical_input_vec(
+                i,
+                crate::PhysicalEvent::KeyboardKey {
+                    key: crate::input::keys::KEY_F,
+                    pressed: true,
+                    modifiers: logo,
+                    mods_changed: false,
+                    time_us,
+                },
+            )
+            .unwrap();
+            c.physical_input_vec(
+                i,
+                crate::PhysicalEvent::KeyboardKey {
+                    key: crate::input::keys::KEY_F,
+                    pressed: false,
+                    modifiers: logo,
+                    mods_changed: false,
+                    time_us: time_us + 50,
+                },
+            )
+            .unwrap();
+        };
+
+        press_super_f(&mut c, &mut i, 2000);
+        let max_anchor = c.stage().anchor(ws[0]).unwrap();
+        let cam = c.cameras().camera_for_output(a).unwrap();
+        let (w, h) = c.output(a).unwrap().logical_extent();
+        let q = crate::geom::Q16_ONE as f64;
+        let max_cam = c.cameras().effective_value(cam).unwrap();
+        assert!(
+            (max_cam.center.x as f64 / q - (max_anchor.x as f64 + w / 2.0)).abs() < 1.0
+                && (max_cam.center.y as f64 / q - (max_anchor.y as f64 + h / 2.0)).abs() < 1.0,
+            "maximize moved camera to ws[0] (anchor={max_anchor:?}, cam={:?})",
+            max_cam.center
+        );
+
+        // Press Super+F again to unmaximize ws[0].
+        press_super_f(&mut c, &mut i, 4000);
+        assert_eq!(
+            c.stage().anchor(ws[0]),
+            Some(crate::geom::CanvasPoint { x: 0, y: 0 }),
+            "ws[0] returned to its saved anchor"
+        );
+        let restored_cam = c.cameras().effective_value(cam).unwrap();
+        // Original rect (0, 0, 400, 300) must lie inside the restored viewport.
+        let cx = restored_cam.center.x as f64 / q;
+        let cy = restored_cam.center.y as f64 / q;
+        let vx0 = cx - (w / 2.0) / restored_cam.zoom;
+        let vx1 = cx + (w / 2.0) / restored_cam.zoom;
+        let vy0 = cy - (h / 2.0) / restored_cam.zoom;
+        let vy1 = cy + (h / 2.0) / restored_cam.zoom;
+        assert!(
+            vx0 <= 1.0 && vx1 >= 399.0 && vy0 <= 1.0 && vy1 >= 299.0,
+            "restored window must be visible in the camera viewport: cam={restored_cam:?}, view=({vx0}..{vx1}, {vy0}..{vy1})"
         );
     }
 
