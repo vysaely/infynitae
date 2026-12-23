@@ -313,6 +313,10 @@ jobs:
       - run: cd live/ctl && cargo fmt -- --check
       - run: cd live/ctl && cargo clippy --locked --all-targets -- -D warnings
       - run: cd live/ctl && cargo test --locked
+      - run: cd live/calc && cargo fmt -- --check
+      - run: cd live/calc && cargo clippy --locked --all-targets -- -D warnings
+      - run: cd live/calc && cargo test --locked
+      - run: cd live/calc && cargo build --locked
       - run: cd live/sysread && cargo fmt -- --check
       - run: cd live/sysread && cargo clippy --locked --all-targets -- -D warnings
       - run: cd live/sysread && cargo test --locked

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Scratchpad calculator with saved notes, variables, sums, and trig
+Exec=infynitae-calc
+Icon=infynitae-calc
+Categories=Utility;Calculator;
+Keywords=calc;math;notes;mortar;split;sum;
+Terminal=false

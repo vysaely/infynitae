@@ -545,7 +545,7 @@ infynitae_binary_names() {
         infynitae xwayland-satellite \
         infynitae-portal infynitae-bus-watch infynitae-polkit infynitae-lock \
         infynitae-wallpaper infynitae-record-stream infynitae-xres-pid \
-        infynitae-ctl infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks \
+        infynitae-calc infynitae-ctl infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks \
         infynitae-sandbox-socket infynitae-health infynitae-winapp infynitae-keyring
 }
 
@@ -700,6 +700,7 @@ EOF
     fi
     install_tasks_entry "$src"
     install_files_entry "$src"
+    install_calc_entry "$src"
 }
 
 # The task manager's entry, so the launcher lists it; none where its program was not built.
@@ -720,6 +721,17 @@ install_files_entry() {
     mkdir -p "$apps" "$icons"
     [ -f "$1/live/applications/infynitae-files.svg" ] && install -m 644 "$1/live/applications/infynitae-files.svg" "$icons/infynitae-files.svg" || true
     sed "s|^Exec=infynitae-files|Exec=$HOME/.local/bin/infynitae-files|" "$1/live/applications/$id" > "$apps/$id.tmp" \
+        && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
+        || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
+}
+
+# The scratchpad calculator's entry, so the launcher lists it; none where its program was not built.
+install_calc_entry() {
+    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infynitae-calc.desktop
+    [ -x "$HOME/.local/bin/infynitae-calc" ] || return 0
+    mkdir -p "$apps" "$icons"
+    [ -f "$1/live/applications/infynitae-calc.svg" ] && install -m 644 "$1/live/applications/infynitae-calc.svg" "$icons/infynitae-calc.svg" || true
+    sed "s|^Exec=infynitae-calc|Exec=$HOME/.local/bin/infynitae-calc|" "$1/live/applications/$id" > "$apps/$id.tmp" \
         && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
         || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
 }

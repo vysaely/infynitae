@@ -1,0 +1,19 @@
+# Infynitae's native scratchpad calculator (`infynitae-calc`): saved note pages, variables,
+# k/m/b shorthand, rolling sums, and degree-mode trig/mortar math, sharing `live/ui`.
+[package]
+name = "infynitae-calc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Infynitae's scratchpad calculator with saved notes, variables, sums, and trig"
+
+[[bin]]
+name = "infynitae-calc"
+path = "src/main.rs"
+
+[dependencies]
+cairo-rs = "0.22"
+infynitae-ui = { path = "../ui" }
+smithay-client-toolkit = "0.21"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

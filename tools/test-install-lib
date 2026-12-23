@@ -1226,6 +1226,8 @@ check "record_installed_pkgs keeps each package once, forget_installed_pkgs drop
         forget_installed_pkgs a c; tr "\n" " " < "$INSTALLED_PKGS"' 2>/dev/null)" "a b c b "
 
 # 17. infynitae_binary_names completeness and retired binary pruning
+check "infynitae_binary_names lists infynitae-calc" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-calc' || true)" "1"
 check "infynitae_binary_names lists infynitae-ctl" \
     "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-ctl' || true)" "1"
 check "infynitae_binary_names lists infynitae-bus-watch" \
