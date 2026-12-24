@@ -6,6 +6,11 @@
 
 use crate::apps::{self, Desktop, Group};
 use crate::procs::{Machine, Proc, ProcReader, KFD_DIR};
+use infynitae_settings::config::{is_on, line_pair, value_text};
+use infynitae_sysread::{
+    cpu_percent, find_drm_card_device, find_hwmon_temp_file, parse_hwmon_temp, parse_meminfo,
+    parse_proc_stat, read_gpu_now,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -18,6 +23,93 @@ const CAP: u64 = 5 << 20;
 /// What a cut keeps: a fifth of the cap is free again, so the file is not rewritten each minute.
 const KEEP: usize = 4 << 20;
 const EVERY: Duration = Duration::from_secs(60);
+
+/// Settings read by `--sample` and the History tab from `~/.config/infynitae/config`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitorConfig {
+    pub background: bool,
+    pub interval_s: u64,
+    pub retention_days: u64,
+    pub log_system: bool,
+}
+
+impl Default for MonitorConfig {
+    fn default() -> Self {
+        Self {
+            background: true,
+            interval_s: EVERY.as_secs(),
+            retention_days: DAYS,
+            log_system: false,
+        }
+    }
+}
+
+pub fn parse_monitor_config(text: &str) -> MonitorConfig {
+    let mut cfg = MonitorConfig::default();
+    for line in text.lines() {
+        let Some((key, rest)) = line_pair(line) else {
+            continue;
+        };
+        let value = value_text(rest);
+        match key {
+            "MONITOR_BACKGROUND" => cfg.background = is_on(&value),
+            "MONITOR_INTERVAL" => {
+                if let Ok(s) = value.parse::<u64>() {
+                    cfg.interval_s = s.clamp(5, 3600);
+                }
+            }
+            "MONITOR_RETENTION_DAYS" => {
+                if let Ok(d) = value.parse::<u64>() {
+                    cfg.retention_days = d.clamp(1, 365);
+                }
+            }
+            "MONITOR_LOG_SYSTEM" => cfg.log_system = is_on(&value),
+            _ => {}
+        }
+    }
+    cfg
+}
+
+pub fn load_monitor_config() -> MonitorConfig {
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return MonitorConfig::default();
+    };
+    let path = PathBuf::from(home).join(".config/infynitae/config");
+    std::fs::read_to_string(path)
+        .map(|t| parse_monitor_config(&t))
+        .unwrap_or_default()
+}
+
+pub fn monitor_log_file() -> Result<PathBuf, String> {
+    Ok(crate::lists::state_dir()?.join("monitor.log"))
+}
+
+/// Exports the summarized app history to `~/infynitae-history.csv`.
+pub fn export_csv(history: &History) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| "HOME is not set".to_string())?;
+    let path = PathBuf::from(home).join("infynitae-history.csv");
+    let mut out = String::from("app,cpu_seconds,gpu_seconds\n");
+    for u in &history.apps {
+        let escaped = u.name.replace('"', "\"\"");
+        let _ = writeln!(out, "\"{escaped}\",{},{}", u.cpu_s, u.gpu_s);
+    }
+    std::fs::write(&path, out).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Removes saved history and system monitor logs.
+pub fn clear() -> Result<(), String> {
+    for path in [file()?, monitor_log_file()?] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Could not remove {}: {e}", path.display())),
+        }
+    }
+    Ok(())
+}
 
 /// One app's use over the days the file holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,11 +176,12 @@ pub fn parse(text: &str, from: u64) -> History {
     History { apps, since }
 }
 
-/// The last 30 days of the history file; empty when nothing was written yet.
+/// The configured retention window of the history file; empty when nothing was written yet.
 pub fn read() -> Result<History, String> {
     let path = file()?;
+    let days = load_monitor_config().retention_days;
     match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(parse(&text, minute_now().saturating_sub(DAYS * 24 * 60))),
+        Ok(text) => Ok(parse(&text, minute_now().saturating_sub(days * 24 * 60))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(History::default()),
         Err(e) => Err(format!("Could not read {}: {e}", path.display())),
     }
@@ -238,7 +331,12 @@ impl Sampler {
 }
 
 /// Appends `lines` to the file, and cuts it when it has grown past the cap.
+#[allow(dead_code)]
 fn append(path: &Path, lines: &str) -> Result<(), String> {
+    append_with_days(path, lines, DAYS)
+}
+
+fn append_with_days(path: &Path, lines: &str, days: u64) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", path.display());
     let mut f = std::fs::OpenOptions::new()
         .create(true)
@@ -254,12 +352,36 @@ fn append(path: &Path, lines: &str) -> Result<(), String> {
     let now = minute_now();
     let kept = compact(
         &text,
-        now.saturating_sub(DAYS * 24 * 60),
+        now.saturating_sub(days * 24 * 60),
         now.saturating_sub(24 * 60),
         KEEP,
     );
     let new = path.with_extension("new");
     std::fs::write(&new, kept).map_err(failed)?;
+    std::fs::rename(&new, path).map_err(failed)
+}
+
+/// Appends plain log lines to a ring-capped file, keeping the newest `keep` bytes on line boundaries.
+fn append_capped(path: &Path, lines: &str, cap: u64, keep: usize) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(failed)?;
+    f.write_all(lines.as_bytes()).map_err(failed)?;
+    if f.metadata().map_err(failed)?.len() <= cap {
+        return Ok(());
+    }
+    drop(f);
+    let bytes = std::fs::read(path).map_err(failed)?;
+    let cut = bytes.len().saturating_sub(keep);
+    let start = bytes[cut..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(cut, |i| cut + i + 1);
+    let new = path.with_extension("new");
+    std::fs::write(&new, &bytes[start..]).map_err(failed)?;
     std::fs::rename(&new, path).map_err(failed)
 }
 
@@ -294,7 +416,21 @@ pub fn run() -> Result<std::convert::Infallible, String> {
     let mut sampler = Sampler::default();
     let mut lines = String::new();
     let mut last: Option<Instant> = None;
+    let mut prev_cpu: Option<(u64, u64)> = None;
+    let gpu_device = find_drm_card_device(Path::new("/sys/class/drm"));
+    let cpu_temp_file = ["k10temp", "coretemp"]
+        .iter()
+        .find_map(|d| find_hwmon_temp_file(Path::new("/sys/class/hwmon"), Some(d)));
+    let sys_log_path = monitor_log_file()?;
     loop {
+        let cfg = load_monitor_config();
+        let sleep_for = Duration::from_secs(cfg.interval_s);
+        if !cfg.background {
+            last = None;
+            prev_cpu = None;
+            std::thread::sleep(sleep_for);
+            continue;
+        }
         let now = changed(&dirs);
         if now != stamps {
             stamps = now;
@@ -317,12 +453,49 @@ pub fn run() -> Result<std::convert::Infallible, String> {
             &mut lines,
         );
         if !lines.is_empty() {
-            if let Err(e) = append(&path, &lines) {
-                // a full disk: this minute is lost, the next one tries again
+            if let Err(e) = append_with_days(&path, &lines, cfg.retention_days) {
+                // a full disk: this sample is lost, the next one tries again
                 eprintln!("infynitae-tasks: could not write the history: {e}");
             }
         }
-        std::thread::sleep(EVERY);
+        if cfg.log_system {
+            let cpu_now = std::fs::read_to_string("/proc/stat")
+                .ok()
+                .and_then(|s| parse_proc_stat(&s));
+            let cpu_pct = prev_cpu.zip(cpu_now).and_then(|(p, c)| cpu_percent(p, c));
+            prev_cpu = cpu_now;
+            let mem_mb = std::fs::read_to_string("/proc/meminfo")
+                .ok()
+                .map(|m| parse_meminfo(&m).0 / 1024);
+            let cpu_c = cpu_temp_file
+                .as_deref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| parse_hwmon_temp(&t));
+            let gpu = gpu_device.as_deref().map(read_gpu_now);
+            let epoch = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let mut row = String::new();
+            let _ = writeln!(
+                row,
+                "{epoch} cpu={} mem_mb={} gpu={} vram_mb={} cpu_c={} gpu_c={} gpu_w={}",
+                cpu_pct.map_or_else(|| "-".into(), |v| v.to_string()),
+                mem_mb.map_or_else(|| "-".into(), |v| v.to_string()),
+                gpu.and_then(|g| g.busy_pct)
+                    .map_or_else(|| "-".into(), |v| v.to_string()),
+                gpu.and_then(|g| g.vram_used)
+                    .map_or_else(|| "-".into(), |v| (v / (1024 * 1024)).to_string()),
+                cpu_c.map_or_else(|| "-".into(), |v| v.to_string()),
+                gpu.and_then(|g| g.temp_c)
+                    .map_or_else(|| "-".into(), |v| v.to_string()),
+                gpu.and_then(|g| g.power_w)
+                    .map_or_else(|| "-".into(), |v| v.to_string()),
+            );
+            if let Err(e) = append_capped(&sys_log_path, &row, CAP, KEEP) {
+                eprintln!("infynitae-tasks: could not write monitor.log: {e}");
+            }
+        }
+        std::thread::sleep(sleep_for);
     }
 }
 
@@ -505,5 +678,26 @@ garbage line
             &mut out,
         );
         assert_eq!(out, "2 2 30 python\n");
+    }
+
+    #[test]
+    fn parses_monitor_config_with_clamping_and_defaults() {
+        assert_eq!(parse_monitor_config(""), MonitorConfig::default());
+        let cfg = parse_monitor_config(
+            "MONITOR_BACKGROUND=\"false\"\nMONITOR_INTERVAL=\"15\"\nMONITOR_RETENTION_DAYS=\"90\"\nMONITOR_LOG_SYSTEM=\"true\"\n",
+        );
+        assert_eq!(
+            cfg,
+            MonitorConfig {
+                background: false,
+                interval_s: 15,
+                retention_days: 90,
+                log_system: true,
+            }
+        );
+        let clamped =
+            parse_monitor_config("MONITOR_INTERVAL=\"1\"\nMONITOR_RETENTION_DAYS=\"999\"\n");
+        assert_eq!(clamped.interval_s, 5);
+        assert_eq!(clamped.retention_days, 365);
     }
 }

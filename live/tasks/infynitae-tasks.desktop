@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Tasks
-Comment=Processes, load, what starts at login and services
+Name=System Monitor
+Comment=Processes, performance, startup apps and usage history
 Exec=infynitae-tasks
 Icon=infynitae-tasks
 Categories=System;Monitor;

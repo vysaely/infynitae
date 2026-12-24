@@ -159,6 +159,27 @@ pub fn read_hwmon_temp(hwmon_parent: &Path) -> Option<i32> {
     parse_hwmon_temp(&content)
 }
 
+/// Reads power draw in whole watts from `power1_average` (or `power1_input`) under `hwmon_parent`.
+/// Linux hwmon reports power in microwatts.
+pub fn read_hwmon_power_w(hwmon_parent: &Path) -> Option<u32> {
+    let entries = std::fs::read_dir(hwmon_parent).ok()?;
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    dirs.sort();
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        for file in ["power1_average", "power1_input"] {
+            if let Ok(raw) = std::fs::read_to_string(dir.join(file)) {
+                if let Ok(uw) = raw.trim().parse::<u64>() {
+                    return Some(((uw + 500_000) / 1_000_000) as u32);
+                }
+            }
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------------------------------------
 // Memory (/proc/meminfo)
 
@@ -266,6 +287,7 @@ pub struct GpuNow {
     pub vram_used: Option<u64>,
     pub vram_total: Option<u64>,
     pub temp_c: Option<i32>,
+    pub power_w: Option<u32>,
 }
 
 /// Reads [`GpuNow`] from a device folder [`find_drm_card_device`] found.
@@ -277,11 +299,13 @@ pub fn read_gpu_now(device: &Path) -> GpuNow {
             .parse()
             .ok()
     };
+    let hwmon = device.join("hwmon");
     GpuNow {
         busy_pct: number("gpu_busy_percent").map(|n| n.min(100) as u8),
         vram_used: number("mem_info_vram_used"),
         vram_total: number("mem_info_vram_total"),
-        temp_c: read_hwmon_temp(&device.join("hwmon")),
+        temp_c: read_hwmon_temp(&hwmon),
+        power_w: read_hwmon_power_w(&hwmon),
     }
 }
 
@@ -439,6 +463,7 @@ SwapFree:        8126460 kB
         std::fs::write(amd.join("mem_info_vram_used"), "7807320064\n").unwrap();
         std::fs::write(amd.join("mem_info_vram_total"), "17095983104\n").unwrap();
         std::fs::write(hwmon.join("temp1_input"), "61000\n").unwrap();
+        std::fs::write(hwmon.join("power1_average"), "185400000\n").unwrap();
         // card0 (an Intel or NVIDIA device folder) has none of the files: it is passed over
         std::fs::create_dir_all(dir.join("card0/device")).unwrap();
         std::fs::create_dir_all(dir.join("card0-DP-1")).unwrap();
@@ -452,6 +477,7 @@ SwapFree:        8126460 kB
                 vram_used: Some(7807320064),
                 vram_total: Some(17095983104),
                 temp_c: Some(61),
+                power_w: Some(185),
             }
         );
         assert_eq!(read_gpu_now(&dir.join("card0/device")), GpuNow::default());

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Display, appearance, shortcuts, monitoring and system settings
+Exec=infynitae-tasks --settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Terminal=false

@@ -703,15 +703,18 @@ EOF
     install_calc_entry "$src"
 }
 
-# The task manager's entry, so the launcher lists it; none where its program was not built.
+# The task manager and settings entries, so the launcher lists both; none where not built.
 install_tasks_entry() {
-    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infynitae-tasks.desktop
+    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id
     [ -x "$HOME/.local/bin/infynitae-tasks" ] || return 0
     mkdir -p "$apps" "$icons"
     [ -f "$1/live/tasks/infynitae-tasks.svg" ] && install -m 644 "$1/live/tasks/infynitae-tasks.svg" "$icons/infynitae-tasks.svg" || true
-    sed "s|^Exec=infynitae-tasks|Exec=$HOME/.local/bin/infynitae-tasks|" "$1/live/tasks/$id" > "$apps/$id.tmp" \
-        && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
-        || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
+    for id in infynitae-tasks.desktop infynitae-settings.desktop; do
+        [ -f "$1/live/tasks/$id" ] || continue
+        sed "s|^Exec=infynitae-tasks|Exec=$HOME/.local/bin/infynitae-tasks|" "$1/live/tasks/$id" > "$apps/$id.tmp" \
+            && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
+            || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
+    done
 }
 
 # The file manager's entry, so the launcher and portals find it even when systemd's PATH omits ~/.local/bin.

@@ -111,4 +111,45 @@ pub const TABLE: &[Setting] = &[
         "Update signing key",
         "infynitae-update takes only versions signed by it",
     ),
+    Setting {
+        also: &["history", "monitor", "sampler", "background", "argus"],
+        ..row(
+            "MONITOR_BACKGROUND",
+            "Always monitor in background",
+            "Record per-app CPU and GPU time for System Monitor's History tab",
+            ON_OFF,
+        )
+    },
+    Setting {
+        also: &["monitor", "history", "interval", "sampling"],
+        ..row(
+            "MONITOR_INTERVAL",
+            "Monitor save interval",
+            "How often the background monitor writes a sample",
+            Control::Pick(&[
+                ("15", "15 s"),
+                ("30", "30 s"),
+                ("60", "1 min"),
+                ("300", "5 min"),
+            ]),
+        )
+    },
+    Setting {
+        also: &["monitor", "history", "retention", "logs"],
+        ..row(
+            "MONITOR_RETENTION_DAYS",
+            "Keep monitor logs for",
+            "Older history and system log lines are pruned automatically",
+            Control::Pick(&[("7", "7 days"), ("30", "30 days"), ("90", "90 days")]),
+        )
+    },
+    Setting {
+        also: &["monitor", "logs", "temps", "telemetry", "argus"],
+        ..row(
+            "MONITOR_LOG_SYSTEM",
+            "Save system stats to log",
+            "Append CPU, memory, GPU and temperatures to ~/.local/state/infynitae/monitor.log",
+            ON_OFF,
+        )
+    },
 ];
