@@ -95,15 +95,15 @@ impl Page {
             Page::Display => "Display",
             Page::Appearance => "Appearance",
             Page::Windows => "Windows",
-            Page::Input => "Keyboard and mouse",
+            Page::Input => "Keyboard & mouse",
             Page::Shortcuts => "Shortcuts",
             Page::Apps => "Default apps",
             Page::Games => "Games",
             Page::Recording => "Recording",
-            Page::Lock => "Lock and sleep",
+            Page::Lock => "Lock & sleep",
             Page::Privacy => "Privacy",
             Page::Advanced => "Advanced",
-            Page::About => "About and updates",
+            Page::About => "About",
         }
     }
 
@@ -111,7 +111,7 @@ impl Page {
     pub fn is_task(self) -> bool {
         matches!(
             self,
-            Page::Processes | Page::Performance | Page::Startup | Page::Services | Page::History
+            Page::Processes | Page::Performance | Page::Startup | Page::History
         )
     }
 

@@ -7,7 +7,7 @@ use crate::about::{self, About};
 use crate::actions;
 use crate::apps::{application_dirs, group, Desktop};
 use crate::history::{self, History};
-use crate::instance::{self, APP_ID};
+use crate::instance::{self, WindowMode};
 use crate::lists::{self, Service, Startup};
 use crate::look::{look_path, Look, LookWatcher};
 use crate::procs::{read_details, Details, Machine, ProcReader};
@@ -228,6 +228,7 @@ fn open_config_at(key: Option<&str>) -> Result<(), String> {
 struct Readers {
     procs: ProcReader,
     system: SystemReader,
+    system_loaded: bool,
     desktop: Desktop,
     machine: Machine,
     boot: Option<i64>,
@@ -241,28 +242,43 @@ struct Readers {
     last_tab: Option<Page>,
     last_chosen: Option<(u32, u64)>,
     last_services_len: usize,
+    perf_ticks: u64,
     last: Option<Instant>,
 }
 
 impl Readers {
-    fn new() -> Self {
+    fn new(mode: WindowMode) -> Self {
         let proc_dir = Path::new("/proc");
         let machine = Machine::this();
-        // a system without an fstab names no drive there; /mnt/<numeral> mounts still show
-        let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
-        Self {
-            procs: ProcReader::new(proc_dir, Path::new(crate::procs::KFD_DIR), machine),
-            system: SystemReader::new(
+        let is_tasks = mode == WindowMode::Tasks;
+        let system = if is_tasks {
+            let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+            SystemReader::new(
                 PathBuf::from("/proc"),
                 Path::new("/sys"),
                 &fstab,
                 Path::new("/usr/share/libdrm/amdgpu.ids"),
-            ),
-            desktop: Desktop::load(&application_dirs()),
+            )
+        } else {
+            SystemReader::empty()
+        };
+        Self {
+            procs: ProcReader::new(proc_dir, Path::new(crate::procs::KFD_DIR), machine),
+            system,
+            system_loaded: is_tasks,
+            desktop: if is_tasks {
+                Desktop::load(&application_dirs())
+            } else {
+                Desktop::default()
+            },
             machine,
-            boot: std::fs::read_to_string("/proc/stat")
-                .ok()
-                .and_then(|t| actions::boot_time(&t)),
+            boot: if is_tasks {
+                std::fs::read_to_string("/proc/stat")
+                    .ok()
+                    .and_then(|t| actions::boot_time(&t))
+            } else {
+                None
+            },
             lines: Lines::default(),
             spaces: Vec::new(),
             service_mem: Vec::new(),
@@ -273,27 +289,53 @@ impl Readers {
             last_tab: None,
             last_chosen: None,
             last_services_len: 0,
+            perf_ticks: 0,
             last: None,
         }
     }
 
-    /// One read of everything the window shows.
+    fn ensure_system(&mut self) {
+        if !self.system_loaded {
+            let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+            self.system = SystemReader::new(
+                PathBuf::from("/proc"),
+                Path::new("/sys"),
+                &fstab,
+                Path::new("/usr/share/libdrm/amdgpu.ids"),
+            );
+            self.system.read(0.0);
+            self.system_loaded = true;
+        }
+    }
+
+    /// One read of what the active Tasks tab shows.
     fn read(&mut self, state: &mut State) {
+        if !matches!(state.tab, Page::Processes | Page::Performance) {
+            return;
+        }
         let now = Instant::now();
         let elapsed = self.last.map_or(0.0, |l| (now - l).as_secs_f64());
         self.last = Some(now);
-        // disk use is a file more a process: read only for the app the right card shows
-        let io_for: Vec<u32> = match state.selected_group() {
-            Some(g) if state.tab == Page::Processes => g
-                .procs
-                .iter()
-                .filter_map(|&i| self.procs.procs.get(i).map(|p| p.pid))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let procs = self.procs.read(elapsed, &self.desktop, &io_for);
-        let groups = group(procs, &self.desktop.names, self.machine.uid);
-        state.set_groups(groups, procs);
+        // On Performance, scan /proc processes only every 3rd tick (3s) for the "Busiest" footer
+        // instead of walking every process and DRM fdinfo every second.
+        let scan_procs = state.tab == Page::Processes || self.perf_ticks.is_multiple_of(3);
+        if state.tab == Page::Performance {
+            self.perf_ticks = self.perf_ticks.wrapping_add(1);
+        }
+        if scan_procs {
+            // disk use is a file more a process: read only for the app the right card shows
+            let io_for: Vec<u32> = match state.selected_group() {
+                Some(g) if state.tab == Page::Processes => g
+                    .procs
+                    .iter()
+                    .filter_map(|&i| self.procs.procs.get(i).map(|p| p.pid))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let procs = self.procs.read(elapsed, &self.desktop, &io_for);
+            let groups = group(procs, &self.desktop.names, self.machine.uid);
+            state.set_groups(groups, procs);
+        }
         self.system.read(elapsed);
         self.lines.push(&self.system.now);
         self.read_shown(state, true);
@@ -305,6 +347,9 @@ impl Readers {
         let tab_changed = self.last_tab != Some(state.tab);
         self.last_tab = Some(state.tab);
 
+        if state.tab == Page::About {
+            self.ensure_system();
+        }
         if force || tab_changed {
             self.system.read_cpu_details(state.tab == Page::Performance);
             self.spaces.clear();
@@ -436,11 +481,15 @@ struct App {
     qh: QueueHandle<App>,
 }
 
+fn needs_live_timer(state: &State) -> bool {
+    state.mode == WindowMode::Tasks && matches!(state.tab, Page::Processes | Page::Performance)
+}
+
 fn start_timer(handle: &LoopHandle<'static, App>, first: Duration) -> Result<(), String> {
     handle
         .insert_source(Timer::from_duration(first), |_, _, app| {
-            // a Settings page shows nothing the timer reads
-            if app.frame_pending || app.off_screen || !app.state.tab.is_task() {
+            // Only Processes and Performance need live 1-second polling.
+            if app.frame_pending || app.off_screen || !needs_live_timer(&app.state) {
                 app.asleep = true;
                 return TimeoutAction::Drop;
             }
@@ -456,7 +505,7 @@ fn start_timer(handle: &LoopHandle<'static, App>, first: Duration) -> Result<(),
         .map_err(|e| format!("timer failed: {e}"))
 }
 
-pub fn run(page: Option<Page>) -> Result<(), String> {
+pub fn run(mode: WindowMode, page: Option<Page>) -> Result<(), String> {
     let conn =
         Connection::connect_to_env().map_err(|e| format!("Wayland connection failed: {e}"))?;
     let (globals, event_queue) =
@@ -480,8 +529,8 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         .as_ref()
         .map(|fm| fm.get_fractional_scale(&surface, &qh, ()));
     let window = xdg_shell.create_window(surface, WindowDecorations::None, &qh);
-    window.set_title("System");
-    window.set_app_id(APP_ID);
+    window.set_title(mode.title());
+    window.set_app_id(mode.app_id());
     window.set_min_size(Some((MIN_W, MIN_H)));
     window.commit();
 
@@ -523,7 +572,7 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
 
     // the socket file this window made, removed when it closes
     let mut page_socket = None;
-    if let Some(socket) = instance::page_socket() {
+    if let Some(socket) = instance::page_socket_for(mode) {
         match instance::listen(&socket) {
             Ok(listener) => {
                 page_socket = Some(socket);
@@ -533,11 +582,11 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
                         |_, listener, app| {
                             while let Ok((stream, _)) = listener.accept() {
                                 match instance::read_page(stream) {
-                                    Ok(Some(p)) => {
+                                    Ok(Some(p)) if app.state.mode.includes(p) => {
                                         let fx = app.state.open_page(p);
                                         app.changed(fx);
                                     }
-                                    Ok(None) => {}
+                                    Ok(Some(_)) | Ok(None) => {}
                                     Err(e) => app.state.message = Some(e),
                                 }
                             }
@@ -550,9 +599,12 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         }
     }
 
-    let state = State::new(Machine::this().uid);
-    let readers = Readers::new();
-    start_timer(&handle, FIRST_TICK)?;
+    let state = State::new_in_mode(Machine::this().uid, mode);
+    let readers = Readers::new(mode);
+    let initial_asleep = !needs_live_timer(&state);
+    if !initial_asleep {
+        start_timer(&handle, FIRST_TICK)?;
+    }
 
     let mut app = App {
         registry_state: RegistryState::new(&globals),
@@ -574,7 +626,7 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         frame_pending: false,
         outputs: Vec::new(),
         off_screen: false,
-        asleep: false,
+        asleep: initial_asleep,
         keyboard: None,
         pointer: None,
         cursor_device: None,
@@ -595,22 +647,28 @@ pub fn run(page: Option<Page>) -> Result<(), String> {
         qh,
     };
 
-    if let Some(p) = page {
-        let fx = app.state.open_page(p);
+    let start_page = page.unwrap_or_else(|| mode.default_page());
+    if start_page != app.state.tab {
+        let fx = app.state.open_page(start_page);
         app.changed(fx);
+    } else if mode == WindowMode::Settings {
+        let mut init_fx = vec![Effect::ReadConfig];
+        if matches!(start_page, Page::About | Page::Display | Page::Services) {
+            init_fx.push(Effect::Load(start_page));
+        }
+        app.changed(init_fx);
     }
 
-    // the nav's hints come from these two lists
     let mut listed = false;
     while !app.quit {
         if app.configured && app.dirty && !app.frame_pending {
             app.draw()?;
             if !listed {
                 listed = true;
-                app.readers.read(&mut app.state);
-                app.dirty = true;
-                load(&app.loads, Page::Startup, || Ok(()));
-                load(&app.loads, Page::Services, || Ok(()));
+                if mode == WindowMode::Tasks && needs_live_timer(&app.state) {
+                    app.readers.read(&mut app.state);
+                    app.dirty = true;
+                }
             }
         }
         event_loop
@@ -670,11 +728,11 @@ impl App {
         self.wake();
     }
 
-    /// A window that was hidden, or on a Settings page, reads at once when a Tasks page is seen.
+    /// A window that was hidden, or on a non-live tab, reads at once when Processes or Performance opens.
     fn wake(&mut self) {
         if !self.frame_pending
             && !self.off_screen
-            && self.state.tab.is_task()
+            && needs_live_timer(&self.state)
             && std::mem::take(&mut self.asleep)
         {
             self.readers.read(&mut self.state);
@@ -847,6 +905,20 @@ impl App {
                     let _ = self.writes.send(WriteJob::Undo);
                     None
                 }
+                Effect::Run(Act::ExportHistory) => {
+                    let h = self.state.history.clone().unwrap_or_default();
+                    match history::export_csv(&h) {
+                        Ok(path) => Some(format!("Saved {}", path.display())),
+                        Err(e) => Some(e),
+                    }
+                }
+                Effect::Run(Act::ClearHistory) => match history::clear() {
+                    Ok(()) => {
+                        self.state.history = Some(History::default());
+                        Some("Cleared saved history and logs".to_string())
+                    }
+                    Err(e) => Some(e),
+                },
                 Effect::Log(i) => self
                     .state
                     .services

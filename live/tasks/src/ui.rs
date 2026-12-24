@@ -23,7 +23,7 @@ pub const MIN_W: u32 = 960;
 pub const MIN_H: u32 = 620;
 
 const PAD: f64 = 12.0;
-const NAV_W: f64 = 180.0;
+const NAV_W: f64 = 196.0;
 const ASIDE_W: f64 = 280.0;
 const INSET_X: f64 = 18.0;
 const INSET_Y: f64 = 16.0;
@@ -566,74 +566,43 @@ fn nav(p: &mut Paint, state: &State, facts: &Facts, height: f64) {
         );
     }
     p.hits.add(PAD, sy, NAV_W, sh, Hit::Search);
-    let mut y = sy + sh + 8.0;
-    let head_h = 24.0;
-    let divider_h = 6.0;
-    let avail = (height - PAD - y - 2.0 * head_h - divider_h).max(0.0);
-    let row_h = (avail / Page::ALL.len() as f64).clamp(24.0, LINE_H);
-    let text_dy = ((row_h - 17.0) * 0.5).max(3.0);
-    let icon_dy = ((row_h - 16.0) * 0.5).max(3.0);
-    for (heading, task) in [("Tasks", true), ("Settings", false)] {
-        if !task {
-            draw::hline(p.cr, PAD + 10.0, y + 3.0, NAV_W - 20.0, look.edge);
-            y += divider_h;
-        }
-        p.bold(PAD + 12.0, y + 6.0, NAV_W, SIZE_SMALL, look.muted, heading);
-        y += head_h;
-        for tab in Page::ALL.into_iter().filter(|t| t.is_task() == task) {
-            let on = state.tab == tab && state.search.is_empty();
-            if on || p.hovered(PAD, y, NAV_W, row_h) {
-                let fill = if on {
-                    look.chosen_fill()
-                } else {
-                    look.hover_fill()
-                };
-                draw::fill_round_rect(p.cr, PAD, y, NAV_W, row_h, look.small_radius, fill);
-            }
-            if on {
-                draw::fill_round_rect(p.cr, PAD, y + 5.0, 3.0, row_h - 10.0, 1.5, look.accent);
-            }
-            let color = if on { look.accent_text } else { look.text };
-            let tab_icons: &[&str] = match tab.title() {
-                "Processes" => &["utilities-system-monitor", "system-run"],
-                "Performance" => &["utilities-system-monitor", "cpu"],
-                "Services" => &["preferences-system-services", "system-run"],
-                "Startup" => &["system-run", "application-x-executable"],
-                "Appearance" | "Look" => {
-                    &["preferences-desktop-theme", "preferences-desktop-wallpaper"]
-                }
-                "Display" | "Displays" => &["preferences-desktop-display", "video-display"],
-                "Input" | "Keyboard & Mouse" => &["input-keyboard", "preferences-desktop-keyboard"],
-                "Sound" | "Audio" => &["audio-volume-high", "multimedia-volume-control"],
-                "Shortcuts" => &["preferences-desktop-keyboard-shortcuts", "input-keyboard"],
-                "Privacy" => &["security-high", "dialog-password"],
-                "This PC" | "System" => &["computer", "preferences-system"],
-                _ => &["preferences-system", "applications-system"],
+    let mut y = sy + sh + 10.0;
+    let pages = state.mode_pages();
+    let avail = (height - PAD - y).max(0.0);
+    let row_h = (avail / pages.len().max(1) as f64).clamp(28.0, LINE_H + 2.0);
+    let text_dy = ((row_h - 17.0) * 0.5).max(4.0);
+    for tab in pages {
+        let on = state.tab == tab && state.search.is_empty();
+        if on || p.hovered(PAD, y, NAV_W, row_h) {
+            let fill = if on {
+                look.chosen_fill()
+            } else {
+                look.hover_fill()
             };
-            let drew_ic = infynitae_ui::icons::draw_themed_icon(
-                p.cr,
-                tab_icons,
-                PAD + 10.0,
-                y + icon_dy,
-                16.0,
-                2.0,
-                if on { 1.0 } else { 0.85 },
-            );
-            let tx = if drew_ic { PAD + 32.0 } else { PAD + 12.0 };
-            let tw = if drew_ic { NAV_W - 80.0 } else { NAV_W - 60.0 };
-            p.text(tx, y + text_dy, tw, SIZE_BODY, color, tab.title());
-            let (hint, alert) = tab_hint(state, facts, tab);
-            let hint_color = if alert { look.alert } else { look.muted };
+            draw::fill_round_rect(p.cr, PAD, y, NAV_W, row_h, look.small_radius, fill);
+        }
+        if on {
+            draw::fill_round_rect(p.cr, PAD, y + 6.0, 3.0, row_h - 12.0, 1.5, look.accent);
+        }
+        let color = if on { look.accent_text } else { look.text };
+        let (hint, alert) = tab_hint(state, facts, tab);
+        let hint_color = if alert { look.alert } else { look.muted };
+        let hint_w = if hint.is_empty() {
+            0.0
+        } else {
             p.right(
                 PAD + NAV_W - 12.0,
                 y + text_dy + 1.0,
                 SIZE_SMALL,
                 hint_color,
                 &hint,
-            );
-            p.hits.add(PAD, y, NAV_W, row_h, Hit::Tab(tab));
-            y += row_h;
-        }
+            ) + 8.0
+        };
+        let tx = PAD + 14.0;
+        let tw = (NAV_W - 26.0 - hint_w).max(40.0);
+        p.text(tx, y + text_dy, tw, SIZE_BODY, color, tab.title());
+        p.hits.add(PAD, y, NAV_W, row_h, Hit::Tab(tab));
+        y += row_h;
     }
 }
 
@@ -1503,10 +1472,17 @@ fn devices<'a>(state: &State, f: &Facts<'a>) -> Vec<Device<'a>> {
         }
         if let Some(v) = g.vram_used {
             let part = g.vram_total.filter(|t| *t > 0).map(|t| v as f64 / t as f64);
-            stats.push(stat("VRAM", bytes(v), part));
+            let label = match g.vram_total.filter(|t| *t > 0) {
+                Some(t) => format!("{} / {}", bytes(v), bytes(t)),
+                None => bytes(v),
+            };
+            stats.push(stat("VRAM", label, part));
         }
         if let Some(t) = g.temp_c {
             stats.push(stat("Temp", format!("{t} °C"), Some(f64::from(t) / 100.0)));
+        }
+        if let Some(w) = g.power_w {
+            stats.push(stat("Power", format!("{w} W"), None));
         }
         out.push(Device {
             name: "GPU",
@@ -1575,26 +1551,55 @@ fn devices<'a>(state: &State, f: &Facts<'a>) -> Vec<Device<'a>> {
 fn performance(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64) {
     let look = p.look;
     let cw = (w - PAD) / 2.0;
-    let ch = 252.0;
+    let ch = 264.0;
+    let cores = &facts.system.now.cpu_cores;
     for (n, d) in devices(state, facts).iter().enumerate() {
         let cx = x + (n % 2) as f64 * (cw + PAD);
         let cy = PAD + (n / 2) as f64 * (ch + PAD);
         p.card(cx, cy, cw, ch);
         p.title(cx, cy, cw, d.name, &d.hint);
         let (ix, iw) = (cx + INSET_X, cw - 2.0 * INSET_X);
-        p.chart(ix, cy + 46.0, iw, 90.0, d.series, d.top);
-        let sw = (iw - 24.0) / 3.0;
+        let show_cores = d.name == "CPU" && !cores.is_empty();
+        let chart_h = if show_cores { 72.0 } else { 90.0 };
+        p.chart(ix, cy + 46.0, iw, chart_h, d.series, d.top);
+        if show_cores {
+            // Compact per-core utilization strip directly under the CPU graph.
+            let gap = 3.0;
+            let bar_w =
+                ((iw - gap * (cores.len().saturating_sub(1) as f64)) / cores.len() as f64).max(2.0);
+            let strip_y = cy + 124.0;
+            let strip_h = 18.0;
+            for (i, &pct) in cores.iter().enumerate() {
+                let bx = ix + i as f64 * (bar_w + gap);
+                draw::fill_round_rect(p.cr, bx, strip_y, bar_w, strip_h, 2.0, look.track);
+                let fill_h = (strip_h * (f64::from(pct) / 100.0)).clamp(0.0, strip_h);
+                if fill_h > 0.5 {
+                    draw::fill_round_rect(
+                        p.cr,
+                        bx,
+                        strip_y + (strip_h - fill_h),
+                        bar_w,
+                        fill_h,
+                        2.0,
+                        look.accent,
+                    );
+                }
+            }
+        }
+        let cols = d.stats.len().max(1) as f64;
+        let sw = (iw - 12.0 * (cols - 1.0)) / cols;
+        let val_size = if d.stats.len() >= 4 { 17.0 } else { BIG };
         for (i, s) in d.stats.iter().enumerate() {
             let sx = ix + i as f64 * (sw + 12.0);
-            p.text(sx, cy + 148.0, sw, SIZE_NOTE, look.muted, &s.name);
-            p.bold(sx, cy + 163.0, sw, BIG, look.text, &s.value);
+            p.text(sx, cy + 150.0, sw, SIZE_NOTE, look.muted, &s.name);
+            p.bold(sx, cy + 166.0, sw, val_size, look.text, &s.value);
             if let Some(part) = s.part {
-                draw::bar(p.cr, look, sx, cy + 198.0, sw, part, look.accent);
+                draw::bar(p.cr, look, sx, cy + 202.0, sw, part, look.accent);
             }
         }
         draw::text_wrapped_clipped(
             p.cr,
-            (ix, cy + 214.0, iw, 34.0),
+            (ix, cy + 218.0, iw, 36.0),
             SIZE_SMALL,
             look.muted,
             &d.foot,
@@ -1740,7 +1745,34 @@ fn entry_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f6
             )
         }
     };
-    p.title(x, y, w, title, &hint);
+    if state.tab == Page::History {
+        p.bold(
+            x + INSET_X,
+            y + INSET_Y,
+            w * 0.45,
+            SIZE_TITLE,
+            look.text,
+            title,
+        );
+        let mut bx = x + w - INSET_X;
+        bx -= p.button(
+            bx,
+            y + INSET_Y + 1.0,
+            Side::Right,
+            quiet("Clear", look.muted),
+            Hit::Run(Act::ClearHistory),
+        ) + 18.0;
+        bx -= p.button(
+            bx,
+            y + INSET_Y + 1.0,
+            Side::Right,
+            quiet("Export CSV", look.accent_text),
+            Hit::Run(Act::ExportHistory),
+        ) + 18.0;
+        p.right(bx, y + INSET_Y + 3.0, SIZE_SMALL, look.muted, &hint);
+    } else {
+        p.title(x, y, w, title, &hint);
+    }
     let top = y + 50.0;
     p.hits.page = (((y + h - 8.0 - top) / ROW_H).floor().max(1.0)) as usize;
     let len = state.list_len();
@@ -1872,8 +1904,27 @@ fn switch(p: &Paint, right: f64, y: f64, on: bool) {
     );
 }
 
-/// A value in a tinted box, its right edge at `right`.
-fn value_box(p: &Paint, right: f64, y: f64, word: &str, color: Rgba) {
+/// Parses a `#rrggbb` hex colour string into an opaque [`Rgba`].
+fn parse_hex_color(s: &str) -> Option<Rgba> {
+    let hex = s.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some(Rgba::rgb8(r, g, b))
+}
+
+/// A value in a tinted box, its right edge at `right`, with an optional colour swatch.
+fn value_box_with_swatch(
+    p: &Paint,
+    right: f64,
+    y: f64,
+    word: &str,
+    color: Rgba,
+    swatch: Option<Rgba>,
+) {
     let look = p.look;
     let t = Text {
         size: SIZE_SMALL,
@@ -1881,10 +1932,26 @@ fn value_box(p: &Paint, right: f64, y: f64, word: &str, color: Rgba) {
         color,
         text: word,
     };
-    let w = (draw::measure(p.cr, &t).0 + 20.0).min(260.0);
+    let swatch_pad = if swatch.is_some() { 22.0 } else { 0.0 };
+    let w = (draw::measure(p.cr, &t).0 + 20.0 + swatch_pad).min(260.0);
     let (bx, by) = (right - w, y + (SETTING_H - 26.0) / 2.0);
     draw::fill_round_rect(p.cr, bx, by, w, 26.0, look.small_radius, look.chosen_fill());
-    draw::text_max(p.cr, bx + 10.0, by + 5.0, w - 20.0, &t);
+    if let Some(c) = swatch {
+        draw::fill_round_rect(p.cr, bx + 8.0, by + 6.0, 14.0, 14.0, 3.0, c);
+        draw::stroke_round_rect(p.cr, bx + 8.0, by + 6.0, 14.0, 14.0, 3.0, look.edge);
+    }
+    draw::text_max(
+        p.cr,
+        bx + 10.0 + swatch_pad,
+        by + 5.0,
+        w - 20.0 - swatch_pad,
+        &t,
+    );
+}
+
+/// A value in a tinted box, its right edge at `right`.
+fn value_box(p: &Paint, right: f64, y: f64, word: &str, color: Rgba) {
+    value_box_with_swatch(p, right, y, word, color, None);
 }
 
 /// What a Settings row says under its name: which shortcut has the keys just pressed, that a
@@ -2278,7 +2345,10 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
                             } else {
                                 (value.as_str(), look.accent_text)
                             };
-                            value_box(p, right, ly, word, color);
+                            let swatch = edits::is_color(r)
+                                .then(|| parse_hex_color(&value))
+                                .flatten();
+                            value_box_with_swatch(p, right, ly, word, color, swatch);
                             p.hits.add(row.0, row.1, row.2, row.3, Hit::Type(r.key));
                         }
                     },
@@ -2654,7 +2724,8 @@ mod tests {
         let hits = render(&cr, &look, &state, &facts, 1280.0, 820.0, None);
         let (x, y) = hits.center_of(Hit::End).unwrap();
         assert_eq!(hits.at(x, y), Some(Hit::End));
-        assert!(hits.center_of(Hit::Tab(Page::Services)).is_some());
+        assert!(hits.center_of(Hit::Tab(Page::History)).is_some());
+        assert!(hits.center_of(Hit::Tab(Page::Appearance)).is_none());
 
         state.tab = Page::Startup;
         state.startup = Some(Startup {
@@ -3082,30 +3153,76 @@ mod tests {
 
     #[test]
     fn all_nav_tabs_and_error_banner_fit_at_min_size() {
-        let (mut state, procs) = with_config();
-        state.message = Some("Could not change DARK: test error".into());
-        let hits = no_facts(&procs, |f| {
-            let surface =
-                cairo::ImageSurface::create(cairo::Format::ARgb32, MIN_W as i32, MIN_H as i32)
-                    .unwrap();
-            let cr = Context::new(&surface).unwrap();
-            render(
-                &cr,
-                &Look::default(),
-                &state,
-                f,
-                MIN_W as f64,
-                MIN_H as f64,
-                None,
-            )
-        });
-        for tab in Page::ALL {
-            let (x, y) = hits
-                .center_of(Hit::Tab(tab))
-                .unwrap_or_else(|| panic!("tab {tab:?} missing at MIN_H"));
-            assert!(y < MIN_H as f64, "tab {tab:?} clipped below MIN_H at {y}");
-            assert_eq!(hits.at(x, y), Some(Hit::Tab(tab)));
+        for mode in [
+            crate::instance::WindowMode::Tasks,
+            crate::instance::WindowMode::Settings,
+        ] {
+            let (mut state, procs) = with_config();
+            state.mode = mode;
+            state.tab = mode.default_page();
+            state.message = Some("Could not change DARK: test error".into());
+            let hits = no_facts(&procs, |f| {
+                let surface =
+                    cairo::ImageSurface::create(cairo::Format::ARgb32, MIN_W as i32, MIN_H as i32)
+                        .unwrap();
+                let cr = Context::new(&surface).unwrap();
+                render(
+                    &cr,
+                    &Look::default(),
+                    &state,
+                    f,
+                    MIN_W as f64,
+                    MIN_H as f64,
+                    None,
+                )
+            });
+            for tab in state.mode_pages() {
+                let (x, y) = hits
+                    .center_of(Hit::Tab(tab))
+                    .unwrap_or_else(|| panic!("tab {tab:?} missing at MIN_H in {mode:?}"));
+                assert_eq!(hits.at(x, y), Some(Hit::Tab(tab)));
+                assert!(y < MIN_H as f64 - 36.0, "tab {tab:?} overlapped banner");
+            }
         }
+    }
+
+    #[test]
+    fn appearance_exposes_surface_colors_and_opacity_and_history_exposes_log_buttons() {
+        let (mut state, _procs) = with_config();
+        state.open_page(Page::Appearance);
+        let keys: Vec<&str> = state
+            .shown
+            .iter()
+            .filter(|r| r.page == Page::Appearance)
+            .map(|r| r.key)
+            .collect();
+        for required in [
+            "ACCENT",
+            "SURFACE_COLOR",
+            "TEXT_COLOR",
+            "BORDER_INACTIVE",
+            "CANVAS_COLOR",
+            "SURFACE_OPACITY",
+            "CARD_OPACITY",
+        ] {
+            assert!(
+                keys.contains(&required),
+                "missing Appearance key {required}"
+            );
+        }
+        assert!(parse_hex_color("#cc70a9").is_some());
+        assert!(parse_hex_color("not-a-color").is_none());
+
+        let (mut tasks_state, procs) = sample();
+        tasks_state.open_page(Page::History);
+        tasks_state.history = Some(History::default());
+        let hits = no_facts(&procs, |f| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 820).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            render(&cr, &Look::default(), &tasks_state, f, 1280.0, 820.0, None)
+        });
+        assert!(hits.center_of(Hit::Run(Act::ExportHistory)).is_some());
+        assert!(hits.center_of(Hit::Run(Act::ClearHistory)).is_some());
     }
 
     #[test]

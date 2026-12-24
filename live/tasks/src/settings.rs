@@ -49,9 +49,19 @@ pub fn edit(r: &Row) -> Edit {
         Kind::Look(LookControl::Step { min, max }) => Edit::Step { min, max },
         Kind::Set(Control::Chord(defaults)) => Edit::Chord(defaults),
         Kind::Set(Control::Text)
-        | Kind::Look(LookControl::Accent | LookControl::Found { .. } | LookControl::Wallpapers)
+        | Kind::Look(
+            LookControl::Accent
+            | LookControl::Color
+            | LookControl::Found { .. }
+            | LookControl::Wallpapers,
+        )
         | Kind::App(_) => Edit::Text,
     }
+}
+
+/// Whether a Settings row edits a `#rrggbb` colour and should display a live swatch.
+pub fn is_color(r: &Row) -> bool {
+    matches!(r.kind, Kind::Look(LookControl::Accent | LookControl::Color))
 }
 
 /// Whether sysfs exposes a battery charge threshold (`BAT*/charge_control_end_threshold`).
@@ -167,6 +177,7 @@ pub fn shown_value(r: &Row, cfg: &ConfigData) -> String {
             .find(|(value, _)| *value == v)
             .map_or(v.to_string(), |(_, word)| (*word).to_string()),
         Edit::Slide { step, .. } => match v.parse::<f64>() {
+            Ok(n) if r.key == "SURFACE_OPACITY" => format!("{} %", (n * 100.0).round() as i64),
             Ok(n) => format!("{}{}", number(n, step), unit(r)),
             Err(_) => v.to_string(),
         },

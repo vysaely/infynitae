@@ -4,7 +4,8 @@
 
 use infynitae_sysread::{
     cpu_percent, find_drm_card_device, find_hwmon_temp_file, gpu_model, parse_hwmon_temp,
-    parse_mem_cache, parse_meminfo, parse_proc_stat, parse_swap, read_gpu_now, GpuNow,
+    parse_mem_cache, parse_meminfo, parse_proc_stat, parse_proc_stat_cores, parse_swap,
+    read_gpu_now, GpuNow,
 };
 use std::collections::VecDeque;
 use std::io::Read;
@@ -209,6 +210,8 @@ pub fn cpu_model(cpuinfo: &str) -> Option<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Now {
     pub cpu: Option<u8>,
+    /// per-core CPU percent (populated while Performance tab is shown)
+    pub cpu_cores: Vec<u8>,
     /// average clock of the cores and the highest it may reach, kHz
     pub cpu_khz: Option<(u64, u64)>,
     pub cpu_temp: Option<i32>,
@@ -239,6 +242,7 @@ pub struct SystemReader {
     pub drives: Vec<NamedDrive>,
     named: Vec<(PathBuf, String)>,
     cpu_prev: Option<(u64, u64)>,
+    cpu_cores_prev: Vec<(u64, u64)>,
     disk_prev: Option<u64>,
     drive_prev: Vec<Option<u64>>,
     net_prev: Option<(u64, u64)>,
@@ -273,6 +277,32 @@ fn rate(prev: Option<u64>, now: u64, elapsed_s: f64) -> Option<u64> {
 const MOUNTS_EVERY: u64 = 5;
 
 impl SystemReader {
+    /// Lightweight placeholder with no `/proc` or `/sys` reads (used in Settings mode).
+    pub fn empty() -> Self {
+        Self {
+            proc_dir: PathBuf::new(),
+            cpu_name: None,
+            threads: 0,
+            gpu_name: None,
+            gpu_device: None,
+            cpu_temp_file: None,
+            freq_files: Vec::new(),
+            max_khz: None,
+            disks: Vec::new(),
+            wires: Vec::new(),
+            drives: Vec::new(),
+            named: Vec::new(),
+            cpu_prev: None,
+            cpu_cores_prev: Vec::new(),
+            disk_prev: None,
+            drive_prev: Vec::new(),
+            net_prev: None,
+            reads: 0,
+            buf: String::new(),
+            now: Now::default(),
+        }
+    }
+
     /// `proc_dir` is `/proc`, `sys_dir` is `/sys`, `fstab` the text of `/etc/fstab`.
     pub fn new(proc_dir: PathBuf, sys_dir: &Path, fstab: &str, amdgpu_ids: &Path) -> Self {
         let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
@@ -317,6 +347,7 @@ impl SystemReader {
             named: fstab_numerals(fstab),
             proc_dir,
             cpu_prev: None,
+            cpu_cores_prev: Vec::new(),
             disk_prev: None,
             drive_prev: Vec::new(),
             net_prev: None,
@@ -358,6 +389,16 @@ impl SystemReader {
             let t = parse_proc_stat(&self.buf);
             now.cpu = self.cpu_prev.zip(t).and_then(|(p, c)| cpu_percent(p, c));
             self.cpu_prev = t;
+            let cores = parse_proc_stat_cores(&self.buf);
+            if self.cpu_cores_prev.len() == cores.len() && !cores.is_empty() {
+                now.cpu_cores = self
+                    .cpu_cores_prev
+                    .iter()
+                    .zip(&cores)
+                    .map(|(&p, &c)| cpu_percent(p, c).unwrap_or(0))
+                    .collect();
+            }
+            self.cpu_cores_prev = cores;
         }
         if self.read_file("meminfo") {
             let (used, total) = parse_meminfo(&self.buf);

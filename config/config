@@ -235,6 +235,11 @@ CARD_OPACITY="100"
     # default: 100
     # options: 20 to 100
 
+SURFACE_OPACITY="1.00"
+    # How solid Infynitae apps and managed terminals are (0.50 translucent to 1.00 solid) [reload]
+    # default: 1.00
+    # options: 0.50 to 1.00
+
 
 # ═══ Performance & latency ═════════════════════════════════════════════════════════ [save] ═══
 
@@ -965,3 +970,23 @@ UPDATE_SIGNING_KEY=""
     # default: ""   (any version from the repository, as before)
     # options: ""  · a GnuPG fingerprint · an SSH key as git shows it (SHA256:..., with
     #            gpg.ssh.allowedSignersFile set in git)
+
+MONITOR_BACKGROUND="true"
+    # Keep sampling per-app CPU and GPU time in the background for History [save]
+    # default: true
+    # options: true  · false
+
+MONITOR_INTERVAL="60"
+    # How often the background monitor writes a sample, in seconds [save]
+    # default: 60
+    # options: 15  · 30  · 60  · 300
+
+MONITOR_RETENTION_DAYS="30"
+    # How many days of monitor history and system logs to keep [save]
+    # default: 30
+    # options: 7  · 30  · 90
+
+MONITOR_LOG_SYSTEM="false"
+    # Also save periodic CPU, memory, GPU and temperature snapshots to ~/.local/state/infynitae/monitor.log [save]
+    # default: false
+    # options: true  · false

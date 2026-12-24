@@ -10,6 +10,49 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const APP_ID: &str = "infynitae-tasks";
+pub const SETTINGS_APP_ID: &str = "infynitae-settings";
+
+/// Which standalone window is open: System Monitor (`Tasks`) or `Settings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    Tasks,
+    Settings,
+}
+
+impl WindowMode {
+    pub fn app_id(self) -> &'static str {
+        match self {
+            WindowMode::Tasks => APP_ID,
+            WindowMode::Settings => SETTINGS_APP_ID,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            WindowMode::Tasks => "System Monitor",
+            WindowMode::Settings => "Settings",
+        }
+    }
+
+    pub fn default_page(self) -> Page {
+        match self {
+            WindowMode::Tasks => Page::Processes,
+            WindowMode::Settings => Page::Appearance,
+        }
+    }
+
+    pub fn for_page(page: Page) -> Self {
+        if page.is_task() {
+            WindowMode::Tasks
+        } else {
+            WindowMode::Settings
+        }
+    }
+
+    pub fn includes(self, page: Page) -> bool {
+        Self::for_page(page) == self
+    }
+}
 
 /// How long the compositor has to answer.
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -19,10 +62,20 @@ pub fn shell_socket() -> Option<PathBuf> {
     Some(PathBuf::from(run).join("infynitae/shell.sock"))
 }
 
-/// Where an open window takes the page a later `--page` asks for.
-pub fn page_socket() -> Option<PathBuf> {
+/// Where an open window of `mode` takes the page a later `--page` asks for.
+pub fn page_socket_for(mode: WindowMode) -> Option<PathBuf> {
     let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
-    Some(PathBuf::from(run).join("infynitae/tasks-page.sock"))
+    let name = match mode {
+        WindowMode::Tasks => "infynitae/tasks-page.sock",
+        WindowMode::Settings => "infynitae/settings-page.sock",
+    };
+    Some(PathBuf::from(run).join(name))
+}
+
+/// Where an open Tasks window takes the page a later `--page` asks for.
+#[allow(dead_code)]
+pub fn page_socket() -> Option<PathBuf> {
+    page_socket_for(WindowMode::Tasks)
 }
 
 /// Tells the open window to show `page`; false when no window listens.
@@ -74,16 +127,22 @@ pub fn read_page(stream: UnixStream) -> Result<Option<Page>, String> {
     }
 }
 
-/// The `[instance, element]` id of a window of this app in a `snapshot` reply.
-pub fn find_window(reply: &Value) -> Option<Value> {
+/// The `[instance, element]` id of a window with `app_id` in a `snapshot` reply.
+pub fn find_window_for(reply: &Value, app_id: &str) -> Option<Value> {
     reply
         .get("snapshot")?
         .get("elements")?
         .as_array()?
         .iter()
-        .find(|e| e.get("app_id").and_then(Value::as_str) == Some(APP_ID))?
+        .find(|e| e.get("app_id").and_then(Value::as_str) == Some(app_id))?
         .get("id")
         .cloned()
+}
+
+/// The `[instance, element]` id of a Tasks window in a `snapshot` reply.
+#[allow(dead_code)]
+pub fn find_window(reply: &Value) -> Option<Value> {
+    find_window_for(reply, APP_ID)
 }
 
 fn request(socket: &Path, req: &Value) -> std::io::Result<Value> {
@@ -96,13 +155,12 @@ fn request(socket: &Path, req: &Value) -> std::io::Result<Value> {
     serde_json::from_str(line.trim()).map_err(std::io::Error::other)
 }
 
-/// Focuses an open window of this app; false when there is none or no compositor answers
-/// (another compositor, or none), and the caller opens a window.
-pub fn focus_open_window(socket: &Path) -> bool {
+/// Focuses an open window of `mode`; false when there is none or no compositor answers.
+pub fn focus_open_window_for(socket: &Path, mode: WindowMode) -> bool {
     let Ok(reply) = request(socket, &json!({"id": 1, "cmd": "snapshot"})) else {
         return false;
     };
-    let Some(element) = find_window(&reply) else {
+    let Some(element) = find_window_for(&reply, mode.app_id()) else {
         return false;
     };
     request(
@@ -110,6 +168,13 @@ pub fn focus_open_window(socket: &Path) -> bool {
         &json!({"id": 2, "cmd": "focus", "element": element}),
     )
     .is_ok_and(|r| r.get("ok") == Some(&Value::Bool(true)))
+}
+
+/// Focuses an open Tasks window; false when there is none or no compositor answers
+/// (another compositor, or none), and the caller opens a window.
+#[allow(dead_code)]
+pub fn focus_open_window(socket: &Path) -> bool {
+    focus_open_window_for(socket, WindowMode::Tasks)
 }
 
 #[cfg(test)]
@@ -186,5 +251,16 @@ mod tests {
         let (stream, _) = listener.accept().unwrap();
         assert_eq!(read_page(stream), Ok(Some(Page::Windows)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_mode_routes_tasks_and_settings_to_distinct_app_ids() {
+        assert_eq!(WindowMode::for_page(Page::Processes), WindowMode::Tasks);
+        assert_eq!(WindowMode::for_page(Page::Performance), WindowMode::Tasks);
+        assert_eq!(WindowMode::for_page(Page::Startup), WindowMode::Tasks);
+        assert_eq!(WindowMode::for_page(Page::History), WindowMode::Tasks);
+        assert_eq!(WindowMode::for_page(Page::Appearance), WindowMode::Settings);
+        assert_eq!(WindowMode::for_page(Page::Services), WindowMode::Settings);
+        assert_ne!(WindowMode::Tasks.app_id(), WindowMode::Settings.app_id());
     }
 }

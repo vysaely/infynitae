@@ -90,6 +90,7 @@ pub enum LookControl {
         max: i64,
     },
     Accent,
+    Color,
     Found {
         source: &'static str,
         first: Option<(&'static str, &'static str)>,

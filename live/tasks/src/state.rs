@@ -4,6 +4,7 @@
 use crate::about::About;
 use crate::apps::{Group, Key, Kind};
 use crate::history::History;
+use crate::instance::WindowMode;
 use crate::lists::{Service, Startup, Verb};
 use crate::procs::Proc;
 use crate::screens::{Field, Screen};
@@ -16,12 +17,11 @@ use infynitae_settings::After;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// The Tasks pages, Ctrl+1 to Ctrl+5.
-pub const TABS: [Page; 5] = [
+/// The System Monitor pages, Ctrl+1 to Ctrl+4.
+pub const TABS: [Page; 4] = [
     Page::Processes,
     Page::Performance,
     Page::Startup,
-    Page::Services,
     Page::History,
 ];
 
@@ -204,7 +204,7 @@ pub enum Effect {
     Screen(String, String),
 }
 
-/// The About page's buttons.
+/// One-shot window actions (About page & History log actions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Update,
@@ -212,6 +212,10 @@ pub enum Act {
     Save,
     /// the last Settings change, back to the value before it
     Undo,
+    /// export History app usage to ~/infynitae-history.csv
+    ExportHistory,
+    /// clear saved History and monitor.log
+    ClearHistory,
 }
 
 /// What a click lands on.
@@ -304,6 +308,7 @@ pub enum Press {
 }
 
 pub struct State {
+    pub mode: WindowMode,
     pub tab: Page,
     pub sort: Column,
     /// the sidebar's search; while it holds a word the results show in place of the page
@@ -397,9 +402,15 @@ pub fn lower(nice: i32) -> Option<i32> {
 }
 
 impl State {
+    #[cfg(test)]
     pub fn new(uid: u32) -> Self {
+        Self::new_in_mode(uid, WindowMode::Tasks)
+    }
+
+    pub fn new_in_mode(uid: u32, mode: WindowMode) -> Self {
         Self {
-            tab: Page::Processes,
+            mode,
+            tab: mode.default_page(),
             sort: Column::Cpu,
             search: String::new(),
             found: Vec::new(),
@@ -735,8 +746,29 @@ impl State {
         out
     }
 
-    /// The results for the words typed: Settings rows this machine shows and the config's other
-    /// keys, the Tasks pages, then the running apps, services and startup items the tabs read.
+    /// Pages belonging to the current window mode, in sidebar order.
+    pub fn mode_pages(&self) -> Vec<Page> {
+        Page::ALL
+            .into_iter()
+            .filter(|&p| self.mode.includes(p))
+            .collect()
+    }
+
+    fn step_tab(&mut self, forward: bool) -> Vec<Effect> {
+        let pages = self.mode_pages();
+        if pages.is_empty() {
+            return Vec::new();
+        }
+        let at = pages.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let next = if forward {
+            (at + 1) % pages.len()
+        } else {
+            (at + pages.len() - 1) % pages.len()
+        };
+        self.open_page(pages[next])
+    }
+
+    /// The results for the words typed, scoped to this window's mode (`Tasks` or `Settings`).
     fn find(&mut self, procs: &[Proc]) {
         let typed = search::words(&self.search);
         let names: Vec<Vec<&str>> = self
@@ -753,49 +785,56 @@ impl State {
         let mut docs: Vec<(Heading, (Answer, Doc))> = Vec::new();
         for (heading, item) in search::index() {
             let answer = match item {
-                Static::Setting(r) if self.shown.iter().any(|s| s.key == r.key) => {
+                Static::Setting(r)
+                    if self.mode == WindowMode::Settings
+                        && self.shown.iter().any(|s| s.key == r.key) =>
+                {
                     Answer::Setting(r.page, r.key)
                 }
                 Static::Setting(_) => continue,
-                Static::Page(p) => Answer::Page(p),
+                Static::Page(p) if self.mode.includes(p) => Answer::Page(p),
+                Static::Page(_) => continue,
             };
             docs.push((heading, (answer, item.doc())));
         }
-        for (i, e) in self.file_keys.iter().enumerate() {
-            let label = if e.comment.is_empty() {
-                &e.key
-            } else {
-                &e.comment
-            };
-            let doc = Doc {
-                label,
-                key: &e.key,
-                ..Doc::default()
-            };
-            docs.push((Heading::Settings, (Answer::File(i), doc)));
-        }
-        for (g, names) in self.groups.iter().zip(&names) {
-            let doc = Doc {
-                label: &g.name,
-                also: names,
-                ..Doc::default()
-            };
-            docs.push((Heading::Running, (Answer::App(g.key.clone()), doc)));
-        }
-        for (i, (s, unit)) in self.services.iter().flatten().zip(&units).enumerate() {
-            let doc = Doc {
-                label: &s.name,
-                also: unit,
-                ..Doc::default()
-            };
-            docs.push((Heading::Running, (Answer::Service(i), doc)));
-        }
-        for (i, item) in self.startup.iter().flat_map(|s| &s.items).enumerate() {
-            let doc = Doc {
-                label: &item.name,
-                ..Doc::default()
-            };
-            docs.push((Heading::Running, (Answer::Start(i), doc)));
+        if self.mode == WindowMode::Settings {
+            for (i, e) in self.file_keys.iter().enumerate() {
+                let label = if e.comment.is_empty() {
+                    &e.key
+                } else {
+                    &e.comment
+                };
+                let doc = Doc {
+                    label,
+                    key: &e.key,
+                    ..Doc::default()
+                };
+                docs.push((Heading::Settings, (Answer::File(i), doc)));
+            }
+            for (i, (s, unit)) in self.services.iter().flatten().zip(&units).enumerate() {
+                let doc = Doc {
+                    label: &s.name,
+                    also: unit,
+                    ..Doc::default()
+                };
+                docs.push((Heading::Running, (Answer::Service(i), doc)));
+            }
+        } else {
+            for (g, names) in self.groups.iter().zip(&names) {
+                let doc = Doc {
+                    label: &g.name,
+                    also: names,
+                    ..Doc::default()
+                };
+                docs.push((Heading::Running, (Answer::App(g.key.clone()), doc)));
+            }
+            for (i, item) in self.startup.iter().flat_map(|s| &s.items).enumerate() {
+                let doc = Doc {
+                    label: &item.name,
+                    ..Doc::default()
+                };
+                docs.push((Heading::Running, (Answer::Start(i), doc)));
+            }
         }
         let mut ranked = search::rank(&typed, docs.clone(), |(_, doc)| *doc);
         if ranked.is_empty() {
@@ -822,7 +861,7 @@ impl State {
         self.found_at = 0;
         self.scroll = 0;
         self.find(procs);
-        if self.config.is_none() && !self.search.is_empty() {
+        if self.mode == WindowMode::Settings && self.config.is_none() && !self.search.is_empty() {
             vec![Effect::ReadConfig]
         } else {
             Vec::new()
@@ -1669,17 +1708,11 @@ impl State {
                     self.keep_found_visible(page);
                 }
                 Press::Enter => return self.open_answer(self.found_at),
-                Press::NextTab => {
-                    let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-                    return self.open_page(Page::ALL[(at + 1) % Page::ALL.len()]);
-                }
-                Press::PrevTab => {
-                    let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-                    let prev = (at + Page::ALL.len() - 1) % Page::ALL.len();
-                    return self.open_page(Page::ALL[prev]);
-                }
+                Press::NextTab => return self.step_tab(true),
+                Press::PrevTab => return self.step_tab(false),
                 Press::TabNumber(n) => {
-                    if let Some(&t) = TABS.get(n) {
+                    let pages = self.mode_pages();
+                    if let Some(&t) = pages.get(n) {
                         return self.open_page(t);
                     }
                 }
@@ -1814,17 +1847,11 @@ impl State {
                     .into_iter()
                     .collect();
             }
-            Press::NextTab => {
-                let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-                return self.open_page(Page::ALL[(at + 1) % Page::ALL.len()]);
-            }
-            Press::PrevTab => {
-                let at = Page::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-                let prev = (at + Page::ALL.len() - 1) % Page::ALL.len();
-                return self.open_page(Page::ALL[prev]);
-            }
+            Press::NextTab => return self.step_tab(true),
+            Press::PrevTab => return self.step_tab(false),
             Press::TabNumber(n) => {
-                if let Some(&t) = TABS.get(n) {
+                let pages = self.mode_pages();
+                if let Some(&t) = pages.get(n) {
                     return self.open_page(t);
                 }
             }
@@ -2084,9 +2111,11 @@ pub mod tests {
             .collect()
     }
 
-    /// The state with the shipped defaults read and every table's rows shown.
+    /// The state in Settings mode with the shipped defaults read and every table's rows shown.
     pub fn with_config() -> (State, Vec<Proc>) {
         let (mut s, procs) = sample();
+        s.mode = WindowMode::Settings;
+        s.tab = Page::Appearance;
         let defaults = include_str!("../../../config/config");
         let shown: Vec<pages::Row> = pages::rows().collect();
         let file_keys = infynitae_settings::config::file_entries(defaults, |k| {
@@ -2122,8 +2151,15 @@ pub mod tests {
 
     #[test]
     fn the_first_word_typed_asks_for_the_config_once() {
-        let (mut s, procs) = sample();
-        assert_eq!(s.press(Press::Char('n'), 10, &procs), [Effect::ReadConfig]);
+        // Tasks mode never loads Settings config on search.
+        let (mut s_tasks, procs) = sample();
+        assert!(s_tasks.press(Press::Char('n'), 10, &procs).is_empty());
+        // Settings mode asks for the config once on the first word typed.
+        let mut s_set = State::new_in_mode(1000, WindowMode::Settings);
+        assert_eq!(
+            s_set.press(Press::Char('n'), 10, &procs),
+            [Effect::ReadConfig]
+        );
         let (mut s, procs) = with_config();
         assert!(typed(&mut s, "n", &procs).is_empty());
     }
@@ -2137,7 +2173,7 @@ pub mod tests {
         assert_eq!(s.search, "nig");
         s.press(Press::Escape, 10, &procs);
         assert!(s.search.is_empty() && s.found.is_empty());
-        assert_eq!(s.list_len(), s.rows.len());
+        assert_eq!(s.list_len(), s.lines().len());
     }
 
     #[test]
@@ -2368,10 +2404,10 @@ pub mod tests {
     fn a_list_tab_asks_for_its_list_when_opened() {
         let (mut s, procs) = sample();
         assert_eq!(
-            s.press(Press::TabNumber(3), 10, &procs),
-            [Effect::Load(Page::Services)]
+            s.press(Press::TabNumber(2), 10, &procs),
+            [Effect::Load(Page::Startup)]
         );
-        assert!(s.press(Press::TabNumber(3), 10, &procs).is_empty());
+        assert!(s.press(Press::TabNumber(2), 10, &procs).is_empty());
         assert_eq!(
             s.press(Press::NextTab, 10, &procs),
             [Effect::Load(Page::History)]
