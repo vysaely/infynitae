@@ -1265,6 +1265,7 @@ fn clipboard_answers_the_adapters_history_and_passes_its_asks_on() {
             r#"{"id":5,"cmd":"clipboard_delete","entry":4}"#,
             ClipboardAsk::Delete(4),
         ),
+        (r#"{"id":6,"cmd":"clipboard_clear"}"#, ClipboardAsk::Clear),
     ] {
         shell.send(line);
         let end = Instant::now() + Duration::from_secs(5);

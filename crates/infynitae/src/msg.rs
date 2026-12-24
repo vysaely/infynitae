@@ -103,7 +103,7 @@ fn first_output() -> u64 {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "Usage: infynitae msg snapshot | focus <inst> <elem> | navigate <x> <y> [zoom] | navigate element <inst> <elem> | place <name> | restore [output] | shortcut <name> | overview | lock | night-light [on|off] | keyboard-layout | osk [on|off] | capture-chord | layers [app] | journal [--since T] [--app X] | arrange magnet|app [<inst> <elem>] | clipboard [use|pin|unpin|delete <id>]"
+        "Usage: infynitae msg snapshot | focus <inst> <elem> | navigate <x> <y> [zoom] | navigate element <inst> <elem> | place <name> | restore [output] | shortcut <name> | overview | lock | night-light [on|off] | keyboard-layout | osk [on|off] | capture-chord | layers [app] | journal [--since T] [--app X] | arrange magnet|app [<inst> <elem>] | clipboard [clear | use|pin|unpin|delete <id>]"
     );
     ExitCode::from(2)
 }
@@ -543,6 +543,10 @@ pub fn run(args: &[String]) -> ExitCode {
         },
         Some("clipboard") => match (args.get(1).map(String::as_str), num(2), args.len()) {
             (None, _, 1) => clipboard(),
+            (Some("clear"), _, 2) => print_reply(&request(&Value::obj([
+                id,
+                ("cmd", "clipboard_clear".into()),
+            ]))),
             (Some(act @ ("use" | "pin" | "unpin" | "delete")), Some(entry), 3) => {
                 let cmd = match act {
                     "use" => "clipboard_use",
