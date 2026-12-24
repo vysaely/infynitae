@@ -820,7 +820,7 @@ nothing run.
 | Pin or unpin a favorite from the panel (rewrites `FAVORITES`) | rs/modules/favorites.rs:82-104; c:2040-2054 | none (a Settings row only) | none | missing |
 | Windows: list, focus, close | rs/modules/windows.rs:304; c:1446, 3956 | ea/cards/windows.rs:27, ea/wayland.rs:2279, 1315-1327 | windows.rs `focus_and_close_hits_and_actions` | same (the C edge used `infynitae msg`) |
 | Clipboard: list, copy back, delete one, pin, search | rs/modules/clipboard.rs:15; c:1505, 4022 | ea/cards/clipboard.rs (`infynitae msg clipboard`, fallback to cliphist on older compositor; updated 2026-11-28) | clipboard.rs | same, plus compositor history, search and pins |
-| Clipboard: clear all (`cliphist wipe`) | rs/modules/search.rs:39; c:4459 | none | none | missing |
+| Clipboard: clear all (`infynitae msg clipboard clear` / `cliphist wipe`) | rs/modules/search.rs:39; c:4459 | ea/cards/clipboard.rs (`Clear all` button, keeps pinned entries) | clipboard.rs `clear_all_removes_unpinned_and_keeps_pinned` | same |
 | Clock, month calendar | rs/modules/clock.rs:53, calendar.rs:81; c:2578 | ea/cards/calendar.rs:17, 26 | calendar.rs `clock_renders_both_sizes_and_widths_without_hits_or_actions`, `month_arrows_and_today_reset_change_shown_month` | same |
 | Battery level beside the clock (`/sys/class/power_supply/BAT*/capacity`) | c:1397-1417 | none (power_supply is read only for the charge limit, ea/cards/settings_lock.rs:100) | none | missing (C edge only) |
 | Volume, mute, outputs, microphone, each app's level | rs/modules/volume.rs, child.rs:202-505; c:1453, 4365 | ea/cards/sound.rs:111-439 | sound.rs `volume_fetch_minimizes_spawned_commands`, `output_switch_click_sets_default_sink_and_moves_streams`, `mic_switch_mutes_and_slider_sets_source_volume` | same |

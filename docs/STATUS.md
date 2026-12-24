@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-22 (edge: docs/EDGE_APPS.md, settings: docs/EDGE_SETTINGS.md, window rules: docs/DECISIONS.md).
+Updated 2026-12-24 (edge: docs/EDGE_APPS.md, settings: docs/EDGE_SETTINGS.md, window rules: docs/DECISIONS.md).
 
 Infynitae is my daily desktop. It is young and has only run on my own machine, so expect rough
 edges on other hardware.
@@ -14,7 +14,7 @@ edges on other hardware.
 - **The test suite:** 1,445 `#[test]` in `crates/` and 707 `#[test]` across the unified `live/` workspace (counted 2026-12-22), most of them real Wayland clients against a headless
   compositor; the test harness isolates the launcher in a temporary directory so shortcuts and reload actions never reach the live desktop. `tools/verify-test-efficacy` seeds bugs on purpose to prove the tests catch them (sharing build paths so cargo rebuilds only what a seed touched),
   `tools/verify-architecture` checks that the architecture holds, and CI tests config defaults and README shortcuts against the code.
-- **The desktop:** lock screen (with a single-threaded PAM helper and 15 s timeout), wallpaper, screenshots (`infynitae-shot`), file manager (`infynitae-files`), task manager and settings (`infynitae-tasks`), CLI (`infynitae-ctl`), clipboard history (kept in memory by the compositor with native Wayland clipboard integration), session restore,
+- **The desktop:** lock screen (with a single-threaded PAM helper and 15 s timeout), wallpaper, screenshots (`infynitae-shot`), file manager (`infynitae-files`), task manager (`infynitae-tasks`) and settings (`infynitae-settings`, split 2026-12-24), scratchpad calculator (`infynitae-calc`), CLI (`infynitae-ctl`), clipboard history (kept in memory by the compositor with native Wayland clipboard integration and Clear all), session restore,
   recording and a replay buffer (defaulting to hevc), polkit prompts, notifications (the edge by default), a built-in keyring
   (`infynitae-keyring` in `live/keyring`), USB automount (`infynitae-automount` on udisks2: drives named by Roman numeral like drive letters, mounted at /mnt/V, `DRIVE_NAMES`, docs/DRIVES.md; encrypted drives ask for their passphrase, a notification opens or ejects a drive, `infynitae-automount eject` makes every drive safe to pull; `infynitae-format-drive` erases a drive as exFAT, FAT32 or ext4), the control menu (Super+A: Wi-Fi, Bluetooth, volume
   for all sound or one app, sound output, power mode), global shortcuts for

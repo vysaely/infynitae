@@ -64,6 +64,7 @@ impl LoopExtension for ShellExtension {
                 ClipboardAsk::Use(id) => Clip::Use(id),
                 ClipboardAsk::Pin(id, on) => Clip::Pin(id, on),
                 ClipboardAsk::Delete(id) => Clip::Delete(id),
+                ClipboardAsk::Clear => Clip::Clear,
             }),
         }));
         (done.effects, done.changed)

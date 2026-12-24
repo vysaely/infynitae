@@ -57,14 +57,16 @@ pub enum Ask {
     Clipboard(ClipboardAsk),
 }
 
-/// `{"cmd": "clipboard_use" | "clipboard_delete", "entry": id}` and `{"cmd": "clipboard_pin",
-/// "entry": id, "on": true|false}`: an entry of the clipboard history becomes the clipboard again,
-/// is pinned (kept before the others and dropped last) or unpinned, or is deleted.
+/// `{"cmd": "clipboard_use" | "clipboard_delete", "entry": id}`, `{"cmd": "clipboard_pin",
+/// "entry": id, "on": true|false}`, and `{"cmd": "clipboard_clear"}`: an entry of the clipboard
+/// history becomes the clipboard again, is pinned (kept before the others and dropped last) or
+/// unpinned, is deleted, or all unpinned entries are cleared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardAsk {
     Use(u64),
     Pin(u64, bool),
     Delete(u64),
+    Clear,
 }
 
 /// Why a request was not executed, as its reply names it.
@@ -169,6 +171,7 @@ fn request(v: &Value, core: &Core) -> Result<Request, RequestError> {
         })),
         "layers" => Request::Layers,
         "clipboard" => Request::Clipboard,
+        "clipboard_clear" => Request::Ask(Ask::Clipboard(ClipboardAsk::Clear)),
         "clipboard_use" | "clipboard_pin" | "clipboard_delete" => {
             let entry = v.get("entry").and_then(Value::as_u64).ok_or(Invalid)?;
             Request::Ask(Ask::Clipboard(match cmd {

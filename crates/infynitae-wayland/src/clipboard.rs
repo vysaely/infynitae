@@ -202,6 +202,14 @@ impl History {
         self.entries.clear();
     }
 
+    /// Removes every unpinned entry, keeping pinned entries intact. Returns whether any entry was
+    /// removed.
+    pub fn clear_unpinned(&mut self) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.pinned);
+        self.entries.len() != before
+    }
+
     /// The entry `id` moved to the front (it is the clipboard again), and its contents.
     pub fn take_to_front(&mut self, id: u64) -> Option<Contents> {
         let i = self.entries.iter().position(|e| e.id == id)?;
@@ -342,6 +350,8 @@ pub enum ClipboardAsk {
     Use(u64),
     Pin(u64, bool),
     Delete(u64),
+    /// Removes all unpinned entries (pinned entries stay).
+    Clear,
 }
 
 /// The clipboard's state in the compositor.
@@ -660,6 +670,7 @@ impl WaylandState {
             },
             ClipboardAsk::Pin(id, on) => c.history.pin(id, on),
             ClipboardAsk::Delete(id) => c.history.delete(id),
+            ClipboardAsk::Clear => c.history.clear_unpinned(),
         };
         self.clipboard.listing_changed |= changed;
     }

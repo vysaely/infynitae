@@ -495,6 +495,10 @@ fn an_entry_of_the_history_is_the_clipboard_again() {
     let l = texts(&mut s);
     let names: Vec<(bool, &str)> = l.iter().map(|(_, p, t)| (*p, t.as_str())).collect();
     assert_eq!(names, [(true, "three"), (false, "one")]);
+    s.ls.state.desk_ask(DeskAsk::Clipboard(ClipboardAsk::Clear));
+    let l = texts(&mut s);
+    let names: Vec<(bool, &str)> = l.iter().map(|(_, p, t)| (*p, t.as_str())).collect();
+    assert_eq!(names, [(true, "three")]);
 }
 
 /// The history holds at most `HISTORY_ENTRIES` copies: more copies than that leave it at the

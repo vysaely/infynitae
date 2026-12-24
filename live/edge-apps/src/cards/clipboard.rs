@@ -31,6 +31,10 @@ const CMD: &str =
 const CLIPHIST_MARK: &str = "cliphist";
 /// The pin's hit at the end of row `i` (rows are `i + 1`).
 const PIN_HIT: u32 = 10_000;
+/// The "Clear all" button's hit at the bottom right.
+const CLEAR_HIT: u32 = 20_000;
+/// The "Clear all" button's footer row height (matches `notifications.rs`).
+const FOOT_H: f64 = 34.0;
 const MISSING_MSG: &str = "cliphist is not installed";
 
 pub struct Clipboard;
@@ -214,6 +218,10 @@ impl HistoryCard {
         let end = (start + limit).min(n);
         start..end
     }
+
+    fn shows_clear(&self, d: &ClipboardData) -> bool {
+        self.query.is_empty() && d.items.iter().any(|i| !i.pinned)
+    }
 }
 
 impl Card for HistoryCard {
@@ -248,7 +256,14 @@ impl Card for HistoryCard {
             Some(d) if !d.installed => ROW_H,
             Some(d) => {
                 let n = self.shown(d).len();
-                (Self::visible_range_for(n, cx.size, self.scroll).len() as f64 * ROW_H).max(ROW_H)
+                let rows_h = (Self::visible_range_for(n, cx.size, self.scroll).len() as f64
+                    * ROW_H)
+                    .max(ROW_H);
+                if self.shows_clear(d) {
+                    rows_h + FOOT_H
+                } else {
+                    rows_h
+                }
             }
         }
     }
@@ -279,6 +294,7 @@ impl Card for HistoryCard {
 
         let range = Self::visible_range_for(shown.len(), cx.size, self.scroll);
         let start = range.start;
+        let rows_count = range.len();
         for (row_i, pos) in range.enumerate() {
             let item = &d.items[shown[pos]];
             let ry = body.1 + row_i as f64 * ROW_H;
@@ -361,13 +377,32 @@ impl Card for HistoryCard {
                 draw::text_max(cr, text_x, ry + (ROW_H - th) / 2.0, max_w, &preview_t);
             }
         }
+        let rows_h = (rows_count as f64 * ROW_H).max(ROW_H);
         ui::scrollbar(
             cr,
             cx,
-            body,
+            (body.0, body.1, body.2, rows_h),
             shown.len() as f64 * ROW_H,
             start as f64 * ROW_H,
         );
+        if self.shows_clear(d) {
+            let t = Text {
+                size: 12.0,
+                bold: false,
+                color: cx.theme.text,
+                text: "Clear all",
+            };
+            let bw = draw::measure(cr, &t).0 + 18.0;
+            ui::button(
+                cr,
+                cx,
+                hits,
+                CLEAR_HIT,
+                body.0 + body.2 - bw,
+                body.1 + rows_h + 6.0,
+                "Clear all",
+            );
+        }
     }
 
     fn event(&mut self, ev: &Event, cx: &Cx, out: &mut Vec<Action>) -> bool {
@@ -410,6 +445,26 @@ impl Card for HistoryCard {
                     out.push(Action::Run(copy_command(&item.raw_line)));
                 }
                 out.push(Action::ClosePanel);
+                true
+            }
+            Event::Press {
+                hit,
+                button: Button::Left,
+                ..
+            } if *hit == CLEAR_HIT => {
+                if !self.query.is_empty() || !d.items.iter().any(|it| !it.pinned) {
+                    return false;
+                }
+                if d.own {
+                    d.items.retain(|it| it.pinned);
+                    out.push(Action::ShellCommand(
+                        "{\"id\":0,\"cmd\":\"clipboard_clear\"}\n".into(),
+                    ));
+                } else {
+                    d.items.clear();
+                    out.push(Action::Run("cliphist wipe >/dev/null 2>&1".into()));
+                }
+                self.scroll = 0;
                 true
             }
             Event::Press {
@@ -1056,8 +1111,14 @@ pinned:101\tmulti\rline\x07 bell\t1h
             },
         );
         let mut out = Vec::new();
-        assert_eq!(card.height(&cx_m, 360.0), MEDIUM_ROWS as f64 * ROW_H);
-        assert_eq!(card.height(&cx_l, 360.0), LARGE_ROWS as f64 * ROW_H);
+        assert_eq!(
+            card.height(&cx_m, 360.0),
+            MEDIUM_ROWS as f64 * ROW_H + FOOT_H
+        );
+        assert_eq!(
+            card.height(&cx_l, 360.0),
+            LARGE_ROWS as f64 * ROW_H + FOOT_H
+        );
 
         // Scroll in Size::M: down shifts visible ids, up clamps back to 0.
         assert!(!card.event(
@@ -1092,14 +1153,14 @@ pinned:101\tmulti\rline\x07 bell\t1h
 
         for (cx, expected_rows) in [(&cx_m, MEDIUM_ROWS), (&cx_l, LARGE_ROWS)] {
             let h = card.height(cx, 360.0);
-            assert_eq!(h, expected_rows as f64 * ROW_H);
+            assert_eq!(h, expected_rows as f64 * ROW_H + FOOT_H);
             let surf =
                 cairo::ImageSurface::create(cairo::Format::ARgb32, 400, h as i32 + 40).unwrap();
             let cr = cairo::Context::new(&surf).unwrap();
             let body = (10.0, 20.0, 360.0, h);
             let mut hits = Hits::new(Some((20.0, 25.0)), Some(4));
             card.draw(&cr, cx, body, &mut hits);
-            assert_eq!(hits.list.len(), expected_rows);
+            assert_eq!(hits.list.len(), expected_rows + 1);
             for &(_, r) in &hits.list {
                 assert!(r.0 >= body.0);
                 assert!(r.1 >= body.1);
@@ -1131,7 +1192,7 @@ pinned:101\tmulti\rline\x07 bell\t1h
         let mut hits = Hits::new(Some((20.0, ROW_H * 1.5)), None);
         card.draw(&cr, &cx, (0.0, 0.0, 360.0, h), &mut hits);
         let ids: Vec<u32> = hits.list.iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, [1, PIN_HIT + 1, 2, PIN_HIT + 2, 3]);
+        assert_eq!(ids, [1, PIN_HIT + 1, 2, PIN_HIT + 2, 3, CLEAR_HIT]);
 
         let press = |hit: u32, button: Button| Event::Press {
             hit,
@@ -1204,7 +1265,49 @@ pinned:101\tmulti\rline\x07 bell\t1h
         card.draw(&cr, &cx, (0.0, 0.0, 360.0, ROW_H), &mut hits);
         assert!(hits.list.is_empty());
         assert!(card.event(&Event::Text(""), &cx, &mut out));
-        assert_eq!(card.height(&cx, 360.0), 3.0 * ROW_H);
+        assert_eq!(card.height(&cx, 360.0), 3.0 * ROW_H + FOOT_H);
+    }
+
+    #[test]
+    fn clear_all_removes_unpinned_and_keeps_pinned() {
+        let src = ClipboardSource::default();
+        let d = src.data_of("pinned:7\tkept note\n5\ttemp one\n3\ttemp two\n");
+        let th = test_theme();
+        let cx = make_cx(&th, Size::M);
+        let mut card = HistoryCard::default();
+        card.apply("clipboard", &d);
+
+        let mut out = Vec::new();
+        assert!(card.event(
+            &Event::Press {
+                hit: CLEAR_HIT,
+                button: Button::Left,
+                at: (0.0, 0.0),
+            },
+            &cx,
+            &mut out,
+        ));
+        assert_eq!(
+            out,
+            vec![Action::ShellCommand(
+                "{\"id\":0,\"cmd\":\"clipboard_clear\"}\n".into()
+            )]
+        );
+        let items = &card.data.as_ref().unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert!(items[0].pinned);
+        assert_eq!(items[0].preview, "kept note");
+        // With only pinned items left, "Clear all" hides and height shrinks to rows only.
+        assert_eq!(card.height(&cx, 360.0), ROW_H);
+        assert!(!card.event(
+            &Event::Press {
+                hit: CLEAR_HIT,
+                button: Button::Left,
+                at: (0.0, 0.0),
+            },
+            &cx,
+            &mut out,
+        ));
     }
 
     #[test]
