@@ -196,7 +196,8 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "sibling") == 0) {
         /* Wait briefly until parent kills us or signals done via stdin EOF. */
         char ch;
-        (void)read(STDIN_FILENO, &ch, 1);
+        ssize_t n = read(STDIN_FILENO, &ch, 1);
+        (void)n;
     }
 
     printf("RESULT embedded=%d reparented=%d container_unmapped=%d b1=%d/%d b3=%d/%d\n",
