@@ -39,6 +39,7 @@ this repository already.
 | Screen sharing (a screen or one window), app screenshots | `infynitae-portal` (ours, since 2026-11-25; xdg-desktop-portal-wlr before) | xdg-desktop-portal-wlr | `SCREENSHARE_ASK` (true: pick a screen or a window) | Ours |
 | Login | the Infynitae login screen once switched on (`sudo infynitae-login-screen on`: greetd runs the lock screen's greeter mode, username and password), else tty login | SDDM, GDM, greetd + tuigreet | `infynitae-login-screen on/off` | Ours (the lock screen's look; greetd does the root part) |
 | X11 apps | xwayland-satellite | (none needed) | `XWAYLAND` | No |
+| X11 / Wine tray icons | `infynitae-xembed-tray` (ours: bridges XEmbed into StatusNotifierItem) | xembedsniproxy | started automatically when `DISPLAY` is set | Ours (`live/xembed-tray`) |
 
 Already supported: display settings (wdisplays, nwg-displays, kanshi, wlr-randr:
 `wlr-output-management`; mode, scale, position and rotation, not yet turning a screen off), night light (wlsunset, gammastep: `wlr-gamma-control`),

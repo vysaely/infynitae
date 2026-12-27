@@ -1232,6 +1232,8 @@ check "infynitae_binary_names lists infynitae-ctl" \
     "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-ctl' || true)" "1"
 check "infynitae_binary_names lists infynitae-bus-watch" \
     "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-bus-watch' || true)" "1"
+check "infynitae_binary_names lists infynitae-xembed-tray" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-xembed-tray' || true)" "1"
 
 prune_bin="$TMP/prune-bin"
 mkdir -p "$prune_bin"

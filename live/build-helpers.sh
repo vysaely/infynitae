@@ -157,6 +157,8 @@ if chosen recorder; then
 fi
 # the process of an X11 window, from the X server (infynitae-xkill)
 build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
+# bridges X11 XEmbed tray icons (Wine/Proton, legacy X11 apps) into StatusNotifierItem
+build infynitae-xembed-tray "gio-2.0 gio-unix-2.0 xcb xcb-res cairo" "$LIVE/xembed-tray/infynitae-xembed-tray.c"
 
 RUST_PKGS="infynitae-calc infynitae-ctl infynitae-shot infynitae-files infynitae-tasks infynitae-health infynitae-keyring"
 if chosen foreign-apps; then
