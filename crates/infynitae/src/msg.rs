@@ -103,7 +103,7 @@ fn first_output() -> u64 {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "Usage: infynitae msg snapshot | focus <inst> <elem> | navigate <x> <y> [zoom] | navigate element <inst> <elem> | place <name> | restore [output] | shortcut <name> | overview | lock | night-light [on|off] | keyboard-layout | osk [on|off] | capture-chord | layers [app] | journal [--since T] [--app X] | arrange magnet|app [<inst> <elem>] | clipboard [clear | use|pin|unpin|delete <id>]"
+        "Usage: infynitae msg snapshot | focus <inst> <elem> | navigate <x> <y> [zoom] | navigate element <inst> <elem> | place <name> | restore [output] | shortcut <name> | overview | lock | night-light [on|off] | keyboard-layout | osk [on|off] | capture-chord | layers [app] | journal [--since T] [--app X] | arrange magnet|app [<inst> <elem>] | reorder-slot <from> <to> | clipboard [clear | use|pin|unpin|delete <id>]"
     );
     ExitCode::from(2)
 }
@@ -446,6 +446,15 @@ pub fn run(args: &[String]) -> ExitCode {
                 ("element", element),
             ])))
         }
+        Some("reorder-slot" | "reorder_slot") => match (num(1), num(2), args.get(3)) {
+            (Some(from), Some(to), None) => print_reply(&request(&Value::obj([
+                id,
+                ("cmd", "reorder_slot".into()),
+                ("from", from.into()),
+                ("to", to.into()),
+            ]))),
+            _ => usage(),
+        },
         Some("close") => match (num(1), num(2)) {
             (Some(i), Some(e)) => print_reply(&request(&Value::obj([
                 id,

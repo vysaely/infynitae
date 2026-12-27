@@ -787,6 +787,28 @@ impl App {
                         t.handle.close();
                     }
                 }
+                Action::ReorderWindow { from, to } => {
+                    if from < self.toplevels.len() && to < self.toplevels.len() && from != to {
+                        let t = self.toplevels.remove(from);
+                        self.toplevels.insert(to, t);
+                        self.sync_windows();
+                    }
+                    let line = format!(
+                        "{{\"id\":0,\"cmd\":\"reorder_slot\",\"from\":{from},\"to\":{to}}}\n"
+                    );
+                    use std::io::Write;
+                    let sent = self
+                        .shell_sock
+                        .as_mut()
+                        .is_some_and(|s| s.write_all(line.as_bytes()).is_ok());
+                    if !sent {
+                        if let Ok(mut s) = std::os::unix::net::UnixStream::connect(runtime_path(
+                            "infynitae/shell.sock",
+                        )) {
+                            let _ = s.write_all(line.as_bytes());
+                        }
+                    }
+                }
                 Action::WindowOp(id, op) => {
                     if let Some(t) = self.toplevels.iter().find(|t| t.id == id) {
                         use crate::card::WindowOp;
@@ -867,6 +889,7 @@ impl App {
                 title: t.title.clone(),
                 app_id: t.app_id.clone(),
                 focused: t.focused,
+                minimized: t.minimized,
             })
             .collect();
     }

@@ -856,6 +856,7 @@ mod tests {
             app_id: "alacritty".into(),
             title: "Alacritty — shell".into(),
             focused: false,
+            minimized: false,
         });
         frame(&sh);
         for c in "alac".chars() {
@@ -959,6 +960,7 @@ mod tests {
                 title: format!("Win {i}"),
                 app_id: "kitty".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
@@ -1040,6 +1042,7 @@ mod tests {
                 title: format!("Window {i}"),
                 app_id: "firefox".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
@@ -1180,6 +1183,7 @@ mod tests {
                 title: format!("Win {i}"),
                 app_id: "kitty".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
@@ -1267,6 +1271,7 @@ mod tests {
             title: "Term".into(),
             app_id: "kitty".into(),
             focused: true,
+            minimized: false,
         }];
         sh.notes = vec![crate::card::Note {
             id: 7,
@@ -1338,6 +1343,7 @@ mod tests {
                 title: format!("Win {i:02}"),
                 app_id: format!("app-{i:02}"),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh

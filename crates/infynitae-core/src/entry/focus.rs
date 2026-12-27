@@ -131,14 +131,14 @@ impl Core {
         }
     }
 
-    /// Super+1..9: focus, raise, and recenter camera on mapped window at slot `slot` (0-indexed creation order).
+    /// Super+1..9: focus, raise, and recenter camera on mapped window at slot `slot` (0-indexed slot order).
     pub(super) fn focus_slot(
         &mut self,
         slot: usize,
         proof: Option<authority::Authorized>,
         out: &mut Vec<Effect>,
     ) {
-        let live = self.focusable_elements_in_creation_order();
+        let live = self.focusable_elements_in_slot_order();
         let Some(&element) = live.get(slot) else {
             return;
         };

@@ -548,6 +548,7 @@ mod tests {
                 title: format!("Win {i}"),
                 app_id: "firefox".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
@@ -582,6 +583,7 @@ mod tests {
             .expect("first window row hit, in view");
         assert!(win_hit.1 >= pbox.1 - 0.5 && win_hit.1 + win_hit.3 <= pbox.1 + pbox.3 + 0.5);
         assert!(sh.click_on(out, lw, lh, win_hit.0 + 4.0, win_hit.1 + 4.0, Button::Left));
+        assert!(sh.release_on(out));
         assert!(sh
             .actions
             .iter()
@@ -829,6 +831,7 @@ mod tests {
                 title: format!("Win {i}"),
                 app_id: "kitty".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
