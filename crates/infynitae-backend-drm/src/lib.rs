@@ -19,10 +19,10 @@
 
 mod capture;
 mod edid;
+mod gpu_probe;
 mod input;
 mod render;
 mod scanout_log;
-mod gpu_probe;
 mod screens;
 mod smooth;
 mod timing;

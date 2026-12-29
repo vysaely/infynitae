@@ -1412,7 +1412,10 @@ mod tests {
             s.vblank(start + ms(6.0));
         }
         let cpu_only_budget = s.budget().expect("budget after samples");
-        assert!(cpu_only_budget < ms(2.0), "CPU-only budget was {cpu_only_budget:?}");
+        assert!(
+            cpu_only_budget < ms(2.0),
+            "CPU-only budget was {cpu_only_budget:?}"
+        );
 
         // Async GPU completion reports 3.0 ms real GPU render time
         s.record_gpu_sample(ms(3.0));
