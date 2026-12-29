@@ -103,10 +103,19 @@ impl WaylandState {
     /// whatever the zoom. Every other client gets Core's hint (OBJ-16) as it is.
     pub(crate) fn routed_scale_hint(&self, surface: &WlSurface, hint: (u32, u32)) -> (u32, u32) {
         use smithay::reexports::wayland_server::Resource;
-        let x11 = surface
-            .client()
-            .and_then(|c| c.get_credentials(&self.dh).ok())
-            .is_some_and(|c| crate::ownership::is_xwayland_satellite(c.pid));
+        let x11 = surface.client().is_some_and(|c| {
+            if let Some(data) = c.get_data::<ClientState>() {
+                *data.x11.get_or_init(|| {
+                    c.get_credentials(&self.dh)
+                        .ok()
+                        .is_some_and(|cred| crate::ownership::is_xwayland_satellite(cred.pid))
+                })
+            } else {
+                c.get_credentials(&self.dh)
+                    .ok()
+                    .is_some_and(|cred| crate::ownership::is_xwayland_satellite(cred.pid))
+            }
+        });
         if !x11 {
             return hint;
         }

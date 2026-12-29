@@ -104,10 +104,11 @@ impl Detail {
 fn by_detail(column: Detail, a: &Proc, b: &Proc) -> Ordering {
     let most = |a: Option<f32>, b: Option<f32>| b.unwrap_or(-1.0).total_cmp(&a.unwrap_or(-1.0));
     let order = match column {
-        Detail::Name => {
-            let lower = |s: &'_ str| s.chars().flat_map(char::to_lowercase).collect::<String>();
-            lower(&a.name).cmp(&lower(&b.name))
-        }
+        Detail::Name => a
+            .name
+            .chars()
+            .flat_map(char::to_lowercase)
+            .cmp(b.name.chars().flat_map(char::to_lowercase)),
         Detail::Pid => Ordering::Equal,
         Detail::Parent => a.ppid.cmp(&b.ppid),
         Detail::User => a.uid.cmp(&b.uid),
@@ -382,12 +383,13 @@ fn by(column: Column, a: &Group, b: &Group) -> Ordering {
         Column::Memory => b.mem.cmp(&a.mem),
         Column::Gpu => b.gpu.unwrap_or(-1.0).total_cmp(&a.gpu.unwrap_or(-1.0)),
     };
-    order.then_with(|| {
-        let lower = |s: &'_ str| s.chars().flat_map(char::to_lowercase).collect::<String>();
-        match column {
-            Column::Name => lower(&a.name).cmp(&lower(&b.name)),
-            _ => b.mem.cmp(&a.mem),
-        }
+    order.then_with(|| match column {
+        Column::Name => a
+            .name
+            .chars()
+            .flat_map(char::to_lowercase)
+            .cmp(b.name.chars().flat_map(char::to_lowercase)),
+        _ => b.mem.cmp(&a.mem),
     })
 }
 

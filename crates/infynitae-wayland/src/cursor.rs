@@ -644,15 +644,18 @@ impl WaylandState {
         if constraint.kind != infynitae_core::pointer::ConstraintKind::Lock {
             return false;
         }
+        if matches!(
+            self.core.pointer(),
+            infynitae_core::pointer::PointerState::Located { output: o, .. } if o == output
+        ) {
+            return true;
+        }
         self.exclusive_window(output).is_some_and(|w| {
             self.core
                 .stage()
                 .element_containing_surface(constraint.surface)
                 == Some(w)
-        }) || matches!(
-            self.core.pointer(),
-            infynitae_core::pointer::PointerState::Located { output: o, .. } if o == output
-        )
+        })
     }
 
     /// Sets a custom HOME directory path for reading config files and themes.
