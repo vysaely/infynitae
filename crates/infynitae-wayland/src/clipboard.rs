@@ -558,14 +558,18 @@ impl WaylandState {
 
     /// Whether the clipboard's owner is xwayland-satellite (the bridge for every X11 app).
     fn selection_owner_is_x11_bridge(&self) -> bool {
-        self.selection_owners[0]
-            .as_ref()
-            .and_then(|id| {
-                self.dh
-                    .backend_handle()
-                    .get_client_credentials(id.clone())
-                    .ok()
-            })
+        let Some(id) = self.selection_owners[0].as_ref() else {
+            return false;
+        };
+        // the known satellite connection answers without a syscall; a restarted satellite that
+        // has not made a surface yet is not known, so anyone else is still asked by credentials
+        if self.x11_keys.client.as_ref().is_some_and(|c| &c.id() == id) {
+            return true;
+        }
+        self.dh
+            .backend_handle()
+            .get_client_credentials(id.clone())
+            .ok()
             .is_some_and(|c| crate::ownership::is_xwayland_satellite(c.pid))
     }
 

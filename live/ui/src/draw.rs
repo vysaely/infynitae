@@ -185,6 +185,28 @@ fn with_font_desc<R>(size: f64, bold: bool, f: impl FnOnce(&pango::FontDescripti
     })
 }
 
+fn with_pooled_layout<R>(cr: &Context, t: &Text, f: impl FnOnce(&pango::Layout) -> R) -> R {
+    thread_local! {
+        static LAYOUT: RefCell<Option<pango::Layout>> = const { RefCell::new(None) };
+    }
+    LAYOUT.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let l = match slot.as_ref() {
+            Some(existing) => {
+                pangocairo::functions::update_layout(cr, existing);
+                existing
+            }
+            None => slot.insert(pangocairo::functions::create_layout(cr)),
+        };
+        l.set_width(-1);
+        l.set_height(0);
+        l.set_ellipsize(pango::EllipsizeMode::None);
+        with_font_desc(t.size, t.bold, |fd| l.set_font_description(Some(fd)));
+        l.set_text(t.text);
+        f(l)
+    })
+}
+
 fn layout(cr: &Context, t: &Text) -> pango::Layout {
     let l = pangocairo::functions::create_layout(cr);
     with_font_desc(t.size, t.bold, |fd| l.set_font_description(Some(fd)));
@@ -214,30 +236,32 @@ pub fn wrapped_layout(
 }
 
 pub fn measure(cr: &Context, t: &Text) -> (f64, f64) {
-    let (w, h) = layout(cr, t).pixel_size();
+    let (w, h) = with_pooled_layout(cr, t, |l| l.pixel_size());
     (w as f64, h as f64)
 }
 
 pub fn text(cr: &Context, x: f64, y: f64, t: &Text) -> f64 {
-    let l = layout(cr, t);
-    set(cr, t.color);
-    cr.move_to(x.round(), y.round());
-    pangocairo::functions::show_layout(cr, &l);
-    cr.new_path();
-    l.pixel_size().0 as f64
+    with_pooled_layout(cr, t, |l| {
+        set(cr, t.color);
+        cr.move_to(x.round(), y.round());
+        pangocairo::functions::show_layout(cr, l);
+        cr.new_path();
+        l.pixel_size().0 as f64
+    })
 }
 
 pub fn text_max(cr: &Context, x: f64, y: f64, max_w: f64, t: &Text) -> f64 {
-    let l = layout(cr, t);
-    if max_w > 0.0 {
-        l.set_width((max_w * pango::SCALE as f64) as i32);
-        l.set_ellipsize(pango::EllipsizeMode::End);
-    }
-    set(cr, t.color);
-    cr.move_to(x.round(), y.round());
-    pangocairo::functions::show_layout(cr, &l);
-    cr.new_path();
-    l.pixel_size().0 as f64
+    with_pooled_layout(cr, t, |l| {
+        if max_w > 0.0 {
+            l.set_width((max_w * pango::SCALE as f64) as i32);
+            l.set_ellipsize(pango::EllipsizeMode::End);
+        }
+        set(cr, t.color);
+        cr.move_to(x.round(), y.round());
+        pangocairo::functions::show_layout(cr, l);
+        cr.new_path();
+        l.pixel_size().0 as f64
+    })
 }
 
 /// Text wrapped at words to `max_w`, at most `lines` lines, the last one ellipsized.
