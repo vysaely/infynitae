@@ -447,7 +447,7 @@ impl Card for WindowsCard {
                     let close_id = hit_close(idx);
                     let row_lit = hits.add(row_id, r) || hits.selected(row_id);
                     let close_lit = hits.add_pointer_only(close_id, xr) || hits.selected(close_id);
-                    let is_dragged = active_drag.is_some_and(|d| d.from == idx);
+                    let is_dragged = active_drag.is_some_and(|d| d.win_id == win.id);
                     let hovered = active_drag.is_none() && (row_lit || close_lit);
                     if hovered || is_dragged {
                         ui::light(cr, cx, r);
@@ -528,16 +528,18 @@ impl Card for WindowsCard {
             }
         }
         if let Some(drag) = active_drag {
-            if drag.target != drag.from && drag.target >= start && drag.target < end {
-                let target_vis = drag.target - start;
-                let line_y = if drag.target < drag.from {
-                    body.1 + target_vis as f64 * ROW_H
-                } else {
-                    body.1 + (target_vis + 1) as f64 * ROW_H - 2.0
-                };
-                draw::round_rect(cr, body.0 + 6.0, line_y, (body.2 - 12.0).max(8.0), 2.0, 1.0);
-                draw::set(cr, th.accent);
-                let _ = cr.fill();
+            if let Some(from_now) = cx.windows.iter().position(|w| w.id == drag.win_id) {
+                if drag.target != from_now && drag.target >= start && drag.target < end {
+                    let target_vis = drag.target - start;
+                    let line_y = if drag.target < from_now {
+                        body.1 + target_vis as f64 * ROW_H
+                    } else {
+                        body.1 + (target_vis + 1) as f64 * ROW_H - 2.0
+                    };
+                    draw::round_rect(cr, body.0 + 6.0, line_y, (body.2 - 12.0).max(8.0), 2.0, 1.0);
+                    draw::set(cr, th.accent);
+                    let _ = cr.fill();
+                }
             }
         }
         ui::scrollbar(
@@ -653,8 +655,9 @@ impl Card for WindowsCard {
                             .len()
                             .saturating_sub(max_vis);
                         let start = self.scroll.min(max_scroll);
+                        let vis_end = (start + max_vis).min(cx.windows.len()).saturating_sub(1);
                         let vis_row = ((at.1 - by) / ROW_H).floor() as isize;
-                        (start as isize + vis_row).clamp(0, max_idx as isize) as usize
+                        (start as isize + vis_row).clamp(start as isize, vis_end as isize) as usize
                     }
                     None => {
                         let delta = ((at.1 - d.start_y) / ROW_H).round() as isize;

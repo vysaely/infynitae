@@ -788,25 +788,30 @@ impl App {
                     }
                 }
                 Action::ReorderWindow { from, to } => {
-                    if from < self.toplevels.len() && to < self.toplevels.len() && from != to {
-                        let t = self.toplevels.remove(from);
-                        self.toplevels.insert(to, t);
-                        self.sync_windows();
-                    }
                     let line = format!(
                         "{{\"id\":0,\"cmd\":\"reorder_slot\",\"from\":{from},\"to\":{to}}}\n"
                     );
                     use std::io::Write;
-                    let sent = self
+                    let mut sent = self
                         .shell_sock
                         .as_mut()
                         .is_some_and(|s| s.write_all(line.as_bytes()).is_ok());
                     if !sent {
+                        self.shell_sock = None;
                         if let Ok(mut s) = std::os::unix::net::UnixStream::connect(runtime_path(
                             "infynitae/shell.sock",
                         )) {
-                            let _ = s.write_all(line.as_bytes());
+                            sent = s.write_all(line.as_bytes()).is_ok();
                         }
+                    }
+                    if sent
+                        && from < self.toplevels.len()
+                        && to < self.toplevels.len()
+                        && from != to
+                    {
+                        let t = self.toplevels.remove(from);
+                        self.toplevels.insert(to, t);
+                        self.sync_windows();
                     }
                 }
                 Action::WindowOp(id, op) => {

@@ -623,6 +623,7 @@ impl Core {
     pub fn toplevel_destroyed(&mut self, id: ElementId) -> Vec<Effect> {
         self.remember_closed(id);
         self.maximize_on_map.retain(|&e| e != id);
+        self.slot_order.retain(|&e| e != id);
         self.scales.remove(id);
         // its own parent link, and its children's (they have no parent any more)
         self.toplevel_parents.retain(|(c, p)| *c != id && *p != id);
