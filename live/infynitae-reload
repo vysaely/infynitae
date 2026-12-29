@@ -316,8 +316,9 @@ reload_portal() {
             [ -n "$pid" ] && break
             sleep 0.05
         done
-        if [ -n "$pid" ]; then
-            printf '%s\n' "$pid" > "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/infynitae-portal.pid"
+        if [ -n "$pid" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+            # the file launch.sh reads for its fast path (env.sh writes the same one)
+            printf '%s\n' "$pid" > "$XDG_RUNTIME_DIR/infynitae-portal.pid"
         fi
         echo "portal: restarted"
     fi
@@ -436,7 +437,9 @@ reload_bus_watch() {
 }
 
 reload_notifications() {
+    other_stopped=false
     for d in mako swaync dunst fnott; do
+        pids_of "$d" >/dev/null && other_stopped=true
         stop_helper "$d"
     done
     # the edge serves them for "auto" and "edge": started again, it asks the bus
@@ -449,7 +452,10 @@ reload_notifications() {
             edge_serves=true
         fi ;;
     esac
-    if [ "${EDGE_RELOADED:-0}" != 1 ] && pids_of infynitae-edge >/dev/null; then
+    # restarted again only when it is not fresh from this run, or another daemon held the name
+    # when it started (it asks the bus for the name now that the daemon is gone)
+    if { [ "${EDGE_RELOADED:-0}" != 1 ] || [ "$other_stopped" = true ]; } \
+        && pids_of infynitae-edge >/dev/null; then
         reload_edge
     fi
     case "${NOTIFICATIONS:-auto}" in
