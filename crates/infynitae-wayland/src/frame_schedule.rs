@@ -495,6 +495,13 @@ impl FrameSchedule {
         });
     }
 
+    /// Records an asynchronous GPU completion duration for a composited frame, so the composited
+    /// lane's render-time prediction accounts for real GPU work (not just CPU submission time)
+    /// when the GPU is busy.
+    pub fn record_gpu_sample(&mut self, gpu_took: Duration) {
+        self.composited.record_sample(gpu_took);
+    }
+
     /// The refresh at `time` showed the frame in flight: a frame that came a refresh or more
     /// after the one it was meant for missed it, and the active path's margin widens.
     /// A miss at the widest margin stops late scheduling on that path for PAUSE_REFRESHES;
@@ -1393,5 +1400,33 @@ mod tests {
         assert!(got >= target);
         assert!(got - period < target);
         assert_eq!((got - last).as_nanos() % period.as_nanos(), 0);
+    }
+
+    #[test]
+    fn gpu_completion_sample_widens_composited_budget_without_affecting_direct_lane() {
+        let mut s = FrameSchedule::new(LatencyMode::Balanced, Duration::from_nanos(6_060_606));
+        // Fast CPU submissions (0.3 ms) under busy GPU
+        for i in 0..8u64 {
+            let start = ms(100.0 + i as f64 * 6.0);
+            s.rendered(start, start + ms(0.3));
+            s.vblank(start + ms(6.0));
+        }
+        let cpu_only_budget = s.budget().expect("budget after samples");
+        assert!(cpu_only_budget < ms(2.0), "CPU-only budget was {cpu_only_budget:?}");
+
+        // Async GPU completion reports 3.0 ms real GPU render time
+        s.record_gpu_sample(ms(3.0));
+        let gpu_aware_budget = s.budget().expect("budget after gpu sample");
+        assert!(
+            gpu_aware_budget >= ms(3.0),
+            "composited budget should cover 3.0 ms GPU work, got {gpu_aware_budget:?}"
+        );
+
+        // Direct scanout lane stays untouched
+        s.set_scanned_out(true);
+        assert!(
+            s.budget().is_none(),
+            "direct lane should not be polluted by composited GPU samples"
+        );
     }
 }

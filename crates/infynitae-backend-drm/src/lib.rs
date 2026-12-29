@@ -22,6 +22,7 @@ mod edid;
 mod input;
 mod render;
 mod scanout_log;
+mod gpu_probe;
 mod screens;
 mod smooth;
 mod timing;
@@ -330,6 +331,7 @@ struct Screen {
     modes: Vec<(HeadMode, smithay::reexports::drm::control::Mode)>,
     /// When to draw its next frame: just in time for its next refresh (LATENCY).
     schedule: infynitae_wayland::frame_schedule::FrameSchedule,
+    gpu_probe: gpu_probe::GpuProbe,
     /// Whether this screen spares the GPU (`GPU_RELIEF`).
     relief: infynitae_wayland::frame_schedule::FrameRelief,
     /// Whether `GPU_RELIEF` is currently acting on this screen.

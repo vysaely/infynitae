@@ -586,6 +586,7 @@ pub(super) fn connect_screen(
             infynitae_wayland::frame_schedule::LatencyMode::Balanced,
             std::time::Duration::from_nanos(1_000_000_000_000 / u64::from(refresh.max(1))),
         ),
+        gpu_probe: Default::default(),
         deferred: None,
         relief: Default::default(),
         relief_on: false,

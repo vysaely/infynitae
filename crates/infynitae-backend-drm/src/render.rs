@@ -591,6 +591,14 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                 let queued = s.compositor.queue_frame(());
                 if queued.is_ok() {
                     let submitted = infynitae_wayland::presentation_clock_now();
+                    if !s.scanned_out {
+                        s.gpu_probe.watch_submit(
+                            id,
+                            &mut data.renderer,
+                            &data.loop_handle,
+                            started,
+                        );
+                    }
                     s.schedule.rendered(started, submitted);
                     s.latency.drawn(submitted);
                 }
