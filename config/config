@@ -169,6 +169,7 @@ ZOOM_FEEL="instant"
     #   instant  each step written at once
     #   quick    fast glide (about 100 ms)
     #   smooth   gentle glide (about 165 ms)
+    #   spring   critically-damped spring with velocity continuity
     #   floaty   slow glide (about 300 ms) with decaying wheel momentum
 
 BORDER_WIDTH="1"

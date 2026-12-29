@@ -19,6 +19,10 @@ const FLOATY_MOMENTUM_TAU_S: f64 = 0.045;
 const LN_ZOOM_SETTLE_EPS: f64 = 3e-5;
 const CENTER_SETTLE_EPS_PX: f64 = 0.01;
 const VELOCITY_SETTLE_EPS: f64 = 1e-4;
+/// Natural angular frequency ω (rad/s) for critically-damped `ZoomFeel::Spring`
+/// (reaches 95% in ~198 ms with zero overshoot and smooth velocity continuity).
+const SPRING_OMEGA: f64 = 24.0;
+const CENTER_VELOCITY_SETTLE_EPS_PX_S: f64 = 0.5;
 
 /// Camera zoom glide feel (`ZOOM_FEEL`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -32,6 +36,8 @@ pub enum ZoomFeel {
     Smooth,
     /// Exponential glide reaching 95% in about 300 ms, plus decaying wheel momentum.
     Floaty,
+    /// Critically-damped analytical spring with interruptible velocity continuity (~200 ms to 95%).
+    Spring,
 }
 
 impl ZoomFeel {
@@ -41,6 +47,7 @@ impl ZoomFeel {
             "quick" => Self::Quick,
             "smooth" => Self::Smooth,
             "floaty" => Self::Floaty,
+            "spring" => Self::Spring,
             _ => Self::Instant,
         }
     }
@@ -52,8 +59,27 @@ impl ZoomFeel {
             Self::Quick => Some(0.100 / LN_20),
             Self::Smooth => Some(0.165 / LN_20),
             Self::Floaty => Some(0.300 / LN_20),
+            Self::Spring => Some(1.0 / SPRING_OMEGA),
         }
     }
+}
+
+/// Exact analytical step of a critically-damped spring (`x'' + 2ω x' + ω²(x - target) = 0`).
+/// Unconditionally stable for any `dt >= 0` with zero overshoot from rest.
+fn step_critically_damped_spring(
+    pos: f64,
+    vel: f64,
+    target: f64,
+    omega: f64,
+    dt: f64,
+) -> (f64, f64) {
+    let x0 = pos - target;
+    let c1 = x0;
+    let c2 = vel + omega * x0;
+    let decay = (-omega * dt).exp();
+    let next_x = (c1 + c2 * dt) * decay;
+    let next_v = (vel - omega * c2 * dt) * decay;
+    (target + next_x, next_v)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +101,7 @@ struct ZoomGlide {
     exact_target: Option<CameraValue>,
     anchor: Option<ZoomAnchor>,
     ln_velocity: f64,
+    center_velocity: (f64, f64),
     primed: bool,
 }
 
@@ -670,14 +697,29 @@ impl CameraSet {
     }
 
     fn start_unanchored_glide(c: &mut Camera, target: CameraValue, feel: ZoomFeel) {
-        let (center, ln_zoom) = match &c.glide {
-            Some(g) => (g.center, g.ln_zoom),
-            None => (canvas_pos_to_f64(c.center), c.zoom.ln()),
+        let (center, ln_zoom, prev_ln_vel, prev_center_vel) = match &c.glide {
+            Some(g) => (
+                g.center,
+                g.ln_zoom,
+                if feel == ZoomFeel::Spring && g.feel == ZoomFeel::Spring {
+                    g.ln_velocity
+                } else {
+                    0.0
+                },
+                if feel == ZoomFeel::Spring && g.feel == ZoomFeel::Spring {
+                    g.center_velocity
+                } else {
+                    (0.0, 0.0)
+                },
+            ),
+            None => (canvas_pos_to_f64(c.center), c.zoom.ln(), 0.0, (0.0, 0.0)),
         };
         let target_center = canvas_pos_to_f64(target.center);
         let target_ln_zoom = target.zoom.ln();
         if (ln_zoom - target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
             && (center.0 - target_center.0).hypot(center.1 - target_center.1) < CENTER_SETTLE_EPS_PX
+            && prev_ln_vel.abs() < VELOCITY_SETTLE_EPS
+            && prev_center_vel.0.hypot(prev_center_vel.1) < CENTER_VELOCITY_SETTLE_EPS_PX_S
         {
             c.glide = None;
             c.center = target.center;
@@ -692,7 +734,8 @@ impl CameraSet {
             target_ln_zoom,
             exact_target: Some(target),
             anchor: None,
-            ln_velocity: 0.0,
+            ln_velocity: prev_ln_vel,
+            center_velocity: prev_center_vel,
             primed: false,
         });
     }
@@ -719,7 +762,7 @@ impl CameraSet {
                 g.ln_zoom,
                 g.target_ln_zoom,
                 g.anchor,
-                g.ln_velocity,
+                if g.feel == feel { g.ln_velocity } else { 0.0 },
             ),
             None => (
                 canvas_pos_to_f64(c.center),
@@ -743,6 +786,8 @@ impl CameraSet {
             } else {
                 base + d_ln * FLOATY_MOMENTUM_GAIN / FLOATY_MOMENTUM_TAU_S
             }
+        } else if feel == ZoomFeel::Spring {
+            prev_vel
         } else {
             0.0
         };
@@ -763,6 +808,7 @@ impl CameraSet {
             exact_target: None,
             anchor: Some(anchor),
             ln_velocity,
+            center_velocity: (0.0, 0.0),
             primed: false,
         });
         true
@@ -783,12 +829,23 @@ impl CameraSet {
         };
         let target_zoom = target_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         let pointer_rel = (p.0 - extent.0 / 2.0, p.1 - extent.1 / 2.0);
-        let (center, ln_zoom, prev_anchor) = match &c.glide {
-            Some(g) => (g.center, g.ln_zoom, g.anchor),
-            None => (canvas_pos_to_f64(c.center), c.zoom.ln(), None),
+        let (center, ln_zoom, prev_anchor, prev_ln_vel) = match &c.glide {
+            Some(g) => (
+                g.center,
+                g.ln_zoom,
+                g.anchor,
+                if g.feel == ZoomFeel::Spring && feel == ZoomFeel::Spring {
+                    g.ln_velocity
+                } else {
+                    0.0
+                },
+            ),
+            None => (canvas_pos_to_f64(c.center), c.zoom.ln(), None, 0.0),
         };
         let target_ln_zoom = target_zoom.ln();
-        if (ln_zoom - target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS {
+        if (ln_zoom - target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
+            && prev_ln_vel.abs() < VELOCITY_SETTLE_EPS
+        {
             return false;
         }
         let anchor = Self::anchor_from_existing(prev_anchor, center, ln_zoom.exp(), pointer_rel);
@@ -804,7 +861,8 @@ impl CameraSet {
             target_ln_zoom,
             exact_target: None,
             anchor: Some(anchor),
-            ln_velocity: 0.0,
+            ln_velocity: prev_ln_vel,
+            center_velocity: (0.0, 0.0),
             primed: false,
         });
         true
@@ -915,25 +973,79 @@ impl CameraSet {
             }
         }
 
-        let remain = (-dt_s / tau_s).exp();
-        g.ln_zoom = g.target_ln_zoom + (g.ln_zoom - g.target_ln_zoom) * remain;
-        let zoom = g.current_zoom();
-        g.center = if let Some(a) = g.anchor {
-            (
-                a.canvas_point.0 - a.pointer_rel.0 / zoom,
-                a.canvas_point.1 - a.pointer_rel.1 / zoom,
-            )
+        let (zoom, settled) = if g.feel == ZoomFeel::Spring {
+            let (next_ln, next_ln_v) = step_critically_damped_spring(
+                g.ln_zoom,
+                g.ln_velocity,
+                g.target_ln_zoom,
+                SPRING_OMEGA,
+                dt_s,
+            );
+            g.ln_zoom = next_ln.clamp(ln_min, ln_max);
+            let ln_at_bound = (g.ln_zoom <= ln_min && next_ln_v < 0.0)
+                || (g.ln_zoom >= ln_max && next_ln_v > 0.0);
+            let ln_settled = (g.ln_zoom - g.target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
+                && next_ln_v.abs() < VELOCITY_SETTLE_EPS;
+            g.ln_velocity = if ln_at_bound || ln_settled {
+                0.0
+            } else {
+                next_ln_v
+            };
+            let zoom = g.current_zoom();
+            if let Some(a) = g.anchor {
+                g.center = (
+                    a.canvas_point.0 - a.pointer_rel.0 / zoom,
+                    a.canvas_point.1 - a.pointer_rel.1 / zoom,
+                );
+                g.center_velocity = (0.0, 0.0);
+            } else {
+                let (cx, vx) = step_critically_damped_spring(
+                    g.center.0,
+                    g.center_velocity.0,
+                    g.target_center.0,
+                    SPRING_OMEGA,
+                    dt_s,
+                );
+                let (cy, vy) = step_critically_damped_spring(
+                    g.center.1,
+                    g.center_velocity.1,
+                    g.target_center.1,
+                    SPRING_OMEGA,
+                    dt_s,
+                );
+                g.center = (cx, cy);
+                let center_settled = (cx - g.target_center.0).hypot(cy - g.target_center.1)
+                    < CENTER_SETTLE_EPS_PX
+                    && vx.hypot(vy) < CENTER_VELOCITY_SETTLE_EPS_PX_S;
+                g.center_velocity = if center_settled { (0.0, 0.0) } else { (vx, vy) };
+            }
+            let settled = g.ln_velocity == 0.0
+                && g.center_velocity == (0.0, 0.0)
+                && (g.ln_zoom - g.target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
+                && (g.center.0 - g.target_center.0).hypot(g.center.1 - g.target_center.1)
+                    < CENTER_SETTLE_EPS_PX;
+            (zoom, settled)
         } else {
-            (
-                g.target_center.0 + (g.center.0 - g.target_center.0) * remain,
-                g.target_center.1 + (g.center.1 - g.target_center.1) * remain,
-            )
+            let remain = (-dt_s / tau_s).exp();
+            g.ln_zoom = g.target_ln_zoom + (g.ln_zoom - g.target_ln_zoom) * remain;
+            let zoom = g.current_zoom();
+            g.center = if let Some(a) = g.anchor {
+                (
+                    a.canvas_point.0 - a.pointer_rel.0 / zoom,
+                    a.canvas_point.1 - a.pointer_rel.1 / zoom,
+                )
+            } else {
+                (
+                    g.target_center.0 + (g.center.0 - g.target_center.0) * remain,
+                    g.target_center.1 + (g.center.1 - g.target_center.1) * remain,
+                )
+            };
+            let settled = g.ln_velocity == 0.0
+                && (g.ln_zoom - g.target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
+                && (g.center.0 - g.target_center.0).hypot(g.center.1 - g.target_center.1)
+                    < CENTER_SETTLE_EPS_PX;
+            (zoom, settled)
         };
-
-        let settled = g.ln_velocity == 0.0
-            && (g.ln_zoom - g.target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
-            && (g.center.0 - g.target_center.0).hypot(g.center.1 - g.target_center.1)
-                < CENTER_SETTLE_EPS_PX;
 
         let (next_center, next_zoom) = if settled {
             let v = g.target_value();
@@ -1388,6 +1500,42 @@ mod tests {
         assert!(
             gap_step <= ctrl_step * 1.05,
             "first frame after quiet gap stepped {gap_step:.5} vs 1-refresh {ctrl_step:.5}"
+        );
+    }
+
+    #[test]
+    fn spring_glide_is_monotonic_from_rest_and_preserves_velocity_on_interrupt() {
+        assert_eq!(ZoomFeel::parse("spring"), ZoomFeel::Spring);
+        assert_eq!(ZoomFeel::parse(" SPRING "), ZoomFeel::Spring);
+
+        // From rest: zero overshoot, reaches >95% by 210 ms, settles cleanly.
+        let (mut pos, mut vel) = (0.0, 0.0);
+        let target = 100.0;
+        let dt = 1.0 / 165.0;
+        let mut prev_pos = pos;
+        for step in 1..=35 {
+            (pos, vel) = step_critically_damped_spring(pos, vel, target, SPRING_OMEGA, dt);
+            assert!(
+                pos >= prev_pos && pos <= target + 1e-9,
+                "step {step}: spring from rest must be monotonic without overshoot (pos={pos})"
+            );
+            prev_pos = pos;
+        }
+        assert!(
+            pos > 95.0,
+            "critically-damped spring should pass 95% within ~210 ms, got {pos:.2}"
+        );
+
+        // Mid-flight interruption: preserves non-zero velocity smoothly across target switch.
+        let (mut p2, mut v2) = (0.0, 0.0);
+        for _ in 0..8 {
+            (p2, v2) = step_critically_damped_spring(p2, v2, 100.0, SPRING_OMEGA, dt);
+        }
+        assert!(v2 > 50.0, "expected active mid-flight velocity, got {v2}");
+        let (p_after, v_after) = step_critically_damped_spring(p2, v2, 0.0, SPRING_OMEGA, dt);
+        assert!(
+            (v_after - v2).abs() < v2 * 0.6 && p_after > p2,
+            "mid-flight reversal should decelerate smoothly instead of snapping backward"
         );
     }
 }

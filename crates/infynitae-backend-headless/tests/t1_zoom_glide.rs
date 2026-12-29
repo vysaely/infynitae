@@ -142,6 +142,7 @@ fn every_feel_keeps_pointer_canvas_point_within_005_px_every_frame() {
             ZoomFeel::Instant,
             ZoomFeel::Quick,
             ZoomFeel::Smooth,
+            ZoomFeel::Spring,
             ZoomFeel::Floaty,
         ] {
             let mut r = rig_with_hz(refresh_mhz, feel);
