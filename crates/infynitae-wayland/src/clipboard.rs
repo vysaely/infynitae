@@ -561,8 +561,10 @@ impl WaylandState {
         let Some(id) = self.selection_owners[0].as_ref() else {
             return false;
         };
-        if let Some(x11_client) = self.x11_keys.client.as_ref() {
-            return &x11_client.id() == id;
+        // the known satellite connection answers without a syscall; a restarted satellite that
+        // has not made a surface yet is not known, so anyone else is still asked by credentials
+        if self.x11_keys.client.as_ref().is_some_and(|c| &c.id() == id) {
+            return true;
         }
         self.dh
             .backend_handle()
