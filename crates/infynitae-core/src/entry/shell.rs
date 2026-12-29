@@ -212,6 +212,13 @@ impl Core {
                         self.invalidate_frame(o);
                     }
                     out.extend(self.visibility_pass());
+                } else if self.is_canvas_fullscreen(id) {
+                    if let Ok((_, t_fx)) =
+                        self.toplevel_request(id, crate::protocol::ToplevelRequest::UnsetFullscreen)
+                    {
+                        out.extend(t_fx);
+                    }
+                    self.invalidate_all_frames();
                 } else if self.fullscreen_of(id).is_some() {
                     out.extend(self.leave_fullscreen(id, None, None));
                 }

@@ -438,6 +438,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             Ok(_) => "render_frame, composited",
             Err(_) => "render_frame, failed",
         });
+        let mut flip_failed_now = false;
         let queued = match render_result {
             Ok(result) if !result.is_empty => {
                 use smithay::backend::drm::compositor::PrimaryPlaneElement;
@@ -623,6 +624,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                         true
                     }
                     Err(e) => {
+                        flip_failed_now = true;
                         s.flip_failures += 1;
                         if s.flip_failures % 100 == 1 {
                             log_line!(
@@ -653,9 +655,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                             s.no_scanout_until =
                                 Some(std::time::Instant::now() + Duration::from_secs(5));
                         }
-                        if s.flip_failures.is_multiple_of(3) {
-                            let _ = s.compositor.reset_state();
-                        }
+                        let _ = s.compositor.reset_state();
                         // retry after a refresh period, not at once (a busy loop that stalled
                         // the whole machine while Discord's updater drew)
                         let crtc = s.crtc;
@@ -696,7 +696,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             }
         };
         let s = &mut data.screens[i];
-        if s.flip_failures > 0 && !queued {
+        if flip_failed_now && !queued {
             // waiting for the retry timer (above); its frame callbacks complete as usual
             let now = infynitae_wayland::presentation_clock_now();
             data.state.frame_tick(id, now);

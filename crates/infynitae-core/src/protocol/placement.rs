@@ -865,6 +865,7 @@ impl Core {
         let q = Q16_ONE as f64;
         let (wx, wy) = (was.x as f64 / q, was.y as f64 / q);
         let half = (extent.0 / 2.0 / was_zoom, extent.1 / 2.0 / was_zoom);
+        let mut any_moved = false;
         for id in self.stage.kept_on_top() {
             if self.stage.mapped(id).is_none()
                 || self.fullscreen_of(id).is_some()
@@ -889,9 +890,15 @@ impl Core {
                 (now.x as f64 / q + (a.x as f64 - wx) * k).round() as i64,
                 (now.y as f64 / q + (a.y as f64 - wy) * k).round() as i64,
             );
-            if let Some(to) = to {
-                let _ = self.place_by_shell(id, to, out);
+            if let Some(to) = to
+                && self.stage.place(id, to).is_ok()
+            {
+                any_moved = true;
+                self.membership_pass_element(id, out);
             }
+        }
+        if any_moved {
+            self.invalidate_all_frames();
         }
     }
 

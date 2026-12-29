@@ -125,6 +125,38 @@ impl WaylandState {
         }
     }
 
+    /// Tears down active grabs, touches, tablet, keyboard focus, and pre-lock held keys so
+    /// nothing routes past the session lock (shared by `start_locked` and `SessionLockHandler::lock`).
+    fn quiesce_input_for_lock(&mut self) {
+        // no window keeps the keyboard, and no popup grab may route keys past the lock
+        if let Some(mut g) = self.popup_grab.take()
+            && !g.has_ended()
+        {
+            g.ungrab(PopupUngrabStrategy::All);
+        }
+        self.keyboard_unset_grab();
+        // a finger or stylus held on a window is given up: nothing reaches a window while locked
+        let fx = self.core.clear_touches();
+        self.apply(&fx);
+        self.cancel_touches();
+        self.cancel_tablet();
+        let kb = self.keyboard_handle();
+        kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        // Smithay tells a newly focused surface which forwarded keys are down; keys held now
+        // are released while locked without being forwarded, so forget them (nothing is sent:
+        // no surface has the keyboard)
+        for code in kb.pressed_keys() {
+            kb.input_forward(
+                self,
+                code,
+                KeyState::Released,
+                SERIAL_COUNTER.next_serial(),
+                0,
+                false,
+            );
+        }
+    }
+
     /// Starts the session locked, before any client connects (`--locked`): black and locked as
     /// after a lock client's death, until a lock client takes the lock and unlocks it. No window,
     /// binding or command runs unlocked between the start and the lock screen's arrival.
@@ -135,12 +167,7 @@ impl WaylandState {
             // the caller starts a locker now; the compositor starts one again if it doesn't hold
             l.relaunched = Some(std::time::Instant::now());
         }
-        let fx = self.core.clear_touches();
-        self.apply(&fx);
-        self.cancel_touches();
-        self.cancel_tablet();
-        let kb = self.keyboard_handle();
-        kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        self.quiesce_input_for_lock();
     }
 
     /// Locks the session now, as `--locked` starts it (`start_locked`: black and locked in the
@@ -529,33 +556,7 @@ impl SessionLockHandler for WaylandState {
         }
         l.locked = true;
         l.pending = Some(confirmation);
-        // no window keeps the keyboard, and no popup grab may route keys past the lock
-        if let Some(mut g) = self.popup_grab.take()
-            && !g.has_ended()
-        {
-            g.ungrab(PopupUngrabStrategy::All);
-        }
-        self.keyboard_unset_grab();
-        // a finger or stylus held on a window is given up: nothing reaches a window while locked
-        let fx = self.core.clear_touches();
-        self.apply(&fx);
-        self.cancel_touches();
-        self.cancel_tablet();
-        let kb = self.keyboard_handle();
-        kb.set_focus(self, None, SERIAL_COUNTER.next_serial());
-        // Smithay tells a newly focused surface which forwarded keys are down; keys held now
-        // are released while locked without being forwarded, so forget them (nothing is sent:
-        // no surface has the keyboard)
-        for code in kb.pressed_keys() {
-            kb.input_forward(
-                self,
-                code,
-                KeyState::Released,
-                SERIAL_COUNTER.next_serial(),
-                0,
-                false,
-            );
-        }
+        self.quiesce_input_for_lock();
     }
 
     fn unlock(&mut self) {

@@ -310,6 +310,15 @@ reload_portal() {
     stop_helper infynitae-portal
     if [ -n "$p" ]; then
         spawn "$p"
+        pid=""
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            pid=$(pids_of infynitae-portal | head -n 1)
+            [ -n "$pid" ] && break
+            sleep 0.05
+        done
+        if [ -n "$pid" ]; then
+            printf '%s\n' "$pid" > "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/infynitae-portal.pid"
+        fi
         echo "portal: restarted"
     fi
 }
@@ -345,8 +354,10 @@ reload_edge() {
     stop_helper infynitae-island
     if infy_on "${ENABLE_EDGE:-true}" && [ -n "$p" ]; then
         spawn_supervised "$p"
+        EDGE_RELOADED=1
         echo "edge: restarted"
     else
+        EDGE_RELOADED=1
         echo "edge: stopped (ENABLE_EDGE is off)"
     fi
     # infynitae-xembed-tray watches StatusNotifierWatcher NameOwnerChanged and re-registers
@@ -438,7 +449,7 @@ reload_notifications() {
             edge_serves=true
         fi ;;
     esac
-    if pids_of infynitae-edge >/dev/null; then
+    if [ "${EDGE_RELOADED:-0}" != 1 ] && pids_of infynitae-edge >/dev/null; then
         reload_edge
     fi
     case "${NOTIFICATIONS:-auto}" in

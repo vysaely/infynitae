@@ -1396,11 +1396,11 @@ pub fn run_console_with(
         }
         data.session.dispatch(&mut data.state);
         turn.mark("client requests");
+        watch_frame_waits(&mut data);
         // a new buffer is what a rest must not hold back: it goes to the very next refresh
         if data.state.take_new_buffer() {
             data.session.frame_wake();
         }
-        watch_frame_waits(&mut data);
         for c in data.state.take_output_configurations() {
             let ok = apply_output_configuration(&mut data, &c.changes);
             data.state.finish_output_configuration(c, ok);
@@ -1660,6 +1660,9 @@ pub fn run_console_with(
 
         let now = infynitae_wayland::presentation_clock_now();
         let deadline = data.state.frame_fallback(now);
+        if data.state.take_new_buffer() {
+            data.session.frame_wake();
+        }
         data.session.set_fallback_deadline(deadline, now);
         turn.mark("frame fallback");
         let idle_deadline = data.state.idle_notify_check(now);
