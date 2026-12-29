@@ -351,7 +351,7 @@ reload_edge() {
     fi
     # infynitae-xembed-tray watches StatusNotifierWatcher NameOwnerChanged and re-registers
     # docked Wine/X11 icons automatically when edge restarts; only start it if not running.
-    if ! pgrep -u "$(id -u)" -x infynitae-xembed-tray >/dev/null 2>&1; then
+    if ! pids_of infynitae-xembed-tray >/dev/null; then
         reload_xembed_tray
     fi
 }
