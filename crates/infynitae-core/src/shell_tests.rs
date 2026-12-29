@@ -676,5 +676,9 @@ fn reorder_window_slot_updates_order_handles_new_closed_minimized_and_bounds() {
     assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w3, w2, w4]);
     f.c.toplevel_destroyed(w3);
     assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w2, w4]);
+    assert!(
+        !f.c.slot_order.contains(&w3),
+        "a destroyed window is pruned from the stored slot order"
+    );
     assert_eq!(f.c.focusable_elements_in_slot_order(), vec![w1, w2, w4]);
 }

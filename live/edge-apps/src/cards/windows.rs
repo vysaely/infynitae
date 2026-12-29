@@ -655,9 +655,15 @@ impl Card for WindowsCard {
                             .len()
                             .saturating_sub(max_vis);
                         let start = self.scroll.min(max_scroll);
-                        let vis_end = (start + max_vis).min(cx.windows.len()).saturating_sub(1);
+                        // `clamp` panics when min > max: keep the visible range inside the
+                        // window list even after a scroll or a close during the drag
+                        let lo = start.min(max_idx);
+                        let hi = (start + max_vis)
+                            .min(cx.windows.len())
+                            .saturating_sub(1)
+                            .max(lo);
                         let vis_row = ((at.1 - by) / ROW_H).floor() as isize;
-                        (start as isize + vis_row).clamp(start as isize, vis_end as isize) as usize
+                        (start as isize + vis_row).clamp(lo as isize, hi as isize) as usize
                     }
                     None => {
                         let delta = ((at.1 - d.start_y) / ROW_H).round() as isize;
