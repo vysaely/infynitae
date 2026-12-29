@@ -912,36 +912,28 @@ static void dock_icon(State *st, xcb_window_t win) {
         return;
     free(wa);
 
-    uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE;
-    xcb_change_window_attributes(st->conn, win, XCB_CW_EVENT_MASK, &mask);
-    xcb_change_save_set(st->conn, XCB_SET_MODE_INSERT, win);
-    xcb_reparent_window(st->conn, win, st->container_win, 0, 0);
+    /* Read initial _XEMBED_INFO before mapping so hidden icons stay Passive/unmapped. */
+    gboolean want_mapped = TRUE;
+    if (st->atom_xembed_info != XCB_ATOM_NONE) {
+        xcb_get_property_reply_t *xr = xcb_get_property_reply(
+            st->conn,
+            xcb_get_property(st->conn, 0, win, st->atom_xembed_info, st->atom_xembed_info, 0, 2),
+            NULL);
+        if (xr) {
+            if (xr->format == 32 && xcb_get_property_value_length(xr) >= 8) {
+                const uint32_t *v = (const uint32_t *)xcb_get_property_value(xr);
+                want_mapped = (v[1] & XEMBED_MAPPED) != 0;
+            }
+            free(xr);
+        }
+    }
 
-    uint32_t cfg[] = { ICON_BOX_SIZE, ICON_BOX_SIZE, 0 };
-    xcb_configure_window(st->conn, win,
-                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_BORDER_WIDTH,
-                         cfg);
-    xcb_map_window(st->conn, win);
-
-    /* Notify the client that it is embedded per the XEmbed specification. */
-    xcb_client_message_event_t embed;
-    memset(&embed, 0, sizeof(embed));
-    embed.response_type = XCB_CLIENT_MESSAGE;
-    embed.format = 32;
-    embed.window = win;
-    embed.type = st->atom_xembed;
-    embed.data.data32[0] = current_x11_ts(st);
-    embed.data.data32[1] = XEMBED_EMBEDDED_NOTIFY;
-    embed.data.data32[2] = 0;
-    embed.data.data32[3] = st->container_win;
-    embed.data.data32[4] = XEMBED_VERSION;
-    xcb_send_event(st->conn, 0, win, XCB_EVENT_MASK_NO_EVENT, (const char *)&embed);
-    xcb_flush(st->conn);
-
+    /* Open private D-Bus connection and export SNI BEFORE reparenting the X11 window
+     * so D-Bus failures never leave an orphaned window inside container_win. */
     TrayIcon *ic = g_new0(TrayIcon, 1);
     ic->win = win;
     ic->id = g_strdup_printf("xembed-0x%x", win);
-    ic->status = g_strdup("Active");
+    ic->status = g_strdup(want_mapped ? "Active" : "Passive");
     ic->icon_name = g_strdup("");
 
     refresh_icon_metadata(st, ic, FALSE);
@@ -969,6 +961,44 @@ static void dock_icon(State *st, xcb_window_t win) {
         tray_icon_free(ic);
         return;
     }
+
+    uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE;
+    xcb_change_window_attributes(st->conn, win, XCB_CW_EVENT_MASK, &mask);
+    xcb_change_save_set(st->conn, XCB_SET_MODE_INSERT, win);
+    xcb_generic_error_t *rep_err = xcb_request_check(
+        st->conn, xcb_reparent_window_checked(st->conn, win, st->container_win, 0, 0));
+    if (rep_err) {
+        /* Window was destroyed between attribute check and reparent. */
+        free(rep_err);
+        xcb_change_save_set(st->conn, XCB_SET_MODE_DELETE, win);
+        xcb_flush(st->conn);
+        tray_icon_free(ic);
+        return;
+    }
+
+    uint32_t cfg[] = { ICON_BOX_SIZE, ICON_BOX_SIZE, 0 };
+    xcb_configure_window(st->conn, win,
+                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_BORDER_WIDTH,
+                         cfg);
+    if (want_mapped)
+        xcb_map_window(st->conn, win);
+    else
+        xcb_unmap_window(st->conn, win);
+
+    /* Notify the client that it is embedded per the XEmbed specification. */
+    xcb_client_message_event_t embed;
+    memset(&embed, 0, sizeof(embed));
+    embed.response_type = XCB_CLIENT_MESSAGE;
+    embed.format = 32;
+    embed.window = win;
+    embed.type = st->atom_xembed;
+    embed.data.data32[0] = current_x11_ts(st);
+    embed.data.data32[1] = XEMBED_EMBEDDED_NOTIFY;
+    embed.data.data32[2] = 0;
+    embed.data.data32[3] = st->container_win;
+    embed.data.data32[4] = XEMBED_VERSION;
+    xcb_send_event(st->conn, 0, win, XCB_EVENT_MASK_NO_EVENT, (const char *)&embed);
+    xcb_flush(st->conn);
 
     g_hash_table_insert(st->icons, GUINT_TO_POINTER(win), ic);
     register_icon_with_watcher(ic);
@@ -1270,6 +1300,19 @@ int main(void) {
     }
 
     g_st.icon_dir = g_build_filename(g_get_user_runtime_dir(), "infynitae", "xembed-tray", NULL);
+    /* Sweep stale icon-*.png files left behind by an unclean crash. */
+    GDir *old_dir = g_dir_open(g_st.icon_dir, 0, NULL);
+    if (old_dir) {
+        const char *name;
+        while ((name = g_dir_read_name(old_dir)) != NULL) {
+            if (g_str_has_prefix(name, "icon-") && g_str_has_suffix(name, ".png")) {
+                char *stale = g_build_filename(g_st.icon_dir, name, NULL);
+                unlink(stale);
+                g_free(stale);
+            }
+        }
+        g_dir_close(old_dir);
+    }
     g_st.icons = g_hash_table_new(g_direct_hash, g_direct_equal);
 
     /* Unmapped 1x1 window owning _NET_SYSTEM_TRAY_S<n>. */

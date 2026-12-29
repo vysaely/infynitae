@@ -349,11 +349,19 @@ reload_edge() {
     else
         echo "edge: stopped (ENABLE_EDGE is off)"
     fi
-    reload_xembed_tray
+    # infynitae-xembed-tray watches StatusNotifierWatcher NameOwnerChanged and re-registers
+    # docked Wine/X11 icons automatically when edge restarts; only start it if not running.
+    if ! pgrep -u "$(id -u)" -x infynitae-xembed-tray >/dev/null 2>&1; then
+        reload_xembed_tray
+    fi
 }
 
 reload_xembed_tray() {
     stop_helper infynitae-xembed-tray
+    if [ -z "${DISPLAY:-}" ]; then
+        DISPLAY="$(systemctl --user show-environment 2>/dev/null | sed -n 's/^DISPLAY=//p')"
+        [ -n "${DISPLAY:-}" ] && export DISPLAY
+    fi
     [ -n "${DISPLAY:-}" ] || return 0
     x=$(first "$BIN_DIR/infynitae-xembed-tray") || x=""
     if [ -n "$x" ]; then
