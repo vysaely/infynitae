@@ -382,8 +382,21 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, crate::trust::Gate> for Waylan
         data_init: &mut DataInit<'_, Self>,
     ) {
         let manager = data_init.init(resource, ());
-        let mut ids: Vec<ElementId> = state.wlr_toplevels.handles.keys().copied().collect();
-        ids.sort();
+        let mut ids: Vec<ElementId> = state
+            .core
+            .mapped_in_slot_order()
+            .into_iter()
+            .filter(|id| state.wlr_toplevels.handles.contains_key(id))
+            .collect();
+        let mut extra: Vec<ElementId> = state
+            .wlr_toplevels
+            .handles
+            .keys()
+            .copied()
+            .filter(|id| !ids.contains(id))
+            .collect();
+        extra.sort();
+        ids.extend(extra);
         for id in ids {
             let now = state.wlr_toplevel_now(id);
             if let Some(h) = state.wlr_toplevel_announce(&manager, id, &now)

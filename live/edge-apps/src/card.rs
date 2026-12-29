@@ -36,6 +36,7 @@ pub struct Window {
     pub title: String,
     pub app_id: String,
     pub focused: bool,
+    pub minimized: bool,
 }
 
 /// A notification the edge's own server kept (newest first).
@@ -465,6 +466,11 @@ pub enum Action {
     OpenUri(String),
     Focus(u64),
     CloseWindow(u64),
+    /// reorder open window slot `from` to `to` (0-based index in `cx.windows`)
+    ReorderWindow {
+        from: usize,
+        to: usize,
+    },
     /// window state toggle from the panel window-list context menu
     WindowOp(u64, WindowOp),
     /// right-click on a window row in the panel window list
@@ -559,6 +565,7 @@ pub fn render_windows() -> Vec<Window> {
                 app_id: f.get(1)?.to_string(),
                 title: f.get(2).unwrap_or(&"").to_string(),
                 focused: f.get(3).is_some_and(|v| v.trim() == "1"),
+                minimized: false,
             })
         })
         .collect()

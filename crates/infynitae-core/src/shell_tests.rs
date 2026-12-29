@@ -623,3 +623,62 @@ fn force_close_element_ends_the_window_named() {
         Err(ShellError::StaleElement)
     );
 }
+
+#[test]
+fn reorder_window_slot_updates_order_handles_new_closed_minimized_and_bounds() {
+    let mut f = fixture();
+    let w1 = map_win(&mut f.c, 1, 400, 300);
+    let w2 = map_win(&mut f.c, 2, 400, 300);
+    let w3 = map_win(&mut f.c, 3, 400, 300);
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w2, w3]);
+
+    // Move slot 2 (w3) to slot 0 -> [w3, w1, w2].
+    f.c.shell_command(&mut f.s, ShellCommand::ReorderWindowSlot { from: 2, to: 0 })
+        .unwrap();
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w3, w1, w2]);
+    assert_eq!(f.c.focusable_elements_in_slot_order(), vec![w3, w1, w2]);
+
+    // Move slot 0 (w3) down to slot 1 -> [w1, w3, w2].
+    f.c.shell_command(&mut f.s, ShellCommand::ReorderWindowSlot { from: 0, to: 1 })
+        .unwrap();
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w3, w2]);
+
+    // Same-index move is a valid no-op.
+    f.c.shell_command(&mut f.s, ShellCommand::ReorderWindowSlot { from: 1, to: 1 })
+        .unwrap();
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w3, w2]);
+
+    // Out-of-bounds returns InvalidArgument and leaves order untouched.
+    assert_eq!(
+        f.c.shell_command(&mut f.s, ShellCommand::ReorderWindowSlot { from: 3, to: 0 }),
+        Err(ShellError::InvalidArgument)
+    );
+    assert_eq!(
+        f.c.shell_command(&mut f.s, ShellCommand::ReorderWindowSlot { from: 0, to: 3 }),
+        Err(ShellError::InvalidArgument)
+    );
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w3, w2]);
+
+    // Minimizing w3 keeps it in mapped_in_slot_order (matching wlr-foreign-toplevel) while
+    // focusable_elements_in_slot_order skips it for Super+1..9.
+    f.c.shell_command(
+        &mut f.s,
+        ShellCommand::MinimizeElement {
+            element: r(&f.c, w3),
+        },
+    )
+    .unwrap();
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w3, w2]);
+    assert_eq!(f.c.focusable_elements_in_slot_order(), vec![w1, w2]);
+
+    // Newly mapped window appends at the end; destroyed window drops cleanly.
+    let w4 = map_win(&mut f.c, 4, 400, 300);
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w3, w2, w4]);
+    f.c.toplevel_destroyed(w3);
+    assert_eq!(f.c.mapped_in_slot_order(), vec![w1, w2, w4]);
+    assert!(
+        !f.c.slot_order.contains(&w3),
+        "a destroyed window is pruned from the stored slot order"
+    );
+    assert_eq!(f.c.focusable_elements_in_slot_order(), vec![w1, w2, w4]);
+}

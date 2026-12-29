@@ -131,6 +131,57 @@ fn super_1_to_9_handles_three_windows() {
 }
 
 #[test]
+fn super_1_to_9_follows_reordered_window_slots() {
+    let mut r = Rig::x8();
+    let qh = r.ls.qh.clone();
+    let w1 = r.ls.state.core().stage().mapped_in_creation_order()[0];
+
+    r.ls.probe.toplevel(&qh, "W2", (600, 400), 20);
+    r.ls.probe.toplevel(&qh, "W3", (500, 300), 20);
+    r.ls.pump();
+    r.frame();
+
+    let mapped = r.ls.state.core().stage().mapped_in_creation_order();
+    assert_eq!(mapped.len(), 3);
+    let (w2, w3) = (mapped[1], mapped[2]);
+
+    // Move W3 (slot 2) to slot 0 -> [W3, W1, W2].
+    let fx =
+        r.ls.state
+            .core_mut()
+            .shell_command(
+                &mut r.ls.shell,
+                infynitae_core::ShellCommand::ReorderWindowSlot { from: 2, to: 0 },
+            )
+            .expect("reorder slot");
+    r.ls.state.apply(&fx);
+
+    tap_slot(&mut r, KEY_1);
+    assert_eq!(
+        r.ls.state.core().focus().target(),
+        Some(w3),
+        "Super+1 -> W3"
+    );
+    assert_eq!(top(&r), Some(w3));
+
+    tap_slot(&mut r, KEY_2);
+    assert_eq!(
+        r.ls.state.core().focus().target(),
+        Some(w1),
+        "Super+2 -> W1"
+    );
+    assert_eq!(top(&r), Some(w1));
+
+    tap_slot(&mut r, KEY_3);
+    assert_eq!(
+        r.ls.state.core().focus().target(),
+        Some(w2),
+        "Super+3 -> W2"
+    );
+    assert_eq!(top(&r), Some(w2));
+}
+
+#[test]
 fn super_l_toggles_window_list() {
     let mods = infynitae_core::input::bindings::Modifiers {
         logo: true,

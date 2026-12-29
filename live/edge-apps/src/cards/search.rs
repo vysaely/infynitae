@@ -749,6 +749,7 @@ mod tests {
             title: "Budget 2026".into(),
             app_id: "libreoffice-calc".into(),
             focused: false,
+            minimized: false,
         }];
         cx.windows = &wins;
 
@@ -891,6 +892,7 @@ mod tests {
             title: "Docs".into(),
             app_id: "firefox".into(),
             focused: false,
+            minimized: false,
         }];
         cx.apps = &apps;
         cx.windows = &wins;

@@ -1967,6 +1967,18 @@ impl Shell {
                 Action::RemoveCard => remove = true,
                 Action::SetQuery(q) => requery = Some(q),
                 Action::OpenTextMenu { at, has_text } => text_menu = Some((at, has_text)),
+                Action::ReorderWindow { from, to } => {
+                    if from < self.windows.len() && to < self.windows.len() && from != to {
+                        let w = self.windows.remove(from);
+                        self.windows.insert(to, w);
+                    }
+                    self.actions.push((
+                        Action::ReorderWindow { from, to },
+                        card.clone(),
+                        prov,
+                        keys,
+                    ));
+                }
                 a => self.actions.push((a, card.clone(), prov, keys)),
             }
         }
@@ -2324,12 +2336,14 @@ mod tests {
                 title: "Firefox".into(),
                 app_id: "firefox".into(),
                 focused: true,
+                minimized: false,
             },
             Window {
                 id: 3,
                 title: "Steam".into(),
                 app_id: "steam".into(),
                 focused: false,
+                minimized: false,
             },
         ];
         let idx = sh

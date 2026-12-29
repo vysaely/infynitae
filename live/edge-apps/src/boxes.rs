@@ -263,6 +263,7 @@ mod tests {
             title: "alpha\twin".into(),
             app_id: "org.example.Alpha".into(),
             focused: false,
+            minimized: false,
         }];
 
         assert!(sh.toggle_named_on(None, "apps"));

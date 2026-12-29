@@ -624,6 +624,7 @@ impl Core {
         self.remember_closed(id);
         self.maximize_on_map.retain(|&e| e != id);
         self.scales.remove(id);
+        self.slot_order.retain(|&e| e != id);
         // its own parent link, and its children's (they have no parent any more)
         self.toplevel_parents.retain(|(c, p)| *c != id && *p != id);
         // a drag on it ends with the release; nothing is sized or moved any more

@@ -12,12 +12,15 @@ use crate::ui;
 use cairo::Context;
 use infynitae_settings::config::ConfigData;
 use std::any::Any;
+use std::cell::Cell;
 use std::path::PathBuf;
 
 const ROW_H: f64 = 44.0;
 const EMPTY_H: f64 = 26.0;
 const ICON_SZ: f64 = 28.0;
 const CLOSE_SZ: f64 = 24.0;
+const SLOT_GUTTER_W: f64 = 16.0;
+const DRAG_THRESHOLD: f64 = 6.0;
 const MAX_ROWS_S: usize = 4;
 const MAX_ROWS_M: usize = 6;
 const MAX_ROWS_L: usize = 12;
@@ -108,8 +111,17 @@ struct Place {
 }
 
 enum ListItem<'a> {
-    Window(&'a Window, &'a str),
+    Window(&'a Window, &'a str, Option<u8>),
     Place(&'a Place),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DragState {
+    from: usize,
+    win_id: u64,
+    start_y: f64,
+    target: usize,
+    dragging: bool,
 }
 
 /// Interactive open windows and saved places list card.
@@ -119,6 +131,8 @@ pub struct WindowsCard {
     scroll_accum: f64,
     filter: String,
     places: Vec<Place>,
+    body_y: Cell<Option<f64>>,
+    drag: Option<DragState>,
 }
 
 fn parse_place(key: &str, val: &str) -> Option<Place> {
@@ -230,13 +244,31 @@ fn matches_filter(win: &Window, app_name: &str, query: &str) -> bool {
             .is_some_and(matches)
 }
 
+fn window_slot_numbers(windows: &[Window]) -> Vec<Option<u8>> {
+    let mut next: u8 = 1;
+    windows
+        .iter()
+        .map(|w| {
+            if !w.minimized && next <= 9 {
+                let slot = next;
+                next += 1;
+                Some(slot)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn filtered_items<'a>(cx: &'a Cx, places: &'a [Place], query: &str) -> Vec<ListItem<'a>> {
+    let slots = window_slot_numbers(cx.windows);
     let mut items: Vec<ListItem<'a>> = cx
         .windows
         .iter()
-        .filter_map(|win| {
+        .zip(slots)
+        .filter_map(|(win, slot)| {
             let app_name = resolve_app_name(cx.apps, win);
-            matches_filter(win, app_name, query).then_some(ListItem::Window(win, app_name))
+            matches_filter(win, app_name, query).then_some(ListItem::Window(win, app_name, slot))
         })
         .collect();
     for place in places {
@@ -249,7 +281,7 @@ fn filtered_items<'a>(cx: &'a Cx, places: &'a [Place], query: &str) -> Vec<ListI
 
 fn activate_item(item: &ListItem<'_>, out: &mut Vec<Action>) {
     match item {
-        ListItem::Window(win, _) => {
+        ListItem::Window(win, _, _) => {
             out.push(Action::Focus(win.id));
             out.push(Action::ClosePanel);
         }
@@ -326,6 +358,10 @@ fn draw_close_mark(cr: &Context, xr: Rect, color: crate::theme::Rgba) {
 }
 
 impl Card for WindowsCard {
+    fn panel_closed(&mut self) {
+        self.drag = None;
+    }
+
     fn apply(&mut self, key: &str, data: &dyn Any) -> bool {
         if key != "config" {
             return false;
@@ -356,6 +392,7 @@ impl Card for WindowsCard {
     }
 
     fn draw(&self, cr: &Context, cx: &Cx, body: Rect, hits: &mut Hits) {
+        self.body_y.set(Some(body.1));
         let th = cx.theme;
         let filtered = filtered_items(cx, &self.places, &self.filter);
         if filtered.is_empty() {
@@ -384,16 +421,22 @@ impl Card for WindowsCard {
         let max_scroll = filtered.len().saturating_sub(max_vis);
         let start = self.scroll.min(max_scroll);
         let end = (start + max_vis).min(filtered.len());
+        let show_slots = cx.windows.iter().any(|w| !w.minimized);
+        let active_drag = self.drag.filter(|d| d.dragging && self.filter.is_empty());
 
         for (slot, idx) in (start..end).enumerate() {
             let r = (body.0, body.1 + slot as f64 * ROW_H, body.2, ROW_H);
             let row_id = hit_row(idx);
-            let ix = r.0 + 9.0;
+            let ix = if show_slots {
+                r.0 + 7.0 + SLOT_GUTTER_W
+            } else {
+                r.0 + 9.0
+            };
             let iy = r.1 + (r.3 - ICON_SZ) / 2.0;
             let tx = ix + ICON_SZ + 10.0;
 
             match &filtered[idx] {
-                ListItem::Window(win, app_name) => {
+                ListItem::Window(win, app_name, slot_num) => {
                     let xr = (
                         r.0 + r.2 - CLOSE_SZ - 4.0,
                         r.1 + (r.3 - CLOSE_SZ) / 2.0,
@@ -404,8 +447,9 @@ impl Card for WindowsCard {
                     let close_id = hit_close(idx);
                     let row_lit = hits.add(row_id, r) || hits.selected(row_id);
                     let close_lit = hits.add_pointer_only(close_id, xr) || hits.selected(close_id);
-                    let hovered = row_lit || close_lit;
-                    if hovered {
+                    let is_dragged = active_drag.is_some_and(|d| d.win_id == win.id);
+                    let hovered = active_drag.is_none() && (row_lit || close_lit);
+                    if hovered || is_dragged {
                         ui::light(cr, cx, r);
                     }
 
@@ -413,6 +457,27 @@ impl Card for WindowsCard {
                         draw::round_rect(cr, r.0 + 2.0, r.1 + 8.0, 3.0, r.3 - 16.0, 1.5);
                         draw::set(cr, th.accent);
                         let _ = cr.fill();
+                    }
+
+                    if let Some(num) = slot_num {
+                        let label = num.to_string();
+                        let t = Text {
+                            size: 11.0,
+                            bold: win.focused || is_dragged,
+                            color: if win.focused || is_dragged {
+                                th.accent
+                            } else {
+                                th.muted
+                            },
+                            text: &label,
+                        };
+                        let (lw, lh) = draw::measure(cr, &t);
+                        draw::text(
+                            cr,
+                            r.0 + 6.0 + (SLOT_GUTTER_W - lw) / 2.0,
+                            r.1 + (r.3 - lh) / 2.0,
+                            &t,
+                        );
                     }
 
                     let tile_label = if !app_name.is_empty() {
@@ -447,8 +512,10 @@ impl Card for WindowsCard {
                     }
                 }
                 ListItem::Place(place) => {
-                    if hits.add(row_id, r) || hits.selected(row_id) {
+                    if active_drag.is_none() && (hits.add(row_id, r) || hits.selected(row_id)) {
                         ui::light(cr, cx, r);
+                    } else if active_drag.is_some() {
+                        let _ = hits.add(row_id, r);
                     }
                     crate::icons::draw_app_icon(cr, cx, "", &place.name, ix, iy, ICON_SZ);
                     let max_w = (r.0 + r.2 - 8.0 - tx).max(20.0);
@@ -457,6 +524,21 @@ impl Card for WindowsCard {
                         None => "Place".to_string(),
                     };
                     draw_row_labels(cr, th, (tx, r.1, max_w, r.3), &place.name, &subtitle, false);
+                }
+            }
+        }
+        if let Some(drag) = active_drag {
+            if let Some(from_now) = cx.windows.iter().position(|w| w.id == drag.win_id) {
+                if drag.target != from_now && drag.target >= start && drag.target < end {
+                    let target_vis = drag.target - start;
+                    let line_y = if drag.target < from_now {
+                        body.1 + target_vis as f64 * ROW_H
+                    } else {
+                        body.1 + (target_vis + 1) as f64 * ROW_H - 2.0
+                    };
+                    draw::round_rect(cr, body.0 + 6.0, line_y, (body.2 - 12.0).max(8.0), 2.0, 1.0);
+                    draw::set(cr, th.accent);
+                    let _ = cr.fill();
                 }
             }
         }
@@ -477,6 +559,7 @@ impl Card for WindowsCard {
                 }
                 self.filter = (*q).to_string();
                 self.scroll = 0;
+                self.drag = None;
                 true
             }
             Event::Scroll { dy, notches, .. } => {
@@ -495,7 +578,7 @@ impl Card for WindowsCard {
                     return false;
                 };
                 let filtered = filtered_items(cx, &self.places, &self.filter);
-                let Some(ListItem::Window(win, _)) = filtered.get(idx) else {
+                let Some(ListItem::Window(win, _, _)) = filtered.get(idx) else {
                     return false;
                 };
                 out.push(Action::CloseWindow(win.id));
@@ -510,7 +593,7 @@ impl Card for WindowsCard {
                     return false;
                 };
                 if *button == Button::Right {
-                    if let ListItem::Window(win, _) = item {
+                    if let ListItem::Window(win, _, _) = item {
                         out.push(Action::OpenWindowMenu {
                             id: win.id,
                             at: (at.0.round() as i32, at.1.round() as i32),
@@ -523,14 +606,97 @@ impl Card for WindowsCard {
                     return false;
                 }
                 match item {
-                    ListItem::Window(win, _) if is_close => {
+                    ListItem::Window(win, _, _) if is_close => {
+                        self.drag = None;
                         out.push(Action::CloseWindow(win.id));
                     }
                     ListItem::Place(_) if is_close => return false,
-                    item => activate_item(item, out),
+                    ListItem::Window(win, _, _)
+                        if self.filter.is_empty() && cx.windows.len() > 1 =>
+                    {
+                        self.drag = Some(DragState {
+                            from: idx,
+                            win_id: win.id,
+                            start_y: at.1,
+                            target: idx,
+                            dragging: false,
+                        });
+                    }
+                    item => {
+                        self.drag = None;
+                        activate_item(item, out);
+                    }
                 }
                 true
             }
+            Event::Drag { at, .. } => {
+                if !self.filter.is_empty() {
+                    return self.drag.take().is_some();
+                }
+                let Some(mut d) = self.drag else {
+                    return false;
+                };
+                if cx.windows.len() <= 1 {
+                    self.drag = None;
+                    return true;
+                }
+                let was_dragging = d.dragging;
+                if !d.dragging {
+                    if (at.1 - d.start_y).abs() < DRAG_THRESHOLD {
+                        return false;
+                    }
+                    d.dragging = true;
+                }
+                let max_idx = cx.windows.len() - 1;
+                let next_target = match self.body_y.get() {
+                    Some(by) => {
+                        let max_vis = max_rows(cx.size);
+                        let max_scroll = filtered_items(cx, &self.places, &self.filter)
+                            .len()
+                            .saturating_sub(max_vis);
+                        let start = self.scroll.min(max_scroll);
+                        // `clamp` panics when min > max: keep the visible range inside the
+                        // window list even after a scroll or a close during the drag
+                        let lo = start.min(max_idx);
+                        let hi = (start + max_vis)
+                            .min(cx.windows.len())
+                            .saturating_sub(1)
+                            .max(lo);
+                        let vis_row = ((at.1 - by) / ROW_H).floor() as isize;
+                        (start as isize + vis_row).clamp(lo as isize, hi as isize) as usize
+                    }
+                    None => {
+                        let delta = ((at.1 - d.start_y) / ROW_H).round() as isize;
+                        (d.from as isize + delta).clamp(0, max_idx as isize) as usize
+                    }
+                };
+                let changed = !was_dragging || next_target != d.target;
+                d.target = next_target;
+                self.drag = Some(d);
+                changed
+            }
+            Event::Release { .. } => {
+                let Some(d) = self.drag.take() else {
+                    return false;
+                };
+                if d.dragging {
+                    if self.filter.is_empty() {
+                        if let Some(from) = cx.windows.iter().position(|w| w.id == d.win_id) {
+                            let to = d.target.min(cx.windows.len().saturating_sub(1));
+                            if from != to {
+                                out.push(Action::ReorderWindow { from, to });
+                            }
+                        }
+                    }
+                    return true;
+                }
+                if cx.windows.iter().any(|w| w.id == d.win_id) {
+                    out.push(Action::Focus(d.win_id));
+                    out.push(Action::ClosePanel);
+                }
+                true
+            }
+            Event::Cancel { .. } => self.drag.take().is_some(),
             // typed a name, then Enter: the first window or place that matches
             Event::Enter => {
                 if self.filter.is_empty() {
@@ -543,10 +709,7 @@ impl Card for WindowsCard {
                 activate_item(first, out);
                 true
             }
-            Event::Drag { .. }
-            | Event::Release { .. }
-            | Event::Cancel { .. }
-            | Event::Step { .. } => false,
+            Event::Step { .. } => false,
         }
     }
 
@@ -598,6 +761,7 @@ mod tests {
             title: title.into(),
             app_id: app_id.into(),
             focused,
+            minimized: false,
         }
     }
 
@@ -777,6 +941,11 @@ mod tests {
             &cx,
             &mut out
         ));
+        assert!(
+            out.is_empty(),
+            "press waits for release to distinguish click from drag"
+        );
+        assert!(c.event(&Event::Release { hit: row_hit_id }, &cx, &mut out));
         assert_eq!(out, vec![Action::Focus(20), Action::ClosePanel]);
 
         // Clicking inside close mark hits close_hit on top of row_hit (CloseWindow only).
@@ -922,6 +1091,13 @@ mod tests {
             &cx_m,
             &mut out
         ));
+        assert!(c.event(
+            &Event::Release {
+                hit: hits.list[0].0
+            },
+            &cx_m,
+            &mut out
+        ));
         assert_eq!(out, vec![Action::Focus(2), Action::ClosePanel]);
 
         // Typing a filter resets scroll back to 0.
@@ -1024,6 +1200,7 @@ mod tests {
             row_rect.1 + 10.0,
             Button::Left
         ));
+        assert!(sh.release());
         assert!(sh.open.is_none(), "focusing a window closes the panel");
         let actions: Vec<Action> = sh.actions.iter().map(|(a, _, _, _)| a.clone()).collect();
         assert_eq!(actions, vec![Action::CloseWindow(12), Action::Focus(11)]);
@@ -1136,5 +1313,162 @@ mod tests {
         // Unmatched filter with places still collapses cleanly.
         assert!(c.event(&Event::Text("nonexistent"), &cx, &mut out));
         assert_eq!(c.height(&cx, 360.0), EMPTY_H);
+    }
+
+    #[test]
+    fn slot_numbers_skip_minimized_and_cap_at_nine() {
+        let mut windows: Vec<Window> = (1..=11)
+            .map(|i| test_win(i, &format!("W{i}"), "term", i == 1))
+            .collect();
+        windows[1].minimized = true;
+        let slots = window_slot_numbers(&windows);
+        assert_eq!(
+            slots,
+            vec![
+                Some(1),
+                None,
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6),
+                Some(7),
+                Some(8),
+                Some(9),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn drag_reorders_windows_up_and_down_and_keeps_panel_open() {
+        let cfg = Config::from_text("PANEL_CONTROL=\"SUPER+L left top 380 windows\"\n");
+        let mut sh = crate::shell::Shell::new(cfg, Vec::new());
+        sh.windows = vec![
+            test_win(10, "One", "app1", true),
+            test_win(20, "Two", "app2", false),
+            test_win(30, "Three", "app3", false),
+        ];
+        let idx = sh
+            .panels
+            .iter()
+            .position(|p| p.panel.name == "control")
+            .unwrap();
+        assert!(sh.open_panel(idx, false, std::time::Instant::now()));
+        sh.open_ms = f64::INFINITY;
+        let surf = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, 800).unwrap();
+        let cr = cairo::Context::new(&surf).unwrap();
+        sh.draw(&cr, 1280.0, 800.0);
+
+        let (row0, row2) = {
+            let f = sh.frame.borrow();
+            let list = &f[0].2.list;
+            let r0 = list.iter().find(|(id, _)| *id == hit_row(0)).unwrap().1;
+            let r2 = list.iter().find(|(id, _)| *id == hit_row(2)).unwrap().1;
+            (r0, r2)
+        };
+
+        // Drag row 2 ("Three", id 30) up to row 0.
+        assert!(sh.click(
+            1280.0,
+            800.0,
+            row2.0 + 40.0,
+            row2.1 + ROW_H / 2.0,
+            Button::Left
+        ));
+        assert!(sh.pointer_motion(1280.0, 800.0, row0.0 + 40.0, row0.1 + ROW_H / 2.0));
+        // Redraw mid-drag to verify drop indicator path renders cleanly.
+        sh.draw(&cr, 1280.0, 800.0);
+        assert!(sh.release());
+
+        assert!(sh.open.is_some(), "reordering leaves the panel open");
+        let ids: Vec<u64> = sh.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![30, 10, 20]);
+        let actions: Vec<Action> = sh.actions.iter().map(|(a, ..)| a.clone()).collect();
+        assert_eq!(actions, vec![Action::ReorderWindow { from: 2, to: 0 }]);
+
+        // Drag row 0 ("Three", id 30) back down to row 1.
+        sh.actions.clear();
+        sh.draw(&cr, 1280.0, 800.0);
+        let row1 = {
+            let f = sh.frame.borrow();
+            f[0].2
+                .list
+                .iter()
+                .find(|(id, _)| *id == hit_row(1))
+                .unwrap()
+                .1
+        };
+        assert!(sh.click(
+            1280.0,
+            800.0,
+            row0.0 + 40.0,
+            row0.1 + ROW_H / 2.0,
+            Button::Left
+        ));
+        assert!(sh.pointer_motion(1280.0, 800.0, row1.0 + 40.0, row1.1 + ROW_H / 2.0));
+        assert!(sh.release());
+
+        let ids: Vec<u64> = sh.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![10, 30, 20]);
+        let actions: Vec<Action> = sh.actions.iter().map(|(a, ..)| a.clone()).collect();
+        assert_eq!(actions, vec![Action::ReorderWindow { from: 0, to: 1 }]);
+    }
+
+    #[test]
+    fn small_movement_focuses_and_cancel_aborts_drag() {
+        let th = test_theme();
+        let windows = [
+            test_win(10, "One", "app1", true),
+            test_win(20, "Two", "app2", false),
+        ];
+        let cx = make_cx(Size::M, &[], &windows, &th);
+        let mut c = WindowsCard::default();
+        let _ = draw_card(&c, &cx, None);
+
+        // Jitter below DRAG_THRESHOLD still acts as a click on release.
+        let mut out = Vec::new();
+        assert!(c.event(
+            &Event::Press {
+                hit: hit_row(1),
+                button: Button::Left,
+                at: (40.0, ROW_H + 20.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert!(!c.event(
+            &Event::Drag {
+                hit: hit_row(1),
+                at: (40.0, ROW_H + 23.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert!(c.event(&Event::Release { hit: hit_row(1) }, &cx, &mut out));
+        assert_eq!(out, vec![Action::Focus(20), Action::ClosePanel]);
+
+        // Cancel clears an active drag without reordering or focusing.
+        out.clear();
+        assert!(c.event(
+            &Event::Press {
+                hit: hit_row(1),
+                button: Button::Left,
+                at: (40.0, ROW_H + 20.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert!(c.event(
+            &Event::Drag {
+                hit: hit_row(1),
+                at: (40.0, 10.0),
+            },
+            &cx,
+            &mut out
+        ));
+        assert!(c.event(&Event::Cancel { hit: hit_row(1) }, &cx, &mut out));
+        assert!(!c.event(&Event::Release { hit: hit_row(1) }, &cx, &mut out));
+        assert!(out.is_empty());
     }
 }

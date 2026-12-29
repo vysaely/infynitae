@@ -261,6 +261,10 @@ pub enum ShellCommand {
         element: Option<stage::ElementRef>,
         layout: arrange::ClusterLayout,
     },
+    /// Moves the mapped window at 0-based index `from` in [`Core::mapped_in_slot_order`] to
+    /// index `to`, updating the order `Super+1..9` uses. Out-of-bounds indices return
+    /// `InvalidArgument`.
+    ReorderWindowSlot { from: usize, to: usize },
 }
 
 /// Where [`ShellCommand::Navigate`] centres the camera.
@@ -613,6 +617,9 @@ pub struct Core {
     pub(crate) physical_input_activity: bool,
     /// The fingers down on a surface (`touch`).
     pub(crate) touches: touch::Touches,
+    /// Custom window order for `Super+1..9` slots (`ShellCommand::ReorderWindowSlot`); newly
+    /// mapped windows append at the end in creation order.
+    slot_order: Vec<stage::ElementId>,
     /// NEGATIVE PROBE (PD-F2-01): Core retaining a proof for a later mutation. Must make the
     /// protocol state fail its `Send` assertion (built through infynitae-wayland's probe feature).
     #[cfg(feature = "probe_sticky_fit_retains_authority")]
@@ -725,6 +732,7 @@ impl Core {
                 teleport_on_open: false,
                 physical_input_activity: false,
                 touches: touch::Touches::default(),
+                slot_order: Vec::new(),
                 frame_liveness: frames::FrameLiveness::default(),
                 frame_relief: Vec::new(),
                 relief_spared: Vec::new(),
@@ -1245,9 +1253,37 @@ impl Core {
         live
     }
 
-    /// The mapped elements in creation order (for Super+1..9 slot focus).
+    /// The mapped elements in creation order.
     pub(crate) fn focusable_elements_in_creation_order(&self) -> Vec<stage::ElementId> {
         let mut live = self.stage.mapped_in_creation_order();
+        live.retain(|&e| !self.stage.is_minimized(e));
+        live
+    }
+
+    /// The mapped elements in the user's slot order (creation order by default; updated by
+    /// `ShellCommand::ReorderWindowSlot`, with newly mapped windows appended at the end).
+    pub fn mapped_in_slot_order(&self) -> Vec<stage::ElementId> {
+        let creation = self.stage.mapped_in_creation_order();
+        if self.slot_order.is_empty() {
+            return creation;
+        }
+        let mut out = Vec::with_capacity(creation.len());
+        for &id in &self.slot_order {
+            if creation.contains(&id) && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        for id in creation {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// Non-minimized mapped elements in slot order (for `Super+1..9` slot focus).
+    pub(crate) fn focusable_elements_in_slot_order(&self) -> Vec<stage::ElementId> {
+        let mut live = self.mapped_in_slot_order();
         live.retain(|&e| !self.stage.is_minimized(e));
         live
     }

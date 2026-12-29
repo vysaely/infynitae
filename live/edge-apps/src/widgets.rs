@@ -344,6 +344,7 @@ mod tests {
             title: "Notes".into(),
             app_id: "notes".into(),
             focused: false,
+            minimized: false,
         }];
         let img = cairo::ImageSurface::create(cairo::Format::ARgb32, 640, 400).unwrap();
         s.draw_widgets(&cairo::Context::new(&img).unwrap());

@@ -289,6 +289,17 @@ impl Core {
                     return Err(ShellError::Refused);
                 }
             }
+            ShellCommand::ReorderWindowSlot { from, to } => {
+                let mut order = self.mapped_in_slot_order();
+                if from >= order.len() || to >= order.len() {
+                    return Err(ShellError::InvalidArgument);
+                }
+                if from != to {
+                    let item = order.remove(from);
+                    order.insert(to, item);
+                    self.slot_order = order;
+                }
+            }
         }
         Ok(out)
     }

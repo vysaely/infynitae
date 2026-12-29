@@ -322,6 +322,13 @@ fn request(v: &Value, core: &Core) -> Result<Request, RequestError> {
                 .and_then(ClusterLayout::parse)
                 .ok_or(Invalid)?,
         }),
+        "reorder_slot" | "reorder-slot" => {
+            let from = v.get("from").and_then(Value::as_u64).ok_or(Invalid)?;
+            let to = v.get("to").and_then(Value::as_u64).ok_or(Invalid)?;
+            let from = usize::try_from(from).map_err(|_| Invalid)?;
+            let to = usize::try_from(to).map_err(|_| Invalid)?;
+            Request::Command(ShellCommand::ReorderWindowSlot { from, to })
+        }
         _ => return Err(RequestError::UnknownCommand),
     })
 }
@@ -410,6 +417,35 @@ mod tests {
                 Ok(_) => ok_reply(id, 0, None),
                 Err(e) => error_reply(id, e),
             };
+        }
+    }
+
+    #[test]
+    fn parse_reorder_slot_accepts_indices_and_rejects_bad_args() {
+        let (core, _, _, _) = Core::new(PersistedCameras::default());
+        let (_, ok) = parse_request(r#"{"id":7,"cmd":"reorder_slot","from":2,"to":0}"#, &core);
+        assert_eq!(
+            ok,
+            Ok(Request::Command(ShellCommand::ReorderWindowSlot {
+                from: 2,
+                to: 0
+            }))
+        );
+        let (_, dash) = parse_request(r#"{"id":8,"cmd":"reorder-slot","from":1,"to":3}"#, &core);
+        assert_eq!(
+            dash,
+            Ok(Request::Command(ShellCommand::ReorderWindowSlot {
+                from: 1,
+                to: 3
+            }))
+        );
+        for bad in [
+            r#"{"id":1,"cmd":"reorder_slot","from":0}"#,
+            r#"{"id":1,"cmd":"reorder_slot","from":-1,"to":0}"#,
+            r#"{"id":1,"cmd":"reorder_slot","from":"a","to":0}"#,
+        ] {
+            let (_, res) = parse_request(bad, &core);
+            assert_eq!(res, Err(RequestError::Invalid), "{bad}");
         }
     }
 }

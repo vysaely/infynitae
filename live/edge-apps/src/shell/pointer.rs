@@ -114,6 +114,14 @@ impl Shell {
         self.last_screen = (w, h);
         // the pointer moved: the keyboard's selection hides (the light follows the pointer)
         let hid = std::mem::take(&mut self.keyboard);
+        if let Some((po, ci, hit)) = self.pressed {
+            if po == output {
+                self.hover_close = None;
+                self.pointers.insert(output, (x, y));
+                self.pointer = Some((x, y));
+                return self.card_event(idx, ci, &Event::Drag { hit, at: (x, y) });
+            }
+        }
         if self.opened_by_hover {
             let b = self.hover_box(idx, w, h);
             if x < b.0 || x > b.0 + b.2 || y < b.1 || y > b.1 + b.3 {
@@ -127,11 +135,6 @@ impl Shell {
         }
         self.pointers.insert(output, (x, y));
         self.pointer = Some((x, y));
-        if let Some((po, ci, hit)) = self.pressed {
-            if po == output {
-                return self.card_event(idx, ci, &Event::Drag { hit, at: (x, y) });
-            }
-        }
         let hit_now = self.hit_at_on(output, (x, y));
         let changed = hit_now != self.hovered.get(&output).copied();
         match hit_now {
@@ -548,6 +551,7 @@ mod tests {
                 title: format!("Win {i}"),
                 app_id: "firefox".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
@@ -582,6 +586,7 @@ mod tests {
             .expect("first window row hit, in view");
         assert!(win_hit.1 >= pbox.1 - 0.5 && win_hit.1 + win_hit.3 <= pbox.1 + pbox.3 + 0.5);
         assert!(sh.click_on(out, lw, lh, win_hit.0 + 4.0, win_hit.1 + 4.0, Button::Left));
+        assert!(sh.release_on(out));
         assert!(sh
             .actions
             .iter()
@@ -829,6 +834,7 @@ mod tests {
                 title: format!("Win {i}"),
                 app_id: "kitty".into(),
                 focused: i == 1,
+                minimized: false,
             })
             .collect();
         let idx = sh
