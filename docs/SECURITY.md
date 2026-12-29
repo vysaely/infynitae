@@ -252,6 +252,7 @@ systemd bus, so `setpriv` + `prctl` are used in place without adding extra super
 | `infynitae-wallpaper` | Yes (`prctl` + `setpriv`) | Draws wallpaper and runs `mpvpaper`; never escalates |
 | `infynitae-record-stream` | Yes (`prctl`) | Reads screencopy frames to stdout for `ffmpeg` |
 | `infynitae-xres-pid` | Yes (`prctl`) | Reads `_NET_WM_PID` / X-Resource client PIDs |
+| `infynitae-xembed-tray` | Yes (`prctl`) | Bridges X11 XEmbed tray icons to StatusNotifierItem |
 | `xwayland-satellite` | Yes (`setpriv` in `XwaylandSupervisor`) | X11 bridge; forks `Xwayland` unprivileged |
 | `wl-clip-persist`, `wl-paste` | Yes (`setpriv`) | Older-compositor fallback only (current compositor keeps the clipboard and history itself) |
 | `mako`, `swaync`, `dunst`, `fnott` | Yes (`setpriv`) | Fallback notification daemons |

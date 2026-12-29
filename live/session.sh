@@ -205,6 +205,14 @@ if infy_on "${ENABLE_EDGE:-true}"; then
     fi
 fi
 
+# 4c. X11 XEmbed-to-SNI tray bridge (Wine/Proton and legacy X11 tray icons -> StatusNotifierItem)
+if [ -n "${DISPLAY:-}" ]; then
+    XEMBED_TRAY_BIN=$(infy_bin infynitae-xembed-tray || true)
+    if [ -n "$XEMBED_TRAY_BIN" ]; then
+        infy_run_supervised "$XEMBED_TRAY_BIN"
+    fi
+fi
+
 # 6. Screen recorder and replay buffer (the last 20 minutes; a supervisor restarts it)
 if infy_on "${ENABLE_REPLAY_BUFFER:-false}"; then
     RECORDER_BIN=$(infy_bin infynitae-recorder || true)

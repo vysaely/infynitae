@@ -349,6 +349,25 @@ reload_edge() {
     else
         echo "edge: stopped (ENABLE_EDGE is off)"
     fi
+    # infynitae-xembed-tray watches StatusNotifierWatcher NameOwnerChanged and re-registers
+    # docked Wine/X11 icons automatically when edge restarts; only start it if not running.
+    if ! pids_of infynitae-xembed-tray >/dev/null; then
+        reload_xembed_tray
+    fi
+}
+
+reload_xembed_tray() {
+    stop_helper infynitae-xembed-tray
+    if [ -z "${DISPLAY:-}" ]; then
+        DISPLAY="$(systemctl --user show-environment 2>/dev/null | sed -n 's/^DISPLAY=//p')"
+        [ -n "${DISPLAY:-}" ] && export DISPLAY
+    fi
+    [ -n "${DISPLAY:-}" ] || return 0
+    x=$(first "$BIN_DIR/infynitae-xembed-tray") || x=""
+    if [ -n "$x" ]; then
+        spawn_supervised "$x"
+        echo "xembed-tray: restarted"
+    fi
 }
 
 reload_restore() {
@@ -624,7 +643,7 @@ reload_clipboard() {
 status() {
     cpids=$(compositor_pids)
     printf '%-26s %s\n' infynitae "$(printf '%s\n' "$cpids" | tr '\n' ' ')"
-    for n in infynitae-wallpaper infynitae-edge infynitae-recorder infynitae-record-stream infynitae-portal infynitae-polkit infynitae-lock; do
+    for n in infynitae-wallpaper infynitae-edge infynitae-xembed-tray infynitae-recorder infynitae-record-stream infynitae-portal infynitae-polkit infynitae-lock; do
         pids=$(pids_of "$n" | tr '\n' ' ')
         printf '%-26s %s\n' "$n" "${pids:-not running}"
     done

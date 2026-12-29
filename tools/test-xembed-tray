@@ -1,0 +1,377 @@
+#!/bin/sh
+# tools/test-xembed-tray: end-to-end headless test for live/xembed-tray/infynitae-xembed-tray.c
+# Uses an isolated X server (Xvfb or Xvnc) and a private D-Bus session bus (dbus-run-session);
+# never touches the host display or session bus.
+set -eu
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d "/tmp/infynitae-test-xembed-tray.XXXXXX")
+XSRV_PID=""
+cleanup() {
+    [ -n "$XSRV_PID" ] && kill -TERM "$XSRV_PID" 2>/dev/null || true
+    rm -rf "$TMP"
+}
+trap cleanup EXIT INT TERM
+
+BIN="$TMP/infynitae-xembed-tray"
+CLIENT="$TMP/xembed-client"
+
+# Build the helper exactly as build-helpers.sh does (with -Wextra -Werror).
+# shellcheck disable=SC2046
+gcc -O2 -Wall -Wextra -Werror \
+    $(pkg-config --cflags gio-2.0 gio-unix-2.0 xcb xcb-res cairo) \
+    -o "$BIN" \
+    "$REPO_DIR/live/xembed-tray/infynitae-xembed-tray.c" \
+    $(pkg-config --libs gio-2.0 gio-unix-2.0 xcb xcb-res cairo)
+
+# 1. Unset DISPLAY exits 0 immediately (XWAYLAND=false must not look like a crash).
+rc=0
+env -u DISPLAY "$BIN" || rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "FAIL unset DISPLAY: expected exit 0, got $rc"
+    exit 1
+fi
+echo "ok   unset DISPLAY exits 0 cleanly"
+
+# Start an isolated headless X11 server.
+DISP_FILE="$TMP/display"
+if command -v Xvfb >/dev/null 2>&1; then
+    Xvfb -displayfd 3 -screen 0 640x480x24 -nolisten tcp 3>"$DISP_FILE" 2>"$TMP/xsrv.log" &
+    XSRV_PID=$!
+elif command -v Xvnc >/dev/null 2>&1; then
+    Xvnc -displayfd 3 -geometry 640x480 -depth 24 -rfbunixpath "$TMP/vnc.sock" -SecurityTypes None -nolisten tcp 3>"$DISP_FILE" 2>"$TMP/xsrv.log" &
+    XSRV_PID=$!
+else
+    echo "FAIL no headless X server (Xvfb or Xvnc) found"
+    exit 1
+fi
+
+i=0
+while [ ! -s "$DISP_FILE" ] && [ $i -lt 100 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
+if [ ! -s "$DISP_FILE" ]; then
+    echo "FAIL headless X server did not report display"
+    cat "$TMP/xsrv.log" >&2 || true
+    exit 1
+fi
+TEST_DISPLAY=":$(tr -d '[:space:]' < "$DISP_FILE")"
+
+# Build a small XCB test client that docks icons, verifies XEmbed embed notify, and logs clicks.
+cat > "$TMP/client.c" << 'EOF'
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <xcb/xcb.h>
+
+static xcb_atom_t intern(xcb_connection_t *c, const char *s) {
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, (uint16_t)strlen(s), s), NULL);
+    xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+    free(r);
+    return a;
+}
+
+static void set_icon_2x2(xcb_connection_t *c, xcb_window_t w, xcb_atom_t atom, uint32_t color) {
+    uint32_t data[6] = { 2, 2, color, color, color, color };
+    xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, atom, XCB_ATOM_CARDINAL, 32, 6, data);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 2;
+    const char *mode = argv[1];
+    xcb_connection_t *c = xcb_connect(NULL, NULL);
+    if (xcb_connection_has_error(c)) return 1;
+    xcb_screen_t *scr = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+
+    xcb_atom_t a_sel = intern(c, "_NET_SYSTEM_TRAY_S0");
+    xcb_atom_t a_op = intern(c, "_NET_SYSTEM_TRAY_OPCODE");
+    xcb_atom_t a_xembed = intern(c, "_XEMBED");
+    xcb_atom_t a_name = intern(c, "_NET_WM_NAME");
+    xcb_atom_t a_utf8 = intern(c, "UTF8_STRING");
+    xcb_atom_t a_icon = intern(c, "_NET_WM_ICON");
+
+    xcb_get_selection_owner_reply_t *own =
+        xcb_get_selection_owner_reply(c, xcb_get_selection_owner(c, a_sel), NULL);
+    if (!own || own->owner == XCB_NONE) {
+        fprintf(stderr, "no tray selection owner\n");
+        return 3;
+    }
+    xcb_window_t tray = own->owner;
+    free(own);
+
+    if (strcmp(mode, "check-owner-unmapped") == 0) {
+        xcb_get_window_attributes_reply_t *wa =
+            xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, tray), NULL);
+        if (!wa) return 4;
+        int ok = (wa->map_state == XCB_MAP_STATE_UNMAPPED);
+        free(wa);
+        printf("owner=0x%x unmapped=%d\n", tray, ok);
+        xcb_disconnect(c);
+        return ok ? 0 : 5;
+    }
+
+    xcb_window_t sibling = XCB_NONE;
+    if (strcmp(mode, "sibling") == 0) {
+        sibling = xcb_generate_id(c);
+        xcb_create_window(c, XCB_COPY_FROM_PARENT, sibling, scr->root, 0, 0, 100, 80, 0,
+                          XCB_WINDOW_CLASS_INPUT_OUTPUT, scr->root_visual, 0, NULL);
+        const char *stitle = "EXBO Launcher";
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, sibling, a_name, a_utf8, 8, (uint32_t)strlen(stitle), stitle);
+        set_icon_2x2(c, sibling, a_icon, 0xff2266ccu);
+        xcb_map_window(c, sibling);
+        xcb_flush(c);
+    }
+
+    xcb_window_t win = xcb_generate_id(c);
+    uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE;
+    xcb_create_window(c, XCB_COPY_FROM_PARENT, win, scr->root, 0, 0, 24, 24, 0,
+                      XCB_WINDOW_CLASS_INPUT_OUTPUT, scr->root_visual, XCB_CW_EVENT_MASK, &mask);
+
+    if (strcmp(mode, "direct") == 0) {
+        const char *title = "Test Tray App";
+        const char *cls = "testapp\0TestApp";
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, win, a_name, a_utf8, 8, (uint32_t)strlen(title), title);
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, win, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, 16, cls);
+        set_icon_2x2(c, win, a_icon, 0xff118844u);
+    }
+
+    xcb_client_message_event_t dock;
+    memset(&dock, 0, sizeof(dock));
+    dock.response_type = XCB_CLIENT_MESSAGE;
+    dock.format = 32;
+    dock.window = tray;
+    dock.type = a_op;
+    dock.data.data32[0] = XCB_CURRENT_TIME;
+    dock.data.data32[1] = 0; /* SYSTEM_TRAY_REQUEST_DOCK */
+    dock.data.data32[2] = win;
+    xcb_send_event(c, 0, tray, XCB_EVENT_MASK_NO_EVENT, (const char *)&dock);
+    xcb_flush(c);
+
+    int embedded = 0, reparented_off_root = 0, container_unmapped = 0;
+    int got_btn1_press = 0, got_btn1_rel = 0, got_btn3_press = 0, got_btn3_rel = 0;
+    int need_clicks = (strcmp(mode, "direct") == 0);
+
+    for (int i = 0; i < 400; i++) {
+        xcb_generic_event_t *ev = xcb_poll_for_event(c);
+        if (!ev) {
+            if (embedded && reparented_off_root && (!need_clicks || (got_btn1_press && got_btn1_rel && got_btn3_press && got_btn3_rel)))
+                break;
+            usleep(10000);
+            continue;
+        }
+        uint8_t kind = ev->response_type & 0x7f;
+        if (kind == XCB_REPARENT_NOTIFY) {
+            xcb_reparent_notify_event_t *rn = (xcb_reparent_notify_event_t *)ev;
+            if (rn->window == win && rn->parent != scr->root) {
+                reparented_off_root = 1;
+                xcb_get_window_attributes_reply_t *wa =
+                    xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, rn->parent), NULL);
+                if (wa) {
+                    container_unmapped = (wa->map_state == XCB_MAP_STATE_UNMAPPED);
+                    free(wa);
+                }
+            }
+        } else if (kind == XCB_CLIENT_MESSAGE) {
+            xcb_client_message_event_t *cm = (xcb_client_message_event_t *)ev;
+            if (cm->type == a_xembed && cm->data.data32[1] == 0) {
+                embedded = 1;
+                printf("READY 0x%x\n", win);
+                fflush(stdout);
+            }
+        } else if (kind == XCB_BUTTON_PRESS) {
+            xcb_button_press_event_t *bp = (xcb_button_press_event_t *)ev;
+            if (bp->detail == 1) got_btn1_press = 1;
+            if (bp->detail == 3) got_btn3_press = 1;
+        } else if (kind == XCB_BUTTON_RELEASE) {
+            xcb_button_release_event_t *br = (xcb_button_release_event_t *)ev;
+            if (br->detail == 1) got_btn1_rel = 1;
+            if (br->detail == 3) got_btn3_rel = 1;
+        }
+        free(ev);
+    }
+
+    if (strcmp(mode, "sibling") == 0) {
+        /* Wait briefly until parent kills us or signals done via stdin EOF. */
+        char ch;
+        ssize_t n = read(STDIN_FILENO, &ch, 1);
+        (void)n;
+    }
+
+    printf("RESULT embedded=%d reparented=%d container_unmapped=%d b1=%d/%d b3=%d/%d\n",
+           embedded, reparented_off_root, container_unmapped,
+           got_btn1_press, got_btn1_rel, got_btn3_press, got_btn3_rel);
+    fflush(stdout);
+    if (sibling != XCB_NONE) xcb_destroy_window(c, sibling);
+    xcb_destroy_window(c, win);
+    xcb_flush(c);
+    xcb_disconnect(c);
+    return (embedded && reparented_off_root && container_unmapped) ? 0 : 6;
+}
+EOF
+# shellcheck disable=SC2046
+gcc -O1 -Wall -Wextra -Werror $(pkg-config --cflags xcb) -o "$CLIENT" "$TMP/client.c" $(pkg-config --libs xcb)
+
+# Run the full D-Bus + X11 integration harness inside a private dbus-run-session.
+cat > "$TMP/harness.py" << 'PY'
+import os, signal, subprocess, sys, time
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+bin_path, client_path, runtime_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+
+WATCHER_XML = """
+<node>
+  <interface name='org.kde.StatusNotifierWatcher'>
+    <method name='RegisterStatusNotifierItem'>
+      <arg name='service' type='s' direction='in'/>
+    </method>
+    <property name='RegisteredStatusNotifierItems' type='as' access='read'/>
+    <property name='IsStatusNotifierHostRegistered' type='b' access='read'/>
+    <property name='ProtocolVersion' type='i' access='read'/>
+  </interface>
+</node>
+"""
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+registered = []
+
+def on_call(conn, sender, path, iface, method, params, inv):
+    if method == "RegisterStatusNotifierItem":
+        (svc,) = params.unpack()
+        entry = f"{sender}{svc}" if svc.startswith("/") else f"{svc}/StatusNotifierItem"
+        if entry not in registered:
+            registered.append(entry)
+        inv.return_value(None)
+    else:
+        inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+
+def on_get_prop(conn, sender, path, iface, prop):
+    if prop == "RegisteredStatusNotifierItems":
+        return GLib.Variant("as", registered)
+    if prop == "IsStatusNotifierHostRegistered":
+        return GLib.Variant("b", True)
+    if prop == "ProtocolVersion":
+        return GLib.Variant("i", 0)
+    return None
+
+def on_name_owner_changed(conn, sender, path, iface, sig, params):
+    name, old_o, new_o = params.unpack()
+    if not new_o:
+        registered[:] = [e for e in registered if e.split("/", 1)[0] != name]
+
+node = Gio.DBusNodeInfo.new_for_xml(WATCHER_XML)
+bus.register_object("/StatusNotifierWatcher", node.interfaces[0], on_call, on_get_prop, None)
+bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                     "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, on_name_owner_changed)
+Gio.bus_own_name_on_connection(bus, "org.kde.StatusNotifierWatcher", Gio.BusNameOwnerFlags.NONE, None, None)
+
+ctx = GLib.MainContext.default()
+def pump(until_fn, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        while ctx.pending():
+            ctx.iteration(False)
+        if until_fn():
+            return True
+        time.sleep(0.02)
+    return until_fn()
+
+# Wait until our mock watcher owns the name.
+assert pump(lambda: bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+            "org.freedesktop.DBus", "NameHasOwner", GLib.Variant("(s)", ("org.kde.StatusNotifierWatcher",)),
+            GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 1000, None).unpack()[0])
+
+env = os.environ.copy()
+env["XDG_RUNTIME_DIR"] = runtime_dir
+bridge = subprocess.Popen([bin_path], env=env)
+try:
+    # 2. Wait for _NET_SYSTEM_TRAY_S0 and verify selection owner is unmapped.
+    ok_owner = False
+    for _ in range(100):
+        p = subprocess.run([client_path, "check-owner-unmapped"], env=env, capture_output=True, text=True)
+        if p.returncode == 0:
+            ok_owner = True
+            break
+        time.sleep(0.05)
+    assert ok_owner, "bridge did not claim _NET_SYSTEM_TRAY_S0 with an unmapped owner window"
+    print("ok   _NET_SYSTEM_TRAY_S0 claimed with unmapped selection window")
+
+    # 3. A second instance must exit 0 immediately without displacing the first.
+    second = subprocess.run([bin_path], env=env, timeout=5)
+    assert second.returncode == 0, f"second instance exited {second.returncode}"
+    assert bridge.poll() is None, "first bridge exited when second started"
+    print("ok   second instance steps aside cleanly (exit 0)")
+
+    # 4. Direct XEmbed client: title, PNG icon, IconPixmap, no Menu property, Activate + ContextMenu clicks.
+    c1 = subprocess.Popen([client_path, "direct"], env=env, stdout=subprocess.PIPE, text=True)
+    ready_line = c1.stdout.readline().strip()
+    assert ready_line.startswith("READY "), f"client did not receive XEMBED_EMBEDDED_NOTIFY: {ready_line!r}"
+    assert pump(lambda: len(registered) == 1), f"expected 1 registered SNI item, got {registered}"
+
+    entry = registered[0]
+    bus_name, obj_path = entry.split("/", 1)
+    obj_path = "/" + obj_path
+
+    props = bus.call_sync(bus_name, obj_path, "org.freedesktop.DBus.Properties", "GetAll",
+                          GLib.Variant("(s)", ("org.kde.StatusNotifierItem",)),
+                          GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+    assert props["Title"] == "Test Tray App", f"unexpected Title: {props['Title']!r}"
+    assert props["Status"] == "Active", f"unexpected Status: {props['Status']!r}"
+    assert "Menu" not in props, "Menu property must be omitted so right-click calls ContextMenu"
+    png_path = props["IconName"]
+    assert png_path.startswith(runtime_dir) and os.path.isfile(png_path), f"missing PNG icon: {png_path!r}"
+    with open(png_path, "rb") as f:
+        assert f.read(8) == b"\x89PNG\r\n\x1a\n", "IconName file is not a valid PNG"
+    pix = props["IconPixmap"]
+    assert len(pix) == 1 and pix[0][0] == 2 and pix[0][1] == 2 and len(pix[0][2]) == 16, f"bad IconPixmap: {pix!r}"
+    print("ok   direct XEmbed icon exposed as SNI with PNG, IconPixmap, and no bogus Menu")
+
+    # Forward left click (Activate) and right click (ContextMenu).
+    bus.call_sync(bus_name, obj_path, "org.kde.StatusNotifierItem", "Activate",
+                  GLib.Variant("(ii)", (0, 0)), None, Gio.DBusCallFlags.NONE, 2000, None)
+    bus.call_sync(bus_name, obj_path, "org.kde.StatusNotifierItem", "ContextMenu",
+                  GLib.Variant("(ii)", (0, 0)), None, Gio.DBusCallFlags.NONE, 2000, None)
+
+    rest = c1.stdout.read()
+    c1.wait(timeout=5)
+    assert c1.returncode == 0, f"client failed: {rest!r}"
+    assert "container_unmapped=1" in rest, f"container window was mapped: {rest!r}"
+    assert "b1=1/1 b3=1/1" in rest, f"clicks not delivered to XEmbed window: {rest!r}"
+    print("ok   container stayed unmapped and Activate/ContextMenu delivered X11 button 1 & 3")
+
+    # 5. Once client destroys its icon window, SNI item unregisters and PNG is removed.
+    assert pump(lambda: len(registered) == 0), f"item stayed registered after destroy: {registered}"
+    assert not os.path.exists(png_path), f"PNG icon leaked after undock: {png_path}"
+    print("ok   destroyed icon unregisters from watcher and deletes temp PNG")
+
+    # 6. Wine-style untitled icon window resolves title & icon from its mapped sibling window.
+    c2 = subprocess.Popen([client_path, "sibling"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    ready2 = c2.stdout.readline().strip()
+    assert ready2.startswith("READY "), f"sibling client not embedded: {ready2!r}"
+    assert pump(lambda: len(registered) == 1), f"expected 1 sibling SNI item, got {registered}"
+    entry2 = registered[0]
+    b2, p2 = entry2.split("/", 1)
+    p2 = "/" + p2
+    props2 = bus.call_sync(b2, p2, "org.freedesktop.DBus.Properties", "GetAll",
+                           GLib.Variant("(s)", ("org.kde.StatusNotifierItem",)),
+                           GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+    assert props2["Title"] == "EXBO Launcher", f"sibling title failed: {props2['Title']!r}"
+    assert os.path.isfile(props2["IconName"]), f"sibling PNG icon missing: {props2['IconName']!r}"
+    print("ok   untitled Wine-style tray icon resolves Title and PNG from mapped sibling window")
+
+    c2.stdin.close()
+    c2.wait(timeout=5)
+    assert c2.returncode == 0
+    assert pump(lambda: len(registered) == 0)
+finally:
+    bridge.send_signal(signal.SIGTERM)
+    rc = bridge.wait(timeout=5)
+    assert rc == 0, f"bridge did not exit cleanly on SIGTERM: {rc}"
+    print("ok   bridge exits cleanly on SIGTERM")
+PY
+
+DISPLAY="$TEST_DISPLAY" dbus-run-session -- python3 "$TMP/harness.py" "$BIN" "$CLIENT" "$TMP/run"

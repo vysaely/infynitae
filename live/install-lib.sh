@@ -544,7 +544,7 @@ infynitae_binary_names() {
     printf '%s\n' \
         infynitae xwayland-satellite \
         infynitae-portal infynitae-bus-watch infynitae-polkit infynitae-lock \
-        infynitae-wallpaper infynitae-record-stream infynitae-xres-pid \
+        infynitae-wallpaper infynitae-record-stream infynitae-xres-pid infynitae-xembed-tray \
         infynitae-calc infynitae-ctl infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks \
         infynitae-sandbox-socket infynitae-health infynitae-winapp infynitae-keyring
 }

@@ -692,3 +692,48 @@ if ! grep -q 'restarted rustdesk.service' "$HOME12/.local/state/infynitae/rustde
     exit 1
 fi
 echo "ok rustdesk background: detaches stdout/stdin and still logs restart"
+
+# ---- 13. XEmbed-to-SNI tray bridge starts when DISPLAY is set, skipped when unset.
+HOME13="$TMP/home13"
+mkdir -p "$HOME13/infynitae/live" "$TMP/bin13"
+printf 'export INFYNITAE_SETTINGS_APPLIED=1\n' > "$HOME13/infynitae/live/env.sh"
+printf '# stub\n' > "$HOME13/infynitae/live/config.sh"
+XEMBED_LOG="$TMP/xembed13.log"
+cat > "$TMP/bin13/infynitae-xembed-tray" <<EOF
+#!/bin/sh
+echo "started DISPLAY=\${DISPLAY:-}" >> "$XEMBED_LOG"
+EOF
+cat > "$TMP/bin13/infynitae-supervise" <<'EOF'
+#!/bin/sh
+exec "$@"
+EOF
+chmod +x "$TMP/bin13/infynitae-xembed-tray" "$TMP/bin13/infynitae-supervise"
+
+: > "$XEMBED_LOG"
+env -i HOME="$HOME13" WAYLAND_DISPLAY="wayland-test" START_TERMINAL="false" START_LOCKED="0" \
+    ENABLE_EDGE="false" POLKIT_AGENT="none" AUTOMOUNT="false" LOCK_WHEN_AWAY="false" \
+    AUTO_ROTATE="false" NOTIFICATIONS="none" CLIPBOARD_PERSIST="false" \
+    CLIPBOARD_HISTORY="false" SESSION_RESTORE="false" XDG_RUNTIME_DIR="$TMP" \
+    PATH="$TMP/bin13:$MOCK_BIN:/usr/bin:/bin" \
+    sh "$SESSION_SCRIPT" >/dev/null 2>&1 || true
+sleep 0.2
+if [ -s "$XEMBED_LOG" ]; then
+    echo "FAIL xembed-tray started without DISPLAY: $(cat "$XEMBED_LOG")"
+    exit 1
+fi
+echo "ok xembed-tray skipped when DISPLAY is unset"
+
+: > "$XEMBED_LOG"
+env -i HOME="$HOME13" WAYLAND_DISPLAY="wayland-test" DISPLAY=":99" START_TERMINAL="false" START_LOCKED="0" \
+    ENABLE_EDGE="false" POLKIT_AGENT="none" AUTOMOUNT="false" LOCK_WHEN_AWAY="false" \
+    AUTO_ROTATE="false" NOTIFICATIONS="none" CLIPBOARD_PERSIST="false" \
+    CLIPBOARD_HISTORY="false" SESSION_RESTORE="false" XDG_RUNTIME_DIR="$TMP" \
+    PATH="$TMP/bin13:$MOCK_BIN:/usr/bin:/bin" \
+    sh "$SESSION_SCRIPT" >/dev/null 2>&1 || true
+i=0
+while [ ! -s "$XEMBED_LOG" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
+if ! grep -qx 'started DISPLAY=:99' "$XEMBED_LOG" 2>/dev/null; then
+    echo "FAIL xembed-tray did not start with DISPLAY=:99: got '$(cat "$XEMBED_LOG" 2>/dev/null)'"
+    exit 1
+fi
+echo "ok xembed-tray started when DISPLAY is set"
