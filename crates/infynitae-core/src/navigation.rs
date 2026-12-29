@@ -762,7 +762,7 @@ impl CameraSet {
                 g.ln_zoom,
                 g.target_ln_zoom,
                 g.anchor,
-                g.ln_velocity,
+                if g.feel == feel { g.ln_velocity } else { 0.0 },
             ),
             None => (
                 canvas_pos_to_f64(c.center),
@@ -829,12 +829,23 @@ impl CameraSet {
         };
         let target_zoom = target_zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         let pointer_rel = (p.0 - extent.0 / 2.0, p.1 - extent.1 / 2.0);
-        let (center, ln_zoom, prev_anchor) = match &c.glide {
-            Some(g) => (g.center, g.ln_zoom, g.anchor),
-            None => (canvas_pos_to_f64(c.center), c.zoom.ln(), None),
+        let (center, ln_zoom, prev_anchor, prev_ln_vel) = match &c.glide {
+            Some(g) => (
+                g.center,
+                g.ln_zoom,
+                g.anchor,
+                if g.feel == ZoomFeel::Spring && feel == ZoomFeel::Spring {
+                    g.ln_velocity
+                } else {
+                    0.0
+                },
+            ),
+            None => (canvas_pos_to_f64(c.center), c.zoom.ln(), None, 0.0),
         };
         let target_ln_zoom = target_zoom.ln();
-        if (ln_zoom - target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS {
+        if (ln_zoom - target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
+            && prev_ln_vel.abs() < VELOCITY_SETTLE_EPS
+        {
             return false;
         }
         let anchor = Self::anchor_from_existing(prev_anchor, center, ln_zoom.exp(), pointer_rel);
@@ -850,7 +861,7 @@ impl CameraSet {
             target_ln_zoom,
             exact_target: None,
             anchor: Some(anchor),
-            ln_velocity: 0.0,
+            ln_velocity: prev_ln_vel,
             center_velocity: (0.0, 0.0),
             primed: false,
         });
@@ -971,10 +982,11 @@ impl CameraSet {
                 dt_s,
             );
             g.ln_zoom = next_ln.clamp(ln_min, ln_max);
-            g.ln_velocity = if (g.ln_zoom <= ln_min && next_ln_v < 0.0)
-                || (g.ln_zoom >= ln_max && next_ln_v > 0.0)
-                || next_ln_v.abs() < VELOCITY_SETTLE_EPS
-            {
+            let ln_at_bound = (g.ln_zoom <= ln_min && next_ln_v < 0.0)
+                || (g.ln_zoom >= ln_max && next_ln_v > 0.0);
+            let ln_settled = (g.ln_zoom - g.target_ln_zoom).abs() < LN_ZOOM_SETTLE_EPS
+                && next_ln_v.abs() < VELOCITY_SETTLE_EPS;
+            g.ln_velocity = if ln_at_bound || ln_settled {
                 0.0
             } else {
                 next_ln_v
@@ -1002,11 +1014,10 @@ impl CameraSet {
                     dt_s,
                 );
                 g.center = (cx, cy);
-                g.center_velocity = if vx.hypot(vy) < CENTER_VELOCITY_SETTLE_EPS_PX_S {
-                    (0.0, 0.0)
-                } else {
-                    (vx, vy)
-                };
+                let center_settled = (cx - g.target_center.0).hypot(cy - g.target_center.1)
+                    < CENTER_SETTLE_EPS_PX
+                    && vx.hypot(vy) < CENTER_VELOCITY_SETTLE_EPS_PX_S;
+                g.center_velocity = if center_settled { (0.0, 0.0) } else { (vx, vy) };
             }
             let settled = g.ln_velocity == 0.0
                 && g.center_velocity == (0.0, 0.0)

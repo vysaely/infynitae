@@ -276,7 +276,7 @@ names in `/usr/share/X11/xkb/rules/evdev.lst` is a later step.
 | M Super+Tab moves the view | Switch | `FOCUS_CYCLE_NAVIGATE` | `true` / `false` (an older `1`, `yes` or `on` shows on: a true/false switch reads them as the compositor does) | save |
 | M Dragging the canvas | Pick | `PAN_MODE` | Pointer moves with it `free`, Pointer stays `grab`, Grip `rts` | save |
 | M Pan out of fullscreen | Switch | `FULLSCREEN_PAN` | | save |
-| M Zoom feel | Pick | `ZOOM_FEEL` | Smooth `smooth`, Quick `quick`, Floaty `floaty`, Instant `instant` | save |
+| M Zoom feel | Pick | `ZOOM_FEEL` | Smooth `smooth`, Quick `quick`, Spring `spring`, Floaty `floaty`, Instant `instant` | save |
 | M Keep on top | Text | `KEEP_ON_TOP` | Titles or apps, with commas | save |
 | M Windows near each other | Pick | `CLUSTER_SORT` | Stay where they are `off`, Open beside their app `app` | save |
 

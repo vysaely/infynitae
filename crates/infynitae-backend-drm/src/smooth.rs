@@ -1275,7 +1275,7 @@ pub fn prepare_elements(
             let occluded = is_fully_occluded(dst, &occluders);
 
             // Record this element's opaque regions (in output physical space) for elements behind it.
-            if smoothed.inner.kind() != Kind::Cursor && smoothed.alpha() >= 1.0 {
+            if !occluded && smoothed.inner.kind() != Kind::Cursor && smoothed.alpha() >= 1.0 {
                 for r in smoothed.opaque_regions(scale).iter() {
                     if !r.is_empty() {
                         occluders.push(Rectangle::new(
