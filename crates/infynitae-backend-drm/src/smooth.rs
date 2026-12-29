@@ -1237,8 +1237,21 @@ fn prepare_mip_texture(
     Some(chosen)
 }
 
+/// Returns true when `dst` is 100% covered by at least one opaque rectangle strictly in front of it.
+fn is_fully_occluded(
+    dst: Rectangle<i32, Physical>,
+    occluders: &[Rectangle<i32, Physical>],
+) -> bool {
+    if dst.is_empty() {
+        return true;
+    }
+    occluders.iter().any(|occ| occ.contains_rect(dst))
+}
+
 /// Prepares `elements` for rendering/screencopy on an output of `output_size` at zoom `k`,
 /// running any missing cached mip downsample or FSR EASU passes into `cache`.
+/// Elements are ordered front-to-back; elements 100% covered by an opaque front element skip
+/// offscreen mipmap/FSR1 GPU passes.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_elements(
     renderer: &mut GlesRenderer,
@@ -1251,22 +1264,38 @@ pub fn prepare_elements(
     filter: ZoomFilter,
 ) -> Vec<Smoothed<OutputElement<GlesRenderer>>> {
     let scale = Scale::from(k);
+    let mut occluders: Vec<Rectangle<i32, Physical>> = Vec::new();
     elements
         .into_iter()
         .map(|elem| {
             let round = rounding.get(Element::id(&elem)).copied();
             let mut smoothed =
                 Smoothed::new(elem, round.and_then(|_| programs.cloned())).rounded(round);
+            let dst = smoothed.inner.geometry(scale);
+            let occluded = is_fully_occluded(dst, &occluders);
+
+            // Record this element's opaque regions (in output physical space) for elements behind it.
+            if smoothed.inner.kind() != Kind::Cursor && smoothed.alpha() >= 1.0 {
+                for r in smoothed.opaque_regions(scale).iter() {
+                    if !r.is_empty() {
+                        occluders.push(Rectangle::new(
+                            (dst.loc.x + r.loc.x, dst.loc.y + r.loc.y).into(),
+                            r.size,
+                        ));
+                    }
+                }
+            }
+
             let Some(progs) = programs else {
                 return smoothed;
             };
-            if smoothed.inner.kind() == Kind::Cursor
+            if occluded
+                || smoothed.inner.kind() == Kind::Cursor
                 || smoothed.round.as_ref().is_some_and(|r| r.border.is_some())
             {
                 return smoothed;
             }
             let src = smoothed.inner.src();
-            let dst = smoothed.inner.geometry(scale);
             let want_fsr = filter.is_fsr() && enlarges(src, dst);
             let want_mip = !want_fsr && filter.averages_zoom_out() && shrinks(src, dst);
             if (!want_fsr && !want_mip) || !eligible_size(src, dst) {
@@ -2214,5 +2243,21 @@ mod tests {
             mid_mean > 0.53 && mid_mean < 0.82,
             "50% white-on-black lines should stay brighter than sRGB box (0.50), got {mid_mean:.3}"
         );
+    }
+
+    #[test]
+    fn opaque_occlusion_culling_skips_only_fully_covered_rects() {
+        let front = Rectangle::<i32, Physical>::new((100, 100).into(), (800, 600).into());
+        let inside = Rectangle::<i32, Physical>::new((200, 200).into(), (300, 200).into());
+        let partial = Rectangle::<i32, Physical>::new((50, 200).into(), (300, 200).into());
+        let disjoint = Rectangle::<i32, Physical>::new((1000, 100).into(), (200, 200).into());
+        let empty = Rectangle::<i32, Physical>::new((0, 0).into(), (0, 0).into());
+
+        assert!(is_fully_occluded(inside, &[front]));
+        assert!(is_fully_occluded(front, &[front]));
+        assert!(is_fully_occluded(empty, &[]));
+        assert!(!is_fully_occluded(partial, &[front]));
+        assert!(!is_fully_occluded(disjoint, &[front]));
+        assert!(!is_fully_occluded(inside, &[]));
     }
 }

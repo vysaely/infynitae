@@ -128,6 +128,7 @@ pub const TABLE: &[Setting] = &[
         says: "Wheel, fit and overview",
         control: Control::Pick(&[
             ("smooth", "Smooth"),
+            ("spring", "Spring"),
             ("quick", "Quick"),
             ("floaty", "Floaty"),
             ("instant", "Instant"),

@@ -211,6 +211,8 @@ fn zoom_feel_parses_all_modes_and_resets_to_smooth_when_removed() {
         ("smooth", ZoomFeel::Smooth),
         ("floaty", ZoomFeel::Floaty),
         ("FLOATY", ZoomFeel::Floaty),
+        ("spring", ZoomFeel::Spring),
+        ("SPRING", ZoomFeel::Spring),
     ] {
         reload(&mut ls, temp.path(), &format!("ZOOM_FEEL=\"{val}\"\n"));
         assert_eq!(ls.state.core().zoom_feel(), expected, "value {val}");
