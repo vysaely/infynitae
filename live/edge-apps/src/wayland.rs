@@ -109,7 +109,18 @@ pub fn stop_running() -> bool {
     let Some(pid) = running_pid() else {
         return false;
     };
-    unsafe { libc::kill(pid, libc::SIGTERM) == 0 }
+    if unsafe { libc::kill(pid, libc::SIGTERM) != 0 } {
+        return false;
+    }
+    // Poll until the old edge process actually exits (up to 1s) so it releases
+    // org.freedesktop.Notifications before the new instance claims it.
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(25));
+        if unsafe { libc::kill(pid, 0) != 0 } {
+            break;
+        }
+    }
+    true
 }
 
 struct Toplevel {

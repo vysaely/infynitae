@@ -257,14 +257,20 @@ pub fn start(tx: Sender<Incoming>) -> Result<zbus::Connection, String> {
             .ok()
             .map(|s| s.trim().to_string())
     });
-    if holder.as_deref() == Some("mako") {
-        if let Some(pid) = holder_pid.filter(|&p| p > 1 && p <= i32::MAX as u32) {
-            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-            for _ in 0..20 {
-                std::thread::sleep(Duration::from_millis(50));
-                if ask() {
-                    return Ok(conn);
-                }
+    let is_mako = holder.as_deref() == Some("mako");
+    let is_old_edge = holder
+        .as_deref()
+        .is_some_and(|h| h.starts_with("infynitae-edge"));
+    if is_mako || is_old_edge {
+        if is_mako {
+            if let Some(pid) = holder_pid.filter(|&p| p > 1 && p <= i32::MAX as u32) {
+                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            }
+        }
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(50));
+            if ask() {
+                return Ok(conn);
             }
         }
     }

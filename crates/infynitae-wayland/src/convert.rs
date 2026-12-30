@@ -1879,11 +1879,18 @@ fn send_preferred_scale(
 /// A consumer's capture state unused this long is dropped (its session or client is gone).
 const CONSUMER_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
+struct ConsumerTracker {
+    tracker: OutputDamageTracker,
+    size: (i32, i32),
+    scale: f64,
+    transform: smithay::utils::Transform,
+    used: std::time::Instant,
+}
+
 /// What changed for each consumer since its last capture (`OutputDamageTracker` per consumer),
 /// by any key (a [`Consumer`](crate::screencopy::Consumer); a number in the tests).
 pub struct CaptureDamage<K = crate::screencopy::Consumer> {
-    trackers:
-        std::collections::HashMap<K, (OutputDamageTracker, (i32, i32), f64, std::time::Instant)>,
+    trackers: std::collections::HashMap<K, ConsumerTracker>,
 }
 
 impl<K> Default for CaptureDamage<K> {
@@ -1908,25 +1915,30 @@ impl<K: std::hash::Hash + Eq + Clone> CaptureDamage<K> {
         now: std::time::Instant,
     ) -> Option<Vec<(i32, i32, i32, i32)>> {
         self.trackers
-            .retain(|_, (_, _, _, used)| now.duration_since(*used) < CONSUMER_TTL);
+            .retain(|_, t| now.duration_since(t.used) < CONSUMER_TTL);
         let fresh = !matches!(
             self.trackers.get(consumer),
-            Some((_, s, kk, _)) if *s == size && *kk == k
+            Some(t) if t.size == size && t.scale == k && t.transform == transform
         );
         if fresh {
             self.trackers.insert(
                 consumer.clone(),
-                (
-                    OutputDamageTracker::new(size, smithay::utils::Scale::from(k), transform),
+                ConsumerTracker {
+                    tracker: OutputDamageTracker::new(
+                        size,
+                        smithay::utils::Scale::from(k),
+                        transform,
+                    ),
                     size,
-                    k,
-                    now,
-                ),
+                    scale: k,
+                    transform,
+                    used: now,
+                },
             );
         }
-        let (tracker, _, _, used) = self.trackers.get_mut(consumer)?;
-        *used = now;
-        let damage = tracker.damage_output(1, elements).ok()?.0.cloned();
+        let entry = self.trackers.get_mut(consumer)?;
+        entry.used = now;
+        let damage = entry.tracker.damage_output(1, elements).ok()?.0.cloned();
         if fresh {
             return Some(vec![(0, 0, size.0, size.1)]);
         }
