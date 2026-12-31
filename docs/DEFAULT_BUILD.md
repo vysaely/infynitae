@@ -48,7 +48,7 @@ and builds what it built before. The replay buffer keeps working: the recorder i
 | Drives: automount, names, format, disk fix | System | | |
 | Bus watch, X11 window process (`live/bus-watch`, `live/xres`) | System | the session and Xwayland apps need them | |
 | Display and input: autorotate, on-screen keyboard, battery limit | System | | |
-| Package groups notifications, keyring, automount, clipboard, fonts, autorotate, osk, realtime, thermal | System | can be left out with `--no-<group>` | |
+| Package groups notifications, keyring, automount, clipboard, fonts, autorotate, osk, realtime, thermal, gtk-portal, fuzzel | System | can be left out with `--no-<group>` (`gtk-portal` and `fuzzel` are off in the minimal default install) | |
 | Terminal, Bluetooth, power modes (when the machine has them) | System | can be left out with `--no-<part>` | |
 | Btrfs snapshots before updates (snap-pac) | System | not ticked; `--snap-pac` | |
 | 32-bit graphics drivers | System | not ticked; `--gaming` (drivers for Steam and Wine) | |

@@ -11,3 +11,5 @@ autorotate iio-sensor-proxy wlr-randr
 osk squeekboard
 realtime rtkit realtime-privileges
 thermal thermald
+gtk-portal gtk3 xdg-desktop-portal-gtk
+fuzzel fuzzel

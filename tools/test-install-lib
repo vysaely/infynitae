@@ -1253,4 +1253,22 @@ prune_left=$(ls "$prune_bin" | sort | tr '\n' ' ')
 check "prune_retired_binaries removes retired edge binaries and .previous when infynitae-edge-apps exists" \
     "$prune_left" "infynitae-ctl infynitae-edge-apps "
 
+# Optional gtk-portal and fuzzel groups: skipped in minimal defaults, included when not skipped.
+min_pkgs=$(PATH="$TMP/nopacman:$PATH" SKIP="automount fonts autorotate osk realtime thermal gtk-portal fuzzel" \
+    bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null || true)
+full_pkgs=$(PATH="$TMP/nopacman:$PATH" SKIP="" \
+    bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; wanted_pkgs' 2>/dev/null || true)
+check "wanted_pkgs omits gtk3 when gtk-portal is skipped" \
+    "$(printf '%s\n' "$min_pkgs" | grep -cx 'gtk3' || true)" "0"
+check "wanted_pkgs omits xdg-desktop-portal-gtk when gtk-portal is skipped" \
+    "$(printf '%s\n' "$min_pkgs" | grep -cx 'xdg-desktop-portal-gtk' || true)" "0"
+check "wanted_pkgs omits fuzzel when fuzzel is skipped" \
+    "$(printf '%s\n' "$min_pkgs" | grep -cx 'fuzzel' || true)" "0"
+check "wanted_pkgs includes gtk3 when gtk-portal is enabled" \
+    "$(printf '%s\n' "$full_pkgs" | grep -cx 'gtk3' || true)" "1"
+check "wanted_pkgs includes xdg-desktop-portal-gtk when gtk-portal is enabled" \
+    "$(printf '%s\n' "$full_pkgs" | grep -cx 'xdg-desktop-portal-gtk' || true)" "1"
+check "wanted_pkgs includes fuzzel when fuzzel is enabled" \
+    "$(printf '%s\n' "$full_pkgs" | grep -cx 'fuzzel' || true)" "1"
+
 exit $fail
