@@ -50,6 +50,8 @@ Leave out a part:
   --no-osk             an on-screen keyboard on convertibles and touchscreens (squeekboard)
   --no-realtime        real-time audio and desktop priority (rtkit, realtime-privileges)
   --no-thermal         Intel's thermal manager on Intel laptops (thermald)
+  --no-gtk-portal      GTK3 fallback portal (gtk3, xdg-desktop-portal-gtk; Infynitae has its own portal/picker)
+  --no-fuzzel          fuzzel fallback dmenu/launcher (Edge serves launcher and prompts natively)
   --no-disk-guard      btrfs cleanup/reserve and alerts when systemd-oomd closes an app
   --minimal            strip even notifications, keyring, clipboard, and terminal
 
@@ -62,6 +64,8 @@ Add an optional system part (off by default in the minimal default install):
   --with-autorotate    screen rotation on convertibles (iio-sensor-proxy, wlr-randr)
   --with-osk           on-screen keyboard (squeekboard)
   --with-thermal       Intel laptop thermald
+  --with-gtk-portal    GTK3 fallback portal (gtk3, xdg-desktop-portal-gtk)
+  --with-fuzzel        fuzzel fallback dmenu/launcher
 
 Add an extra (later too: infynitae-update --with-<extra>):
   --with-recorder      screen recording and replay clips (ffmpeg, gpu-screen-recorder)
@@ -108,7 +112,7 @@ DISK_GUARD=true
 SNAP_PAC=false
 # Minimal by default: core Arch + Infynitae native stack (Edge notifications, infynitae-keyring,
 # compositor clipboard, foot). Optional third-party/hardware packages are opt-in or --full-system.
-SKIP="automount fonts autorotate osk realtime thermal"
+SKIP="automount fonts autorotate osk realtime thermal gtk-portal fuzzel"
 # the extras chosen (live/packages-extra.txt); "all" is read once the source is here
 WITH=""
 # menus: a person at a terminal, who gave no options
@@ -122,7 +126,7 @@ _unskip() {
 }
 for arg in "$@"; do
     case "$arg" in
-        --no-notifications | --no-keyring | --no-automount | --no-clipboard | --no-fonts | --no-autorotate | --no-osk | --no-realtime | --no-thermal)
+        --no-notifications | --no-keyring | --no-automount | --no-clipboard | --no-fonts | --no-autorotate | --no-osk | --no-realtime | --no-thermal | --no-gtk-portal | --no-fuzzel)
             SKIP="$SKIP ${arg#--no-}" ;;
         # extras now, out unless chosen: the options of older install commands still run
         --no-recorder | --no-files | --no-gamemode | --no-viewers) ;;
@@ -134,10 +138,10 @@ for arg in "$@"; do
             SKIP="" BLUETOOTH=true POWER_PROFILES=true ;;
         --with-bluetooth) BLUETOOTH=true ;;
         --with-power-profiles) POWER_PROFILES=true ;;
-        --with-notifications | --with-keyring | --with-automount | --with-clipboard | --with-fonts | --with-autorotate | --with-osk | --with-realtime | --with-thermal)
+        --with-notifications | --with-keyring | --with-automount | --with-clipboard | --with-fonts | --with-autorotate | --with-osk | --with-realtime | --with-thermal | --with-gtk-portal | --with-fuzzel)
             _unskip "${arg#--with-}" ;;
         --minimal)
-            SKIP="notifications keyring automount clipboard fonts autorotate osk realtime thermal"
+            SKIP="notifications keyring automount clipboard fonts autorotate osk realtime thermal gtk-portal fuzzel"
             TERMINAL_PKG=false BLUETOOTH=false POWER_PROFILES=false ;;
         --no-autologin) AUTOLOGIN=false ;;
         # the replay buffer records with the recorder

@@ -8,15 +8,12 @@ wayland
 cairo
 pango
 gdk-pixbuf2
-gtk3
 polkit
 xdg-desktop-portal
-xdg-desktop-portal-gtk
 pipewire
 wireplumber
 pipewire-pulse
 pipewire-alsa
-fuzzel
 ttf-dejavu
 xorg-xwayland
 xwayland-satellite
