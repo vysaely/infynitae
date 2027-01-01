@@ -833,7 +833,7 @@ impl Core {
         self.stage.raise(id);
         self.invalidate_all_frames();
         self.membership_pass_element(id, &mut *out);
-        out.extend(self.visibility_pass());
+        out.extend(self.evaluate_scale_policy(false));
     }
 
     /// The adapter's report of an element's `xdg_toplevel` parent (`None`: none), before each

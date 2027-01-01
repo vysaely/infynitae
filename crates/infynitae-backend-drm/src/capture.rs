@@ -9,6 +9,10 @@ pub(super) fn serve_captures(
     state: &mut WaylandState,
     renderer: &mut GlesRenderer,
     screencopy_texture: &mut Option<ScreencopyTarget>,
+    window_capture_targets: &mut std::collections::HashMap<
+        infynitae_core::stage::ElementId,
+        (ScreencopyTarget, std::time::Instant),
+    >,
     copies: &mut Vec<PendingCopy>,
     capture_readback_deferred: &mut Vec<OutputId>,
     capture_log: &mut CaptureSeen<(
@@ -48,8 +52,12 @@ pub(super) fn serve_captures(
         match convert::window_capture_elements(state, renderer, window) {
             Ok(Some((elements, k, size))) => {
                 turn.mark("capture elements");
-                // a window's own transparency is kept
-                let mut texture = None;
+                // a window's own transparency is kept; reuse its offscreen target across wl_shm frames
+                let mut texture = if is_dmabuf {
+                    None
+                } else {
+                    window_capture_targets.remove(&window).map(|(t, _)| t)
+                };
                 handle_screencopy(
                     renderer,
                     &mut texture,
@@ -63,12 +71,16 @@ pub(super) fn serve_captures(
                     k,
                     smithay::backend::renderer::Color32F::TRANSPARENT,
                 );
+                if let Some(target) = texture {
+                    window_capture_targets.insert(window, (target, std::time::Instant::now()));
+                }
                 // the window draws its next frame for the next capture, on screen or not
                 let now = infynitae_wayland::presentation_clock_now();
                 state.window_captured(window, output_id, now);
             }
             _ => {
                 turn.mark("capture elements");
+                window_capture_targets.remove(&window);
                 req.fail();
             }
         }
@@ -365,7 +377,7 @@ fn handle_screencopy<E>(
         }
     }
 
-    let target = screencopy_texture.as_mut().unwrap();
+    let mut target = screencopy_texture.take().unwrap();
     if target.size != size || target.scale != k || target.transform != draw_transform {
         target.tracker =
             OutputDamageTracker::new(size, smithay::utils::Scale::from(k), draw_transform);
@@ -416,6 +428,7 @@ fn handle_screencopy<E>(
         }
     };
     drop(framebuffer);
+    *screencopy_texture = Some(target);
     let sync = readback_sync(renderer);
 
     // the GPU copies in the background; `deliver_copies` maps it only once `sync` has signalled

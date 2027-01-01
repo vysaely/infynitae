@@ -248,7 +248,7 @@ impl Core {
                     out.extend(self.lose_focus_target(id, &live));
                     self.invalidate_all_frames();
                     self.membership_pass_element(id, &mut out);
-                    out.extend(self.visibility_pass());
+                    out.extend(self.evaluate_scale_policy(false));
                 }
             }
             ShellCommand::MaximizeElement { element, maximized } => {

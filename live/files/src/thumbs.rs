@@ -3,7 +3,7 @@
 //! background thumbnail decoder using the existing `image` and `png` crates.
 
 use image::imageops::FilterType;
-use image::{ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, BufWriter};
@@ -314,24 +314,17 @@ pub fn load_or_generate_thumb(
     limits.max_image_width = Some(MAX_IMAGE_DIM);
     limits.max_image_height = Some(MAX_IMAGE_DIM);
     limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
-    reader.limits(limits);
+    reader.limits(limits.clone());
 
-    let (orig_w, orig_h) = reader.into_dimensions().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let (orig_w, orig_h) = decoder.dimensions();
     if orig_w == 0 || orig_h == 0 || (orig_w as u64) * (orig_h as u64) > MAX_IMAGE_PIXELS {
         return None;
     }
 
-    let mut reader = ImageReader::open(source_path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_DIM);
-    limits.max_image_height = Some(MAX_IMAGE_DIM);
-    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
-    reader.limits(limits);
-
-    let dyn_img = reader.decode().ok()?;
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let dyn_img = DynamicImage::from_decoder(decoder).ok()?;
     let scaled = if orig_w > THUMB_MAX_DIM || orig_h > THUMB_MAX_DIM {
         dyn_img.resize(THUMB_MAX_DIM, THUMB_MAX_DIM, FilterType::Triangle)
     } else {

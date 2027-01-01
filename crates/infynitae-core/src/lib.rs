@@ -1512,11 +1512,11 @@ impl Core {
     pub fn frame_tick_into(&mut self, output: output::OutputId, out: &mut Vec<stage::ElementId>) {
         let start = out.len();
         // only an observed element has a clock, so the membership rows are the candidates
-        out.extend(
-            self.membership
-                .observed()
-                .filter(|&e| self.clock_output_of(e) == Some(output)),
-        );
+        out.extend(self.membership.observed_groups().filter_map(|(e, rows)| {
+            (visibility::clock_output(rows.iter().map(|(_, _, o)| o), &self.outputs)
+                == Some(output))
+            .then_some(e)
+        }));
         self.relieve_frames(output, start, out);
         for &e in &out[start..] {
             self.frame_liveness.completed(e);
