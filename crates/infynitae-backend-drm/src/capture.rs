@@ -8,7 +8,7 @@ use super::*;
 pub(super) fn serve_captures(
     state: &mut WaylandState,
     renderer: &mut GlesRenderer,
-    screencopy_texture: &mut Option<GlesTexture>,
+    screencopy_texture: &mut Option<ScreencopyTarget>,
     copies: &mut Vec<PendingCopy>,
     capture_readback_deferred: &mut Vec<OutputId>,
     capture_log: &mut CaptureSeen<(
@@ -250,7 +250,7 @@ fn note_capture_start(
 #[allow(unsafe_code, clippy::too_many_arguments)]
 fn handle_screencopy<E>(
     renderer: &mut GlesRenderer,
-    screencopy_texture: &mut Option<GlesTexture>,
+    screencopy_texture: &mut Option<ScreencopyTarget>,
     copies: &mut Vec<PendingCopy>,
     capture_log: &mut CaptureSeen<(
         Option<smithay::reexports::wayland_server::backend::ClientId>,
@@ -335,12 +335,26 @@ fn handle_screencopy<E>(
     }
 
     // Fallback for wl_shm or CPU buffers when a request was not fulfilled on GPU.
-    if screencopy_texture
+    let mut age = 1;
+    let needs_new_tex = screencopy_texture
         .as_ref()
-        .is_none_or(|t| t.width() != size.0 as u32 || t.height() != size.1 as u32)
-    {
+        .is_none_or(|t| t.texture.width() != size.0 as u32 || t.texture.height() != size.1 as u32);
+    if needs_new_tex {
         match Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Argb8888, size.into()) {
-            Ok(b) => *screencopy_texture = Some(b),
+            Ok(texture) => {
+                *screencopy_texture = Some(ScreencopyTarget {
+                    texture,
+                    tracker: OutputDamageTracker::new(
+                        size,
+                        smithay::utils::Scale::from(k),
+                        draw_transform,
+                    ),
+                    size,
+                    scale: k,
+                    transform: draw_transform,
+                });
+                age = 0;
+            }
             Err(e) => {
                 log_line!("[screencopy] Failed to create offscreen buffer: {e:?}");
                 for p in remaining {
@@ -351,8 +365,17 @@ fn handle_screencopy<E>(
         }
     }
 
-    let offscreen = screencopy_texture.as_mut().unwrap();
-    let mut framebuffer = match renderer.bind(offscreen) {
+    let target = screencopy_texture.as_mut().unwrap();
+    if target.size != size || target.scale != k || target.transform != draw_transform {
+        target.tracker =
+            OutputDamageTracker::new(size, smithay::utils::Scale::from(k), draw_transform);
+        target.size = size;
+        target.scale = k;
+        target.transform = draw_transform;
+        age = 0;
+    }
+
+    let mut framebuffer = match renderer.bind(&mut target.texture) {
         Ok(fb) => fb,
         Err(e) => {
             log_line!("[screencopy] Failed to bind offscreen buffer: {e:?}");
@@ -363,9 +386,9 @@ fn handle_screencopy<E>(
         }
     };
 
-    let mut damage_tracker =
-        OutputDamageTracker::new(size, smithay::utils::Scale::from(k), draw_transform);
-    let render_res = damage_tracker.render_output(renderer, &mut framebuffer, 0, elements, clear);
+    let render_res = target
+        .tracker
+        .render_output(renderer, &mut framebuffer, age, elements, clear);
     turn.mark("capture draw");
     if let Err(e) = render_res {
         log_line!("[screencopy] Failed to render output: {e:?}");
