@@ -634,7 +634,6 @@ impl Core {
                         }
                     }
                     self.invalidate_frame(output);
-                    out.extend(self.visibility_pass());
                 }
             }
         }

@@ -2,7 +2,7 @@
 //! work), `.hidden` handling, natural filename sorting, and plain date/size formatting.
 
 use crate::mime::MimeDb;
-use chrono::{Local, TimeZone};
+use chrono::{DateTime, Datelike, Local, TimeZone};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -266,23 +266,28 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-pub fn format_modified(secs: Option<i64>) -> String {
+pub fn format_modified_at(secs: Option<i64>, now: &DateTime<Local>) -> String {
     let Some(ts) = secs else {
         return String::new();
     };
     let Some(dt) = Local.timestamp_opt(ts, 0).single() else {
         return String::new();
     };
-    let now = Local::now();
-    if dt.date_naive() == now.date_naive() {
+    let now_date = now.date_naive();
+    let dt_date = dt.date_naive();
+    if dt_date == now_date {
         dt.format("Today %H:%M").to_string()
-    } else if dt.date_naive().succ_opt() == Some(now.date_naive()) {
+    } else if dt_date.succ_opt() == Some(now_date) {
         dt.format("Yesterday %H:%M").to_string()
-    } else if dt.format("%Y").to_string() == now.format("%Y").to_string() {
+    } else if dt.year() == now.year() {
         dt.format("%b %d %H:%M").to_string()
     } else {
         dt.format("%Y-%m-%d").to_string()
     }
+}
+
+pub fn format_modified(secs: Option<i64>) -> String {
+    format_modified_at(secs, &Local::now())
 }
 
 pub struct DirLoaded {

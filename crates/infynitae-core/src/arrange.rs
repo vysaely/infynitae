@@ -409,7 +409,12 @@ impl Core {
         if self.arranged(&[around]).is_empty() {
             return false;
         }
-        let mut cluster = self.cluster_for_element(around);
+        let clusters = self.clusters();
+        let mut cluster = clusters
+            .iter()
+            .find(|c| c.contains(&around))
+            .cloned()
+            .unwrap_or_else(|| vec![around]);
         // When pulling windows together with magnet on a normal (non-overview) screen view, also
         // include other visible windows on that same output so closing a middle window (> 300 px
         // gap) does not strand the remaining visible windows in separate clusters.
@@ -422,10 +427,14 @@ impl Core {
         {
             for e in self.focusable_elements_in_creation_order() {
                 if !cluster.contains(&e) && self.view_covers(output, e) {
-                    for m in self.cluster_for_element(e) {
-                        if !cluster.contains(&m) {
-                            cluster.push(m);
+                    if let Some(c) = clusters.iter().find(|c| c.contains(&e)) {
+                        for &m in c {
+                            if !cluster.contains(&m) {
+                                cluster.push(m);
+                            }
                         }
+                    } else {
+                        cluster.push(e);
                     }
                 }
             }

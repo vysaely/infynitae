@@ -502,6 +502,12 @@ struct LoopData {
     capture_copies: Vec<PendingCopy>,
     /// Screens whose `wl_shm` capture was deferred while a readback on that screen was in flight.
     capture_readback_deferred: Vec<OutputId>,
+    /// Per-window cached offscreen targets for `wl_shm` window capture, with last-used timestamp
+    /// for idle eviction and cleared on renderer recovery.
+    window_capture_targets: std::collections::HashMap<
+        infynitae_core::stage::ElementId,
+        (ScreencopyTarget, std::time::Instant),
+    >,
     /// `ConsoleOptions::virtual_screen`.
     virtual_screen_enabled: bool,
     /// The virtual screen standing in while no screen is connected.
@@ -1156,6 +1162,7 @@ pub fn run_console_with(
         lid_closed: false,
         capture_copies: Vec::new(),
         capture_readback_deferred: Vec::new(),
+        window_capture_targets: std::collections::HashMap::new(),
         virtual_screen_enabled: options.virtual_screen,
         virtual_screen: None,
     };

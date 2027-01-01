@@ -3,7 +3,7 @@
 
 use crate::added;
 use crate::draw::{self, Icon, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE};
-use crate::fs_list::{format_modified, format_size, SortColumn, SortOrder};
+use crate::fs_list::{format_modified, format_modified_at, format_size, SortColumn, SortOrder};
 use crate::look::Look;
 use crate::manager::launch::ClipboardMode;
 use crate::manager::ops::{ConflictChoice, JobKind, PropertiesInfo};
@@ -2062,6 +2062,7 @@ fn draw_pane(
         let first_idx = ((list_scroll - pad_top).max(0.0) / row_h).floor() as usize;
         let max_vis = (list_r.h / row_h).ceil() as usize + 2;
         let end_idx = (first_idx + max_vis).min(pane.visible.len());
+        let now = show_mod.then(chrono::Local::now);
 
         for vi in first_idx..end_idx {
             let Some(entry) = pane.visible_entry(vi) else {
@@ -2171,8 +2172,8 @@ fn draw_pane(
                 );
             }
 
-            if show_mod {
-                let m = format_modified(entry.modified_secs);
+            if let Some(ref now) = now {
+                let m = format_modified_at(entry.modified_secs, now);
                 draw::text_max(
                     cr,
                     col_mod_x,

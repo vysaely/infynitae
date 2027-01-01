@@ -53,6 +53,7 @@ pub(super) fn recover_renderer(data: &mut LoopData) {
     if let Some(v) = data.virtual_screen.as_mut() {
         v.screencopy_texture = None;
     }
+    data.window_capture_targets.clear();
     data.session.request_frame();
 }
 
@@ -191,6 +192,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             &mut data.state,
             &mut data.renderer,
             &mut data.screens[i].screencopy_texture,
+            &mut data.window_capture_targets,
             &mut data.capture_copies,
             &mut data.capture_readback_deferred,
             &mut data.capture_log,
@@ -293,6 +295,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             &mut data.state,
             &mut data.renderer,
             &mut data.screens[i].screencopy_texture,
+            &mut data.window_capture_targets,
             &mut data.capture_copies,
             &mut data.capture_readback_deferred,
             &mut data.capture_log,
@@ -727,6 +730,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             &mut data.state,
             &mut data.renderer,
             &mut v.screencopy_texture,
+            &mut data.window_capture_targets,
             &mut data.capture_copies,
             &mut data.capture_readback_deferred,
             &mut data.capture_log,
@@ -746,6 +750,21 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
     }
     if any_rendered {
         data.zoom_cache.gc();
+        if !data.window_capture_targets.is_empty() {
+            let now = std::time::Instant::now();
+            data.window_capture_targets.retain(|_, (_, last_used)| {
+                now.saturating_duration_since(*last_used) < Duration::from_secs(10)
+            });
+            while data.window_capture_targets.len() > 16 {
+                let oldest = data
+                    .window_capture_targets
+                    .iter()
+                    .min_by_key(|(_, (_, t))| *t)
+                    .map(|(k, _)| *k);
+                let Some(k) = oldest else { break };
+                data.window_capture_targets.remove(&k);
+            }
+        }
     }
     confirm_lock(data);
     // Watch newly started GPU readbacks so `deliver_copies` runs once the GPU finishes them.

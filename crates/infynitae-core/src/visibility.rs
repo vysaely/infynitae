@@ -65,9 +65,13 @@ impl MembershipTable {
         !self.range(element).is_empty()
     }
 
-    /// The elements that have at least one row, ascending.
-    pub(crate) fn observed(&self) -> impl Iterator<Item = ElementId> + '_ {
-        self.rows.chunk_by(|a, b| a.0 == b.0).map(|rows| rows[0].0)
+    /// Each observed element paired with its contiguous slice of membership rows, ascending.
+    pub(crate) fn observed_groups(
+        &self,
+    ) -> impl Iterator<Item = (ElementId, &[(ElementId, SurfaceKey, OutputId)])> + '_ {
+        self.rows
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|rows| (rows[0].0, rows))
     }
 
     pub fn rows(&self) -> &[(ElementId, SurfaceKey, OutputId)] {
