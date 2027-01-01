@@ -1,6 +1,6 @@
 # Infynitae health and event log (`infynitae-health`)
 
-`infynitae-health` collects a PC health snapshot, condenses recent system and Infynitae events into one timeline, and records a 60-second JSON Lines history. The JSON shapes below are a stable interface for the edge UI (`monitor/health` and Settings > This PC) and for Aevyternae.
+`infynitae-health` collects a PC health snapshot, condenses recent system and Infynitae events into one timeline, and records a 60-second JSON Lines history. The JSON shapes below are a stable interface for the edge UI (`monitor/health` and Settings > This PC) and external tools.
 
 ## Commands
 
@@ -17,7 +17,7 @@ Every check has one of three lowercase states: `ok`, `watch`, or `problem`. The 
 | Check | `watch` | `problem` | Fix action (`action`) |
 |---|---|---|---|
 | Disk free space (`disk:<mount>`) | Below 15% free, or below 15 GB free (on volumes >= 20 GB) | Below 5% free, or below 5 GB free (on volumes >= 20 GB) | `disk-fix` on btrfs `/` |
-| Btrfs metadata (`btrfs:<mount>`) | Metadata >= 75% used or < 1 GB free while unallocated space is below max(2 chunks, 2 GB) | Metadata >= 90% used or < 256 MB free while unallocated space is below max(2 chunks, 2 GB) (a full metadata chunk froze the PC on Nov 21) | `disk-fix` on `/` |
+| Btrfs metadata (`btrfs:<mount>`) | Metadata >= 75% used or < 1 GB free while unallocated space is below max(2 chunks, 2 GB) | Metadata >= 90% used or < 256 MB free while unallocated space is below max(2 chunks, 2 GB) | `disk-fix` on `/` |
 | NVMe SMART (`nvme:<dev>`) | Wear >= 80% | Wear >= 90%, critical warning > 0, or media errors > 0. Unreadable without root reports `"needs permission"` with state `ok`. | `null` |
 | RAM (`memory:ram`) | >= 80% used | >= 92% used, or < 1 GB available (on hosts >= 4 GB RAM) | `null` |
 | Swap (`memory:swap`) | >= 60% used | >= 90% used | `null` |
