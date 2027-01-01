@@ -568,17 +568,30 @@ reload_screenshare() {
 # panel's switch still opens it by hand). The compositor reads OSK itself when the config is saved.
 reload_osk() {
     command -v squeekboard >/dev/null 2>&1 || return 0
+    _want_osk=0
     case "${OSK:-auto}" in
-        off|false|no|never) echo "osk: only by hand" ;;
+        off|false|no|never) echo "osk: only by hand"; return 0 ;;
+        on|true|yes|always) _want_osk=1 ;;
         *)
-            if pgrep -u "$(id -u)" -x squeekboard >/dev/null 2>&1; then
-                echo "osk: running"
-            else
-                spawn squeekboard
-                echo "osk: started"
-            fi
+            for _prop_file in "${INFYNITAE_INPUT_SYSFS:-/sys/class/input}"/event*/device/properties; do
+                [ -r "$_prop_file" ] || continue
+                IFS= read -r _prop < "$_prop_file" 2>/dev/null || continue
+                _last=""
+                for _w in $_prop; do _last="$_w"; done
+                case "$_last" in
+                    *[2367abefABEF]) _want_osk=1; break ;;
+                esac
+            done
             ;;
     esac
+    if [ "$_want_osk" -eq 0 ]; then
+        echo "osk: no touchscreen detected (only by hand)"
+    elif pgrep -u "$(id -u)" -x squeekboard >/dev/null 2>&1; then
+        echo "osk: running"
+    else
+        spawn squeekboard
+        echo "osk: started"
+    fi
 }
 
 # The battery's charge limit (BATTERY_LIMIT), set when it is not the one in force. "off" lets the

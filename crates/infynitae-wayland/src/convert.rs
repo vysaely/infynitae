@@ -996,7 +996,7 @@ where
             )
             .map_err(RenderOutputError::Renderer)?;
         }
-        drop_empty(&mut elements, view.k);
+        drop_empty(&mut elements, &mut state.rounding, view.k);
         mark_phase(&mut mark, "layers below");
         if timing {
             state.note_slowest_surface(slowest);
@@ -1098,14 +1098,14 @@ where
             let e = CanonicalRect::new_clipped(el, entry.rect, k, clip_rect, ft);
             // the window's own surfaces are cut to its rounded corners; its popups and menus are not
             if is_clipped && let Some((r, window)) = round_window {
-                state.rounding.insert(
-                    smithay::backend::renderer::element::Element::id(&e).clone(),
+                state.rounding.push((
+                    elements.len(),
                     Rounding {
                         window,
                         radii: r,
                         border: None,
                     },
-                );
+                ));
             }
             elements.push(OutputElement::Surface(e));
             emitted_any = true;
@@ -1211,14 +1211,14 @@ fn border_elements<R>(
             continue;
         }
         if let (Some(r), Some(win)) = (round, window) {
-            state.rounding.insert(
-                id.clone(),
+            state.rounding.push((
+                out.len(),
                 Rounding {
                     window: win,
                     radii: r,
                     border: Some((w as f32, color)),
                 },
-            );
+            ));
         }
         out.push(OutputElement::Solid(SolidColorRenderElement::new(
             id,
@@ -1255,12 +1255,42 @@ pub fn capture_mark_rects(
 /// damage became a 0-wide damage clip for which the kernel refused the page flip (owner,
 /// 2026-10-25: "invalid damage clip 1126 720 1126 747", the screen frozen while Discord's
 /// updater showed).
-fn drop_empty<R>(elements: &mut Vec<OutputElement<R>>, k: f64)
-where
+fn drop_empty<R>(
+    elements: &mut Vec<OutputElement<R>>,
+    rounding: &mut Vec<(usize, Rounding)>,
+    k: f64,
+) where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    elements.retain(|e| !e.geometry(Scale::from(k)).is_empty());
+    let scale = Scale::from(k);
+    if rounding.is_empty() {
+        elements.retain(|e| !e.geometry(scale).is_empty());
+        return;
+    }
+    let mut r_in = 0usize;
+    let mut r_out = 0usize;
+    let mut e_out = 0usize;
+    let len = elements.len();
+    for e_in in 0..len {
+        let keep = !elements[e_in].geometry(scale).is_empty();
+        let has_round = r_in < rounding.len() && rounding[r_in].0 == e_in;
+        if keep {
+            if e_out != e_in {
+                elements.swap(e_out, e_in);
+            }
+            if has_round {
+                rounding[r_out] = (e_out, rounding[r_in].1);
+                r_out += 1;
+            }
+            e_out += 1;
+        }
+        if has_round {
+            r_in += 1;
+        }
+    }
+    elements.truncate(e_out);
+    rounding.truncate(r_out);
 }
 
 /// A window alone for a capture of it (window sharing): its surfaces at zoom 1 and the capture
@@ -1381,7 +1411,7 @@ where
             )
             .map_err(RenderOutputError::Renderer)?;
         }
-        drop_empty(&mut elements, view.k);
+        drop_empty(&mut elements, &mut state.rounding, view.k);
         Ok((elements, view.k))
     })();
     entries.clear();

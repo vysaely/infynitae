@@ -32,7 +32,7 @@ pub(super) fn recover_renderer(data: &mut LoopData) {
         TextureFilter::Linear
     };
     let _ = renderer.upscale_filter(tex_filter);
-    data.zoom_programs = smooth::zoom_programs(&mut renderer);
+    data.zoom_programs = smooth::ZoomProgramsState::Uncompiled;
     data.state.corners_drawn = smooth::init_corners(&mut renderer);
     // the copy thread may still read the old renderer's mappings
     data.capture_worker.wait();
@@ -197,7 +197,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             &mut data.capture_readback_deferred,
             &mut data.capture_log,
             turn,
-            data.zoom_programs.as_ref(),
+            &mut data.zoom_programs,
             &mut data.zoom_cache,
             data.scaling_filter,
             id,
@@ -223,6 +223,8 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             s.deferred = None;
             let now = infynitae_wayland::presentation_clock_now();
             data.state.frame_tick(id, now);
+            data.newly_mapped
+                .retain(|&el| data.state.core().clock_output_of(el) != Some(id));
             continue;
         }
 
@@ -264,6 +266,15 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             let may_tear =
                 data.state.tears(id) && cursor_off_plane && s.tearing_refused < TEARING_REFUSALS;
             let immediate = may_tear || (s.vrr_on && data.state.exclusive_window(id).is_some());
+            // A newly mapped window on this screen renders immediately instead of sleeping for
+            // late-start deferral, cutting cold window-open latency without disturbing steady-state
+            // pacing or vblank presentation feedback.
+            let has_new_map = !locked
+                && !data.newly_mapped.is_empty()
+                && data
+                    .newly_mapped
+                    .iter()
+                    .any(|&el| data.state.core().clock_output_of(el) == Some(id));
             // a glide is drawn where it is when the frame is shown; a frame that tears or runs
             // under VRR is shown as soon as it is done
             glide_at = if immediate {
@@ -274,7 +285,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             match s
                 .schedule
                 .start_for(started, s.deferred)
-                .filter(|_| !immediate)
+                .filter(|_| !immediate && !has_new_map)
             {
                 Some(at) => {
                     s.deferred = Some(at);
@@ -300,7 +311,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             &mut data.capture_readback_deferred,
             &mut data.capture_log,
             turn,
-            data.zoom_programs.as_ref(),
+            &mut data.zoom_programs,
             &mut data.zoom_cache,
             data.scaling_filter,
             id,
@@ -333,10 +344,11 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                 continue;
             }
         };
+        let rounding: &[(usize, _)] = if locked { &[] } else { &data.state.rounding };
         let elements = smooth::prepare_elements(
             &mut data.renderer,
-            &data.state.rounding,
-            data.zoom_programs.as_ref(),
+            rounding,
+            &mut data.zoom_programs,
             &mut data.zoom_cache,
             elements,
             k,
@@ -703,10 +715,16 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             // waiting for the retry timer (above); its frame callbacks complete as usual
             let now = infynitae_wayland::presentation_clock_now();
             data.state.frame_tick(id, now);
+            data.newly_mapped
+                .retain(|&el| data.state.core().clock_output_of(el) != Some(id));
             turn.mark("queue");
             continue;
         }
         s.pending = queued;
+        if !locked && !data.newly_mapped.is_empty() {
+            data.newly_mapped
+                .retain(|&el| data.state.core().clock_output_of(el) != Some(id));
+        }
         if queued {
             data.session.count_frame();
         } else {
@@ -735,7 +753,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             &mut data.capture_readback_deferred,
             &mut data.capture_log,
             turn,
-            data.zoom_programs.as_ref(),
+            &mut data.zoom_programs,
             &mut data.zoom_cache,
             data.scaling_filter,
             v.id,
@@ -746,12 +764,28 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
         any_rendered = true;
         let now = infynitae_wayland::presentation_clock_now();
         data.state.frame_tick(v.id, now);
+        data.newly_mapped
+            .retain(|&el| data.state.core().clock_output_of(el) != Some(v.id));
         turn.mark("virtual screen");
     }
     if any_rendered {
         data.zoom_cache.gc();
+        let now = std::time::Instant::now();
+        for s in &mut data.screens {
+            if s.screencopy_texture.as_ref().is_some_and(|t| {
+                now.saturating_duration_since(t.last_used) >= Duration::from_secs(10)
+            }) {
+                s.screencopy_texture = None;
+            }
+        }
+        if let Some(v) = data.virtual_screen.as_mut()
+            && v.screencopy_texture.as_ref().is_some_and(|t| {
+                now.saturating_duration_since(t.last_used) >= Duration::from_secs(10)
+            })
+        {
+            v.screencopy_texture = None;
+        }
         if !data.window_capture_targets.is_empty() {
-            let now = std::time::Instant::now();
             data.window_capture_targets.retain(|_, (_, last_used)| {
                 now.saturating_duration_since(*last_used) < Duration::from_secs(10)
             });
@@ -765,6 +799,10 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
                 data.window_capture_targets.remove(&k);
             }
         }
+    }
+    if !data.newly_mapped.is_empty() {
+        data.newly_mapped
+            .retain(|&el| data.state.core().clock_output_of(el).is_some());
     }
     confirm_lock(data);
     // Watch newly started GPU readbacks so `deliver_copies` runs once the GPU finishes them.

@@ -829,6 +829,35 @@ impl ZoomPrograms {
     }
 }
 
+/// Lazily compiled zoom shader programs: avoids compiling 6 GLSL shaders at compositor startup
+/// when the desktop stays at 1:1 scale, compiling once on the first zoomed frame.
+#[derive(Default)]
+pub enum ZoomProgramsState {
+    #[default]
+    Uncompiled,
+    Ready(Arc<ZoomPrograms>),
+    Unavailable,
+}
+
+impl ZoomProgramsState {
+    pub fn get_or_compile(&mut self, renderer: &mut GlesRenderer) -> Option<Arc<ZoomPrograms>> {
+        match self {
+            Self::Ready(p) => Some(Arc::clone(p)),
+            Self::Unavailable => None,
+            Self::Uncompiled => match zoom_programs(renderer) {
+                Some(p) => {
+                    *self = Self::Ready(Arc::clone(&p));
+                    Some(p)
+                }
+                None => {
+                    *self = Self::Unavailable;
+                    None
+                }
+            },
+        }
+    }
+}
+
 /// Compiles `ZoomPrograms` for `renderer` or logs why custom zoom shaders are unavailable.
 pub fn zoom_programs(renderer: &mut GlesRenderer) -> Option<Arc<ZoomPrograms>> {
     match ZoomPrograms::compile(renderer) {
@@ -1271,8 +1300,8 @@ fn is_fully_occluded(
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_elements(
     renderer: &mut GlesRenderer,
-    rounding: &HashMap<Id, Rounding>,
-    programs: Option<&Arc<ZoomPrograms>>,
+    rounding: &[(usize, Rounding)],
+    programs: &mut ZoomProgramsState,
     cache: &mut ZoomCache,
     elements: Vec<OutputElement<GlesRenderer>>,
     k: f64,
@@ -1283,11 +1312,21 @@ pub fn prepare_elements(
     let mut occluders: Vec<Rectangle<i32, Physical>> = Vec::new();
     let mut occluders_built_up_to: usize = 0;
     let mut out: Vec<Smoothed<OutputElement<GlesRenderer>>> = Vec::with_capacity(elements.len());
-    for elem in elements {
-        let round = rounding.get(Element::id(&elem)).copied();
+    let mut r_cursor: usize = 0;
+    for (idx, elem) in elements.into_iter().enumerate() {
+        while r_cursor < rounding.len() && rounding[r_cursor].0 < idx {
+            r_cursor += 1;
+        }
+        let round = if r_cursor < rounding.len() && rounding[r_cursor].0 == idx {
+            let r = rounding[r_cursor].1;
+            r_cursor += 1;
+            Some(r)
+        } else {
+            None
+        };
         let mut smoothed = Smoothed::new(elem, None).rounded(round);
 
-        if let Some(progs) = programs
+        if !matches!(programs, ZoomProgramsState::Unavailable)
             && smoothed.inner.kind() != Kind::Cursor
             && !smoothed.round.as_ref().is_some_and(|r| r.border.is_some())
         {
@@ -1317,6 +1356,7 @@ pub fn prepare_elements(
                 }
                 if !is_fully_occluded(dst, &occluders)
                     && let Some(src_tex) = surface_texture(&smoothed.inner)
+                    && let Some(progs) = programs.get_or_compile(renderer)
                 {
                     let src_tex_size = src_tex.size();
                     let id = Element::id(&smoothed.inner).clone();
@@ -1335,9 +1375,9 @@ pub fn prepare_elements(
                     if want_fsr {
                         if let Some(slice_local) = compute_fsr_slice(dst, output_size)
                             && let Some(easu) =
-                                prepare_fsr_texture(renderer, progs, cache, &elem, slice_local)
+                                prepare_fsr_texture(renderer, &progs, cache, &elem, slice_local)
                         {
-                            smoothed.programs = Some(Arc::clone(progs));
+                            smoothed.programs = Some(progs);
                             smoothed.mode = ScaleMode::Fsr {
                                 easu,
                                 slice_local,
@@ -1345,20 +1385,20 @@ pub fn prepare_elements(
                             };
                         }
                     } else if want_mip {
-                        if let Some(mip) = prepare_mip_texture(renderer, progs, cache, &elem) {
+                        if let Some(mip) = prepare_mip_texture(renderer, &progs, cache, &elem) {
                             let ms = mip.size();
                             let mip_src =
                                 Rectangle::from_size((f64::from(ms.w), f64::from(ms.h)).into());
                             let use_avg_shader = shrinks(mip_src, dst);
                             if use_avg_shader {
-                                smoothed.programs = Some(Arc::clone(progs));
+                                smoothed.programs = Some(progs);
                             }
                             smoothed.mode = ScaleMode::Mip {
                                 mip,
                                 use_avg_shader,
                             };
                         } else {
-                            smoothed.programs = Some(Arc::clone(progs));
+                            smoothed.programs = Some(progs);
                             smoothed.mode = ScaleMode::Avg { src_tex_size };
                         }
                     }

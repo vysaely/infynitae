@@ -452,12 +452,15 @@ struct LoopData {
     last_abs_pointer: Option<(f64, f64)>,
     /// Set of known mapped element IDs for detecting newly mapped windows.
     known_mapped: HashSet<infynitae_core::stage::ElementId>,
+    /// Newly mapped elements awaiting their first queued frame (for immediate map-to-frame
+    /// scheduling and early initial `wl_surface.frame` completion).
+    newly_mapped: Vec<infynitae_core::stage::ElementId>,
     /// Last seen stage map generation for caching mapped window set.
     last_mapped_generation: u64,
     /// Direct scanout for primary and overlay planes.
     direct_scanout: bool,
-    /// Compiled shaders for zoomed-out downsampling and zoomed-in FSR 1; `None` if unavailable.
-    zoom_programs: Option<std::sync::Arc<smooth::ZoomPrograms>>,
+    /// Lazily compiled shaders for zoomed-out downsampling and zoomed-in FSR 1.
+    zoom_programs: smooth::ZoomProgramsState,
     /// Per-window cached downsample mip pyramids and EASU offscreen textures.
     zoom_cache: smooth::ZoomCache,
     /// `SCALING_FILTER`, updated live on config reload and reused after a GPU reset.
@@ -522,6 +525,7 @@ pub(crate) struct ScreencopyTarget {
     size: (i32, i32),
     scale: f64,
     transform: smithay::utils::Transform,
+    last_used: std::time::Instant,
 }
 
 /// A screen with no monitor: drawn only for captures (remote desktops, screen sharing), its
@@ -694,7 +698,7 @@ pub fn run_console_with(
     {
         log_line!("[infynitae] Warning: failed to set upscale filter to Nearest: {e:?}");
     }
-    let zoom_programs = smooth::zoom_programs(&mut renderer);
+    let zoom_programs = smooth::ZoomProgramsState::Uncompiled;
     let corners_ready = smooth::init_corners(&mut renderer);
     let allocator = GbmAllocator::new(
         gbm.clone(),
@@ -1067,6 +1071,7 @@ pub fn run_console_with(
                         zero_copy,
                     );
                     confirm_lock(data);
+                    data.session.flush();
                     data.session.request_frame();
                 }
             }
@@ -1111,6 +1116,9 @@ pub fn run_console_with(
                         log_line!("{line}");
                     }
                 }
+                // Flush input events to clients immediately rather than waiting for the rest of
+                // the main loop turn (rescan/config/extension housekeeping).
+                data.session.flush();
                 data.session.request_frame();
                 Ok(PostAction::Continue)
             },
@@ -1165,6 +1173,7 @@ pub fn run_console_with(
         touch_slots: Vec::new(),
         last_abs_pointer: None,
         known_mapped: HashSet::new(),
+        newly_mapped: Vec::new(),
         last_mapped_generation: u64::MAX,
         loop_busy_max: Duration::ZERO,
         direct_scanout: options.direct_scanout.unwrap_or(true),
@@ -1529,6 +1538,10 @@ pub fn run_console_with(
 
             data.known_mapped.clear();
             data.known_mapped.extend(current_mapped);
+            if !new_mapped.is_empty() {
+                data.newly_mapped.extend(new_mapped.iter().copied());
+                data.session.request_frame();
+            }
             new_mapped
         } else {
             Vec::new()

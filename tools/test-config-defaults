@@ -136,15 +136,23 @@ printf 'ACCENT="#111111"\nACCENT='"'"'#222222'"'"'\n' > "$HOME/.config/infynitae
 check "settings.sh get takes the last line" "$(sh live/settings.sh get ACCENT 2>/dev/null)" "#222222"
 rm -f "$HOME/.config/infynitae/config"
 
-# 9. A reload starts the on-screen keyboard when OSK is not off and it is not running
+# 9. A reload starts the on-screen keyboard when OSK=on/always, or OSK=auto/unset on a touchscreen
 osk_check() {
     TMP_RL=$(mktemp -d)
     sed -n '/^reload_osk() {/,/^}/p' live/infynitae-reload > "$TMP_RL/fn.sh"
-    got=$(sh -c "command() { echo squeekboard; }; pgrep() { $2; }; spawn() { echo \"spawn \$*\"; }; . $TMP_RL/fn.sh; $1; reload_osk" | tr '\n' ' ')
+    if [ "${3:-}" = "touch" ]; then
+        mkdir -p "$TMP_RL/sys/event0/device"
+        printf '2\n' > "$TMP_RL/sys/event0/device/properties"
+    else
+        mkdir -p "$TMP_RL/sys"
+    fi
+    got=$(INFYNITAE_INPUT_SYSFS="$TMP_RL/sys" sh -c "command() { echo squeekboard; }; pgrep() { $2; }; spawn() { echo \"spawn \$*\"; }; . $TMP_RL/fn.sh; $1; reload_osk" | tr '\n' ' ')
     rm -rf "$TMP_RL"
 }
 osk_check 'unset OSK' false
-check "reload starts squeekboard for OSK unset" "$got" "spawn squeekboard osk: started "
+check "reload skips squeekboard for OSK unset without touchscreen" "$got" "osk: no touchscreen detected (only by hand) "
+osk_check 'unset OSK' false touch
+check "reload starts squeekboard for OSK unset with touchscreen" "$got" "spawn squeekboard osk: started "
 osk_check 'OSK=always' true
 check "reload leaves a running squeekboard" "$got" "osk: running "
 osk_check 'OSK=off' false

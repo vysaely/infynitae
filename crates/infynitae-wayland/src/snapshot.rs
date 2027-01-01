@@ -12,6 +12,8 @@
 //! Dispatch safety: per-surface data is read only from the `SurfaceData` handed to the traversal
 //! callbacks; no `with_states` call is made for a surface inside its own traversal.
 
+use std::sync::{Arc, Mutex};
+
 use infynitae_core::geom::{LocalPoint, LocalRect, LocalSize};
 use infynitae_core::snapshot::{InputRegion, RegionOp, SnapshotSurface, SurfaceRole, SurfaceTree};
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
@@ -23,6 +25,10 @@ use smithay::wayland::compositor::{
 
 use crate::convert;
 use crate::registry::SurfaceRegistry;
+
+/// Per-surface cached `InputRegion::Ops` so steady-state commits with an unchanged input region
+/// reuse the existing `Arc<[RegionOp]>` via `Arc::clone` instead of allocating every frame.
+struct CachedInputRegion(Mutex<Option<Arc<[RegionOp]>>>);
 
 /// What the traversal records before keys and parent indices are resolved.
 struct Raw {
@@ -57,15 +63,38 @@ fn tree(root: &WlSurface, popup: Option<(LocalPoint, LocalPoint)>, out: &mut Vec
                 !attributes.frame_callbacks.is_empty() || crate::fifo::barrier_waiting(states);
             let input = match attributes.input_region.as_ref() {
                 None => InputRegion::Infinite,
-                Some(r) => InputRegion::Ops(
-                    r.rects
-                        .iter()
-                        .map(|(kind, rect)| RegionOp {
-                            add: matches!(kind, RectangleKind::Add),
-                            rect: convert::local_rect(*rect),
+                Some(r) => {
+                    let cached = match states.data_map.get::<CachedInputRegion>() {
+                        Some(c) => c,
+                        None => {
+                            states.data_map.insert_if_missing_threadsafe(|| {
+                                CachedInputRegion(Mutex::new(None))
+                            });
+                            states.data_map.get::<CachedInputRegion>().unwrap()
+                        }
+                    };
+                    let mut guard = cached.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(ops) = guard.as_ref()
+                        && ops.len() == r.rects.len()
+                        && ops.iter().zip(r.rects.iter()).all(|(op, (kind, rect))| {
+                            op.add == matches!(kind, RectangleKind::Add)
+                                && op.rect == convert::local_rect(*rect)
                         })
-                        .collect(),
-                ),
+                    {
+                        InputRegion::Ops(Arc::clone(ops))
+                    } else {
+                        let ops: Arc<[RegionOp]> = r
+                            .rects
+                            .iter()
+                            .map(|(kind, rect)| RegionOp {
+                                add: matches!(kind, RectangleKind::Add),
+                                rect: convert::local_rect(*rect),
+                            })
+                            .collect();
+                        *guard = Some(Arc::clone(&ops));
+                        InputRegion::Ops(ops)
+                    }
+                }
             };
             let is_root = s == root;
             out.push(Raw {

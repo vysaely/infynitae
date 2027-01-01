@@ -20,7 +20,7 @@ pub(super) fn serve_captures(
         Option<infynitae_wayland::screencopy::Consumer>,
     )>,
     turn: &mut TurnClock,
-    zoom_programs: Option<&std::sync::Arc<smooth::ZoomPrograms>>,
+    zoom_programs: &mut smooth::ZoomProgramsState,
     zoom_cache: &mut smooth::ZoomCache,
     scaling_filter: infynitae_wayland::ZoomFilter,
     output_id: OutputId,
@@ -106,18 +106,16 @@ pub(super) fn serve_captures(
 
     let needs_cursor = !state.screencopy.hide_cursor() && pending.iter().any(|p| p.overlay_cursor);
     // locked: a capture shows the lock screen, never a window
-    let clear = if state.is_locked() {
-        convert::LOCKED_CLEAR
-    } else {
-        clear
-    };
+    let locked = state.is_locked();
+    let clear = if locked { convert::LOCKED_CLEAR } else { clear };
     let frame = match convert::lock_elements(state, renderer, output_id) {
-        Ok(Some(f)) => Ok(f),
+        Ok(Some(f)) => Ok((f, true)),
         Ok(None) => convert::output_elements_screencopy(state, renderer, output_id, needs_cursor)
+            .map(|f| (f, false))
             .map_err(|e| format!("{e:?}")),
         Err(e) => Err(format!("{e:?}")),
     };
-    let (elements, k) = match frame {
+    let ((elements, k), is_lock_frame) = match frame {
         Ok(res) => res,
         Err(e) => {
             turn.mark("capture elements");
@@ -128,9 +126,10 @@ pub(super) fn serve_captures(
             return had_windows;
         }
     };
+    let rounding: &[(usize, _)] = if is_lock_frame { &[] } else { &state.rounding };
     let elements = smooth::prepare_elements(
         renderer,
-        &state.rounding,
+        rounding,
         zoom_programs,
         zoom_cache,
         elements,
@@ -364,6 +363,7 @@ fn handle_screencopy<E>(
                     size,
                     scale: k,
                     transform: draw_transform,
+                    last_used: std::time::Instant::now(),
                 });
                 age = 0;
             }
@@ -378,6 +378,7 @@ fn handle_screencopy<E>(
     }
 
     let mut target = screencopy_texture.take().unwrap();
+    target.last_used = std::time::Instant::now();
     if target.size != size || target.scale != k || target.transform != draw_transform {
         target.tracker =
             OutputDamageTracker::new(size, smithay::utils::Scale::from(k), draw_transform);
