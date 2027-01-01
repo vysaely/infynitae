@@ -445,43 +445,59 @@ impl ThumbWorker {
             }),
             Condvar::new(),
         ));
-        let worker_shared = Arc::clone(&shared);
+        let worker_count = thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(2, 4))
+            .unwrap_or(2);
+        let notify = Arc::new(Mutex::new(notify));
+        let cache_dir = cache_dir.map(Arc::new);
 
-        thread::Builder::new()
-            .name("inf-thumbs".to_string())
-            .spawn(move || loop {
-                let item = {
-                    let (lock, cv) = &*worker_shared;
-                    let mut q = match lock.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    while q.pending.is_empty() && !q.closed {
-                        q = match cv.wait(q) {
+        for idx in 0..worker_count {
+            let worker_shared = Arc::clone(&shared);
+            let worker_notify = Arc::clone(&notify);
+            let worker_cache = cache_dir.clone();
+
+            thread::Builder::new()
+                .name(format!("inf-thumbs-{idx}"))
+                .spawn(move || loop {
+                    let item = {
+                        let (lock, cv) = &*worker_shared;
+                        let mut q = match lock.lock() {
                             Ok(g) => g,
-                            Err(_) => return,
+                            Err(_) => break,
                         };
-                    }
-                    if q.closed {
-                        break;
-                    }
-                    let popped = q.pending.pop_front();
-                    if let Some(ref k) = popped {
-                        q.queued_set.remove(k);
-                    }
-                    popped
-                };
+                        while q.pending.is_empty() && !q.closed {
+                            q = match cv.wait(q) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        if q.closed {
+                            break;
+                        }
+                        let popped = q.pending.pop_front();
+                        if let Some(ref k) = popped {
+                            q.queued_set.remove(k);
+                        }
+                        popped
+                    };
 
-                if let Some((path, modified_secs)) = item {
-                    let image = load_or_generate_thumb(&path, modified_secs, cache_dir.as_deref());
-                    notify(ThumbLoaded {
-                        path,
-                        modified_secs,
-                        image,
-                    });
-                }
-            })
-            .expect("spawn thumbnail worker thread");
+                    if let Some((path, modified_secs)) = item {
+                        let image = load_or_generate_thumb(
+                            &path,
+                            modified_secs,
+                            worker_cache.as_deref().map(PathBuf::as_path),
+                        );
+                        if let Ok(cb) = worker_notify.lock() {
+                            cb(ThumbLoaded {
+                                path,
+                                modified_secs,
+                                image,
+                            });
+                        }
+                    }
+                })
+                .expect("spawn thumbnail worker thread");
+        }
 
         Self { shared }
     }
