@@ -573,7 +573,7 @@ reload_osk() {
         off|false|no|never) echo "osk: only by hand"; return 0 ;;
         on|true|yes|always) _want_osk=1 ;;
         *)
-            for _prop_file in /sys/class/input/event*/device/properties; do
+            for _prop_file in "${INFYNITAE_INPUT_SYSFS:-/sys/class/input}"/event*/device/properties; do
                 [ -r "$_prop_file" ] || continue
                 IFS= read -r _prop < "$_prop_file" 2>/dev/null || continue
                 _last=""
