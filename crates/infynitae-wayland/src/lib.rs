@@ -1298,10 +1298,33 @@ impl WaylandState {
         output: infynitae_core::output::OutputId,
         now: std::time::Duration,
     ) {
+        use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
+        self.frame_tick_presented(output, now, 0, Kind::empty(), false, None);
+    }
+
+    /// Like [`Self::frame_tick`], forwarding hardware vblank sequence, `wp_presentation` flags,
+    /// VRR/tearing status, and any directly scanned-out element to presentation feedback consumers.
+    pub fn frame_tick_presented(
+        &mut self,
+        output: infynitae_core::output::OutputId,
+        now: std::time::Duration,
+        seq: u64,
+        kind: smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+        variable_refresh: bool,
+        zero_copy_element: Option<infynitae_core::stage::ElementId>,
+    ) {
         let mut ticked = std::mem::take(&mut self.ticked);
         ticked.clear();
         self.core.frame_tick_into(output, &mut ticked);
-        self.complete_frames(output, &ticked, now);
+        self.complete_frames_presented(
+            output,
+            &ticked,
+            now,
+            seq,
+            kind,
+            variable_refresh,
+            zero_copy_element,
+        );
         self.ticked = ticked;
         self.complete_layer_frames(output, now);
         self.complete_lock_frames(output, now);

@@ -706,31 +706,60 @@ impl WaylandState {
     /// (INV-FRAME-1, INV-FRAME-2, INV-FRAME-5) and its FIFO barriers are lifted (`fifo`).
     /// `elements` comes from `Core::frame_tick_into`.
     pub fn complete_frames(&mut self, output: OutputId, elements: &[ElementId], now: Duration) {
+        self.complete_frames_presented(
+            output,
+            elements,
+            now,
+            0,
+            wp_presentation_feedback::Kind::empty(),
+            false,
+            None,
+        );
+    }
+
+    /// Like [`Self::complete_frames`], reporting hardware vblank `seq`, `wp_presentation` `kind`
+    /// flags, `Refresh::Unknown` when `variable_refresh` (VRR/tearing) is active, and
+    /// `Kind::ZeroCopy` strictly on the directly scanned-out element (if any).
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_frames_presented(
+        &mut self,
+        output: OutputId,
+        elements: &[ElementId],
+        now: Duration,
+        seq: u64,
+        kind: wp_presentation_feedback::Kind,
+        variable_refresh: bool,
+        zero_copy_element: Option<ElementId>,
+    ) {
         let Some(h) = self.handle(output) else { return };
         let (o, refresh) = (
             h.output.clone(),
             self.core.output(output).map(|m| m.refresh_mhz),
         );
-        let period = refresh
-            .filter(|r| *r > 0)
-            .map(|r| Refresh::Fixed(Duration::from_nanos(1_000_000_000_000 / r as u64)))
-            .unwrap_or(Refresh::Unknown);
+        let period = if variable_refresh {
+            Refresh::Unknown
+        } else {
+            refresh
+                .filter(|r| *r > 0)
+                .map(|r| Refresh::Fixed(Duration::from_nanos(1_000_000_000_000 / r as u64)))
+                .unwrap_or(Refresh::Unknown)
+        };
         for id in elements {
             let Some(window) = self.window(*id) else {
                 continue;
             };
             let mut feedback = smithay::desktop::utils::OutputPresentationFeedback::new(&o);
+            let surface_flags = if zero_copy_element == Some(*id) {
+                wp_presentation_feedback::Kind::ZeroCopy
+            } else {
+                wp_presentation_feedback::Kind::empty()
+            };
             window.take_presentation_feedback(
                 &mut feedback,
                 |_, _| Some(o.clone()),
-                |_, _| wp_presentation_feedback::Kind::empty(),
+                |_, _| surface_flags,
             );
-            feedback.presented::<_, smithay::utils::Monotonic>(
-                now,
-                period,
-                0,
-                wp_presentation_feedback::Kind::empty(),
-            );
+            feedback.presented::<_, smithay::utils::Monotonic>(now, period, seq, kind);
             window.send_frame(&o, now, None, |_, _| Some(o.clone()));
         }
         for id in elements {
