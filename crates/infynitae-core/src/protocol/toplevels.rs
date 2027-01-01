@@ -332,6 +332,7 @@ impl Core {
         let stale = |_| ProtocolError::StaleElement;
         let mut before = std::mem::take(&mut self.presentations_buf);
         self.fill_presentations(&mut before);
+        let mut element_changed = true;
         match (state, has_buffer) {
             (Lifecycle::AwaitingInitialCommit | Lifecycle::Unmapped, true) => {
                 return Err(ProtocolError::BufferBeforeConfigure);
@@ -421,12 +422,16 @@ impl Core {
             }
             (Lifecycle::Mapped, true) => {
                 // the rect before this commit: what a window that grew newly reaches
+                let old_anchor = self.stage.anchor(id);
                 let old_size = self.stage.tree(id).map(|old| old.geometry.size);
-                let old_rect = self
-                    .stage
-                    .anchor(id)
-                    .zip(old_size)
-                    .map(|(a, s)| (a.x, a.y, a.x + i64::from(s.w), a.y + i64::from(s.h)));
+                let size_changed = old_size != Some(tree.geometry.size);
+                let old_rect = if size_changed {
+                    old_anchor
+                        .zip(old_size)
+                        .map(|(a, s)| (a.x, a.y, a.x + i64::from(s.w), a.y + i64::from(s.h)))
+                } else {
+                    None
+                };
                 // a resize drag on it (taken before the drag's last commit ends the track)
                 let resizing = self.resize.is_some_and(|r| r.element == id);
                 // a window being resized from its left or top keeps its opposite corner in place
@@ -441,11 +446,13 @@ impl Core {
                 if arrived && self.fullscreen_of(id).is_none() {
                     self.place_by_default(id, &tree)?;
                 }
+                let old_gen = self.stage.render_generation();
                 // the client redrew at another size: a size still on offer is spent
                 if old_size.is_some_and(|old| old != tree.geometry.size) {
                     self.restore_offers.retain(|(e, _)| *e != id);
                 }
                 self.stage.set_tree(id, Some(tree)).map_err(stale)?;
+                let tree_changed = self.stage.render_generation() != old_gen;
                 // back from fullscreen: its first windowed frame keeps its place or finds a free one
                 let returned = !acked_fullscreen
                     && self.fullscreen_of(id).is_none()
@@ -461,7 +468,8 @@ impl Core {
                 // shown over the whole screen (F-PRESENT-1), not at its place on the canvas. A
                 // frame drawn for an acknowledged fullscreen is one, whether or not the grant has
                 // reached Core yet
-                if self.placement == PlacementPolicy::ClusterTiling
+                if size_changed
+                    && self.placement == PlacementPolicy::ClusterTiling
                     && self.fullscreen_of(id).is_none()
                     && !acked_fullscreen
                     && !returned
@@ -488,6 +496,7 @@ impl Core {
                         self.invalidate_all_frames();
                     }
                 }
+                element_changed = tree_changed || self.stage.anchor(id) != old_anchor;
             }
             (Lifecycle::AwaitingFirstBuffer, true) => {
                 // The size is known now, so the placement policy can use it: default placement
@@ -539,6 +548,14 @@ impl Core {
                 self.drop_fullscreen(id);
                 out.extend(self.lose_focus_target(id, &live));
             }
+        }
+        #[cfg(not(test))]
+        let scale_ref = false;
+        #[cfg(test)]
+        let scale_ref = self.scale_reference;
+        if !element_changed && !self.scale_sweep.has_pending() && !scale_ref {
+            self.presentations_buf = before;
+            return Ok(());
         }
         self.membership_pass_element(id, out);
         // A presentation that started or ended in this commit (a fullscreen element's first map;

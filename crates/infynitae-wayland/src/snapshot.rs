@@ -106,13 +106,9 @@ fn popup_created(surface: &WlSurface) -> u64 {
 /// The trees of `root`'s popups, newest first, each with its position relative to `root`'s
 /// window-geometry origin.
 fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
-    let mut popups: Vec<_> = PopupManager::popups_for_surface(root)
-        .map(|(popup, position)| (popup_created(popup.wl_surface()), popup, position))
-        .collect();
-    if popups.len() > 1 {
-        popups.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
-    }
-    for (_, popup, position) in popups {
+    let push_popup = |popup: smithay::desktop::PopupKind,
+                      position: smithay::utils::Point<i32, smithay::utils::Logical>,
+                      raw: &mut Vec<Raw>| {
         let geometry_loc = popup.geometry().loc;
         tree(
             popup.wl_surface(),
@@ -122,24 +118,66 @@ fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
             )),
             raw,
         );
+    };
+    let mut iter = PopupManager::popups_for_surface(root);
+    let Some((first_popup, first_pos)) = iter.next() else {
+        return;
+    };
+    let Some((second_popup, second_pos)) = iter.next() else {
+        push_popup(first_popup, first_pos, raw);
+        return;
+    };
+    let mut popups = vec![
+        (
+            popup_created(first_popup.wl_surface()),
+            first_popup,
+            first_pos,
+        ),
+        (
+            popup_created(second_popup.wl_surface()),
+            second_popup,
+            second_pos,
+        ),
+    ];
+    popups
+        .extend(iter.map(|(popup, position)| (popup_created(popup.wl_surface()), popup, position)));
+    popups.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
+    for (_, popup, position) in popups {
+        push_popup(popup, position, raw);
     }
+}
+
+thread_local! {
+    /// Reused scratch buffer for surface-tree traversal so steady-state commits don't allocate a
+    /// fresh `Vec<Raw>` every frame.
+    static RAW_SCRATCH: std::cell::RefCell<Vec<Raw>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The snapshot of a toplevel's whole surface tree, with every surface registered.
 pub(crate) fn extract(window: &Window, registry: &mut SurfaceRegistry) -> Option<SurfaceTree> {
+    struct ClearOnDrop<'a>(&'a mut Vec<Raw>);
+    impl Drop for ClearOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.clear();
+        }
+    }
     let root = window.toplevel()?.wl_surface().clone();
     let geometry = window.geometry();
-    let mut raw = Vec::new();
-    popup_trees(&root, &mut raw);
-    tree(&root, None, &mut raw);
-    build(
-        raw,
-        LocalRect {
-            loc: convert::local_point(geometry.loc),
-            size: convert::local_size(geometry.size),
-        },
-        registry,
-    )
+    RAW_SCRATCH.with(|cell| {
+        let mut raw = cell.borrow_mut();
+        raw.clear();
+        let guard = ClearOnDrop(&mut raw);
+        popup_trees(&root, guard.0);
+        tree(&root, None, guard.0);
+        build(
+            guard.0,
+            LocalRect {
+                loc: convert::local_point(geometry.loc),
+                size: convert::local_size(geometry.size),
+            },
+            registry,
+        )
+    })
 }
 
 /// The snapshot of a layer surface's tree (its root, subsurfaces and popups; L1): the window
@@ -155,7 +193,7 @@ pub(crate) fn extract_layer(
     tree(root, None, &mut raw);
     let size = raw.get(first).map(|r| r.size).unwrap_or_default();
     build(
-        raw,
+        &mut raw,
         LocalRect {
             loc: LocalPoint::default(),
             size,
@@ -165,7 +203,7 @@ pub(crate) fn extract_layer(
 }
 
 fn build(
-    mut raw: Vec<Raw>,
+    raw: &mut [Raw],
     geometry: LocalRect,
     registry: &mut SurfaceRegistry,
 ) -> Option<SurfaceTree> {
