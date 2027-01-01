@@ -301,6 +301,12 @@ struct Screen {
     /// What the screen shows now has no window: a locked frame reached its vblank, or the
     /// screen is blank.
     shows_locked: bool,
+    /// Presentation feedback captured at `queue_frame` time for newly mapped windows so commit #2
+    /// can never supersede commit #1's feedback before hardware vblank (`INV-FRAME-5`).
+    queued_feedback: Option<smithay::desktop::utils::OutputPresentationFeedback>,
+    /// Newly mapped elements whose initial `wl_surface.frame` was already answered at `queue_frame`
+    /// time; skipped on the matching `DrmEvent::VBlank` (`INV-FRAME-2`).
+    early_framed: Vec<infynitae_core::stage::ElementId>,
     screencopy_texture: Option<ScreencopyTarget>,
     /// Page flips refused in a row (logged at the first and every 100th).
     flip_failures: u32,
@@ -349,6 +355,15 @@ struct Screen {
     scanout_feedback: Option<smithay::wayland::dmabuf::DmabufFeedback>,
     /// Fullscreen/fitted window that last received `scanout_feedback` on this screen.
     scanout_feedback_window: Option<infynitae_core::stage::ElementId>,
+}
+
+impl Screen {
+    /// Drops any queued initial-map presentation feedback (sending `discarded` to clients) and
+    /// clears `early_framed` whenever an in-flight flip is cancelled or abandoned.
+    fn clear_queued_frame(&mut self) {
+        self.queued_feedback = None;
+        self.early_framed.clear();
+    }
 }
 
 /// DRM per-screen gamma ramp state.
@@ -959,6 +974,7 @@ pub fn run_console_with(
                     let _ = s.compositor.reset_state();
                     s.pending = false;
                     s.shows_locked = false;
+                    s.clear_queued_frame();
                 }
                 // Re-apply client's gamma ramp after VT switch
                 {
@@ -1039,6 +1055,8 @@ pub fn run_console_with(
                     if !data.dpms_active {
                         s.shows_locked = s.queued_locked;
                     }
+                    let queued_feedback = s.queued_feedback.take();
+                    let early_framed = std::mem::take(&mut s.early_framed);
                     let id = s.id;
                     // a window the camera fits to the screen is spared by relief like a fullscreen one
                     let fitted = data.state.fitted_window(id);
@@ -1062,13 +1080,24 @@ pub fn run_console_with(
                     } else {
                         None
                     };
-                    data.state.frame_tick_presented(
+                    if let Some(fb) = queued_feedback {
+                        data.state.present_queued_feedback(
+                            id,
+                            fb,
+                            shown,
+                            seq,
+                            kind,
+                            vrr_on || async_flip,
+                        );
+                    }
+                    data.state.frame_tick_presented_skipping(
                         id,
                         shown,
                         seq,
                         kind,
                         vrr_on || async_flip,
                         zero_copy,
+                        &early_framed,
                     );
                     confirm_lock(data);
                     data.session.flush();
@@ -1375,6 +1404,7 @@ pub fn run_console_with(
                     let _ = s.compositor.clear();
                     s.pending = false;
                     s.shows_locked = true;
+                    s.clear_queued_frame();
                 }
                 data.state.set_all_outputs_power_mode(
                     infynitae_wayland::output_power::OutputPowerMode::Off,
@@ -1477,12 +1507,14 @@ pub fn run_console_with(
                         let _ = s.compositor.clear();
                         s.pending = false;
                         s.shows_locked = true;
+                        s.clear_queued_frame();
                     }
                     infynitae_wayland::output_power::OutputPowerMode::On if s.power_off => {
                         s.power_off = false;
                         let _ = s.compositor.reset_state();
                         s.pending = false;
                         s.shows_locked = false;
+                        s.clear_queued_frame();
                         let gamma_map = infynitae_wayland::lock_unpoisoned(&data.gamma_screens);
                         if let Some(screen) = gamma_map.get(&output_id)
                             && let Some((r, g, b)) = &screen.current_gamma

@@ -532,6 +532,27 @@ mod tests {
         let _: OutputId = far;
     }
 
+    #[test]
+    fn frame_tick_into_skipping_preserves_skipped_liveness() {
+        let (mut c, _, _, mut t) = Core::new(persisted(true));
+        let (a, _) = c.output_connected(&mut t, desc("A", 60_000)).unwrap();
+        let id = map(&mut c);
+        let mut requested_tree = tree(true);
+        requested_tree.surfaces[0].frame_requested = true;
+        c.toplevel_committed(id, requested_tree).unwrap();
+        // Skip `id` on vblank #1 (e.g. its initial-map callback was already sent at queue time
+        // and the client committed frame #2 before vblank #1).
+        let mut out = Vec::new();
+        c.frame_tick_into_skipping(a, &[id], &mut out);
+        assert!(out.is_empty(), "skipped element must not tick on vblank #1");
+        // Its frame_requested flag must still be set so it completes on vblank #2 (or fallback if
+        // moved off-screen).
+        assert!(
+            c.frame_captured(id),
+            "skipped element must retain pending frame_requested for the next vblank"
+        );
+    }
+
     /// An unmapped element has no membership and no clock.
     #[test]
     fn unmapped_elements_are_not_observed() {

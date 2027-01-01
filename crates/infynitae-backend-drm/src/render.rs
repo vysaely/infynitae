@@ -48,6 +48,7 @@ pub(super) fn recover_renderer(data: &mut LoopData) {
     }
     for s in &mut data.screens {
         s.screencopy_texture = None;
+        s.clear_queued_frame();
         let _ = s.compositor.reset_state();
     }
     if let Some(v) = data.virtual_screen.as_mut() {
@@ -218,6 +219,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             data.state.set_fitted_window(id, None);
             let s = &mut data.screens[i];
             s.shows_locked = true;
+            s.clear_queued_frame();
             s.latency.drop_pending();
             // a frame held back for its start time is not waited for either
             s.deferred = None;
@@ -721,13 +723,30 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
             continue;
         }
         s.pending = queued;
+        if queued {
+            data.session.count_frame();
+            if !locked && !data.newly_mapped.is_empty() {
+                let zero_copy = if s.scanned_out {
+                    exclusive.or_else(|| data.state.fitted_window(id))
+                } else {
+                    None
+                };
+                let now = infynitae_wayland::presentation_clock_now();
+                let (fb, early) =
+                    data.state
+                        .take_initial_map_frames(id, &data.newly_mapped, now, zero_copy);
+                if !early.is_empty() {
+                    s.queued_feedback = fb;
+                    s.early_framed = early;
+                    data.session.flush();
+                }
+            }
+        }
         if !locked && !data.newly_mapped.is_empty() {
             data.newly_mapped
                 .retain(|&el| data.state.core().clock_output_of(el) != Some(id));
         }
-        if queued {
-            data.session.count_frame();
-        } else {
+        if !queued {
             let now = infynitae_wayland::presentation_clock_now();
             // nothing to show, so no vblank will come. The first such frame after a refresh rests
             // for nothing: the app is still drawing, and what it sends goes to the very next

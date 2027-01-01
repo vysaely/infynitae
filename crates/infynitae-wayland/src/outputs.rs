@@ -767,6 +767,89 @@ impl WaylandState {
         }
     }
 
+    /// Captures `wp_presentation_feedback` and answers the initial `wl_surface.frame` for newly
+    /// mapped `elements` whose clock output is `output` right when their first frame is queued.
+    ///
+    /// Taking presentation feedback *before* waking the client guarantees commit #1's feedback
+    /// is presented at commit #1's hardware vblank and cannot be superseded by commit #2
+    /// (`INV-FRAME-5`). Returned `early_framed` IDs must be passed to
+    /// `frame_tick_presented_skipping` on the matching `DrmEvent::VBlank` so those elements
+    /// complete at most once per frame (`INV-FRAME-2`).
+    pub fn take_initial_map_frames(
+        &mut self,
+        output: OutputId,
+        elements: &[ElementId],
+        now: Duration,
+        zero_copy_element: Option<ElementId>,
+    ) -> (
+        Option<smithay::desktop::utils::OutputPresentationFeedback>,
+        Vec<ElementId>,
+    ) {
+        if elements.is_empty() {
+            return (None, Vec::new());
+        }
+        let Some(h) = self.handle(output) else {
+            return (None, Vec::new());
+        };
+        let o = h.output.clone();
+        let mut feedback = smithay::desktop::utils::OutputPresentationFeedback::new(&o);
+        let mut early_framed = Vec::new();
+        for &id in elements {
+            if early_framed.contains(&id)
+                || self.core.clock_output_of(id) != Some(output)
+                || self.window_has_fifo_barrier(id)
+            {
+                continue;
+            }
+            let Some(window) = self.window(id).cloned() else {
+                continue;
+            };
+            if !self.core.frame_captured(id) {
+                continue;
+            }
+            let surface_flags = if zero_copy_element == Some(id) {
+                wp_presentation_feedback::Kind::ZeroCopy
+            } else {
+                wp_presentation_feedback::Kind::empty()
+            };
+            window.take_presentation_feedback(
+                &mut feedback,
+                |_, _| Some(o.clone()),
+                |_, _| surface_flags,
+            );
+            window.send_frame(&o, now, None, |_, _| Some(o.clone()));
+            early_framed.push(id);
+        }
+        if early_framed.is_empty() {
+            (None, early_framed)
+        } else {
+            (Some(feedback), early_framed)
+        }
+    }
+
+    /// Presents a queued [`smithay::desktop::utils::OutputPresentationFeedback`] captured at
+    /// `queue_frame` time when the matching hardware `DrmEvent::VBlank` arrives (`INV-FRAME-5`).
+    pub fn present_queued_feedback(
+        &self,
+        output: OutputId,
+        mut feedback: smithay::desktop::utils::OutputPresentationFeedback,
+        now: Duration,
+        seq: u64,
+        kind: wp_presentation_feedback::Kind,
+        variable_refresh: bool,
+    ) {
+        let refresh = self.core.output(output).map(|m| m.refresh_mhz);
+        let period = if variable_refresh {
+            Refresh::Unknown
+        } else {
+            refresh
+                .filter(|r| *r > 0)
+                .map(|r| Refresh::Fixed(Duration::from_nanos(1_000_000_000_000 / r as u64)))
+                .unwrap_or(Refresh::Unknown)
+        };
+        feedback.presented::<_, smithay::utils::Monotonic>(now, period, seq, kind);
+    }
+
     pub fn output_id_from_wl(
         &self,
         wl: &smithay::reexports::wayland_server::protocol::wl_output::WlOutput,

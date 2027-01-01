@@ -1312,9 +1312,35 @@ impl WaylandState {
         variable_refresh: bool,
         zero_copy_element: Option<infynitae_core::stage::ElementId>,
     ) {
+        self.frame_tick_presented_skipping(
+            output,
+            now,
+            seq,
+            kind,
+            variable_refresh,
+            zero_copy_element,
+            &[],
+        );
+    }
+
+    /// Like [`Self::frame_tick_presented`], skipping frame/feedback completion for `skip`
+    /// elements whose initial-map frame was already taken at `queue_frame` time (still lifting
+    /// their `wp_fifo_v1` barriers at hardware vblank).
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame_tick_presented_skipping(
+        &mut self,
+        output: infynitae_core::output::OutputId,
+        now: std::time::Duration,
+        seq: u64,
+        kind: smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+        variable_refresh: bool,
+        zero_copy_element: Option<infynitae_core::stage::ElementId>,
+        skip: &[infynitae_core::stage::ElementId],
+    ) {
         let mut ticked = std::mem::take(&mut self.ticked);
         ticked.clear();
-        self.core.frame_tick_into(output, &mut ticked);
+        self.core
+            .frame_tick_into_skipping(output, skip, &mut ticked);
         self.complete_frames_presented(
             output,
             &ticked,

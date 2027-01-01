@@ -64,6 +64,28 @@ fn lift_tree(root: &WlSurface) -> bool {
     lifted
 }
 
+fn tree_has_barrier(root: &WlSurface) -> bool {
+    let found = std::cell::Cell::new(false);
+    with_surface_tree_downward(
+        root,
+        (),
+        |_, _, _| {
+            if found.get() {
+                TraversalAction::SkipChildren
+            } else {
+                TraversalAction::DoChildren(())
+            }
+        },
+        |_, states, _| {
+            if !found.get() && barrier_waiting(states) {
+                found.set(true);
+            }
+        },
+        |_, _, _| true,
+    );
+    found.get()
+}
+
 impl WaylandState {
     /// The surface tree of `root` was used for a refresh, or its frame callbacks completed
     /// without one (kick, fallback): its barriers are lifted, and the commits that waited for them
@@ -86,6 +108,20 @@ impl WaylandState {
         for (popup, _) in PopupManager::popups_for_surface(&root) {
             self.lift_fifo_barriers(popup.wl_surface());
         }
+    }
+
+    /// Whether `element`'s root tree or any popup tree currently has an active `wp_fifo_v1`
+    /// barrier (checked before early initial-map frame completion so FIFO barriers always wait
+    /// for hardware vblank).
+    pub(crate) fn window_has_fifo_barrier(&self, element: ElementId) -> bool {
+        let Some(root) = self.window_surface(element) else {
+            return false;
+        };
+        if tree_has_barrier(&root) {
+            return true;
+        }
+        PopupManager::popups_for_surface(&root)
+            .any(|(popup, _)| tree_has_barrier(popup.wl_surface()))
     }
 }
 

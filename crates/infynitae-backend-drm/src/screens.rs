@@ -568,6 +568,8 @@ pub(super) fn connect_screen(
         pending: false,
         queued_locked: false,
         shows_locked: false,
+        queued_feedback: None,
+        early_framed: Vec::new(),
         screencopy_texture: None,
         flip_failures: 0,
         no_scanout_until: None,
