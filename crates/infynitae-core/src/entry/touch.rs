@@ -87,6 +87,8 @@ impl Core {
                 .is_some_and(|r| r.state.keyboard == crate::layer::KeyboardInteractivity::OnDemand)
             {
                 out.extend(self.focus.layer_take(h.layer, false));
+            } else {
+                self.release_on_demand_layer(out);
             }
             let local = (h.local.x as f64 / q as f64, h.local.y as f64 / q as f64);
             (
@@ -103,6 +105,7 @@ impl Core {
                 },
             )
         } else {
+            self.release_on_demand_layer(out);
             if let Some(camera) = self.cameras.camera_for_output(output) {
                 self.touches.canvas_down(slot, output, camera, p, time_ms);
             }

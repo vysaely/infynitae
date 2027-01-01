@@ -406,7 +406,14 @@ impl KeyboardHandler for App {
         {
             if self.keyboard_output == Some(id) {
                 self.keyboard_output = None;
-                if self.shell.close_popup_menu() {
+                let mut dirty = self.shell.close_popup_menu();
+                if self.shell.open.is_some()
+                    && self.shell.open_output.is_none_or(|o| o == id)
+                    && self.shell.close()
+                {
+                    dirty = true;
+                }
+                if dirty {
                     self.sync_all();
                 }
             }
@@ -1488,5 +1495,50 @@ mod tests {
         eq_no.roundtrip(&mut app_no).unwrap();
         eq_no.roundtrip(&mut app_no).unwrap();
         assert!(mock_no.state.lock().unwrap().cursor_shapes.is_empty());
+    }
+
+    #[test]
+    fn keyboard_leave_closes_open_panel() {
+        let (mock, conn) = MockWayland::start(
+            vec![MockOutputSpec {
+                width: 1280,
+                height: 800,
+                scale: 1,
+                fractional_120: 120,
+            }],
+            false,
+        );
+        let sh = Shell::new(
+            crate::config::Config::from_text("PANEL_LAUNCHER=\"SUPER+D top left 380 launcher\"\n"),
+            Vec::new(),
+        );
+        let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
+        let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
+        eq.roundtrip(&mut app).unwrap();
+        eq.roundtrip(&mut app).unwrap();
+
+        let oid = app.outputs[0].id;
+        let sid = surface_wl_id(&app.outputs[0]);
+        let surface = app.outputs[0].layer.wl_surface().clone();
+        let kb = app.keyboard.clone().expect("seat keyboard bound");
+        let qh = eq.handle();
+        assert!(app.shell.open_panel_on(Some(oid), 0, false, Instant::now()));
+        app.sync_all();
+        eq.roundtrip(&mut app).unwrap();
+        assert_eq!(app.shell.open, Some(0));
+
+        // Compositor grants keyboard focus: Edge marks keyboard_held and demotes to OnDemand (2).
+        <App as KeyboardHandler>::enter(&mut app, &conn, &qh, &kb, &surface, 1, &[], &[]);
+        eq.roundtrip(&mut app).unwrap();
+        assert!(app.shell.keyboard_held);
+        assert_eq!(app.shell.open, Some(0));
+        assert_eq!(mock.last_commit(sid).keyboard_interactivity, 2);
+
+        // Compositor revokes keyboard focus (user clicked outside Edge): panel closes.
+        <App as KeyboardHandler>::leave(&mut app, &conn, &qh, &kb, &surface, 2);
+        eq.roundtrip(&mut app).unwrap();
+        assert_eq!(app.shell.open, None);
+        assert!(!app.shell.keyboard_held);
+        assert_eq!(mock.last_commit(sid).keyboard_interactivity, 0);
     }
 }
