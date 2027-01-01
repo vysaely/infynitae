@@ -1510,6 +1510,19 @@ impl Core {
     /// to `out` (the caller clears it) and recorded as completed (OBJ-17); allocation only when
     /// `out` must grow (INV-ALLOC-1).
     pub fn frame_tick_into(&mut self, output: output::OutputId, out: &mut Vec<stage::ElementId>) {
+        self.frame_tick_into_skipping(output, &[], out);
+    }
+
+    /// Like [`Self::frame_tick_into`], but leaves `skip` elements untouched (their initial frame
+    /// callback and presentation feedback were already taken when their first mapped frame was
+    /// queued, so any newer commit made before this vblank waits for the next vblank —
+    /// INV-FRAME-2, INV-FRAME-5).
+    pub fn frame_tick_into_skipping(
+        &mut self,
+        output: output::OutputId,
+        skip: &[stage::ElementId],
+        out: &mut Vec<stage::ElementId>,
+    ) {
         let start = out.len();
         // only an observed element has a clock, so the membership rows are the candidates
         out.extend(self.membership.observed_groups().filter_map(|(e, rows)| {
@@ -1517,6 +1530,16 @@ impl Core {
                 == Some(output))
             .then_some(e)
         }));
+        if !skip.is_empty() {
+            let mut i = start;
+            while i < out.len() {
+                if skip.contains(&out[i]) {
+                    out.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+        }
         self.relieve_frames(output, start, out);
         for &e in &out[start..] {
             self.frame_liveness.completed(e);

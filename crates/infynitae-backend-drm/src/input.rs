@@ -46,6 +46,7 @@ fn user_activity(data: &mut LoopData) {
             let _ = s.compositor.reset_state();
             s.pending = false;
             s.shows_locked = false;
+            s.clear_queued_frame();
         }
         // Re-apply client's gamma ramp after DPMS wake
         {
