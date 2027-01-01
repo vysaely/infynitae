@@ -96,22 +96,19 @@ impl Core {
                     if let Some((target, location, under, over_above_layer)) =
                         self.route_point_with_element(cur_o, cur_p)
                     {
-                        // over a panel or overlay no window is under the pointer: coming back
-                        // counts as a crossing again (finding 2)
-                        if over_above_layer {
-                            self.hover_seen = None;
+                        // over a panel or overlay, or while a layer surface (such as Edge) holds
+                        // the keyboard, hovering does not steal focus from the layer: the layer
+                        // keeps keyboard priority until a click outside it or it closes. Sync
+                        // `hover_seen` to the underlying target so that once the layer releases,
+                        // moving over empty desktop (strict) or another window counts as a crossing.
+                        if over_above_layer || self.focus.layer().is_some() {
+                            self.hover_seen = self.focus.target();
                             self.hover_travel = 0.0;
                         } else if under != self.hover_seen {
                             self.hover_seen = under;
                             self.hover_travel = 0.0;
                             let focus_target = self.focus.target();
-                            // a clicked panel holding the keyboard gives it back when the pointer
-                            // crosses into a window, also the one focused before it (finding 2)
-                            let takes_back_from_panel = under.is_some()
-                                && under == focus_target
-                                && self.focus.layer_on_demand();
                             if under.is_some() && under != focus_target
-                                || takes_back_from_panel
                                 || under.is_none()
                                     && self.focus_follows_mouse_strict
                                     && focus_target.is_some()
@@ -807,6 +804,22 @@ impl Core {
                 .is_some_and(|r| r.state.keyboard == crate::layer::KeyboardInteractivity::OnDemand)
         {
             out.extend(self.focus.layer_take(h.layer, false));
+        } else {
+            self.release_on_demand_layer(out);
+        }
+    }
+
+    /// Releases keyboard focus from an on-demand layer when the user clicks or taps outside it
+    /// (empty desktop or a non-interactive layer). In strict mode empty desktop focuses nothing;
+    /// otherwise keyboard focus returns to the underlying window target.
+    pub(super) fn release_on_demand_layer(&mut self, out: &mut Vec<Effect>) {
+        if !self.focus.layer_on_demand() {
+            return;
+        }
+        if self.focus_follows_mouse && self.focus_follows_mouse_strict {
+            out.extend(self.focus.set_focus_at(self.input.clock.now_us(), None));
+        } else if let Some(layer) = self.focus.layer() {
+            out.extend(self.focus.layer_release(layer));
         }
     }
 
@@ -1941,12 +1954,86 @@ mod tests {
         mouse_button(&mut c, &mut i, false);
         assert_eq!(c.focus().layer(), Some(panel));
 
-        // Move off the panel back onto ws[0]
+        // Move off the panel back onto ws[0]: hovering does not steal keyboard focus from an
+        // active OnDemand panel (it keeps keyboard priority until clicked outside or closed).
         mouse_move(&mut c, &mut i, (0.0, 110.0));
+        assert_eq!(
+            c.focus().layer(),
+            Some(panel),
+            "hovering onto ws[0] must not steal keyboard focus from an OnDemand layer"
+        );
+
+        // Clicking ws[0] releases the OnDemand layer and focuses ws[0].
+        mouse_button(&mut c, &mut i, true);
+        mouse_button(&mut c, &mut i, false);
         assert_eq!(
             (c.focus().layer(), c.focus().target()),
             (None, Some(ws[0])),
-            "leaving the OnDemand layer back onto ws[0] should clear layer focus and focus ws[0]"
+            "clicking ws[0] should clear OnDemand layer focus and focus ws[0]"
+        );
+
+        // Non-strict mode: clicking empty desktop releases OnDemand layer back to ws[0].
+        mouse_move(&mut c, &mut i, (0.0, -110.0));
+        mouse_button(&mut c, &mut i, true);
+        mouse_button(&mut c, &mut i, false);
+        assert_eq!(c.focus().layer(), Some(panel));
+        mouse_move(&mut c, &mut i, (-900.0, 500.0));
+        assert_eq!(c.focus().layer(), Some(panel));
+        mouse_button(&mut c, &mut i, true);
+        mouse_button(&mut c, &mut i, false);
+        assert_eq!(
+            (c.focus().layer(), c.focus().target()),
+            (None, Some(ws[0])),
+            "clicking empty desktop in non-strict mode should release OnDemand layer back to ws[0]"
+        );
+
+        // Strict focus: hovering over empty desktop also keeps OnDemand layer focus,
+        // and clicking empty desktop releases it and clears window focus to None.
+        c.set_focus_follows_mouse_strict(true);
+        mouse_move(&mut c, &mut i, (900.0, -500.0));
+        mouse_button(&mut c, &mut i, true);
+        mouse_button(&mut c, &mut i, false);
+        assert_eq!(c.focus().layer(), Some(panel));
+
+        // Move to empty desktop (far left outside ws[0]): panel keeps keyboard priority.
+        mouse_move(&mut c, &mut i, (-900.0, 500.0));
+        assert_eq!(
+            c.focus().layer(),
+            Some(panel),
+            "hovering over empty desktop in strict mode must not steal focus from OnDemand layer"
+        );
+
+        // Clicking empty desktop releases the OnDemand layer and clears focus to None.
+        mouse_button(&mut c, &mut i, true);
+        mouse_button(&mut c, &mut i, false);
+        assert_eq!(
+            (c.focus().layer(), c.focus().target()),
+            (None, None),
+            "clicking empty desktop in strict mode should release OnDemand layer and clear focus"
+        );
+
+        // Strict focus + Escape (layer closes on its own): moving over empty desktop afterward
+        // clears stale focus on ws[0] instead of leaving hover_seen stuck at None.
+        mouse_move(&mut c, &mut i, (900.0, -390.0)); // onto ws[0]
+        assert_eq!(c.focus().target(), Some(ws[0]));
+        mouse_move(&mut c, &mut i, (0.0, -110.0)); // onto panel
+        mouse_button(&mut c, &mut i, true);
+        mouse_button(&mut c, &mut i, false);
+        assert_eq!(c.focus().layer(), Some(panel));
+        mouse_move(&mut c, &mut i, (-900.0, 500.0)); // onto empty desktop while panel holds focus
+        assert_eq!(c.focus().layer(), Some(panel));
+        // Panel closes (sets KeyboardInteractivity::None) -> releases layer focus back to ws[0].
+        let mut closed_state = lstate;
+        closed_state.keyboard = KeyboardInteractivity::None;
+        c.layer_committed(panel, closed_state, layer_tree(99, lsize.w, lsize.h, true))
+            .unwrap();
+        assert_eq!((c.focus().layer(), c.focus().target()), (None, Some(ws[0])));
+        // Moving on empty desktop immediately clears ws[0] focus in strict mode.
+        mouse_move(&mut c, &mut i, (1.0, 0.0));
+        assert_eq!(
+            c.focus().target(),
+            None,
+            "moving over empty desktop after layer closes in strict mode must clear stale window focus"
         );
     }
 

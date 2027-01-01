@@ -562,7 +562,7 @@ fn roblox_stepped_aside_flips_keyboard_focus_between_game_and_other_while_button
 }
 
 #[test]
-fn top_layer_on_demand_panel_gives_the_keyboard_back_on_reentry_wire() {
+fn top_layer_on_demand_panel_keeps_keyboard_on_hover_and_releases_on_click_wire() {
     let mut ls = Lockstep::new(Some(a_1080()));
     ls.bind_layer_shell();
     let mut r = Rig::new(ls);
@@ -617,12 +617,23 @@ fn top_layer_on_demand_panel_gives_the_keyboard_back_on_reentry_wire() {
     r.button(BTN_LEFT, false, none());
     assert_eq!(r.ls.probe.kb.active.as_deref(), Some("panel"));
 
-    // Move back down onto W: (960, 200) = delta (0, +160)
+    // Move back down onto W: (960, 200) = delta (0, +160).
+    // Hovering alone must NOT steal keyboard focus from the OnDemand panel.
     r.motion((0.0, 160.0));
     assert_eq!(
         r.ls.probe.kb.active.as_deref(),
+        Some("panel"),
+        "hovering onto W must not steal wl_keyboard focus from OnDemand panel (kb_log={:?})",
+        r.ls.probe.kb_log
+    );
+
+    // Clicking W takes keyboard focus back from the OnDemand panel.
+    r.button(BTN_LEFT, true, none());
+    r.button(BTN_LEFT, false, none());
+    assert_eq!(
+        r.ls.probe.kb.active.as_deref(),
         Some("W"),
-        "returning pointer from OnDemand panel onto W should restore wl_keyboard focus to W, not keep it trapped on panel (kb_log={:?})",
+        "clicking W should restore wl_keyboard focus to W from OnDemand panel (kb_log={:?})",
         r.ls.probe.kb_log
     );
 }
