@@ -106,7 +106,11 @@ fn popup_created(surface: &WlSurface) -> u64 {
 /// The trees of `root`'s popups, newest first, each with its position relative to `root`'s
 /// window-geometry origin.
 fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
-    let mut popups: Vec<_> = PopupManager::popups_for_surface(root)
+    let mut iter = PopupManager::popups_for_surface(root).peekable();
+    if iter.peek().is_none() {
+        return;
+    }
+    let mut popups: Vec<_> = iter
         .map(|(popup, position)| (popup_created(popup.wl_surface()), popup, position))
         .collect();
     if popups.len() > 1 {
@@ -125,21 +129,37 @@ fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
     }
 }
 
+thread_local! {
+    /// Reused scratch buffer for surface-tree traversal so steady-state commits don't allocate a
+    /// fresh `Vec<Raw>` every frame.
+    static RAW_SCRATCH: std::cell::RefCell<Vec<Raw>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The snapshot of a toplevel's whole surface tree, with every surface registered.
 pub(crate) fn extract(window: &Window, registry: &mut SurfaceRegistry) -> Option<SurfaceTree> {
+    struct ClearOnDrop<'a>(&'a mut Vec<Raw>);
+    impl Drop for ClearOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.clear();
+        }
+    }
     let root = window.toplevel()?.wl_surface().clone();
     let geometry = window.geometry();
-    let mut raw = Vec::new();
-    popup_trees(&root, &mut raw);
-    tree(&root, None, &mut raw);
-    build(
-        raw,
-        LocalRect {
-            loc: convert::local_point(geometry.loc),
-            size: convert::local_size(geometry.size),
-        },
-        registry,
-    )
+    RAW_SCRATCH.with(|cell| {
+        let mut raw = cell.borrow_mut();
+        raw.clear();
+        let guard = ClearOnDrop(&mut raw);
+        popup_trees(&root, guard.0);
+        tree(&root, None, guard.0);
+        build(
+            guard.0,
+            LocalRect {
+                loc: convert::local_point(geometry.loc),
+                size: convert::local_size(geometry.size),
+            },
+            registry,
+        )
+    })
 }
 
 /// The snapshot of a layer surface's tree (its root, subsurfaces and popups; L1): the window
@@ -155,7 +175,7 @@ pub(crate) fn extract_layer(
     tree(root, None, &mut raw);
     let size = raw.get(first).map(|r| r.size).unwrap_or_default();
     build(
-        raw,
+        &mut raw,
         LocalRect {
             loc: LocalPoint::default(),
             size,
@@ -165,7 +185,7 @@ pub(crate) fn extract_layer(
 }
 
 fn build(
-    mut raw: Vec<Raw>,
+    raw: &mut [Raw],
     geometry: LocalRect,
     registry: &mut SurfaceRegistry,
 ) -> Option<SurfaceTree> {

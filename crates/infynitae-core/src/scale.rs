@@ -574,6 +574,14 @@ impl Default for Sweep {
 }
 
 impl Sweep {
+    /// Whether any deferred scale-policy pass or element mark is waiting for the next batch.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.all
+            || self.system
+            || self.closed
+            || self.presentation_change
+            || !self.marked.is_empty()
+    }
     pub(crate) fn needs_full_pass(
         &self,
         continuous: bool,
