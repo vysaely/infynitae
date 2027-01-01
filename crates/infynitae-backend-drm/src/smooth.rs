@@ -1167,17 +1167,17 @@ fn prepare_mip_texture(
 
     let src_key = SrcKey::from_rect(elem.src);
     let epoch = cache.generation;
+    if let Some(entry) = cache.mips.get_mut(elem.id)
+        && entry.commit == elem.commit
+        && entry.src == src_key
+        && entry.levels.len() >= desired.len()
+    {
+        entry.last_used_gen = epoch;
+        return Some(entry.levels[desired.len() - 1].clone());
+    }
     let mut recycled: Vec<GlesTexture> = Vec::new();
     let mut levels = match cache.mips.remove(elem.id) {
-        Some(mut entry) if entry.commit == elem.commit && entry.src == src_key => {
-            entry.last_used_gen = epoch;
-            if entry.levels.len() >= desired.len() {
-                let chosen = entry.levels[desired.len() - 1].clone();
-                cache.mips.insert(elem.id.clone(), entry);
-                return Some(chosen);
-            }
-            entry.levels
-        }
+        Some(entry) if entry.commit == elem.commit && entry.src == src_key => entry.levels,
         Some(entry) => {
             recycled = entry.levels;
             Vec::new()
@@ -1281,92 +1281,94 @@ pub fn prepare_elements(
 ) -> Vec<Smoothed<OutputElement<GlesRenderer>>> {
     let scale = Scale::from(k);
     let mut occluders: Vec<Rectangle<i32, Physical>> = Vec::new();
-    elements
-        .into_iter()
-        .map(|elem| {
-            let round = rounding.get(Element::id(&elem)).copied();
-            let mut smoothed =
-                Smoothed::new(elem, round.and_then(|_| programs.cloned())).rounded(round);
+    let mut occluders_built_up_to: usize = 0;
+    let mut out: Vec<Smoothed<OutputElement<GlesRenderer>>> = Vec::with_capacity(elements.len());
+    for elem in elements {
+        let round = rounding.get(Element::id(&elem)).copied();
+        let mut smoothed = Smoothed::new(elem, None).rounded(round);
+
+        if let Some(progs) = programs
+            && smoothed.inner.kind() != Kind::Cursor
+            && !smoothed.round.as_ref().is_some_and(|r| r.border.is_some())
+        {
             let dst = smoothed.inner.geometry(scale);
-            let occluded = is_fully_occluded(dst, &occluders);
-
-            // Record this element's opaque regions (in output physical space) for elements behind it.
-            if !occluded && smoothed.inner.kind() != Kind::Cursor && smoothed.alpha() >= 1.0 {
-                for r in smoothed.opaque_regions(scale).iter() {
-                    if !r.is_empty() {
-                        occluders.push(Rectangle::new(
-                            (dst.loc.x + r.loc.x, dst.loc.y + r.loc.y).into(),
-                            r.size,
-                        ));
-                    }
-                }
-            }
-
-            let Some(progs) = programs else {
-                return smoothed;
-            };
-            if occluded
-                || smoothed.inner.kind() == Kind::Cursor
-                || smoothed.round.as_ref().is_some_and(|r| r.border.is_some())
-            {
-                return smoothed;
-            }
             let src = smoothed.inner.src();
             let want_fsr = filter.is_fsr() && enlarges(src, dst);
             let want_mip = !want_fsr && filter.averages_zoom_out() && shrinks(src, dst);
-            if (!want_fsr && !want_mip) || !eligible_size(src, dst) {
-                return smoothed;
-            }
-            let Some(src_tex) = surface_texture(&smoothed.inner) else {
-                return smoothed;
-            };
-            let src_tex_size = src_tex.size();
-            let id = Element::id(&smoothed.inner).clone();
-            let commit = Element::current_commit(&smoothed.inner);
-            let transform = smoothed.inner.transform();
-
-            let elem = ElementTex {
-                id: &id,
-                commit,
-                tex: src_tex,
-                src,
-                transform,
-                dst,
-            };
-
-            if want_fsr {
-                if let Some(slice_local) = compute_fsr_slice(dst, output_size)
-                    && let Some(easu) =
-                        prepare_fsr_texture(renderer, progs, cache, &elem, slice_local)
-                {
-                    smoothed.programs = Some(Arc::clone(progs));
-                    smoothed.mode = ScaleMode::Fsr {
-                        easu,
-                        slice_local,
-                        sharp: filter.rcas_sharpness(),
-                    };
-                }
-            } else if want_mip {
-                if let Some(mip) = prepare_mip_texture(renderer, progs, cache, &elem) {
-                    let ms = mip.size();
-                    let mip_src = Rectangle::from_size((f64::from(ms.w), f64::from(ms.h)).into());
-                    let use_avg_shader = shrinks(mip_src, dst);
-                    if use_avg_shader {
-                        smoothed.programs = Some(Arc::clone(progs));
+            if (want_fsr || want_mip) && eligible_size(src, dst) {
+                // Lazily collect front-to-back opaque regions only when a behind element actually
+                // wants an offscreen FSR/Mip pass (zero work on 1:1 desktop & fullscreen frames).
+                while occluders_built_up_to < out.len() {
+                    let front = &out[occluders_built_up_to];
+                    occluders_built_up_to += 1;
+                    if front.inner.kind() != Kind::Cursor && front.alpha() >= 1.0 {
+                        let fdst = front.inner.geometry(scale);
+                        if !is_fully_occluded(fdst, &occluders) {
+                            for r in front.opaque_regions(scale).iter() {
+                                if !r.is_empty() {
+                                    occluders.push(Rectangle::new(
+                                        (fdst.loc.x + r.loc.x, fdst.loc.y + r.loc.y).into(),
+                                        r.size,
+                                    ));
+                                }
+                            }
+                        }
                     }
-                    smoothed.mode = ScaleMode::Mip {
-                        mip,
-                        use_avg_shader,
+                }
+                if !is_fully_occluded(dst, &occluders)
+                    && let Some(src_tex) = surface_texture(&smoothed.inner)
+                {
+                    let src_tex_size = src_tex.size();
+                    let id = Element::id(&smoothed.inner).clone();
+                    let commit = Element::current_commit(&smoothed.inner);
+                    let transform = smoothed.inner.transform();
+
+                    let elem = ElementTex {
+                        id: &id,
+                        commit,
+                        tex: src_tex,
+                        src,
+                        transform,
+                        dst,
                     };
-                } else {
-                    smoothed.programs = Some(Arc::clone(progs));
-                    smoothed.mode = ScaleMode::Avg { src_tex_size };
+
+                    if want_fsr {
+                        if let Some(slice_local) = compute_fsr_slice(dst, output_size)
+                            && let Some(easu) =
+                                prepare_fsr_texture(renderer, progs, cache, &elem, slice_local)
+                        {
+                            smoothed.programs = Some(Arc::clone(progs));
+                            smoothed.mode = ScaleMode::Fsr {
+                                easu,
+                                slice_local,
+                                sharp: filter.rcas_sharpness(),
+                            };
+                        }
+                    } else if want_mip {
+                        if let Some(mip) = prepare_mip_texture(renderer, progs, cache, &elem) {
+                            let ms = mip.size();
+                            let mip_src =
+                                Rectangle::from_size((f64::from(ms.w), f64::from(ms.h)).into());
+                            let use_avg_shader = shrinks(mip_src, dst);
+                            if use_avg_shader {
+                                smoothed.programs = Some(Arc::clone(progs));
+                            }
+                            smoothed.mode = ScaleMode::Mip {
+                                mip,
+                                use_avg_shader,
+                            };
+                        } else {
+                            smoothed.programs = Some(Arc::clone(progs));
+                            smoothed.mode = ScaleMode::Avg { src_tex_size };
+                        }
+                    }
                 }
             }
+        }
 
-            smoothed
-        })
-        .collect()
+        out.push(smoothed);
+    }
+    out
 }
 
 /// An element drawn with cached zoomed-out averaging or FSR 1 upscaling when zoomed, and plain
@@ -1511,56 +1513,67 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for Smoothed<E>
                 sharp,
             } => {
                 if let Some(progs) = &self.programs {
-                    let slice_bounds = Rectangle::from_size(slice_local.size);
-                    let shift_to_slice =
-                        |rects: &[Rectangle<i32, Physical>]| -> Vec<Rectangle<i32, Physical>> {
-                            rects
-                                .iter()
-                                .filter_map(|r| {
-                                    Rectangle::new(r.loc - slice_local.loc, r.size)
-                                        .intersection(slice_bounds)
-                                        .filter(|r| !r.is_empty())
-                                })
-                                .collect()
-                        };
-                    let local_damage = shift_to_slice(damage);
-                    if local_damage.is_empty() {
-                        return Ok(());
+                    type SliceRectBufs =
+                        (Vec<Rectangle<i32, Physical>>, Vec<Rectangle<i32, Physical>>);
+                    thread_local! {
+                        static SLICE_RECTS: std::cell::RefCell<SliceRectBufs> =
+                            const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
                     }
-                    let local_opaque = shift_to_slice(opaque_regions);
-                    let dst_slice = Rectangle::new(dst.loc + slice_local.loc, slice_local.size);
-                    let es = easu.size();
-                    let easu_src = Rectangle::from_size((f64::from(es.w), f64::from(es.h)).into());
-                    let u_inv = Uniform::new("u_inv_tex", (1.0 / es.w as f32, 1.0 / es.h as f32));
-                    let u_sharp = Uniform::new("u_sharp", *sharp);
-                    return if let Some(round) = &self.round {
-                        let [u0, u1, u2] = shape_uniforms(round, dst_slice);
-                        let uniforms = [u_inv, u_sharp, u0, u1, u2];
-                        frame.render_texture_from_to(
-                            easu,
-                            easu_src,
-                            dst_slice,
-                            &local_damage,
-                            &local_opaque,
-                            Transform::Normal,
-                            self.inner.alpha(),
-                            Some(&progs.rcas_round),
-                            &uniforms,
-                        )
-                    } else {
-                        let uniforms = [u_inv, u_sharp];
-                        frame.render_texture_from_to(
-                            easu,
-                            easu_src,
-                            dst_slice,
-                            &local_damage,
-                            &local_opaque,
-                            Transform::Normal,
-                            self.inner.alpha(),
-                            Some(&progs.rcas),
-                            &uniforms,
-                        )
-                    };
+                    let slice_bounds = Rectangle::from_size(slice_local.size);
+                    let fill_shifted =
+                        |rects: &[Rectangle<i32, Physical>],
+                         out: &mut Vec<Rectangle<i32, Physical>>| {
+                            out.clear();
+                            out.extend(rects.iter().filter_map(|r| {
+                                Rectangle::new(r.loc - slice_local.loc, r.size)
+                                    .intersection(slice_bounds)
+                                    .filter(|r| !r.is_empty())
+                            }));
+                        };
+                    return SLICE_RECTS.with(|cell| {
+                        let mut bufs = cell.borrow_mut();
+                        let (local_damage, local_opaque) = &mut *bufs;
+                        fill_shifted(damage, local_damage);
+                        if local_damage.is_empty() {
+                            return Ok(());
+                        }
+                        fill_shifted(opaque_regions, local_opaque);
+                        let dst_slice = Rectangle::new(dst.loc + slice_local.loc, slice_local.size);
+                        let es = easu.size();
+                        let easu_src =
+                            Rectangle::from_size((f64::from(es.w), f64::from(es.h)).into());
+                        let u_inv =
+                            Uniform::new("u_inv_tex", (1.0 / es.w as f32, 1.0 / es.h as f32));
+                        let u_sharp = Uniform::new("u_sharp", *sharp);
+                        if let Some(round) = &self.round {
+                            let [u0, u1, u2] = shape_uniforms(round, dst_slice);
+                            let uniforms = [u_inv, u_sharp, u0, u1, u2];
+                            frame.render_texture_from_to(
+                                easu,
+                                easu_src,
+                                dst_slice,
+                                local_damage,
+                                local_opaque,
+                                Transform::Normal,
+                                self.inner.alpha(),
+                                Some(&progs.rcas_round),
+                                &uniforms,
+                            )
+                        } else {
+                            let uniforms = [u_inv, u_sharp];
+                            frame.render_texture_from_to(
+                                easu,
+                                easu_src,
+                                dst_slice,
+                                local_damage,
+                                local_opaque,
+                                Transform::Normal,
+                                self.inner.alpha(),
+                                Some(&progs.rcas),
+                                &uniforms,
+                            )
+                        }
+                    });
                 }
             }
             ScaleMode::Mip {

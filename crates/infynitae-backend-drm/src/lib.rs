@@ -996,10 +996,14 @@ pub fn run_console_with(
                     let _ = s.compositor.frame_submitted();
                     s.pending = false;
                     // the refresh's own time (the kernel's), else now
-                    let shown = match meta.as_ref().map(|m| m.time) {
-                        Some(smithay::backend::drm::DrmEventTime::Monotonic(t)) => t,
-                        _ => infynitae_wayland::presentation_clock_now(),
+                    let (shown, hw_clock) = match meta.as_ref().map(|m| m.time) {
+                        Some(smithay::backend::drm::DrmEventTime::Monotonic(t)) => (t, true),
+                        _ => (infynitae_wayland::presentation_clock_now(), false),
                     };
+                    let seq = u64::from(meta.as_ref().map_or(0, |m| m.sequence));
+                    let vrr_on = s.vrr_on;
+                    let async_flip = s.compositor.async_flip();
+                    let scanned_out = s.scanned_out;
                     s.schedule.vblank(shown);
                     s.latency.shown(shown);
                     data.session.frame_refreshed();
@@ -1035,7 +1039,33 @@ pub fn run_console_with(
                     // a window the camera fits to the screen is spared by relief like a fullscreen one
                     let fitted = data.state.fitted_window(id);
                     data.state.core_mut().set_relief_spared(id, fitted);
-                    data.state.frame_tick(id, shown);
+                    use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
+                    let mut kind = Kind::HwCompletion;
+                    if !async_flip {
+                        kind |= Kind::Vsync;
+                    }
+                    if hw_clock {
+                        kind |= Kind::HwClock;
+                    }
+                    let zero_copy = if scanned_out {
+                        data.state
+                            .core()
+                            .fullscreen()
+                            .iter()
+                            .find(|f| f.output == id)
+                            .map(|f| f.element)
+                            .or(fitted)
+                    } else {
+                        None
+                    };
+                    data.state.frame_tick_presented(
+                        id,
+                        shown,
+                        seq,
+                        kind,
+                        vrr_on || async_flip,
+                        zero_copy,
+                    );
                     confirm_lock(data);
                     data.session.request_frame();
                 }

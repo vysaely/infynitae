@@ -771,7 +771,7 @@ pub(super) fn render(data: &mut LoopData, turn: &mut TurnClock) {
     for c in &mut data.capture_copies {
         if !c.watched {
             c.watched = true;
-            watch_copy_sync(&data.loop_handle, &c.sync, &mut data.session);
+            watch_copy_sync(&data.loop_handle, &c.sync, &data.capture_worker);
         }
     }
     // a zoom glide draws on every refresh until it rests

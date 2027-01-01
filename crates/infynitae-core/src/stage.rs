@@ -422,8 +422,8 @@ impl Stage {
             }
             _ => false,
         };
-        r.layout.compute(tree.as_ref());
         if !layout_unchanged {
+            r.layout.compute(tree.as_ref());
             r.extent = tree.as_ref().and_then(|t| r.layout.extent(t));
         }
         r.tree = tree;

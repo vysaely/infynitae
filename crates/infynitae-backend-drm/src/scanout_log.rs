@@ -2,8 +2,9 @@
 //! says so only in `trace!` lines, one for each thing it tried, every frame. While a screen shows
 //! a fullscreen window, each kind of refusal is printed once; the rest of the time nothing is.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use infynitae_wayland::log_line;
 
@@ -15,14 +16,19 @@ use tracing::{Event, Metadata, Subscriber};
 const TARGET: &str = "smithay::backend::drm::compositor";
 
 static WATCHING: AtomicBool = AtomicBool::new(false);
-static SEEN: Mutex<Vec<Identifier>> = Mutex::new(Vec::new());
-/// Trace lines already known not to be refusals: never formatted again (10-30 a frame otherwise).
-static PLAIN: Mutex<Vec<Identifier>> = Mutex::new(Vec::new());
+static WATCH_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Per-thread O(1) callsite caches: `plain` persists across epochs (a callsite's wording is
+    /// fixed), while `seen` resets whenever `WATCH_EPOCH` advances on a new fullscreen window.
+    static LOCAL_CACHE: RefCell<(u64, HashSet<Identifier>, HashSet<Identifier>)> =
+        RefCell::new((0, HashSet::new(), HashSet::new()));
+}
 
 /// Whether the next frames show a fullscreen window; a new fullscreen window reports afresh.
 pub(crate) fn watch(on: bool) {
     if on && !WATCHING.swap(true, Ordering::Relaxed) {
-        SEEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        WATCH_EPOCH.fetch_add(1, Ordering::Relaxed);
     } else if !on {
         WATCHING.store(false, Ordering::Relaxed);
     }
@@ -64,8 +70,19 @@ impl Visit for Message {
 struct Refusals;
 
 impl Subscriber for Refusals {
+    fn register_callsite(
+        &self,
+        metadata: &'static Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        if metadata.target().starts_with(TARGET) {
+            tracing::subscriber::Interest::sometimes()
+        } else {
+            tracing::subscriber::Interest::never()
+        }
+    }
+
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target().starts_with(TARGET)
+        WATCHING.load(Ordering::Relaxed) && metadata.target().starts_with(TARGET)
     }
 
     fn new_span(&self, _: &Attributes<'_>) -> Id {
@@ -81,26 +98,29 @@ impl Subscriber for Refusals {
             return;
         }
         let callsite = event.metadata().callsite();
-        let mut plain = PLAIN.lock().unwrap_or_else(|e| e.into_inner());
-        if plain.contains(&callsite)
-            || SEEN
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(&callsite)
-        {
+        let epoch = WATCH_EPOCH.load(Ordering::Relaxed);
+        let already_known = LOCAL_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.0 != epoch {
+                cache.0 = epoch;
+                cache.2.clear();
+            }
+            cache.1.contains(&callsite) || cache.2.contains(&callsite)
+        });
+        if already_known {
             return;
         }
         let mut message = Message(String::new());
         event.record(&mut message);
         if !is_refusal(&message.0) {
             // a callsite's words are fixed, only its values change: it never becomes a refusal
-            plain.push(callsite);
+            LOCAL_CACHE.with(|cell| {
+                cell.borrow_mut().1.insert(callsite);
+            });
             return;
         }
-        drop(plain);
-        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        if !seen.contains(&callsite) {
-            seen.push(callsite);
+        let newly_seen = LOCAL_CACHE.with(|cell| cell.borrow_mut().2.insert(callsite));
+        if newly_seen {
             log_line!("[infynitae] Not shown directly: {}", message.0);
         }
     }

@@ -471,10 +471,10 @@ fn readback_sync(renderer: &mut GlesRenderer) -> SyncPoint {
 pub(super) fn watch_copy_sync(
     loop_handle: &smithay::reexports::calloop::LoopHandle<'static, LoopData>,
     sync: &SyncPoint,
-    session: &mut Session,
+    worker: &CopyWorker,
 ) {
     if sync.is_reached() {
-        session.request_frame();
+        worker.wake();
         return;
     }
     if let Some(fd) = sync.export() {
@@ -546,6 +546,7 @@ pub(super) struct CopyWorker {
     jobs: Option<std::sync::mpsc::Sender<(u64, CopyJob)>>,
     done: std::sync::mpsc::Receiver<(u64, Vec<bool>)>,
     thread: Option<std::thread::JoinHandle<()>>,
+    wake: smithay::reexports::calloop::ping::Ping,
     next: u64,
     in_flight: usize,
     /// Jobs done, each with whether each buffer was filled, not yet taken by `finished`.
@@ -557,6 +558,7 @@ impl CopyWorker {
     pub(super) fn new(wake: smithay::reexports::calloop::ping::Ping) -> std::io::Result<Self> {
         let (jobs, todo) = std::sync::mpsc::channel::<(u64, CopyJob)>();
         let (report, done) = std::sync::mpsc::channel();
+        let thread_wake = wake.clone();
         let thread = std::thread::Builder::new()
             .name("capture copy".into())
             .spawn(move || {
@@ -564,17 +566,23 @@ impl CopyWorker {
                     if report.send((id, job())).is_err() {
                         return;
                     }
-                    wake.ping();
+                    thread_wake.ping();
                 }
             })?;
         Ok(Self {
             jobs: Some(jobs),
             done,
             thread: Some(thread),
+            wake,
             next: 0,
             in_flight: 0,
             finished: Vec::new(),
         })
+    }
+
+    /// Wakes the event loop immediately without disturbing `FrameTimer::rests_until`.
+    pub(super) fn wake(&self) {
+        self.wake.ping();
     }
 
     /// The job's id, or `None` when the thread is gone (it panicked).
