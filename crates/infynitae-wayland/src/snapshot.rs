@@ -106,9 +106,17 @@ fn popup_created(surface: &WlSurface) -> u64 {
 /// The trees of `root`'s popups, newest first, each with its position relative to `root`'s
 /// window-geometry origin.
 fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
-    let push_popup = |popup: smithay::desktop::PopupKind,
-                      position: smithay::utils::Point<i32, smithay::utils::Logical>,
-                      raw: &mut Vec<Raw>| {
+    let mut iter = PopupManager::popups_for_surface(root).peekable();
+    if iter.peek().is_none() {
+        return;
+    }
+    let mut popups: Vec<_> = iter
+        .map(|(popup, position)| (popup_created(popup.wl_surface()), popup, position))
+        .collect();
+    if popups.len() > 1 {
+        popups.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
+    }
+    for (_, popup, position) in popups {
         let geometry_loc = popup.geometry().loc;
         tree(
             popup.wl_surface(),
@@ -118,32 +126,6 @@ fn popup_trees(root: &WlSurface, raw: &mut Vec<Raw>) {
             )),
             raw,
         );
-    };
-    let mut iter = PopupManager::popups_for_surface(root);
-    let Some((first_popup, first_pos)) = iter.next() else {
-        return;
-    };
-    let Some((second_popup, second_pos)) = iter.next() else {
-        push_popup(first_popup, first_pos, raw);
-        return;
-    };
-    let mut popups = vec![
-        (
-            popup_created(first_popup.wl_surface()),
-            first_popup,
-            first_pos,
-        ),
-        (
-            popup_created(second_popup.wl_surface()),
-            second_popup,
-            second_pos,
-        ),
-    ];
-    popups
-        .extend(iter.map(|(popup, position)| (popup_created(popup.wl_surface()), popup, position)));
-    popups.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
-    for (_, popup, position) in popups {
-        push_popup(popup, position, raw);
     }
 }
 
