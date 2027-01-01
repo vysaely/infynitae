@@ -1,6 +1,6 @@
 # Evidence
 
-The catalogue of evidence the design rests on (`EV-*`, `EB-*`, `EC-*`, `ED-*`, `ER-*`, `ER2-*`, `EE-*`): what was measured or shown, by what, and how far it reaches. The Phase A evidence report itself is in [../archive/FOUNDATION_EVIDENCE_HISTORY.md](../archive/FOUNDATION_EVIDENCE_HISTORY.md).
+The catalogue of evidence the design rests on (`EV-*`, `EB-*`, `EC-*`, `ED-*`, `ER-*`, `ER2-*`, `EE-*`): what was measured or shown, by what, and how far it reaches. Historical Phase A evidence reports live in git history.
 
 ## Evidence catalogue
 

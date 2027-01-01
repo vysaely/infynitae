@@ -7,7 +7,7 @@ Each entry gives its wording, who owns it, what a violation means, the evidence,
 that verify it, the formulas it uses and the ADRs that explain it. Where the wording writes
 `[F-…]`, the full formula is in [FOUNDATION_ARCHITECTURE.md](FOUNDATION_ARCHITECTURE.md) §F.
 `Origin` and `Trigger` say where an invariant came from (the layers are in
-[../archive/FOUNDATION_ARCHITECTURE_HISTORY.md](../archive/FOUNDATION_ARCHITECTURE_HISTORY.md)).
+git history).
 
 <!-- living:INV -->
 

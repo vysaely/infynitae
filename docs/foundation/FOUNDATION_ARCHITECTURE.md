@@ -10,7 +10,7 @@ keep are by ID in the other documents here: invariants (`INV-*`,
 
 How the design was worked out, including the sections code comments cite as `C1`…`C16` and the
 amendment layers `C12.R1`…`C12.F17`, is in
-[../archive/FOUNDATION_ARCHITECTURE_HISTORY.md](../archive/FOUNDATION_ARCHITECTURE_HISTORY.md).
+git history (`docs/archive/FOUNDATION_ARCHITECTURE_HISTORY.md`).
 
 Paths beginning `evidence/` or `audit/`, and sections cited as `FOUNDATION_ARCHITECTURE §C…`, are under `docs/archive/` (the sections in FOUNDATION_ARCHITECTURE_HISTORY.md).
 

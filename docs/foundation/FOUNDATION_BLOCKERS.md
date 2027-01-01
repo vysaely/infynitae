@@ -1,6 +1,6 @@
 # Blockers and Smithay quirks
 
-The register of design findings (`PD-F*`) and their status, and the catalogue of Smithay 0.7 quirks (`W-SM-*`) the adapter works around. The findings as first written, and the Phase B blocker analysis, are in [../archive/FOUNDATION_BLOCKERS_HISTORY.md](../archive/FOUNDATION_BLOCKERS_HISTORY.md).
+The register of design findings (`PD-F*`) and their status, and the catalogue of Smithay 0.7 quirks (`W-SM-*`) the adapter works around. Historical findings and Phase B blocker analysis live in git history.
 
 ### Finding register (canonical PD-F*)
 

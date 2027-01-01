@@ -1,7 +1,6 @@
 # No slop
 
-The owner's rule for everything made in these projects (Infynitae, its edge and apps, Alyae,
-Melodyae, the Aevyternae lab): every pixel, word and line of code is there because it does a job.
+The rule for everything in Infynitae (the compositor, its edge, and its apps): every pixel, word and line of code is there because it does a job.
 Work that looks finished but is padded, generic or invented is worse than less work done plainly,
 because the owner reads it, trusts it and acts on it.
 

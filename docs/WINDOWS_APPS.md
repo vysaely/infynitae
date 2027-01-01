@@ -104,10 +104,8 @@ another launcher (Faugus) had them. A default you choose after that is kept
 
 ## Part 2: our own launcher for Windows apps (design, not built)
 
-Owner, 2026-11-29: "would be nice if we could make our own launcher so all the windows apps
-unified". A window that lists what is installed in the Windows folder and does the per-program
-things part 1 has no place for. Mock-up: [windows-apps.html](mockups/windows-apps.html) (default
-theme colours, every control works on example data).
+A window that lists what is installed in the Windows folder and does the per-program
+things part 1 has no place for.
 
 ### What it shows
 

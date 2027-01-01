@@ -18,7 +18,6 @@
 | `tools/`, `enforcement/` | The checks (below). |
 | `docs/foundation/` | The design specification. |
 | `docs/knowledge/` | Research notes, rejected approaches, pitfalls. |
-| `docs/archive/` | History: past audits and evidence. Not current rules. The early spikes and harnesses (`experiments/`) were removed 2026-12-06; `git show cdfade1:experiments/<path>` reads them. |
 
 ## Build and run
 
