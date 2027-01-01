@@ -159,9 +159,7 @@ pub fn read_hwmon_temp(hwmon_parent: &Path) -> Option<i32> {
     parse_hwmon_temp(&content)
 }
 
-/// Reads power draw in whole watts from `power1_average` (or `power1_input`) under `hwmon_parent`.
-/// Linux hwmon reports power in microwatts.
-pub fn read_hwmon_power_w(hwmon_parent: &Path) -> Option<u32> {
+fn find_and_read_hwmon_power(hwmon_parent: &Path) -> Option<(PathBuf, u32)> {
     let entries = std::fs::read_dir(hwmon_parent).ok()?;
     let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     dirs.sort();
@@ -170,14 +168,26 @@ pub fn read_hwmon_power_w(hwmon_parent: &Path) -> Option<u32> {
             continue;
         }
         for file in ["power1_average", "power1_input"] {
-            if let Ok(raw) = std::fs::read_to_string(dir.join(file)) {
+            let path = dir.join(file);
+            if let Ok(raw) = std::fs::read_to_string(&path) {
                 if let Ok(uw) = raw.trim().parse::<u64>() {
-                    return Some(((uw + 500_000) / 1_000_000) as u32);
+                    return Some((path, ((uw + 500_000) / 1_000_000) as u32));
                 }
             }
         }
     }
     None
+}
+
+/// Finds `power1_average` (or `power1_input`) under `hwmon_parent`.
+pub fn find_hwmon_power_file(hwmon_parent: &Path) -> Option<PathBuf> {
+    find_and_read_hwmon_power(hwmon_parent).map(|(path, _)| path)
+}
+
+/// Reads power draw in whole watts from `power1_average` (or `power1_input`) under `hwmon_parent`.
+/// Linux hwmon reports power in microwatts.
+pub fn read_hwmon_power_w(hwmon_parent: &Path) -> Option<u32> {
+    find_and_read_hwmon_power(hwmon_parent).map(|(_, watts)| watts)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -291,7 +301,22 @@ pub struct GpuNow {
 }
 
 /// Reads [`GpuNow`] from a device folder [`find_drm_card_device`] found.
+/// Caches resolved `hwmon` temp/power sysfs paths per device to avoid directory scans at 1 Hz.
 pub fn read_gpu_now(device: &Path) -> GpuNow {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone)]
+    struct CachedHwmon {
+        temp: Option<PathBuf>,
+        power: Option<PathBuf>,
+        missing_probed_at: Option<Instant>,
+    }
+
+    const MISSING_REPROBE_INTERVAL: Duration = Duration::from_secs(30);
+    static HWMON_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedHwmon>>> = OnceLock::new();
+
     let number = |file: &str| -> Option<u64> {
         std::fs::read_to_string(device.join(file))
             .ok()?
@@ -299,13 +324,77 @@ pub fn read_gpu_now(device: &Path) -> GpuNow {
             .parse()
             .ok()
     };
-    let hwmon = device.join("hwmon");
+
+    let cache = HWMON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let cached = {
+        let map = cache.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(device).cloned()
+    };
+
+    let now = Instant::now();
+    let needs_probe = match &cached {
+        None => true,
+        Some(entry) => {
+            (entry.temp.is_none() || entry.power.is_none())
+                && entry
+                    .missing_probed_at
+                    .map(|t| now.saturating_duration_since(t) >= MISSING_REPROBE_INTERVAL)
+                    .unwrap_or(true)
+        }
+    };
+
+    let (temp_path, power_path) = if needs_probe {
+        let hwmon = device.join("hwmon");
+        let temp = cached
+            .as_ref()
+            .and_then(|e| e.temp.clone())
+            .or_else(|| find_hwmon_temp_file(&hwmon, None));
+        let power = cached
+            .as_ref()
+            .and_then(|e| e.power.clone())
+            .or_else(|| find_hwmon_power_file(&hwmon));
+        let missing_probed_at = if temp.is_none() || power.is_none() {
+            Some(now)
+        } else {
+            None
+        };
+        let entry = CachedHwmon {
+            temp: temp.clone(),
+            power: power.clone(),
+            missing_probed_at,
+        };
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(device.to_path_buf(), entry);
+        (temp, power)
+    } else {
+        let entry = cached.unwrap();
+        (entry.temp, entry.power)
+    };
+
+    let temp_c = temp_path
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| parse_hwmon_temp(&s));
+    let power_w = power_path
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|uw| ((uw + 500_000) / 1_000_000) as u32);
+    if (temp_path.is_some() && temp_c.is_none()) || (power_path.is_some() && power_w.is_none()) {
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(device);
+    }
+
     GpuNow {
         busy_pct: number("gpu_busy_percent").map(|n| n.min(100) as u8),
         vram_used: number("mem_info_vram_used"),
         vram_total: number("mem_info_vram_total"),
-        temp_c: read_hwmon_temp(&hwmon),
-        power_w: read_hwmon_power_w(&hwmon),
+        temp_c,
+        power_w,
     }
 }
 

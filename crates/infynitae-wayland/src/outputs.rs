@@ -762,14 +762,18 @@ pub(crate) fn notify_portal_key(
     pressed: bool,
     mods: infynitae_core::input::bindings::Modifiers,
 ) {
+    use std::os::unix::fs::MetadataExt;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-    // Cache of bound keys: checked in memory, refreshed at most once per second if file exists
+    // Cache of bound keys: checked lock-free when empty, refreshed at most once per second
+    // and only re-read when bound_keys' (mtime, inode, len) changes (portal updates via rename).
     static LAST_CHECK: AtomicU64 = AtomicU64::new(0);
+    static LAST_MTIME: AtomicU64 = AtomicU64::new(0);
+    static LAST_INO: AtomicU64 = AtomicU64::new(0);
+    static LAST_LEN: AtomicU64 = AtomicU64::new(0);
+    static HAS_BOUND: AtomicBool = AtomicBool::new(false);
     static BOUND_KEYS: Mutex<Option<std::collections::HashSet<u32>>> = Mutex::new(None);
-
-    let bound_keys_path = runtime.join("infynitae/bound_keys");
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -779,17 +783,55 @@ pub(crate) fn notify_portal_key(
 
     if now != last {
         LAST_CHECK.store(now, Ordering::Relaxed);
-        if let Ok(content) = std::fs::read_to_string(&bound_keys_path) {
-            let mut set = std::collections::HashSet::new();
-            for line in content.lines() {
-                if let Ok(k) = line.trim().parse::<u32>() {
-                    set.insert(k);
+        let bound_keys_path = runtime.join("infynitae/bound_keys");
+        match std::fs::metadata(&bound_keys_path) {
+            Ok(meta) => {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0);
+                let ino = meta.ino();
+                let len = meta.len();
+                let changed = mtime == 0
+                    || mtime != LAST_MTIME.load(Ordering::Relaxed)
+                    || ino != LAST_INO.load(Ordering::Relaxed)
+                    || len != LAST_LEN.load(Ordering::Relaxed);
+                if changed && let Ok(content) = std::fs::read_to_string(&bound_keys_path) {
+                    let mut set = std::collections::HashSet::new();
+                    for line in content.lines() {
+                        if let Ok(k) = line.trim().parse::<u32>() {
+                            set.insert(k);
+                        }
+                    }
+                    let has_bound = !set.is_empty();
+                    if let Ok(mut lock) = BOUND_KEYS.lock() {
+                        *lock = Some(set);
+                    }
+                    LAST_MTIME.store(mtime, Ordering::Relaxed);
+                    LAST_INO.store(ino, Ordering::Relaxed);
+                    LAST_LEN.store(len, Ordering::Relaxed);
+                    HAS_BOUND.store(has_bound, Ordering::Release);
                 }
             }
-            if let Ok(mut lock) = BOUND_KEYS.lock() {
-                *lock = Some(set);
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let had_bound = HAS_BOUND.swap(false, Ordering::AcqRel);
+                let had_meta = LAST_MTIME.swap(0, Ordering::Relaxed) != 0
+                    || LAST_INO.swap(0, Ordering::Relaxed) != 0;
+                LAST_LEN.store(0, Ordering::Relaxed);
+                if (had_bound || had_meta)
+                    && let Ok(mut lock) = BOUND_KEYS.lock()
+                {
+                    *lock = None;
+                }
             }
+            Err(_) => {}
         }
+    }
+
+    if !HAS_BOUND.load(Ordering::Acquire) {
+        return;
     }
 
     let is_bound = BOUND_KEYS
