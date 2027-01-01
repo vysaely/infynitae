@@ -1079,12 +1079,16 @@ fn prepare_fsr_texture(
     }
 
     let buf_size: Size<i32, BufferCoords> = (slice_local.size.w, slice_local.size.h).into();
-    let mut easu_tex: GlesTexture = match renderer.create_buffer(Fourcc::Abgr8888, buf_size) {
-        Ok(t) => t,
-        Err(e) => {
-            log_line!("[infynitae] FSR offscreen buffer {buf_size:?} failed: {e:?}");
-            return None;
-        }
+    // Reuse a matching-size cached texture across commits to avoid per-frame GL texture churn.
+    let mut easu_tex: GlesTexture = match cache.fsr.remove(elem.id) {
+        Some(old) if old.easu.size() == buf_size => old.easu,
+        _ => match renderer.create_buffer(Fourcc::Abgr8888, buf_size) {
+            Ok(t) => t,
+            Err(e) => {
+                log_line!("[infynitae] FSR offscreen buffer {buf_size:?} failed: {e:?}");
+                return None;
+            }
+        },
     };
     let render_res: Result<(), GlesError> = (|| {
         let mut target = renderer.bind(&mut easu_tex)?;
@@ -1163,25 +1167,37 @@ fn prepare_mip_texture(
 
     let src_key = SrcKey::from_rect(elem.src);
     let epoch = cache.generation;
-    let mut levels = match cache.mips.get_mut(elem.id) {
-        Some(entry) if entry.commit == elem.commit && entry.src == src_key => {
+    let mut recycled: Vec<GlesTexture> = Vec::new();
+    let mut levels = match cache.mips.remove(elem.id) {
+        Some(mut entry) if entry.commit == elem.commit && entry.src == src_key => {
             entry.last_used_gen = epoch;
             if entry.levels.len() >= desired.len() {
-                return Some(entry.levels[desired.len() - 1].clone());
+                let chosen = entry.levels[desired.len() - 1].clone();
+                cache.mips.insert(elem.id.clone(), entry);
+                return Some(chosen);
             }
-            std::mem::take(&mut entry.levels)
+            entry.levels
         }
-        _ => Vec::new(),
+        Some(entry) => {
+            recycled = entry.levels;
+            Vec::new()
+        }
+        None => Vec::new(),
     };
 
     for &next_size in desired.iter().skip(levels.len()) {
-        let mut next_tex: GlesTexture = match renderer.create_buffer(Fourcc::Abgr8888, next_size) {
-            Ok(t) => t,
-            Err(e) => {
-                log_line!("[infynitae] Mip buffer {next_size:?} failed: {e:?}");
-                return levels.last().cloned();
-            }
-        };
+        let mut next_tex: GlesTexture =
+            if let Some(pos) = recycled.iter().position(|t| t.size() == next_size) {
+                recycled.swap_remove(pos)
+            } else {
+                match renderer.create_buffer(Fourcc::Abgr8888, next_size) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        log_line!("[infynitae] Mip buffer {next_size:?} failed: {e:?}");
+                        return levels.last().cloned();
+                    }
+                }
+            };
         let prev_tex = levels.last().unwrap_or(elem.tex);
         let prev_src = match levels.last() {
             Some(prev) => {

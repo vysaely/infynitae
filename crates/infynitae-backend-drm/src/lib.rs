@@ -301,7 +301,7 @@ struct Screen {
     /// What the screen shows now has no window: a locked frame reached its vblank, or the
     /// screen is blank.
     shows_locked: bool,
-    screencopy_texture: Option<GlesTexture>,
+    screencopy_texture: Option<ScreencopyTarget>,
     /// Page flips refused in a row (logged at the first and every 100th).
     flip_failures: u32,
     /// Direct scanout is off for this screen until then: a frame scanning out a client's
@@ -508,11 +508,21 @@ struct LoopData {
     virtual_screen: Option<VirtualScreen>,
 }
 
+/// Persistent offscreen texture + damage tracker for `wl_shm` screencopy so steady-state
+/// captures redraw only damaged rectangles (`age = 1`) instead of full-screen `age = 0` clears.
+pub(crate) struct ScreencopyTarget {
+    texture: GlesTexture,
+    tracker: OutputDamageTracker,
+    size: (i32, i32),
+    scale: f64,
+    transform: smithay::utils::Transform,
+}
+
 /// A screen with no monitor: drawn only for captures (remote desktops, screen sharing), its
 /// frames paced by the session's frame timer.
 struct VirtualScreen {
     id: OutputId,
-    screencopy_texture: Option<GlesTexture>,
+    screencopy_texture: Option<ScreencopyTarget>,
 }
 
 /// The device limit Core is told: assumed, not queried, as in the nested backend (OB-52).
