@@ -589,10 +589,9 @@ pub struct WaylandState {
     /// Whether the backend draws rounded corners (the DRM backend, once its corner shaders
     /// compiled): elsewhere windows stay square and borders keep their plain layout.
     pub corners_drawn: bool,
-    /// This frame's rounded windows and border pieces, by the element drawn (convert.rs fills it
-    /// per screen, the DRM backend draws from it).
-    pub rounding:
-        std::collections::HashMap<smithay::backend::renderer::element::Id, convert::Rounding>,
+    /// This frame's rounded windows and border pieces, sorted by index into the element list
+    /// returned by `convert::output_elements*` (avoids per-frame `HashMap` + `Id::clone`).
+    pub rounding: Vec<(usize, convert::Rounding)>,
     pub border_active: smithay::backend::renderer::Color32F,
     pub border_inactive: smithay::backend::renderer::Color32F,
     pub border_state: std::collections::HashMap<infynitae_core::stage::ElementId, BorderState>,
@@ -984,7 +983,7 @@ impl WaylandState {
             border_inactive: DEFAULT_BORDER_INACTIVE,
             window_corners: 8.0,
             corners_drawn: false,
-            rounding: std::collections::HashMap::new(),
+            rounding: Vec::new(),
             border_state: std::collections::HashMap::new(),
             frame_entries: Vec::new(),
             rendered_elements: Vec::new(),

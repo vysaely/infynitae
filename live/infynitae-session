@@ -189,7 +189,15 @@ while true; do
             fi
             ;;
     esac
-    sh -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$PID_FILE" \
+    # Limit glibc per-thread malloc arenas on the compositor process only (session.sh clears
+    # MALLOC_ARENA_MAX unless the user explicitly set it, so games/browsers/builds stay untouched).
+    if [ -n "${MALLOC_ARENA_MAX:-}" ]; then
+        _INFY_USER_MALLOC_ARENA_MAX=1
+    else
+        _INFY_USER_MALLOC_ARENA_MAX=0
+    fi
+    MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}" _INFY_USER_MALLOC_ARENA_MAX="$_INFY_USER_MALLOC_ARENA_MAX" \
+        sh -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$PID_FILE" \
         "$ACTIVE_BIN" $TTY_MODE $LOCKED_ARG $XWLS --exec "$SESSION_SCRIPT" "$@" >> "$SESSION_LOG" 2>&1
     STATUS=$?
     # every later start is locked (session.sh): a compositor that crashed, or was quit, while

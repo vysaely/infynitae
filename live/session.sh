@@ -13,6 +13,12 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ -x "$INFYNITAE_DIR/live/infynitae-session" ]; 
     echo "[infynitae] session.sh runs inside the compositor; starting infynitae-session instead" >&2
     exec "$INFYNITAE_DIR/live/infynitae-session" "$@"
 fi
+# infynitae-session scopes MALLOC_ARENA_MAX=2 to the compositor; clear it for session children
+# unless the user explicitly configured MALLOC_ARENA_MAX.
+if [ "${_INFY_USER_MALLOC_ARENA_MAX:-}" = "0" ]; then
+    unset MALLOC_ARENA_MAX
+fi
+unset _INFY_USER_MALLOC_ARENA_MAX
 
 # 0. The compositor's own thread runs ahead of apps (nice -10, the most the gamemode group's limit
 # allows without root): if it is starved, every window stutters with it. Only its main thread is
@@ -315,16 +321,32 @@ if [ ! -f "$HOME/.config/user-dirs.dirs" ] && command -v xdg-user-dirs-update >/
 fi
 
 # 6e2. The on-screen keyboard (squeekboard, OSK) opens when a text field is pressed: the
-# compositor asks (launch.sh osk). It runs hidden from the start, as the input method: without
-# one the compositor never hears that a field is active. Its own showing, for every active
-# field, stays off. OSK="off": it starts only when the panel's switch asks for it.
+# compositor asks (launch.sh osk). Under OSK="auto" it starts only when a direct touch display
+# (INPUT_PROP_DIRECT = bit 1) is present, saving ~25-40 MiB RAM on non-touch desktops.
+# OSK="on"/"always" starts it unconditionally; OSK="off" starts it only on panel toggle.
 if command -v squeekboard >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled false 2>/dev/null || true
     pkill -x squeekboard 2>/dev/null || true
+    _start_osk=0
     case "${OSK:-auto}" in
-        off|false|no|never) ;;
-        *) infy_run_unpriv squeekboard >/dev/null 2>&1 ;;
+        off|false|no|never) _start_osk=0 ;;
+        on|true|yes|always) _start_osk=1 ;;
+        *)
+            for _prop_file in /sys/class/input/event*/device/properties; do
+                [ -r "$_prop_file" ] || continue
+                IFS= read -r _prop < "$_prop_file" 2>/dev/null || continue
+                _last=""
+                for _w in $_prop; do _last="$_w"; done
+                # Bit 1 (0x2, INPUT_PROP_DIRECT) is set iff the last hex digit is in 2367abefABEF.
+                case "$_last" in
+                    *[2367abefABEF]) _start_osk=1; break ;;
+                esac
+            done
+            ;;
     esac
+    if [ "$_start_osk" -eq 1 ]; then
+        infy_run_unpriv squeekboard >/dev/null 2>&1
+    fi
 fi
 
 # 6e3. The battery's charge limit (BATTERY_LIMIT: a percentage, or off), where it is supported
