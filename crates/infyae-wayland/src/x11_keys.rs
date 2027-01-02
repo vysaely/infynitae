@@ -88,6 +88,31 @@ impl WaylandState {
     pub(crate) fn note_x11_client(&mut self, client: &Client) {
         if self.x11_keys.client.as_ref() != Some(client) {
             self.x11_keys.client = Some(client.clone());
+            self.x11_keys.pressed.clear();
+        }
+    }
+
+    /// Releases any X11-forwarded keys still tracked as pressed (e.g. when the session locks)
+    /// so push-to-talk keys do not stay stuck held while the lock screen swallows releases.
+    pub(crate) fn release_x11_keys(&mut self) {
+        let Some(client) = self.x11_keys.client.clone() else {
+            self.x11_keys.pressed.clear();
+            return;
+        };
+        let keys: Vec<u32> = self.x11_keys.pressed.drain().collect();
+        if keys.is_empty() {
+            return;
+        }
+        let kb = self.keyboard_handle();
+        let time = self
+            .current_time
+            .unwrap_or_else(crate::presentation_clock_now)
+            .as_millis() as u32;
+        for key in keys {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            for keyboard in kb.client_keyboards(&client) {
+                keyboard.key(serial.into(), time, key, KeyState::Released);
+            }
         }
     }
 
@@ -192,7 +217,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_INPUT_LIFECYCLE: start_locked and lock_key swallow release of x11-forwarded key"]
     fn lock_swallows_release_of_x11_forwarded_key() {
         let (display, mut state) = dummy_wayland_state();
         let (server_end, _client_end) = std::os::unix::net::UnixStream::pair().expect("socketpair");
@@ -222,7 +246,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "AUDIT_INPUT_LIFECYCLE: note_x11_client keeps stale pressed set across satellite replacement"]
     fn note_x11_client_clears_pressed_keys_on_satellite_replacement() {
         let (display, mut state) = dummy_wayland_state();
         let (s1, _c1) = std::os::unix::net::UnixStream::pair().expect("socketpair 1");

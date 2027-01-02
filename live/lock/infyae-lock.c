@@ -99,6 +99,7 @@ typedef struct {
     _Atomic AuthState auth_state;
     pthread_t pam_thread;
     _Atomic bool pam_thread_active;
+    _Atomic bool pam_helper_lost;
     int pam_helper_fd;
     pid_t pam_helper_pid;
 
@@ -546,13 +547,18 @@ static void *pam_worker_thread(void *arg) {
             !poll_readable_ms(app->pam_helper_fd, PAM_TIMEOUT_MS + 3000) ||
             !read_all_fd(app->pam_helper_fd, &resp, sizeof(resp))) {
             stop_pam_helper(app);
+            app->pam_helper_lost = true;
             resp.rc = PAM_AUTH_ERR;
             resp.timed_out = 1;
             snprintf(resp.detail, sizeof(resp.detail), "PAM helper did not respond");
         }
     } else {
-        run_pam_check(data->username, data->password, &resp);
+        /* Never run PAM in-process once Wayland/Pango threads exist (fork() deadlock risk). */
         explicit_bzero(data->password, sizeof(data->password));
+        app->pam_helper_lost = true;
+        resp.rc = PAM_AUTH_ERR;
+        resp.timed_out = 1;
+        snprintf(resp.detail, sizeof(resp.detail), "PAM helper unavailable");
     }
 
     if (resp.rc == PAM_SUCCESS) {
@@ -1737,6 +1743,7 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabil
     } else if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && app->keyboard) {
         wl_keyboard_destroy(app->keyboard);
         app->keyboard = NULL;
+        app->repeat_active = false;
     }
     if ((capabilities & WL_SEAT_CAPABILITY_TOUCH) && !app->touch) {
         app->touch = wl_seat_get_touch(seat);
@@ -1744,6 +1751,11 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabil
     } else if (!(capabilities & WL_SEAT_CAPABILITY_TOUCH) && app->touch) {
         wl_touch_destroy(app->touch);
         app->touch = NULL;
+        if (app->osk_pressed >= 0) {
+            app->osk_pressed = -1;
+            app->osk_pressed_output = NULL;
+            damage_all_outputs(app);
+        }
     }
 }
 
@@ -2040,7 +2052,13 @@ int main(int argc, char **argv) {
     if (render_out) return render_to_png(&app, render_size, render_out);
 
     /* Fork the single-threaded PAM helper before Wayland, Cairo, Pango, or any threads start. */
-    if (!app.greeter_mode) start_pam_helper(&app);
+    if (!app.greeter_mode) {
+        start_pam_helper(&app);
+        if (app.pam_helper_fd < 0) {
+            fprintf(stderr, "[infyae-lock] Error: Failed to start PAM helper\n");
+            return 1;
+        }
+    }
 
     app.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (!app.xkb_ctx) {
@@ -2172,6 +2190,10 @@ int main(int argc, char **argv) {
         }
         if (app.lock_refused) {
             fprintf(stderr, "[infyae-lock] Error: the compositor ended the lock\n");
+            return 1;
+        }
+        if (!app.greeter_mode && app.pam_helper_lost && !app.pam_thread_active) {
+            fprintf(stderr, "[infyae-lock] Error: PAM helper stopped; exiting for relaunch\n");
             return 1;
         }
 

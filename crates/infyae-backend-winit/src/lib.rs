@@ -392,7 +392,7 @@ pub fn run_nested_with(
             let (fx, changed) = ext.service(data.state.core_mut());
             data.session.set_extension_wake(ext.wake_at());
             if ext.take_lock_request() {
-                data.state.lock_now();
+                log_line!("[infyae] Session lock is not supported on the winit backend; ignoring");
             }
             for ask in ext.take_desk_asks() {
                 data.state.desk_ask(ask);

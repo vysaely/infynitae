@@ -948,7 +948,7 @@ pub fn run_console_with(
                     core_touch(data, PhysicalEvent::TouchCancel);
                     data.state.cancel_touches();
                 }
-                data.taken.clear();
+                input::release_all_held(data);
                 data.libinput.suspend();
                 data.drm.pause();
                 data.active = false;

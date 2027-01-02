@@ -420,6 +420,45 @@ fn track_held(data: &mut LoopData, event: &InputEvent<LibinputInputBackend>) {
     }
 }
 
+/// Session paused (VT switched away): release every key and button currently held on any
+/// device so nothing stays stuck pressed when the user releases keys on another VT and returns.
+pub(super) fn release_all_held(data: &mut LoopData) {
+    let all = std::mem::take(&mut data.held_by_device);
+    let now_us = infyae_wayland::presentation_clock_now().as_micros() as u64;
+    let mut seen: Vec<(u32, bool)> = Vec::with_capacity(all.len());
+    for (_, code, is_key) in all {
+        if seen.contains(&(code, is_key)) {
+            continue;
+        }
+        seen.push((code, is_key));
+        if is_key {
+            if let Some(i) = data.taken.iter().position(|&k| k == code) {
+                data.taken.swap_remove(i);
+            } else if !data.state.lock_key(code, false, now_us) {
+                core_key(data, code, false, now_us);
+            }
+        } else {
+            data.buttons_down.retain(|b| *b != code);
+            if data.state.is_locked() {
+                continue;
+            }
+            data.last_abs_pointer = None;
+            let phys = PhysicalEvent::PointerButton {
+                button: code,
+                pressed: false,
+                modifiers: data.state.seat_modifiers(),
+                time_us: now_us,
+            };
+            let port = &mut data.input_port;
+            let _ = data
+                .state
+                .with_effects(|core, fx| core.physical_input(port, phys, fx));
+        }
+    }
+    data.taken.clear();
+    data.state.cancel_tablet();
+}
+
 /// A device went away: what it still held down is released, unless another device holds the
 /// same button or key.
 fn release_held_by(data: &mut LoopData, sysname: &str) {
