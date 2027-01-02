@@ -23,7 +23,7 @@
 4. **Follow-ups (not INC-7 obligations):** W-SM-18 at the next Smithay pin (remove `ensure_configured` calls, require code 3); W-SM-19 guard as an INC-14 entry condition; INC-8 frame callbacks for presentation-hidden windows (audit A-7); the allocation-free presentation snapshot (needed only with INC-6's OB-42 ratchet); A-10 (three per-element fullscreen side tables); A-5 far-future residual and libinput clock check at INC-13; possible INC-11 policy to clear focus when a presentation hides the focused window.
 
 5. **Reconciliation 2026-10-14 (main `f323c2d`):** **INC-7 RATIFIED** (`39ad614`; CHECKPOINT `f323c2d`). OB-1, OB-18, OB-32 CLOSED; OB-22 T1 part met, stays OPEN (T3/T5, release blocker); OB-13, OB-42, OB-44, OB-52 OPEN. INC-6 not ratified; INC-8 and INC-14 not begun.
-6. **Accepted residuals R-01…R-15** (tracked follow-up work, not resolved defects; register `~/Infynitae-INC7-EXIT-PREPARATION-2026-10-14/INC7_RESIDUAL_AND_FOLLOW_UP_REGISTER.md`), by owner of the follow-up:
+6. **Accepted residuals R-01…R-15** (tracked follow-up work, not resolved defects; register `~/Infyae-INC7-EXIT-PREPARATION-2026-10-14/INC7_RESIDUAL_AND_FOLLOW_UP_REGISTER.md`), by owner of the follow-up:
    | Residual | Owner |
    | :--- | :--- |
    | R-01 retained focus on a hidden window (owner policy); R-13 single-output stickiness | Policy; a possible INC-11 change needs INV-INPUT-8 amended |
@@ -49,7 +49,7 @@
 - INC-6 remains unexited; the INC-6×INC-7 scale glue exists only on the combined/experimental lines.
 
 ## Reproduction Instructions
-See the exit preparation package: `~/Infynitae-INC7-EXIT-PREPARATION-2026-10-14/` (approval package, dependency graph, gate results, obligations evidence, register, checklist).
+See the exit preparation package: `~/Infyae-INC7-EXIT-PREPARATION-2026-10-14/` (approval package, dependency graph, gate results, obligations evidence, register, checklist).
 
 ## Links & Citations
 - [KNOW-DEC-005: INC-7 Integration Provenance](../decisions/KNOW-DEC-005-inc7-integration-provenance.md)

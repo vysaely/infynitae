@@ -104,12 +104,12 @@ pub const TABLE: &[Setting] = &[
     used(
         "SCREEN_LOCKER",
         "Lock screen command",
-        "Super+Shift+L; auto: infynitae-lock",
+        "Super+Shift+L; auto: infyae-lock",
     ),
     used(
         "UPDATE_SIGNING_KEY",
         "Update signing key",
-        "infynitae-update takes only versions signed by it",
+        "infyae-update takes only versions signed by it",
     ),
     Setting {
         also: &["history", "monitor", "sampler", "background", "argus"],
@@ -148,7 +148,7 @@ pub const TABLE: &[Setting] = &[
         ..row(
             "MONITOR_LOG_SYSTEM",
             "Save system stats to log",
-            "Append CPU, memory, GPU and temperatures to ~/.local/state/infynitae/monitor.log",
+            "Append CPU, memory, GPU and temperatures to ~/.local/state/infyae/monitor.log",
             ON_OFF,
         )
     },

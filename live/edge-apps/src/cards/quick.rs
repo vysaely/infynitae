@@ -115,7 +115,7 @@ pub fn parse_osk(out: &str) -> Option<bool> {
     }
 }
 
-const RT: &str = "${XDG_RUNTIME_DIR:-/tmp}/infynitae";
+const RT: &str = "${XDG_RUNTIME_DIR:-/tmp}/infyae";
 
 pub(crate) fn has_program(path_env: &str, name: &str) -> bool {
     std::env::split_paths(path_env).any(|dir| {
@@ -152,7 +152,7 @@ pub fn fetch_quick_with(
     proc_dir: &Path,
     mut run: impl FnMut(&[&str]) -> String,
 ) -> QuickData {
-    let dir = rt.join("infynitae");
+    let dir = rt.join("infyae");
     let dnd = if dir.join("do-not-disturb").exists() {
         true
     } else if has_program(path_env, "makoctl") {
@@ -164,9 +164,9 @@ pub fn fetch_quick_with(
     let kb = std::fs::read_to_string(dir.join("keyboard-layout")).unwrap_or_default();
     let (layout, layouts) = parse_keyboard(&kb);
     let osk = has_program(path_env, "squeekboard").then(|| dir.join("osk-visible").exists());
-    let replay = has_program(path_env, "infynitae-recorder").then(|| {
-        pid_alive(rt, proc_dir, "infynitae-recorder-supervisor.pid")
-            || pid_alive(rt, proc_dir, "infynitae-replay.pid")
+    let replay = has_program(path_env, "infyae-recorder").then(|| {
+        pid_alive(rt, proc_dir, "infyae-recorder-supervisor.pid")
+            || pid_alive(rt, proc_dir, "infyae-replay.pid")
     });
     QuickData {
         dnd,
@@ -226,15 +226,15 @@ pub fn dnd_command(on: bool) -> String {
 
 pub fn replay_command(on: bool) -> String {
     format!(
-        "sh \"${{INFYNITAE_DIR:-$HOME/infynitae}}/live/settings.sh\" set ENABLE_REPLAY_BUFFER {} >/dev/null 2>&1; sh \"${{INFYNITAE_DIR:-$HOME/infynitae}}/live/infynitae-reload\" recorder >/dev/null 2>&1",
+        "sh \"${{INFYAE_DIR:-$HOME/infyae}}/live/settings.sh\" set ENABLE_REPLAY_BUFFER {} >/dev/null 2>&1; sh \"${{INFYAE_DIR:-$HOME/infyae}}/live/infyae-reload\" recorder >/dev/null 2>&1",
         if on { "true" } else { "false" }
     )
 }
 
 pub const SAVE_CLIP_COMMAND: &str =
-    "sh \"${INFYNITAE_DIR:-$HOME/infynitae}/live/launch.sh\" save-replay >/dev/null 2>&1";
+    "sh \"${INFYAE_DIR:-$HOME/infyae}/live/launch.sh\" save-replay >/dev/null 2>&1";
 pub const CLIPS_COMMAND: &str =
-    "[ -r \"${INFYNITAE_DIR:-$HOME/infynitae}/live/config.sh\" ] && . \"${INFYNITAE_DIR:-$HOME/infynitae}/live/config.sh\"; d=\"${CLIPS_DIR:-$HOME/Videos/Clips}\"; mkdir -p \"$d\"; xdg-open \"$d\" >/dev/null 2>&1";
+    "[ -r \"${INFYAE_DIR:-$HOME/infyae}/live/config.sh\" ] && . \"${INFYAE_DIR:-$HOME/infyae}/live/config.sh\"; d=\"${CLIPS_DIR:-$HOME/Videos/Clips}\"; mkdir -p \"$d\"; xdg-open \"$d\" >/dev/null 2>&1";
 
 pub struct QuickCard {
     /// the switches asked for, in order
@@ -429,16 +429,16 @@ impl Card for QuickCard {
             Switch::Night => {
                 d.night = !d.night;
                 format!(
-                    "infynitae msg night-light {} >/dev/null 2>&1",
+                    "infyae msg night-light {} >/dev/null 2>&1",
                     if d.night { "on" } else { "off" }
                 )
             }
-            Switch::Keyboard => "infynitae msg keyboard-layout >/dev/null 2>&1".into(),
+            Switch::Keyboard => "infyae msg keyboard-layout >/dev/null 2>&1".into(),
             Switch::Osk => {
                 let on = d.osk != Some(true);
                 d.osk = Some(on);
                 format!(
-                    "infynitae msg osk {} >/dev/null 2>&1",
+                    "infyae msg osk {} >/dev/null 2>&1",
                     if on { "on" } else { "off" }
                 )
             }
@@ -526,10 +526,8 @@ mod tests {
 
     #[test]
     fn the_replay_switch_needs_the_recorder() {
-        let base = std::env::temp_dir().join(format!(
-            "infynitae-quick-replay-test-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("infyae-quick-replay-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let bin = base.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -538,7 +536,7 @@ mod tests {
         // the recorder is an extra (docs/DEFAULT_BUILD.md): not installed, no switch
         c.apply("quick", &fetch() as &dyn Any);
         assert_eq!(c.shown(), vec![Switch::Dnd]);
-        let recorder = bin.join("infynitae-recorder");
+        let recorder = bin.join("infyae-recorder");
         std::fs::write(&recorder, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o755)).unwrap();
         c.apply("quick", &fetch() as &dyn Any);
@@ -564,7 +562,7 @@ mod tests {
         assert_eq!(
             out,
             vec![Action::Run(
-                "infynitae msg night-light off >/dev/null 2>&1".into()
+                "infyae msg night-light off >/dev/null 2>&1".into()
             )]
         );
         out.clear();
@@ -572,7 +570,7 @@ mod tests {
         assert_eq!(
             out,
             vec![Action::Run(
-                "infynitae msg keyboard-layout >/dev/null 2>&1".into()
+                "infyae msg keyboard-layout >/dev/null 2>&1".into()
             )]
         );
         out.clear();
@@ -619,11 +617,10 @@ mod tests {
 
     #[test]
     fn quick_source_reads_files_in_rust_without_spawning_shell() {
-        let base =
-            std::env::temp_dir().join(format!("infynitae-quick-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("infyae-quick-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let rt = base.join("rt");
-        let infy = rt.join("infynitae");
+        let infy = rt.join("infyae");
         let bin = base.join("bin");
         let proc_dir = base.join("proc");
         std::fs::create_dir_all(&infy).unwrap();
@@ -634,7 +631,7 @@ mod tests {
         std::fs::write(infy.join("night-light"), "").unwrap();
         std::fs::write(infy.join("keyboard-layout"), "de\tGerman\t2\n").unwrap();
         std::fs::write(infy.join("osk-visible"), "").unwrap();
-        std::fs::write(rt.join("infynitae-replay.pid"), "4242\n").unwrap();
+        std::fs::write(rt.join("infyae-replay.pid"), "4242\n").unwrap();
 
         let squeek = bin.join("squeekboard");
         std::fs::write(&squeek, "#!/bin/sh\n").unwrap();
@@ -644,7 +641,7 @@ mod tests {
             perms.set_mode(0o755);
             std::fs::set_permissions(&squeek, perms).unwrap();
         }
-        let recorder = bin.join("infynitae-recorder");
+        let recorder = bin.join("infyae-recorder");
         std::fs::write(&recorder, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o755)).unwrap();
 

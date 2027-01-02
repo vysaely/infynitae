@@ -27,7 +27,7 @@ pub const FOUND: &[FoundSetting] = &[
         says: "",
         categories: &["FileManager"],
         auto_order: &[
-            "infynitae-files",
+            "infyae-files",
             "yazi",
             "lf",
             "thunar",
@@ -54,7 +54,7 @@ pub const FOUND: &[FoundSetting] = &[
         says: "",
         categories: &["System", "Monitor"],
         auto_order: &[
-            "infynitae-tasks",
+            "infyae-tasks",
             "missioncenter",
             "gnome-system-monitor",
             "plasma-systemmonitor",

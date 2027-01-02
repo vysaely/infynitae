@@ -1,16 +1,16 @@
 //! One window: started again, it focuses the open one through the compositor's shell socket
-//! (`$XDG_RUNTIME_DIR/infynitae/shell.sock`, the one `infynitae msg` talks to) and exits. With
+//! (`$XDG_RUNTIME_DIR/infyae/shell.sock`, the one `infyae msg` talks to) and exits. With
 //! `--page` it first tells the open window which page to show, over a socket of its own.
 
-use infynitae_settings::pages::Page;
+use infyae_settings::pages::Page;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const APP_ID: &str = "infynitae-tasks";
-pub const SETTINGS_APP_ID: &str = "infynitae-settings";
+pub const APP_ID: &str = "infyae-tasks";
+pub const SETTINGS_APP_ID: &str = "infyae-settings";
 
 /// Which standalone window is open: System Monitor (`Tasks`) or `Settings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,15 +59,15 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub fn shell_socket() -> Option<PathBuf> {
     let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
-    Some(PathBuf::from(run).join("infynitae/shell.sock"))
+    Some(PathBuf::from(run).join("infyae/shell.sock"))
 }
 
 /// Where an open window of `mode` takes the page a later `--page` asks for.
 pub fn page_socket_for(mode: WindowMode) -> Option<PathBuf> {
     let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
     let name = match mode {
-        WindowMode::Tasks => "infynitae/tasks-page.sock",
-        WindowMode::Settings => "infynitae/settings-page.sock",
+        WindowMode::Tasks => "infyae/tasks-page.sock",
+        WindowMode::Settings => "infyae/settings-page.sock",
     };
     Some(PathBuf::from(run).join(name))
 }
@@ -188,7 +188,7 @@ mod tests {
             r#"{"ok":true,"snapshot":{"outputs":[{"id":2}],"elements":[
                 {"id":[10,3],"app_id":"kitty","title":"~"},
                 {"id":[10,5],"app_id":null,"title":""},
-                {"id":[10,7],"app_id":"infynitae-tasks","title":"Tasks"}]}}"#,
+                {"id":[10,7],"app_id":"infyae-tasks","title":"Tasks"}]}}"#,
         )
         .unwrap();
         assert_eq!(find_window(&reply), Some(json!([10, 7])));
@@ -199,7 +199,7 @@ mod tests {
     /// A stand-in for the compositor's socket: answers the snapshot, then records the focus.
     #[test]
     fn asks_the_compositor_to_focus_the_open_window() {
-        let dir = std::env::temp_dir().join(format!("infynitae_tasks_sock_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("infyae_tasks_sock_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shell.sock");
@@ -207,7 +207,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             let mut asked = Vec::new();
             for reply in [
-                r#"{"id":1,"ok":true,"snapshot":{"elements":[{"id":[4,9],"app_id":"infynitae-tasks"}]}}"#,
+                r#"{"id":1,"ok":true,"snapshot":{"elements":[{"id":[4,9],"app_id":"infyae-tasks"}]}}"#,
                 r#"{"id":2,"ok":true}"#,
             ] {
                 let (mut s, _) = listener.accept().unwrap();
@@ -229,9 +229,9 @@ mod tests {
 
     #[test]
     fn a_later_start_hands_its_page_to_the_open_window() {
-        let dir = std::env::temp_dir().join(format!("infynitae_tasks_page_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("infyae_tasks_page_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("infynitae/tasks-page.sock");
+        let path = dir.join("infyae/tasks-page.sock");
         assert!(!send_page(&path, Page::Windows));
         // a window that ended left its socket file behind. A datagram socket stands in for it: a
         // closed listener's copy can live on for a moment in a child another test is starting

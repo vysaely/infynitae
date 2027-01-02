@@ -19,10 +19,10 @@ pub enum Command {
 
 pub fn help_text() -> &'static str {
     "Usage:
-  infynitae-shot screen FILE
-  infynitae-shot region [--live] FILE
-  infynitae-shot window [--live] FILE
-  infynitae-shot --help
+  infyae-shot screen FILE
+  infyae-shot region [--live] FILE
+  infyae-shot window [--live] FILE
+  infyae-shot --help
 
 Modes:
   screen   Capture the output under the pointer (or the first output) to FILE

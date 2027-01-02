@@ -1,4 +1,4 @@
-//! Notifications, Infynitae's own: the history the edge's notification server keeps (`cx.notes`,
+//! Notifications, Infyae's own: the history the edge's notification server keeps (`cx.notes`,
 //! newest first; `crate::notify`). One app's notifications in a row stack under one name with
 //! their count; a click opens one (its default action) and it goes, its x (on hover) dismisses it,
 //! "Clear all" dismisses every one. With none the card is not shown. Ported from

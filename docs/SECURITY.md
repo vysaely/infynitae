@@ -1,6 +1,6 @@
 # Security: who may do what
 
-How Infynitae decides what an app may do beyond drawing its own windows. The decisions behind
+How Infyae decides what an app may do beyond drawing its own windows. The decisions behind
 it are in [DECISIONS.md](DECISIONS.md) ("Security and trust", 2026-10-31).
 
 ## Two kinds of app
@@ -9,16 +9,16 @@ it are in [DECISIONS.md](DECISIONS.md) ("Security and trust", 2026-10-31).
   connect through a listener their sandbox asked the compositor for. That connection carries
   the sandbox's name and the app's id, which the app inside cannot change. The sandbox is the
   boundary that matters: a sandboxed app is denied every power below unless you list its app id.
-- **Desktop (native) apps** connect to the ordinary Wayland socket. Infynitae knows one by its
+- **Desktop (native) apps** connect to the ordinary Wayland socket. Infyae knows one by its
   real program file: the file its process runs (device and inode), never a name the program
   reports or a file name it could copy. A native app already runs with your rights (it can read
   your files and run commands), so for native apps the lists are a guard against mistakes and
   surprises more than against attacks. For the same reason, a native app can bind
   `security-context-v1` and claim any sandbox app id: removing `native` from a list does not
   isolate against a hostile native program.
-- **Infynitae's own helpers** (the edge, the lock screen, the wallpaper, the portal, the
+- **Infyae's own helpers** (the edge, the lock screen, the wallpaper, the portal, the
   recorder, the screenshot tool, the polkit agent, as installed in `~/.local/bin`) always have what
-  they need. So a native program can still take a screenshot by running `infynitae-shot`, even
+  they need. So a native program can still take a screenshot by running `infyae-shot`, even
   when `native` is not in `ALLOW_CAPTURE`.
 - The files are looked up when the session starts and when the config changes. An update writes
   a helper (or a listed program) anew, as another file; when such a program is refused, its
@@ -39,7 +39,7 @@ protocols at all: for that app they do not exist, and asking for one ends its co
 | `ALLOW_WINDOWS` | Listing every window, and focusing or closing any | every native app |
 | `ALLOW_DISPLAY` | Screen colours (night light), modes and power | every native app |
 | `ALLOW_LAYERS` | Panels, overlays and notifications above or below every window | every native app |
-| `ALLOW_LOCK` | Locking the session | only Infynitae's lock and the `SCREEN_LOCKER` command |
+| `ALLOW_LOCK` | Locking the session | only Infyae's lock and the `SCREEN_LOCKER` command |
 
 A list holds words separated by spaces:
 
@@ -67,21 +67,21 @@ the clipboard while it has the keyboard focus, and drag and drop.
 ## Screen sharing and remote desktop: you are asked
 
 An app that shares the screen through the portal (a video call's Share button) or wants the
-keyboard and mouse (a remote desktop) goes through Infynitae's portal, which asks you first:
+keyboard and mouse (a remote desktop) goes through Infyae's portal, which asks you first:
 this time, always, or deny.
 
 - "Always" is remembered per app id, the id the sandbox gives the app, in
-  `~/.local/state/infynitae/screenshare-allowed` and `remote-desktop-allowed` (one id per line).
+  `~/.local/state/infyae/screenshare-allowed` and `remote-desktop-allowed` (one id per line).
   To forget a choice, delete that app's line (or the file); the app is asked again next time.
 - An app outside a sandbox reaches the portal without an id, so it cannot be told apart from
   any other such app: it is asked every time, never remembered.
-- Only xdg-desktop-portal may call Infynitae's portal, so the app id it passes is the one the
+- Only xdg-desktop-portal may call Infyae's portal, so the app id it passes is the one the
   portal checked; another program calling it directly is refused.
 - `SCREENSHARE_ASK="app"` (the default) asks once per app, then shares the first screen at once or lets you pick a window; `"true"` asks and always lets you pick the screen or window; `"false"` shares without asking.
 - While anything captures the screen, the edge's background apps module says "Screen capture" and
   which app (`CAPTURE_INDICATOR="edge"`, the default since 2026-11-12, the owner's choice), or a red dot
   shows in the corner of every screen (`"dot"`). The edge's line is seen only when a panel with that
-  module is open. Only the replay buffer Infynitae itself started is left out; it is known by a private
+  module is open. Only the replay buffer Infyae itself started is left out; it is known by a private
   socket the compositor gives it, never by a program name.
 
 ## Hidden from captures
@@ -93,7 +93,7 @@ sharing and remote desktop. A capture shows what is behind it.
 Its app's notifications too (2026-11-28). The edge matches each notification's app name,
 desktop-entry hint and sending program (the bus tells the edge the sender's process) against
 `PRIVACY_APPS`, as the compositor matches a window's app id, and draws a private one's pop-up and
-its entries in the notification lists on layer surfaces named `infynitae-private`. The compositor
+its entries in the notification lists on layer surfaces named `infyae-private`. The compositor
 leaves every such surface out of captures as it does a private window; on the screen nothing
 changes. `PRIVACY_TITLES` does not apply: a notification has no window title. Any program allowed
 the layer shell (`ALLOW_LAYERS`) may name its own surface so; that only keeps its own surface out
@@ -106,14 +106,14 @@ method reaches anything, and only the lock screen gets keys. Only the program th
 unlock, and only an allowed locker may take the lock. If the lock screen's program dies while
 locked, the session stays locked and the compositor starts the lock screen again itself.
 Before the machine sleeps, the sleep lock asks the compositor whether the session is locked
-(`infynitae msg snapshot`, its `locked` field), never whether a process of some name runs; a
+(`infyae msg snapshot`, its `locked` field), never whether a process of some name runs; a
 lock screen that does not confirm in time holds the sleep back as long as logind allows.
 
 ## The desktop journal: what happened, where and how
 
-`~/.local/state/infynitae/journal/journal.tsv` (`$XDG_STATE_HOME` when set) records what the
-compositor and Infynitae's helpers see, one line per event, and is never sent anywhere.
-`infynitae msg journal` prints it; `--since 2026-11-25` (any start of a time) and `--app grim`
+`~/.local/state/infyae/journal/journal.tsv` (`$XDG_STATE_HOME` when set) records what the
+compositor and Infyae's helpers see, one line per event, and is never sent anywhere.
+`infyae msg journal` prints it; `--since 2026-11-25` (any start of a time) and `--app grim`
 (any part of the program) narrow it down.
 
 A line has six fields separated by tabs: the time in UTC, the event, the program as its real
@@ -139,22 +139,22 @@ before is deleted, so the two never hold more than 2 MiB (a line is about 150 by
 
 ## Windows and Android programs
 
-A Windows program (`.exe`, `.msi`) opened with `infynitae-windows-run` runs with Proton (through
-umu-run) inside a bubblewrap sandbox; an Android app (`.apk`) opened with `infynitae-android-run`
-runs in Waydroid. Both connect to Infynitae through `infynitae-sandbox-socket`, a
+A Windows program (`.exe`, `.msi`) opened with `infyae-windows-run` runs with Proton (through
+umu-run) inside a bubblewrap sandbox; an Android app (`.apk`) opened with `infyae-android-run`
+runs in Waydroid. Both connect to Infyae through `infyae-sandbox-socket`, a
 security-context-v1 listener, so they are sandboxed apps (above): no capture, clipboard without
 focus, typing for you, window list, display, layers or lock unless you list their app id,
-`infynitae.windows.NAME` (NAME is the program's C: drive) or `infynitae.android`.
+`infyae.windows.NAME` (NAME is the program's C: drive) or `infyae.android`.
 
-Windows programs opened by double-click on a PC with umu-run go to `infynitae-winapp` instead
+Windows programs opened by double-click on a PC with umu-run go to `infyae-winapp` instead
 ([WINDOWS_APPS.md](WINDOWS_APPS.md)): one shared Wine prefix, no sandbox, the program runs as you
-with all your files, like one started from Faugus or Lutris. `infynitae-windows-run` (Open with
+with all your files, like one started from Faugus or Lutris. `infyae-windows-run` (Open with
 "Windows program, in a sandbox") is the way to run one you do not trust.
 
 What a Windows program sees, and nothing else of the machine:
 
 - `/usr`, `/etc` and `/sys`, read-only (the system's programs and settings, as any user sees them)
-- its own C: drive, `~/.local/share/infynitae/windows/NAME`, read and write; NAME is the file's
+- its own C: drive, `~/.local/share/infyae/windows/NAME`, read and write; NAME is the file's
   name, so an installer and the program it installs share one, and the program's shortcuts in
   the app list start it with the same one
 - `~/Windows`, read and write: the one folder shared with your other files
@@ -185,25 +185,25 @@ What this does not protect against:
   set it up; the program itself never runs that way.
 - Waydroid: its container manager (`waydroid-container`) runs as root, and Android runs in an
   LXC container it starts; a bug there is a bug as root. Android apps are sandboxed to
-  Infynitae only when `infynitae-android-run` started the Waydroid session. Waydroid's own app
+  Infyae only when `infyae-android-run` started the Waydroid session. Waydroid's own app
   entries (`waydroid app launch`) start a session of their own while none runs, and that one
   connects as a desktop app.
 
 ## Data kept on disk
 
-- The screen-sharing log (`~/.local/state/infynitae/screenshare.log`) names screens and counts
+- The screen-sharing log (`~/.local/state/infyae/screenshare.log`) names screens and counts
   windows; it never records a window's title.
 - Clipboard history (`CLIPBOARD_HISTORY`) is kept by the compositor in memory, never on disk, and
   ends when you log out. A copy the app marks for password managers (`x-kde-passwordManagerHint`,
   as KeePassXC does) and a copy made in a window hidden from captures are never read by the
   compositor: not kept after their app closes and not in the history. Any process of yours can
-  read the history through the shell socket (`infynitae msg clipboard`), as it could read
+  read the history through the shell socket (`infyae msg clipboard`), as it could read
   cliphist's files. With a compositor from before 2026-11-25 the history is cliphist's, on disk.
 
 ## Drives named in /etc/fstab
 
 Drives named by Roman numeral (docs/DRIVES.md) are lines in `/etc/fstab`, written by
-`/usr/local/lib/infynitae-drive-name` as root. The rule `/etc/polkit-1/rules.d/50-infynitae-drive-names.rules`
+`/usr/local/lib/infyae-drive-name` as root. The rule `/etc/polkit-1/rules.d/50-infyae-drive-names.rules`
 allows two things without a password, only for a session that is local and active (the person at
 the computer, not SSH or another seat):
 
@@ -217,7 +217,7 @@ the computer, not SSH or another seat):
 
 ## Updates
 
-`infynitae-update` pulls the source with git, only forward, then installs some of its files as
+`infyae-update` pulls the source with git, only forward, then installs some of its files as
 root (the lock screen's PAM file, the session entry) and builds it.
 
 - With `UPDATE_SIGNING_KEY` set in the config (a GnuPG fingerprint, or an SSH key as git prints
@@ -229,14 +229,14 @@ root (the lock screen's PAM file, the session entry) and builds it.
   use it.
 - `install.sh` can be run from a download (`curl | bash`); reading the script first, or cloning
   and checking the commit's signature, is the careful way.
-- `infynitae-update --rollback` swaps each `~/.local/bin/<name>` back with its saved
+- `infyae-update --rollback` swaps each `~/.local/bin/<name>` back with its saved
   `<name>.previous` copy without `sudo` (see [RECOVERY.md](RECOVERY.md)).
 
 ## Helper privilege dropping and input fuzzing
 
 Session helpers that never need privilege escalation drop `NO_NEW_PRIVS` and clear inheritable
 capabilities (`CapInh: 0`) where they start (`setpriv --no-new-privs --inh-caps=-all` in
-`live/session.sh`, `live/env.sh`, `live/infynitae-reload`, `live/launch.sh` for the screenshot
+`live/session.sh`, `live/env.sh`, `live/infyae-reload`, `live/launch.sh` for the screenshot
 freeze overlay, and `XwaylandSupervisor::spawn`; plus
 `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` directly inside compiled C helpers). Once set, the kernel
 forbids gaining privileges through SUID/SGID binaries or file capabilities across any later `exec`.
@@ -248,28 +248,28 @@ systemd bus, so `setpriv` + `prctl` are used in place without adding extra super
 
 | Helper | Drops `NO_NEW_PRIVS` + `CapInh` | Why |
 |---|---|---|
-| `infynitae-portal` | Yes (`prctl` + `setpriv`) | Wayland/D-Bus portal; never escalates |
-| `infynitae-wallpaper` | Yes (`prctl` + `setpriv`) | Draws wallpaper and runs `mpvpaper`; never escalates |
-| `infynitae-record-stream` | Yes (`prctl`) | Reads screencopy frames to stdout for `ffmpeg` |
-| `infynitae-xres-pid` | Yes (`prctl`) | Reads `_NET_WM_PID` / X-Resource client PIDs |
-| `infynitae-xembed-tray` | Yes (`prctl`) | Bridges X11 XEmbed tray icons to StatusNotifierItem |
+| `infyae-portal` | Yes (`prctl` + `setpriv`) | Wayland/D-Bus portal; never escalates |
+| `infyae-wallpaper` | Yes (`prctl` + `setpriv`) | Draws wallpaper and runs `mpvpaper`; never escalates |
+| `infyae-record-stream` | Yes (`prctl`) | Reads screencopy frames to stdout for `ffmpeg` |
+| `infyae-xres-pid` | Yes (`prctl`) | Reads `_NET_WM_PID` / X-Resource client PIDs |
+| `infyae-xembed-tray` | Yes (`prctl`) | Bridges X11 XEmbed tray icons to StatusNotifierItem |
 | `xwayland-satellite` | Yes (`setpriv` in `XwaylandSupervisor`) | X11 bridge; forks `Xwayland` unprivileged |
 | `wl-clip-persist`, `wl-paste` | Yes (`setpriv`) | Older-compositor fallback only (current compositor keeps the clipboard and history itself) |
 | `mako`, `swaync`, `dunst`, `fnott` | Yes (`setpriv`) | Fallback notification daemons |
 | `squeekboard` | Yes (`setpriv`) | On-screen keyboard |
 | `kbuildsycoca6`, `kbuildsycoca5` | Yes (`setpriv`) | Rebuilds KDE app cache at login |
-| `autorotate` | Yes (`setpriv`) | Reads `monitor-sensor` and calls `infynitae msg` |
-| `infynitae-polkit` | No | Invokes `polkit-agent-helper-1` / PAM authentication |
-| `infynitae-lock`, `infynitae-sleep-lock` | No (`infynitae-lock` sets `PR_SET_DUMPABLE=0`) | PAM invokes SGID/SUID `unix_chkpwd` for unlock |
-| `infynitae-bus-watch` | No | Runs `infynitae-automount` (`pkexec`) and `infynitae-sleep-lock` (`infynitae-lock` / PAM) |
-| `infynitae-automount`, `udiskie` | No | Invokes `pkexec` (`infynitae-drive-name`) and `udisksctl` |
-| `infynitae-disk-guard` | No | Invokes `pkexec /usr/local/lib/infynitae-disk-fix` |
-| `infynitae-recorder` | No | Invokes `gpu-screen-recorder` (`gsr-kms-server` `cap_sys_admin`) |
-| `infynitae-edge` (`infynitae-edge-apps`) | No | Spawns user desktop apps, terminals (`launch.sh`), `xdg-open` |
-| `infynitae-restore` | No | Re-launches saved user terminals and desktop apps |
+| `autorotate` | Yes (`setpriv`) | Reads `monitor-sensor` and calls `infyae msg` |
+| `infyae-polkit` | No | Invokes `polkit-agent-helper-1` / PAM authentication |
+| `infyae-lock`, `infyae-sleep-lock` | No (`infyae-lock` sets `PR_SET_DUMPABLE=0`) | PAM invokes SGID/SUID `unix_chkpwd` for unlock |
+| `infyae-bus-watch` | No | Runs `infyae-automount` (`pkexec`) and `infyae-sleep-lock` (`infyae-lock` / PAM) |
+| `infyae-automount`, `udiskie` | No | Invokes `pkexec` (`infyae-drive-name`) and `udisksctl` |
+| `infyae-disk-guard` | No | Invokes `pkexec /usr/local/lib/infyae-disk-fix` |
+| `infyae-recorder` | No | Invokes `gpu-screen-recorder` (`gsr-kms-server` `cap_sys_admin`) |
+| `infyae-edge` (`infyae-edge-apps`) | No | Spawns user desktop apps, terminals (`launch.sh`), `xdg-open` |
+| `infyae-restore` | No | Re-launches saved user terminals and desktop apps |
 
-Input-reading paths (`config_line` in `infynitae-wayland`, `parse_request` / `json::parse` in
-`infynitae-ipc`, and `clipboard_entry` in `live/edge-apps`) have standalone `cargo-fuzz` targets
+Input-reading paths (`config_line` in `infyae-wayland`, `parse_request` / `json::parse` in
+`infyae-ipc`, and `clipboard_entry` in `live/edge-apps`) have standalone `cargo-fuzz` targets
 in `fuzz/` (run weekly in CI) plus deterministic crash and seed corpus unit tests in each crate.
 
 
@@ -277,14 +277,14 @@ in `fuzz/` (run weekly in CI) plus deterministic crash and seed corpus unit test
 
 Ours, and where a security bug would be ours to fix:
 
-- The powers and their lists (`ALLOW_*`, `crates/infynitae-wayland/src/trust.rs`) and the sandbox
+- The powers and their lists (`ALLOW_*`, `crates/infyae-wayland/src/trust.rs`) and the sandbox
   socket (`live/sandbox-socket`).
 - The portal (`live/portal`): shortcuts, screen sharing and remote desktop, the screen saver.
-- The lock screen (`live/lock`): it asks PAM (`/etc/pam.d/infynitae`) and decides nothing itself.
+- The lock screen (`live/lock`): it asks PAM (`/etc/pam.d/infyae`) and decides nothing itself.
 - The polkit agent (`live/polkit`): the password dialog only; polkitd decides.
-- The password store for apps: the session starts it (gnome-keyring, or infynitae-keyring, a
+- The password store for apps: the session starts it (gnome-keyring, or infyae-keyring, a
   project of its own, once its switch is made) and the lock's PAM file opens it.
-- Clipboard persistence and history (above): kept by the compositor in memory (`crates/infynitae-wayland/src/clipboard.rs`), with the password-manager hint and private-window rules.
+- Clipboard persistence and history (above): kept by the compositor in memory (`crates/infyae-wayland/src/clipboard.rs`), with the password-manager hint and private-window rules.
 - The vendored Smithay with its patches and xwayland-satellite with its patch (`patches/`).
 
 Left on purpose to projects that keep them up to date, through Arch's packages: crypto libraries,
@@ -293,9 +293,9 @@ PAM, polkitd, greetd (when the login screen is turned on), Xwayland, PipeWire, t
 
 What needs upkeep:
 
-- System packages: `sudo pacman -Syu`. `infynitae-update-check` (a user timer: after login, then
+- System packages: `sudo pacman -Syu`. `infyae-update-check` (a user timer: after login, then
   every 6 hours; `UPDATE_CHECK`) counts waiting packages with `checkupdates` (pacman-contrib) and
-  Infynitae changes, says so once in a notification, and the This PC card shows the counts.
+  Infyae changes, says so once in a notification, and the This PC card shows the counts.
 - Rust dependencies: the "Advisories" CI job checks every shipped `Cargo.lock`, and
   xwayland-satellite's at the commit we build, against the RustSec database on every push and
   each night; Dependabot opens weekly update pull requests (`.github/dependabot.yml`).

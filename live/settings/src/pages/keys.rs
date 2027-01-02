@@ -1,5 +1,5 @@
 //! The Shortcuts page: the compositor's actions with their built-in chords
-//! (`crates/infynitae-core/src/input/keys.rs`, `ACTION_NAMES`), each one `BIND_*` line of the
+//! (`crates/infyae-core/src/input/keys.rs`, `ACTION_NAMES`), each one `BIND_*` line of the
 //! config, and the owner's own `EXEC_*` commands. The edge's shortcut list (Super+/) reads the same.
 
 use crate::{After, Control, Setting};
@@ -115,13 +115,13 @@ const SCREENSHOTS: &[Setting] = &[
         "BIND_SAVE_REPLAY",
         "Save the replay",
         &["SUPER+ALT+C"],
-        &["infynitae-recorder"],
+        &["infyae-recorder"],
     ),
     bind_needs(
         "BIND_RECORD",
         "Toggle screen recording",
         &["SUPER+ALT+P", "SUPER+ALT+R"],
-        &["infynitae-recorder"],
+        &["infyae-recorder"],
     ),
 ];
 

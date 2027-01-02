@@ -1,4 +1,4 @@
-//! `infynitae-winapp run FILE [ARGS...]`: one Windows program in the Windows apps prefix, through
+//! `infyae-winapp run FILE [ARGS...]`: one Windows program in the Windows apps prefix, through
 //! umu-run and Proton.
 
 use std::ffi::{OsStr, OsString};

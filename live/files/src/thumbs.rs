@@ -560,8 +560,7 @@ mod tests {
 
     #[test]
     fn freedesktop_cache_path_and_disk_roundtrip_with_0600_mode() {
-        let dir =
-            std::env::temp_dir().join(format!("infynitae-thumbs-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("infyae-thumbs-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 

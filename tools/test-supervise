@@ -1,12 +1,12 @@
 #!/bin/sh
-# tools/test-supervise: offline tests for live/infynitae-supervise (crash restart, backoff,
+# tools/test-supervise: offline tests for live/infyae-supervise (crash restart, backoff,
 # clean exit / SIGTERM no-restart, Wayland socket disappearance stop, crash-loop cap, and
 # supervisor SIGTERM forwarding to child). Never touches the live desktop.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-SUP="$REPO_DIR/live/infynitae-supervise"
-TMP=$(mktemp -d "/tmp/infynitae-test-supervise.XXXXXX")
+SUP="$REPO_DIR/live/infyae-supervise"
+TMP=$(mktemp -d "/tmp/infyae-test-supervise.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS || true
@@ -22,7 +22,7 @@ bad() { echo "FAIL $1: $2"; fail=1; }
 
 # 1. Syntax check
 if sh -n "$SUP"; then
-    ok "sh -n live/infynitae-supervise"
+    ok "sh -n live/infyae-supervise"
 else
     bad "sh -n" "syntax error"
     exit 1
@@ -35,7 +35,7 @@ echo x >> "$1"
 exit 0
 SH
 chmod +x "$TMP/clean.sh"
-INFYNITAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/clean.sh" "$TMP/clean.count"
+INFYAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/clean.sh" "$TMP/clean.count"
 n=$(wc -l < "$TMP/clean.count")
 if [ "$n" -eq 1 ]; then
     ok "clean exit 0 runs once without restarting"
@@ -52,7 +52,7 @@ n=$(wc -l < "$1")
 exit 0
 SH
 chmod +x "$TMP/flaky.sh"
-INFYNITAE_SUPERVISE_DELAY=0 INFYNITAE_SUPERVISE_MAX_DELAY=0 "$SUP" "$TMP/flaky.sh" "$TMP/flaky.count"
+INFYAE_SUPERVISE_DELAY=0 INFYAE_SUPERVISE_MAX_DELAY=0 "$SUP" "$TMP/flaky.sh" "$TMP/flaky.count"
 n=$(wc -l < "$TMP/flaky.count")
 if [ "$n" -eq 3 ]; then
     ok "restarts helper after non-zero crashes until clean exit"
@@ -68,10 +68,10 @@ exit 42
 SH
 chmod +x "$TMP/always-crash.sh"
 rc=0
-INFYNITAE_SUPERVISE_DELAY=0 INFYNITAE_SUPERVISE_MAX_DELAY=0 INFYNITAE_SUPERVISE_MAX_CRASHES=4 \
+INFYAE_SUPERVISE_DELAY=0 INFYAE_SUPERVISE_MAX_DELAY=0 INFYAE_SUPERVISE_MAX_CRASHES=4 \
     "$SUP" "$TMP/always-crash.sh" "$TMP/crash.count" || rc=$?
 n=$(wc -l < "$TMP/crash.count")
-if [ "$rc" -eq 1 ] && [ "$n" -eq 4 ] && grep -q "giving up" "$XDG_STATE_HOME/infynitae/helpers.log"; then
+if [ "$rc" -eq 1 ] && [ "$n" -eq 4 ] && grep -q "giving up" "$XDG_STATE_HOME/infyae/helpers.log"; then
     ok "crash loop stops after MAX_CRASHES (4) and logs giving up"
 else
     bad "crash loop cap" "rc=$rc runs=$n"
@@ -85,7 +85,7 @@ echo x >> "$2"
 sleep 30
 SH
 chmod +x "$TMP/wait-term.sh"
-INFYNITAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/wait-term.sh" "$TMP/child.pid" "$TMP/term.count" &
+INFYAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/wait-term.sh" "$TMP/child.pid" "$TMP/term.count" &
 sup_pid=$!
 for _ in $(seq 40); do [ -s "$TMP/child.pid" ] && break; sleep 0.05; done
 child_pid=$(cat "$TMP/child.pid")
@@ -93,14 +93,14 @@ kill -TERM "$child_pid"
 wait "$sup_pid"
 n=$(wc -l < "$TMP/term.count")
 if [ "$n" -eq 1 ]; then
-    ok "child stopped by SIGTERM (infynitae-reload) does not restart"
+    ok "child stopped by SIGTERM (infyae-reload) does not restart"
 else
     bad "SIGTERM child" "expected 1 run, got $n"
 fi
 
 # 6. Supervisor receiving SIGTERM forwards it to child and exits 0
 rm -f "$TMP/child2.pid" "$TMP/term2.count"
-INFYNITAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/wait-term.sh" "$TMP/child2.pid" "$TMP/term2.count" &
+INFYAE_SUPERVISE_DELAY=0 "$SUP" "$TMP/wait-term.sh" "$TMP/child2.pid" "$TMP/term2.count" &
 sup_pid=$!
 for _ in $(seq 40); do [ -s "$TMP/child2.pid" ] && break; sleep 0.05; done
 child_pid=$(cat "$TMP/child2.pid")
@@ -134,7 +134,7 @@ sleep 0.45
 exit 1
 SH
 chmod +x "$TMP/die-after-sock.sh"
-WAYLAND_DISPLAY=wayland-test INFYNITAE_SUPERVISE_DELAY=0 \
+WAYLAND_DISPLAY=wayland-test INFYAE_SUPERVISE_DELAY=0 \
     "$SUP" "$TMP/die-after-sock.sh" "$TMP/sock.count"
 wait "$sock_pid" || true
 n=$(wc -l < "$TMP/sock.count")

@@ -1,5 +1,5 @@
-//! Wayland `xdg_toplevel` client for `infynitae-files --portal` using `smithay-client-toolkit`
-//! 0.20 and `calloop`: xdg-foreign parent attachment (`zxdg_importer_v2`), live `~/.cache/infynitae/look`
+//! Wayland `xdg_toplevel` client for `infyae-files --portal` using `smithay-client-toolkit`
+//! 0.20 and `calloop`: xdg-foreign parent attachment (`zxdg_importer_v2`), live `~/.cache/infyae/look`
 //! reload via `inotify`, background directory and preview workers, clipboard copy/paste, fractional
 //! scale + viewporter, and cursor shapes.
 
@@ -163,7 +163,7 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
 
     let window = xdg_shell.create_window(surface, WindowDecorations::None, &qh);
     window.set_title(&state.title);
-    window.set_app_id("infynitae-files");
+    window.set_app_id("infyae-files");
     window.set_min_size(Some((MIN_W, MIN_H)));
 
     let mut imported_parent = None;
@@ -207,7 +207,7 @@ pub fn run_portal_picker(req: PortalRequest) -> Result<PortalResponse, String> {
         })
         .map_err(|e| format!("worker channel source failed: {e}"))?;
 
-    // Watch ~/.cache/infynitae/look so theme changes apply live without reopening the dialog.
+    // Watch ~/.cache/infyae/look so theme changes apply live without reopening the dialog.
     if let Some(watcher) = look_path().and_then(LookWatcher::watch) {
         let _ = loop_handle.insert_source(
             Generic::new(watcher, Interest::READ, Mode::Level),
@@ -430,7 +430,7 @@ impl App {
         let state = &self.state;
         let hover_pos = self.hover_pos;
         let tooltip = self.tooltip.visible();
-        let Ok(hits) = infynitae_ui::surface::draw_shm_frame(
+        let Ok(hits) = infyae_ui::surface::draw_shm_frame(
             &mut self.pool,
             &wl_surf,
             self.viewport.as_ref(),
@@ -811,7 +811,7 @@ impl App {
             && event
                 .keysym
                 .key_char()
-                .and_then(infynitae_ui::search::shortcut_latin)
+                .and_then(infyae_ui::search::shortcut_latin)
                 == Some('v')
             && matches!(
                 self.state.focus,
@@ -862,7 +862,7 @@ fn map_key_event(event: &KeyEvent, mods: KeyMods) -> Option<Key> {
                 return Some(Key::Char(ch));
             }
         }
-        if let Some(ch) = ks.key_char().and_then(infynitae_ui::search::shortcut_latin) {
+        if let Some(ch) = ks.key_char().and_then(infyae_ui::search::shortcut_latin) {
             return Some(Key::Char(ch));
         }
     }

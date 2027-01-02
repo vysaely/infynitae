@@ -3,7 +3,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-settings-actions.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-settings-actions.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # Stub host session-bus and systemd tools so live/settings.sh cannot touch the host session.
@@ -23,8 +23,8 @@ unset DBUS_SESSION_BUS_ADDRESS
 }
 
 H="$TMP/home"
-CFG="$H/.config/infynitae/config"
-mkdir -p "$H/.config/infynitae"
+CFG="$H/.config/infyae/config"
+mkdir -p "$H/.config/infyae"
 
 fail=0
 check() {
@@ -55,9 +55,9 @@ check "eval on WALLPAPER is not performed (no command execution)" "$([ -f "$inje
 
 # Finding 25: Thunar custom action sed delimiter injection safety
 pipe_h="$TMP/pipe|user&name"
-pipe_cfg="$pipe_h/.config/infynitae/config"
+pipe_cfg="$pipe_h/.config/infyae/config"
 pipe_uca="$pipe_h/.config/Thunar/uca.xml"
-mkdir -p "$pipe_h/.config/Thunar" "$pipe_h/.config/infynitae"
+mkdir -p "$pipe_h/.config/Thunar" "$pipe_h/.config/infyae"
 echo '<command>exo-open --working-directory %f --launch TerminalEmulator</command>' > "$pipe_uca"
 HOME="$pipe_h" CONFIG_FILE="$pipe_cfg" sh "$REPO_DIR/live/settings.sh" apply >/dev/null 2>&1 || true
 check "Thunar uca sed replacement handles pipe and ampersand characters in paths" \
@@ -69,21 +69,21 @@ check "settings.sh does not use predictable \$CONFIG_FILE.tmp.\$\$ temp files" "
 
 # set KEY VALUE OLD logs in one invocation; non-look keys skip toolkit apply
 H_SET="$TMP/h_set"
-CFG_SET="$H_SET/.config/infynitae/config"
-mkdir -p "$H_SET/.config/infynitae"
+CFG_SET="$H_SET/.config/infyae/config"
+mkdir -p "$H_SET/.config/infyae"
 printf 'TOUCHPAD_TAP="true"\n' > "$CFG_SET"
 HOME="$H_SET" CONFIG_FILE="$CFG_SET" sh "$REPO_DIR/live/settings.sh" set TOUCHPAD_TAP "false" "true" >/dev/null 2>&1
-log_file="$H_SET/.local/state/infynitae/settings-changes"
+log_file="$H_SET/.local/state/infyae/settings-changes"
 check "set KEY NEW OLD logs change in one invocation" \
     "$(awk -F '\t' '{print $2 "|" $3}' "$log_file" 2>/dev/null || echo missing)" "TOUCHPAD_TAP|true"
 check "set writes non-look key" "$(grep '^TOUCHPAD_TAP=' "$CFG_SET" 2>/dev/null || true)" "TOUCHPAD_TAP='false'"
 check "non-look key skips toolkit apply (no look or gtk-3.0)" \
-    "$([ -e "$H_SET/.cache/infynitae/look" ] || [ -e "$H_SET/.config/gtk-3.0" ] && echo applied || echo skipped)" "skipped"
+    "$([ -e "$H_SET/.cache/infyae/look" ] || [ -e "$H_SET/.config/gtk-3.0" ] && echo applied || echo skipped)" "skipped"
 
 # live/config.sh: honours CONFIG_FILE, survives syntax errors under set -e, maps renames, and passes config-cases
 H_CFG="$TMP/h_cfg"
-CFG_CASES="$H_CFG/.config/infynitae/config"
-mkdir -p "$H_CFG/.config/infynitae"
+CFG_CASES="$H_CFG/.config/infyae/config"
+mkdir -p "$H_CFG/.config/infyae"
 {
     awk -F '\t' '!/^[[:space:]]*($|#)/ { print $4 }' "$REPO_DIR/tools/config-cases"
     printf 'ISLAND_EDGE="top"\n'
@@ -116,19 +116,19 @@ check "config.sh parses config-cases, renames, and broken lines under set -e" "$
 
 # FILE_MANAGER changes sync inode/directory via xdg-mime (both set and unset)
 H_FM="$TMP/h_fm"
-CFG_FM="$H_FM/.config/infynitae/config"
+CFG_FM="$H_FM/.config/infyae/config"
 FM_BIN="$TMP/fm-bin"
 FM_LOG="$TMP/xdg-mime.log"
-mkdir -p "$H_FM/.config/infynitae" "$H_FM/.local/share/applications" "$FM_BIN"
-: > "$H_FM/.local/share/applications/infynitae-files.desktop"
-printf '#!/bin/sh\nexit 0\n' > "$FM_BIN/infynitae-files"
+mkdir -p "$H_FM/.config/infyae" "$H_FM/.local/share/applications" "$FM_BIN"
+: > "$H_FM/.local/share/applications/infyae-files.desktop"
+printf '#!/bin/sh\nexit 0\n' > "$FM_BIN/infyae-files"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$FM_LOG" > "$FM_BIN/xdg-mime"
-chmod +x "$FM_BIN/infynitae-files" "$FM_BIN/xdg-mime"
+chmod +x "$FM_BIN/infyae-files" "$FM_BIN/xdg-mime"
 
 PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
-    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "infynitae-files" >/dev/null 2>&1
+    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "infyae-files" >/dev/null 2>&1
 check "set FILE_MANAGER syncs inode/directory via xdg-mime" \
-    "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infynitae-files.desktop inode/directory"
+    "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infyae-files.desktop inode/directory"
 
 : > "$FM_LOG"
 PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
@@ -139,7 +139,7 @@ check "set FILE_MANAGER to terminal-only manager skips xdg-mime cleanly" \
 PATH="$FM_BIN:$PATH" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
     sh "$REPO_DIR/live/settings.sh" unset FILE_MANAGER >/dev/null 2>&1
 check "unset FILE_MANAGER syncs auto default via xdg-mime" \
-    "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infynitae-files.desktop inode/directory"
+    "$(tail -n 1 "$FM_LOG" 2>/dev/null || echo missing)" "default infyae-files.desktop inode/directory"
 
 # Without xdg-mime (default build omits xdg-utils), FILE_MANAGER and BROWSER sync via gio mime
 GIO_BIN="$TMP/gio-bin"
@@ -152,16 +152,16 @@ done
 for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
     ln -sf "$STUB_BIN/$cmd" "$GIO_BIN/$cmd"
 done
-printf '#!/bin/sh\nexit 0\n' > "$GIO_BIN/infynitae-files"
+printf '#!/bin/sh\nexit 0\n' > "$GIO_BIN/infyae-files"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$GIO_LOG" > "$GIO_BIN/gio"
-chmod +x "$GIO_BIN/infynitae-files" "$GIO_BIN/gio"
+chmod +x "$GIO_BIN/infyae-files" "$GIO_BIN/gio"
 : > "$H_FM/.local/share/applications/chromium.desktop"
 
 : > "$GIO_LOG"
 PATH="$GIO_BIN" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \
-    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "infynitae-files" >/dev/null 2>&1
+    sh "$REPO_DIR/live/settings.sh" set FILE_MANAGER "infyae-files" >/dev/null 2>&1
 check "set FILE_MANAGER falls back to gio mime when xdg-mime is absent" \
-    "$(tail -n 1 "$GIO_LOG" 2>/dev/null || echo missing)" "mime inode/directory infynitae-files.desktop"
+    "$(tail -n 1 "$GIO_LOG" 2>/dev/null || echo missing)" "mime inode/directory infyae-files.desktop"
 
 : > "$GIO_LOG"
 PATH="$GIO_BIN" HOME="$H_FM" XDG_DATA_HOME="$H_FM/.local/share" CONFIG_FILE="$CFG_FM" \

@@ -4,7 +4,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-log-caps.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-log-caps.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 MOCK_BIN="$TMP/bin"
@@ -71,52 +71,52 @@ line=$(. "$REPO_DIR/live/log-rotate.sh" && log "first" && log "second words" && 
 check "log() appends one line per call" "$(printf '%s\n' "$line" | wc -l)" 2
 check "log() writes the date, the time to the millisecond, then the text" \
     "$(printf '%s\n' "$line" | sed -n 2p | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} second words$')" 1
-for s in autorotate infynitae-automount infynitae-format-drive infynitae-sleep-lock; do
+for s in autorotate infyae-automount infyae-format-drive infyae-sleep-lock; do
     check "$s has no log() of its own" "$(grep -c '^log()' "$REPO_DIR/live/$s")" 0
 done
 # an installed copy (in ~/.local/bin, without log-rotate.sh beside it) finds log() in the checkout
 FD_HOME="$TMP/fd_home"
-mkdir -p "$FD_HOME/.config/infynitae" "$FD_HOME/bin"
-printf '%s\n' "$REPO_DIR" > "$FD_HOME/.config/infynitae/checkout"
-cp "$REPO_DIR/live/infynitae-format-drive" "$FD_HOME/bin/"
+mkdir -p "$FD_HOME/.config/infyae" "$FD_HOME/bin"
+printf '%s\n' "$REPO_DIR" > "$FD_HOME/.config/infyae/checkout"
+cp "$REPO_DIR/live/infyae-format-drive" "$FD_HOME/bin/"
 printf '#!/bin/sh\nexit 0\n' > "$MOCK_BIN/notify-send"
 chmod +x "$MOCK_BIN/notify-send"
 # no drive given: it says so, and logs what it said
-HOME="$FD_HOME" XDG_STATE_HOME="$FD_HOME/state" sh "$FD_HOME/bin/infynitae-format-drive" >/dev/null 2>&1 || true
-check "an installed infynitae-format-drive logs through the checkout's log()" \
-    "$(grep -c ' said: Could not format the drive No drive given\.$' "$FD_HOME/state/infynitae/format.log" 2>/dev/null || echo 0)" 1
+HOME="$FD_HOME" XDG_STATE_HOME="$FD_HOME/state" sh "$FD_HOME/bin/infyae-format-drive" >/dev/null 2>&1 || true
+check "an installed infyae-format-drive logs through the checkout's log()" \
+    "$(grep -c ' said: Could not format the drive No drive given\.$' "$FD_HOME/state/infyae/format.log" 2>/dev/null || echo 0)" 1
 rm -f "$MOCK_BIN/notify-send"
 unset LOG
 
-# ---- 2. infynitae-session: session.log capped at 5 MB (not 20 MB)
+# ---- 2. infyae-session: session.log capped at 5 MB (not 20 MB)
 SESS_HOME="$TMP/sess_home"
-SESS_STATE="$SESS_HOME/.local/state/infynitae"
+SESS_STATE="$SESS_HOME/.local/state/infyae"
 mkdir -p "$SESS_STATE" "$SESS_HOME/.local/bin"
 
 # Mock compositor binary that stops the session launcher immediately
-cat > "$SESS_HOME/.local/bin/infynitae" <<'EOF'
+cat > "$SESS_HOME/.local/bin/infyae" <<'EOF'
 #!/bin/sh
-touch "$HOME/.local/state/infynitae/stop"
+touch "$HOME/.local/state/infyae/stop"
 exit 0
 EOF
-chmod +x "$SESS_HOME/.local/bin/infynitae"
+chmod +x "$SESS_HOME/.local/bin/infyae"
 
 # 6 MB session.log must rotate under 5 MB cap
 truncate -s 6M "$SESS_STATE/session.log"
 rm -f "$SESS_STATE/session.log.old"
-HOME="$SESS_HOME" sh "$REPO_DIR/live/infynitae-session" >/dev/null 2>&1 || true
+HOME="$SESS_HOME" sh "$REPO_DIR/live/infyae-session" >/dev/null 2>&1 || true
 check "session.log 6 MB rotated to .old at 5 MB cap" "$([ -f "$SESS_STATE/session.log.old" ] && echo yes || echo no)" "yes"
 check "session.log.old size is 6291456" "$(wc -c < "$SESS_STATE/session.log.old" 2>/dev/null || echo 0)" "6291456"
 
 # 4 MB session.log must NOT rotate under 5 MB cap
 truncate -s 4M "$SESS_STATE/session.log"
 rm -f "$SESS_STATE/session.log.old"
-HOME="$SESS_HOME" sh "$REPO_DIR/live/infynitae-session" >/dev/null 2>&1 || true
+HOME="$SESS_HOME" sh "$REPO_DIR/live/infyae-session" >/dev/null 2>&1 || true
 check "session.log 4 MB not rotated under 5 MB cap" "$([ ! -f "$SESS_STATE/session.log.old" ] && echo yes || echo no)" "yes"
 
-# ---- 3. infynitae-automount: automount.log rotates at 2 MB
-AUTO_STATE="$TMP/auto_state/infynitae"
-AUTO_RUN="$TMP/auto_run/infynitae"
+# ---- 3. infyae-automount: automount.log rotates at 2 MB
+AUTO_STATE="$TMP/auto_state/infyae"
+AUTO_RUN="$TMP/auto_run/infyae"
 mkdir -p "$AUTO_STATE" "$AUTO_RUN"
 
 # Mock udisksctl
@@ -129,20 +129,20 @@ chmod +x "$MOCK_BIN/udisksctl"
 truncate -s 3M "$AUTO_STATE/automount.log"
 rm -f "$AUTO_STATE/automount.log.old"
 XDG_STATE_HOME="$TMP/auto_state" XDG_RUNTIME_DIR="$TMP/auto_run" \
-INFYNITAE_AUTOMOUNT_MONITOR="exit 0" \
-sh "$REPO_DIR/live/infynitae-automount" scan >/dev/null 2>&1 || true
+INFYAE_AUTOMOUNT_MONITOR="exit 0" \
+sh "$REPO_DIR/live/infyae-automount" scan >/dev/null 2>&1 || true
 check "automount.log 3 MB rotated to .old" "$([ -f "$AUTO_STATE/automount.log.old" ] && echo yes || echo no)" "yes"
 
 truncate -s 1M "$AUTO_STATE/automount.log"
 rm -f "$AUTO_STATE/automount.log.old"
 XDG_STATE_HOME="$TMP/auto_state" XDG_RUNTIME_DIR="$TMP/auto_run" \
-INFYNITAE_AUTOMOUNT_MONITOR="exit 0" \
-sh "$REPO_DIR/live/infynitae-automount" scan >/dev/null 2>&1 || true
+INFYAE_AUTOMOUNT_MONITOR="exit 0" \
+sh "$REPO_DIR/live/infyae-automount" scan >/dev/null 2>&1 || true
 check "automount.log 1 MB not rotated" "$([ ! -f "$AUTO_STATE/automount.log.old" ] && echo yes || echo no)" "yes"
 
-# ---- 4. infynitae-sleep-lock: sleep-lock.log rotates at 2 MB
-SLEEP_STATE="$TMP/sleep_state/infynitae"
-SLEEP_RUN="$TMP/sleep_run/infynitae"
+# ---- 4. infyae-sleep-lock: sleep-lock.log rotates at 2 MB
+SLEEP_STATE="$TMP/sleep_state/infyae"
+SLEEP_RUN="$TMP/sleep_run/infyae"
 mkdir -p "$SLEEP_STATE" "$SLEEP_RUN"
 
 cat > "$MOCK_BIN/systemd-inhibit" <<'EOF'
@@ -154,20 +154,20 @@ chmod +x "$MOCK_BIN/systemd-inhibit"
 truncate -s 3M "$SLEEP_STATE/sleep-lock.log"
 rm -f "$SLEEP_STATE/sleep-lock.log.old"
 XDG_STATE_HOME="$TMP/sleep_state" XDG_RUNTIME_DIR="$TMP/sleep_run" \
-INFYNITAE_SLEEP_MONITOR="exit 0" \
-sh "$REPO_DIR/live/infynitae-sleep-lock" start >/dev/null 2>&1 || true
+INFYAE_SLEEP_MONITOR="exit 0" \
+sh "$REPO_DIR/live/infyae-sleep-lock" start >/dev/null 2>&1 || true
 check "sleep-lock.log 3 MB rotated to .old" "$([ -f "$SLEEP_STATE/sleep-lock.log.old" ] && echo yes || echo no)" "yes"
 
 truncate -s 1M "$SLEEP_STATE/sleep-lock.log"
 rm -f "$SLEEP_STATE/sleep-lock.log.old"
 XDG_STATE_HOME="$TMP/sleep_state" XDG_RUNTIME_DIR="$TMP/sleep_run" \
-INFYNITAE_SLEEP_MONITOR="exit 0" \
-sh "$REPO_DIR/live/infynitae-sleep-lock" start >/dev/null 2>&1 || true
+INFYAE_SLEEP_MONITOR="exit 0" \
+sh "$REPO_DIR/live/infyae-sleep-lock" start >/dev/null 2>&1 || true
 check "sleep-lock.log 1 MB not rotated" "$([ ! -f "$SLEEP_STATE/sleep-lock.log.old" ] && echo yes || echo no)" "yes"
 
-# ---- 5. infynitae-reload: helpers.log rotates at 2 MB
+# ---- 5. infyae-reload: helpers.log rotates at 2 MB
 RELOAD_HOME="$TMP/reload_home"
-RELOAD_STATE="$RELOAD_HOME/.local/state/infynitae"
+RELOAD_STATE="$RELOAD_HOME/.local/state/infyae"
 mkdir -p "$RELOAD_STATE"
 
 cat > "$MOCK_BIN/pgrep" <<'EOF'
@@ -179,17 +179,17 @@ chmod +x "$MOCK_BIN/pgrep"
 truncate -s 3M "$RELOAD_STATE/helpers.log"
 rm -f "$RELOAD_STATE/helpers.log.old"
 HOME="$RELOAD_HOME" WAYLAND_DISPLAY="wayland-test" \
-sh "$REPO_DIR/live/infynitae-reload" status >/dev/null 2>&1 || true
+sh "$REPO_DIR/live/infyae-reload" status >/dev/null 2>&1 || true
 check "helpers.log 3 MB rotated to .old on reload start" "$([ -f "$RELOAD_STATE/helpers.log.old" ] && echo yes || echo no)" "yes"
 
 truncate -s 1M "$RELOAD_STATE/helpers.log"
 rm -f "$RELOAD_STATE/helpers.log.old"
 HOME="$RELOAD_HOME" WAYLAND_DISPLAY="wayland-test" \
-sh "$REPO_DIR/live/infynitae-reload" status >/dev/null 2>&1 || true
+sh "$REPO_DIR/live/infyae-reload" status >/dev/null 2>&1 || true
 check "helpers.log 1 MB not rotated on reload start" "$([ ! -f "$RELOAD_STATE/helpers.log.old" ] && echo yes || echo no)" "yes"
 
 # ---- 6. autorotate: autorotate.log rotates at 2 MB, removes stale -<pid> state files
-ROT_STATE="$TMP/rot_state/infynitae"
+ROT_STATE="$TMP/rot_state/infyae"
 mkdir -p "$ROT_STATE"
 
 cat > "$MOCK_BIN/monitor-sensor" <<'EOF'

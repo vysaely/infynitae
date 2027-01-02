@@ -1,8 +1,8 @@
 [package]
-name = "infynitae-keyring"
+name = "infyae-keyring"
 version = "0.1.0"
 edition = "2021"
-description = "The keyring of the Infynitae desktop: the Secret Service (org.freedesktop.secrets)"
+description = "The keyring of the Infyae desktop: the Secret Service (org.freedesktop.secrets)"
 publish = false
 
 [dependencies]

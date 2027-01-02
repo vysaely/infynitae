@@ -14,10 +14,10 @@ use crate::settings::{self as edits, Edit};
 use crate::state::{lower, Act, Answer, Column, ContextMenu, Detail, Hit, Line, Row, State, TABS};
 use crate::system::{Lines, Series, SystemReader, LINE};
 use cairo::Context;
-use infynitae_settings::config::is_on;
-use infynitae_settings::pages::{self, keys, Page};
-use infynitae_settings::search::Group as Heading;
-use infynitae_settings::After;
+use infyae_settings::config::is_on;
+use infyae_settings::pages::{self, keys, Page};
+use infyae_settings::search::Group as Heading;
+use infyae_settings::After;
 
 pub const MIN_W: u32 = 960;
 pub const MIN_H: u32 = 620;
@@ -808,7 +808,7 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
                 cands.push(pn.as_str());
             }
             cands.push("application-x-executable");
-            infynitae_ui::icons::draw_themed_icon(
+            infyae_ui::icons::draw_themed_icon(
                 p.cr,
                 &cands,
                 name_x,
@@ -827,7 +827,7 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
                     "application-x-executable",
                 ]
             };
-            infynitae_ui::icons::draw_themed_icon(
+            infyae_ui::icons::draw_themed_icon(
                 p.cr,
                 bg_cands,
                 name_x,
@@ -883,7 +883,7 @@ fn process_list(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: 
     if state.rows.len() > p.hits.page && p.hits.page > 0 {
         let view_h = p.hits.page as f64 * ROW_H;
         let max_scroll = (state.rows.len() - p.hits.page) as f64 * ROW_H;
-        let _ = infynitae_ui::controls::draw_scrollbar(
+        let _ = infyae_ui::controls::draw_scrollbar(
             p.cr,
             x + w,
             top,
@@ -1048,7 +1048,7 @@ fn process_table(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
     if state.table.len() > p.hits.page && p.hits.page > 0 {
         let view_h = p.hits.page as f64 * TABLE_ROW_H;
         let max_scroll = (state.table.len() - p.hits.page) as f64 * TABLE_ROW_H;
-        let _ = infynitae_ui::controls::draw_scrollbar(
+        let _ = infyae_ui::controls::draw_scrollbar(
             p.cr,
             x + w,
             top,
@@ -1620,7 +1620,7 @@ struct Entry {
 fn startup_entry(i: usize, s: &StartItem, longest: f32) -> Entry {
     let kind = match &s.source {
         Source::Autostart { .. } => "App",
-        Source::Script(_) => "Your Infynitae script",
+        Source::Script(_) => "Your Infyae script",
         Source::Unit(_) => "Service",
     };
     Entry {
@@ -1892,7 +1892,7 @@ fn row_light(p: &Paint, x: f64, y: f64, w: f64, h: f64, on: bool) {
 fn switch(p: &Paint, right: f64, y: f64, on: bool) {
     let look = p.look;
     let (x, y) = (right - SWITCH_W, y + (SETTING_H - SWITCH_H) / 2.0);
-    infynitae_ui::controls::draw_switch(
+    infyae_ui::controls::draw_switch(
         p.cr,
         x,
         y,
@@ -1991,7 +1991,7 @@ fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top:
         ("Processor", cpu),
         ("Memory", mem),
         ("Graphics", sys.gpu_name.clone()),
-        ("Infynitae", a.version.clone()),
+        ("Infyae", a.version.clone()),
         ("Time zone", a.time_zone.clone()),
     ];
     let mut y = top;
@@ -2009,7 +2009,7 @@ fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top:
         String::new()
     };
     let u = a.updates;
-    let waiting = checking && u.system.unwrap_or(0) + u.infynitae.unwrap_or(0) > 0;
+    let waiting = checking && u.system.unwrap_or(0) + u.infyae.unwrap_or(0) > 0;
     p.text(tx, y + 7.0, 140.0, SIZE_BODY, look.muted, "Updates");
     p.text(
         vx,
@@ -2053,7 +2053,7 @@ fn about_facts(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, top:
     }
     y += LINE_H;
     if let Some(name) = &a.saved {
-        let saved = format!("Last saved to Documents/Infynitae/{name}");
+        let saved = format!("Last saved to Documents/Infyae/{name}");
         p.text(tx, y + 4.0, right - tx, SIZE_SMALL, look.muted, &saved);
         y += LINE_H;
     }
@@ -2246,7 +2246,7 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
                         let tx = right - VALUE_W - SLIDER_W;
                         let mid = ly + SETTING_H / 2.0;
                         let part = edits::slide_part(r, cfg);
-                        infynitae_ui::controls::draw_slider(
+                        infyae_ui::controls::draw_slider(
                             p.cr,
                             tx,
                             mid,
@@ -2361,7 +2361,7 @@ fn settings_page(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h:
     if total_rows > p.hits.page && p.hits.page > 0 {
         let view_h = (bottom - page_top).max(SETTING_H);
         let max_scroll = (total_rows - p.hits.page) as f64 * SETTING_H;
-        let _ = infynitae_ui::controls::draw_scrollbar(
+        let _ = infyae_ui::controls::draw_scrollbar(
             p.cr,
             x + w,
             page_top,
@@ -2504,7 +2504,7 @@ fn results(p: &mut Paint, state: &State, facts: &Facts, x: f64, w: f64, h: f64) 
     }
     if state.found.len() > p.hits.page && p.hits.page > 0 {
         let max_scroll = (state.found.len() - p.hits.page) as f64 * SETTING_H;
-        let _ = infynitae_ui::controls::draw_scrollbar(
+        let _ = infyae_ui::controls::draw_scrollbar(
             p.cr,
             x + w,
             top,

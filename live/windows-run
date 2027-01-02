@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# infynitae-windows-run [--offline] [--x11] [--prefix NAME] FILE [ARGS...]: a Windows program
+# infyae-windows-run [--offline] [--x11] [--prefix NAME] FILE [ARGS...]: a Windows program
 # (.exe, .msi, or a shortcut .lnk its installer made) as a window on the canvas, in a sandbox
 # (docs/SECURITY.md, "Windows and Android programs").
 #
 # Proton runs it through umu-run, with Wine's Wayland driver, inside bwrap. The sandbox sees the
-# system read-only, the program's own C: drive (~/.local/share/infynitae/windows/NAME), the shared
+# system read-only, the program's own C: drive (~/.local/share/infyae/windows/NAME), the shared
 # folder ~/Windows, the file opened (read-only), the graphics card, sound, and a Wayland socket
-# from security-context-v1 (infynitae-sandbox-socket), so Infynitae treats it as sandboxed. None
+# from security-context-v1 (infyae-sandbox-socket), so Infyae treats it as sandboxed. None
 # of the rest of the home folder, no session bus, no X11 unless --x11.
 #   --offline     no network
 #   --x11         X11 instead of Wayland, for a program that fails on Wayland: X11 programs can
@@ -20,7 +20,7 @@
 # menu and desktop folders become desktop entries in ~/.local/share/applications that start them
 # through this script with the same C: drive.
 
-WINDOWS_DATA="$HOME/.local/share/infynitae"
+WINDOWS_DATA="$HOME/.local/share/infyae"
 WINDOWS_PREFIXES="$WINDOWS_DATA/windows"
 # umu's own folders (UMU_FOLDERS_PATH): its runtime, and GE-Proton when Steam has no Proton
 WINDOWS_RUNTIME="$WINDOWS_DATA/windows-runtime"
@@ -28,9 +28,9 @@ WINDOWS_SHARED="$HOME/Windows"
 STEAM_PROTONS="$HOME/.local/share/Steam/compatibilitytools.d"
 RESOLV_CONF=/etc/resolv.conf
 
-note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infynitae "$1" "${2:-}"; }
+note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infyae "$1" "${2:-}"; }
 fail() {
-    echo "infynitae-windows-run: $1${2:+: $2}" >&2
+    echo "infyae-windows-run: $1${2:+: $2}" >&2
     note "$1" "${2:-}"
     exit 1
 }
@@ -127,7 +127,7 @@ sandbox_args() {
             SANDBOX+=(--overlay-src "$WINDOWS_RUNTIME" --tmp-overlay "$WINDOWS_RUNTIME")
         else
             SANDBOX+=(--ro-bind "$WINDOWS_RUNTIME" "$WINDOWS_RUNTIME")
-            echo "infynitae-windows-run: bubblewrap $(bwrap --version 2>/dev/null | cut -d' ' -f2) has no overlays: the Proton runtime is read-only; update bubblewrap (0.10 or newer) if the program fails to start" >&2
+            echo "infyae-windows-run: bubblewrap $(bwrap --version 2>/dev/null | cut -d' ' -f2) has no overlays: the Proton runtime is read-only; update bubblewrap (0.10 or newer) if the program fails to start" >&2
         fi
         SANDBOX+=(--bind "$WINDOWS_SHARED" "$WINDOWS_SHARED")
     fi
@@ -166,10 +166,10 @@ write_shortcuts() {
     local -A icon=()
     self=$(realpath -e "$0")
     mkdir -p "$apps"
-    for f in "$apps/infynitae-windows-${NAME}_"*.desktop; do
+    for f in "$apps/infyae-windows-${NAME}_"*.desktop; do
         [ -f "$f" ] && icon[$f]=$(sed -n 's/^Icon=//p' "$f")
     done
-    rm -f "$apps/infynitae-windows-${NAME}_"*.desktop
+    rm -f "$apps/infyae-windows-${NAME}_"*.desktop
     dirs+=("$PREFIX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs")
     for u in "$PREFIX/drive_c/users/"*; do
         [ -d "$u" ] && [ ! -L "$u" ] || continue
@@ -181,8 +181,8 @@ write_shortcuts() {
         label="${f##*/}"
         label="${label%.[lL][nN][kK]}"
         sum=$(printf '%s' "$f" | cksum | cut -d' ' -f1)
-        entry="$apps/infynitae-windows-${NAME}_$sum.desktop"
-        printf '[Desktop Entry]\nType=Application\nName=%s\nComment=Windows program, in a sandbox\nExec="%s" --prefix %s "%s"\nX-Infynitae-Prefix=%s\n' \
+        entry="$apps/infyae-windows-${NAME}_$sum.desktop"
+        printf '[Desktop Entry]\nType=Application\nName=%s\nComment=Windows program, in a sandbox\nExec="%s" --prefix %s "%s"\nX-Infyae-Prefix=%s\n' \
             "$label" "$self" "$NAME" "$f" "$NAME" > "$entry"
         if [ -n "${icon[$entry]:-}" ]; then printf 'Icon=%s\n' "${icon[$entry]}" >> "$entry"; fi
     done < <(find "${dirs[@]}" -type f -iname '*.lnk' -print0 2>/dev/null)
@@ -199,10 +199,10 @@ make_prefix() {
     sandbox_args setup
     echo "==> Making the C: drive for $NAME (the first time takes a few minutes)" >&2
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
-        notify-send -a Infynitae -h int:transient:1 "Setting up $NAME" \
+        notify-send -a Infyae -h int:transient:1 "Setting up $NAME" \
             "Creating its Windows drive for the first time (this can take a few minutes)." 2>/dev/null || true
     fi
-    infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" umu-run ""
+    infyae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" umu-run ""
     if [ ! -s "$PREFIX/version" ]; then
         rm -rf "$PREFIX"
         fail "Could not make the C: drive for $NAME" "umu-run failed; the first time needs the network"
@@ -222,7 +222,7 @@ main() {
         esac
         shift
     done
-    [ $# -ge 1 ] || { echo "usage: infynitae-windows-run [--offline] [--x11] [--prefix NAME] FILE [ARGS...]" >&2; exit 2; }
+    [ $# -ge 1 ] || { echo "usage: infyae-windows-run [--offline] [--x11] [--prefix NAME] FILE [ARGS...]" >&2; exit 2; }
     FILE=$(realpath -e "$1") || fail "Cannot open" "$1"
     shift
     [ -n "$NAME" ] || NAME=$(prefix_name "$FILE")
@@ -233,10 +233,10 @@ main() {
 
     command -v bwrap >/dev/null 2>&1 || fail "Windows programs need bubblewrap" "Install it: sudo pacman -S bubblewrap"
     command -v umu-run >/dev/null 2>&1 || fail "Windows programs need umu-launcher" "Install it: sudo pacman -S umu-launcher"
-    command -v infynitae-sandbox-socket >/dev/null 2>&1 \
-        || fail "infynitae-sandbox-socket is not installed" "Run infynitae-update"
+    command -v infyae-sandbox-socket >/dev/null 2>&1 \
+        || fail "infyae-sandbox-socket is not installed" "Run infyae-update"
     [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
-        || fail "Not in a Wayland session" "Start Windows programs from Infynitae"
+        || fail "Not in a Wayland session" "Start Windows programs from Infyae"
     [ "$X11" = true ] && [ -z "${DISPLAY:-}" ] && fail "No X11 display" "DISPLAY is not set"
 
     local cmd=()
@@ -257,9 +257,9 @@ main() {
     if [ -n "$FILE_BIND" ] && ! broad_folder "$(dirname "$FILE")"; then DIR_BIND=$(dirname "$FILE"); fi
 
     mkdir -p "$WINDOWS_PREFIXES" "$WINDOWS_RUNTIME" "$WINDOWS_SHARED"
-    local sockets="$XDG_RUNTIME_DIR/infynitae-windows"
+    local sockets="$XDG_RUNTIME_DIR/infyae-windows"
     mkdir -p -m 700 "$sockets"
-    local app_id="infynitae.windows.$NAME" engine="infynitae-windows"
+    local app_id="infyae.windows.$NAME" engine="infyae-windows"
 
     if [ ! -d "$PREFIX" ]; then
         SOCKET="$sockets/$NAME.$$.setup"
@@ -269,7 +269,7 @@ main() {
     PROTON=$(pick_proton)
     FILE="$FILE_BIND" FILE_DIR="$DIR_BIND" SOCKET="$sockets/$NAME.$$"
     sandbox_args run
-    infynitae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" "${cmd[@]}" "$@"
+    infyae-sandbox-socket "$SOCKET" "$app_id" "$engine" -- bwrap "${SANDBOX[@]}" "${cmd[@]}" "$@"
     local status=$?
     write_shortcuts
     return "$status"

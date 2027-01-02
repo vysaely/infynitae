@@ -137,8 +137,8 @@ has "new NVIDIA without codename picks nvidia-open-dkms" "$pac" "nvidia-open-dkm
 has "  and custom kernel headers (linux-cachyos-headers)" "$pac" "linux-cachyos-headers"
 has "  and nvidia-utils" "$pac" "nvidia-utils"
 lacks "  does not add nvidia-prime on single-GPU desktop" "$pac" "nvidia-prime"
-has "  writes modeset modprobe config" "$(cat "$TMP/modprobe.d/infynitae-nvidia.conf" 2>/dev/null || true)" "modeset=1 fbdev=1"
-has "  writes sleep preservation modprobe config" "$(cat "$TMP/modprobe.d/infynitae-nvidia-sleep.conf" 2>/dev/null || true)" "NVreg_PreserveVideoMemoryAllocations=1"
+has "  writes modeset modprobe config" "$(cat "$TMP/modprobe.d/infyae-nvidia.conf" 2>/dev/null || true)" "modeset=1 fbdev=1"
+has "  writes sleep preservation modprobe config" "$(cat "$TMP/modprobe.d/infyae-nvidia-sleep.conf" 2>/dev/null || true)" "NVreg_PreserveVideoMemoryAllocations=1"
 has "  enables nvidia sleep services" "$sys" "nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service"
 
 # 2. Pre-Turing NVIDIA GPU (GTX 1080, 0x1b80 < 0x1e00) with --gaming: nouveau + vulkan-nouveau
@@ -175,7 +175,7 @@ printf '0x2204\n' > "$TMP/drm/card0/device/device"
 printf 'linux\n' > "$TMP/installed.txt"
 out=$(run_drivers with-lspci --dry-run)
 has "sysfs drm fallback detects Turing+ NVIDIA" "$out" "nvidia-open-dkms"
-has "  dry-run reports sleep preservation" "$out" "infynitae-nvidia-sleep.conf"
+has "  dry-run reports sleep preservation" "$out" "infyae-nvidia-sleep.conf"
 check "  dry-run does not run pacman" "$(cat "$TMP/pacman.log")" ""
 check "  dry-run writes no modprobe files" "$(ls "$TMP/modprobe.d")" ""
 

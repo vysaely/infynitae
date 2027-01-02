@@ -2,7 +2,7 @@
 """
 pzoom.py — measure zoom sharpness (> 1x) and downscale accuracy (< 1x).
 
-Drives an Infynitae session across zooms 0.03, 0.06, 0.125, 0.25, 0.5, 0.75,
+Drives an Infyae session across zooms 0.03, 0.06, 0.125, 0.25, 0.5, 0.75,
 1.5, 2, 2.7, and 4 using compositor IPC `navigate`, or analyzes pre-captured
 screenshots (for KDE / GNOME / Windows comparisons). Does not modify user
 config or persistent session state.
@@ -14,7 +14,7 @@ Metrics:
               1x reference crop, plus line-pattern std deviation (even grey vs
               aliasing/moire bands).
 
-Run in an Infynitae Wayland session (requires `grim`, `gcc`, `pangocairo`):
+Run in an Infyae Wayland session (requires `grim`, `gcc`, `pangocairo`):
   python3 tools/vm-edge/pzoom.py
 
 Optional flags:
@@ -58,7 +58,7 @@ STRIPE_FRAC = 0.28
 TEXT_ROI_FRAC = (0.20, 0.32, 0.80, 0.68)  # center region holding 10/12/16 px text
 
 # Small Wayland+Cairo+Pango test window supporting wl_compositor v6
-# (wl_surface.preferred_buffer_scale) so Infynitae's settle scale hints trigger
+# (wl_surface.preferred_buffer_scale) so Infyae's settle scale hints trigger
 # sharp 2x/3x redraws while still working unchanged on KDE, GNOME, and Winit.
 TEST_WINDOW_C = r"""
 #define _GNU_SOURCE
@@ -355,7 +355,7 @@ int main(int argc, char **argv)
 	st.logical_h = 600;
 	st.buffer_scale = 1;
 	st.running = true;
-	st.app_id = "infynitae.pzoom-test";
+	st.app_id = "infyae.pzoom-test";
 
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--width") == 0 && i + 1 < argc)
@@ -829,7 +829,7 @@ def map_logical_roi_to_screen(
 
 
 class ShellClient:
-    """Line-delimited JSON IPC client for Infynitae shell.sock."""
+    """Line-delimited JSON IPC client for Infyae shell.sock."""
 
     def __init__(self, sock_path: Path) -> None:
         self.sock_path = sock_path
@@ -885,9 +885,9 @@ class ShellClient:
 
 
 def _find_xdg_shell_proto(build_dir: Path) -> Path:
-    # the repository's one copy (live/wallpaper), from a checkout or the installed ~/infynitae
+    # the repository's one copy (live/wallpaper), from a checkout or the installed ~/infyae
     here = Path(__file__).resolve()
-    for root in (here.parents[2] if len(here.parents) > 2 else here.parent, Path.home() / "infynitae"):
+    for root in (here.parents[2] if len(here.parents) > 2 else here.parent, Path.home() / "infyae"):
         repo_proto = root / "live" / "wallpaper" / "xdg-shell-protocol.c"
         if repo_proto.exists():
             # its header sits beside it
@@ -944,7 +944,7 @@ def compile_test_window() -> Path:
 
 def _default_socket_path() -> Path:
     rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(rt) / "infynitae" / "shell.sock"
+    return Path(rt) / "infyae" / "shell.sock"
 
 
 def _resolve_drawn_rect(
@@ -1006,7 +1006,7 @@ def run_live(args: argparse.Namespace) -> int:
 
     win_bin = compile_test_window()
     client = ShellClient(sock_path)
-    app_id = f"infynitae.pzoom-test-{os.getpid()}"
+    app_id = f"infyae.pzoom-test-{os.getpid()}"
     tmp_dir_obj = None
     if args.save_dir:
         shot_dir = Path(args.save_dir)
@@ -1327,7 +1327,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Measure zoom text sharpness (>1x) and downscale fidelity (<1x)."
     )
-    parser.add_argument("--socket", help="Path to Infynitae shell.sock (default: $XDG_RUNTIME_DIR/infynitae/shell.sock)")
+    parser.add_argument("--socket", help="Path to Infyae shell.sock (default: $XDG_RUNTIME_DIR/infyae/shell.sock)")
     parser.add_argument("--output", help="Target output name or id (default: first output)")
     parser.add_argument("--zooms", type=parse_zooms, default=DEFAULT_ZOOMS, help="Comma-separated zooms to measure")
     parser.add_argument("--settle-ms", type=int, default=500, help="Wait time after camera reaches target zoom (ms)")

@@ -12,7 +12,7 @@ pub enum Source {
     /// an XDG autostart file, by its name; `path` is the one that counts (the user's hides the
     /// system's)
     Autostart { file: String, path: PathBuf },
-    /// `~/.config/infynitae/autostart.sh`: live/session.sh runs it when it is executable
+    /// `~/.config/infyae/autostart.sh`: live/session.sh runs it when it is executable
     Script(PathBuf),
     /// a user unit enabled in systemd
     Unit(String),
@@ -288,8 +288,8 @@ fn autostart_dirs(config: &Path) -> Vec<PathBuf> {
 
 pub fn read_startup() -> Result<Startup, String> {
     let config = config_home().ok_or("Neither XDG_CONFIG_HOME nor HOME is set")?;
-    let mut items = autostart_items(&autostart_dirs(&config), "infynitae");
-    let script = config.join("infynitae/autostart.sh");
+    let mut items = autostart_items(&autostart_dirs(&config), "infyae");
+    let script = config.join("infyae/autostart.sh");
     if let Ok(meta) = std::fs::metadata(&script) {
         use std::os::unix::fs::PermissionsExt;
         items.push(StartItem {
@@ -345,7 +345,7 @@ pub fn state_dir() -> Result<PathBuf, String> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/state")))
-        .map(|d| d.join("infynitae/tasks"))
+        .map(|d| d.join("infyae/tasks"))
         .ok_or_else(|| "Neither XDG_STATE_HOME nor HOME is set".to_string())
 }
 
@@ -523,8 +523,7 @@ mod tests {
 
     #[test]
     fn startup_lists_what_the_session_starts_and_turns_it_off_in_a_user_copy() {
-        let dir =
-            std::env::temp_dir().join(format!("infynitae_tasks_start_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("infyae_tasks_start_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (user, sys) = (dir.join("user"), dir.join("sys"));
         std::fs::create_dir_all(&sys).unwrap();
@@ -536,7 +535,7 @@ mod tests {
         )
         .unwrap();
         let dirs = [user.clone(), sys.clone()];
-        let items = autostart_items(&dirs, "infynitae");
+        let items = autostart_items(&dirs, "infyae");
         assert_eq!(items.len(), 1);
         assert!(items[0].on && items[0].name == "Discord");
 
@@ -547,7 +546,7 @@ mod tests {
             false,
         )
         .unwrap();
-        let off = autostart_items(&dirs, "infynitae");
+        let off = autostart_items(&dirs, "infyae");
         assert!(!off[0].on);
         assert_eq!(
             std::fs::read_to_string(sys.join("discord.desktop")).unwrap(),
@@ -555,7 +554,7 @@ mod tests {
         );
         let copy = user.join("discord.desktop");
         write_autostart(&user, "discord.desktop", &copy, true).unwrap();
-        assert!(autostart_items(&dirs, "infynitae")[0].on);
+        assert!(autostart_items(&dirs, "infyae")[0].on);
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), entry);
 
         // Re-enabling a Hidden=true override stub without Exec= removes the user stub so the
@@ -570,7 +569,7 @@ mod tests {
         )
         .unwrap();
         assert!(!copy.exists(), "stub override should be removed");
-        assert!(autostart_items(&dirs, "infynitae")[0].on);
+        assert!(autostart_items(&dirs, "infyae")[0].on);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -599,7 +598,7 @@ mod tests {
 
     #[test]
     fn a_service_turned_off_here_stays_listed() {
-        let dir = std::env::temp_dir().join(format!("infynitae_tasks_off_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("infyae_tasks_off_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("turned-off");
         assert!(read_off(&file).unwrap().is_empty());

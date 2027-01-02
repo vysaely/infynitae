@@ -1,4 +1,4 @@
-/* Screen sharing for Infynitae's portal (screencast.c): a screen or a window into a PipeWire stream. */
+/* Screen sharing for Infyae's portal (screencast.c): a screen or a window into a PipeWire stream. */
 #pragma once
 #include <gio/gio.h>
 

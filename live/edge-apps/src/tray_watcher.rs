@@ -164,7 +164,7 @@ async fn register_host(conn: &Connection, host: &str) {
         )
         .await;
     if let Err(e) = res {
-        eprintln!("infynitae-edge-apps: tray: registering as a host: {e}");
+        eprintln!("infyae-edge-apps: tray: registering as a host: {e}");
     }
 }
 
@@ -232,7 +232,7 @@ fn start_connected(conn: Connection, state: Arc<Mutex<State>>) -> Result<Connect
     })
     .map_err(e)?;
     if matches!(reply, RequestNameReply::InQueue) {
-        eprintln!("infynitae-edge-apps: tray: another watcher serves; the edge uses it");
+        eprintln!("infyae-edge-apps: tray: another watcher serves; the edge uses it");
     }
 
     let thread_conn = conn.clone();
@@ -271,7 +271,7 @@ fn start_connected(conn: Connection, state: Arc<Mutex<State>>) -> Result<Connect
                             )
                             .await;
                         if let Err(e) = res {
-                            eprintln!("infynitae-edge-apps: tray: signal: {e}");
+                            eprintln!("infyae-edge-apps: tray: signal: {e}");
                         }
                     }
                 }

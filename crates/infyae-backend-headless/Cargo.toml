@@ -1,0 +1,36 @@
+[package]
+name = "infyae-backend-headless"
+description = "Headless test backend of Infyae Native (FOUNDATION_ARCHITECTURE C1.1)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# C1.2: may depend on core, wayland and Smithay backend features; never on the other backend.
+[dependencies]
+infyae-core = { path = "../infyae-core" }
+infyae-wayland = { path = "../infyae-wayland" }
+# C1.3: the headless backend renders with Smithay's test renderer.
+smithay = { version = "=0.7.0", default-features = false, features = ["renderer_test"] }
+
+# Runtime 2i negative control (OB-49) on the T1 path; see tools/verify-architecture. Never enabled
+# by default.
+[features]
+probe_sealed_key_steal = ["infyae-core/probe_sealed_key_steal"]
+# INV-INPUT-3 bypass switch (TST-05); see tools/verify-architecture. Never enabled by default.
+probe_pan_motion_bypass = ["infyae-core/probe_pan_motion_bypass"]
+probe_preemption_strategy = ["infyae-wayland/probe_preemption_strategy"]
+probe_nested_grab_keep_pointer = ["infyae-wayland/probe_nested_grab_keep_pointer"]
+probe_test_keyboard_grab = ["infyae-wayland/probe_test_keyboard_grab"]
+
+# T1 probe clients over socketpairs (FOUNDATION_TEST_PLAN T1; C1.2 testing row). Test-only.
+[dev-dependencies]
+# Pixel tests (t1_pixels) composite the production render path with Smithay's software renderer
+# and read the framebuffer back. Test builds only.
+smithay = { version = "=0.7.0", default-features = false, features = ["renderer_test", "renderer_pixman"] }
+wayland-client = "=0.31.15"
+wayland-protocols = { version = "=0.32.13", features = ["client", "staging"] }
+# the layer-shell probe client (L1–L8); already in the tree through Smithay and winit
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
+# the input-method and virtual-keyboard probe clients; already in the tree through Smithay
+wayland-protocols-misc = { version = "=0.3.12", features = ["client"] }

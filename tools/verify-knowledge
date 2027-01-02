@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-verify-knowledge: Automated verification and schema validator for Infynitae Native's
+verify-knowledge: Automated verification and schema validator for Infyae Native's
 Permanent Engineering Knowledge System (docs/knowledge/).
 
 Enforces:

@@ -1,5 +1,5 @@
 #!/bin/sh
-# infynitae-reload stops helpers by program and argument: the compositor, the same program with
+# infyae-reload stops helpers by program and argument: the compositor, the same program with
 # other arguments, must never match (it did, and Super+Shift+Backspace restarted the session).
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,17 +18,17 @@ export PATH="$stub_bin:$PATH"
     echo "FAIL: systemctl must resolve to temp stub"
     exit 1
 }
-sed -n '/^pids_of() {/,/^}/p' "$here/live/infynitae-reload" > "$tmp/fn_of"
-sed -n '/^pids_matching() {/,/^}/p' "$here/live/infynitae-reload" > "$tmp/fn_matching"
+sed -n '/^pids_of() {/,/^}/p' "$here/live/infyae-reload" > "$tmp/fn_of"
+sed -n '/^pids_matching() {/,/^}/p' "$here/live/infyae-reload" > "$tmp/fn_matching"
 . "$tmp/fn_of"
 . "$tmp/fn_matching"
-cp "$(command -v sleep)" "$tmp/infynitae"
-"$tmp/infynitae" 300 5 & a=$!
-"$tmp/infynitae" 300 7 & b=$!
+cp "$(command -v sleep)" "$tmp/infyae"
+"$tmp/infyae" 300 5 & a=$!
+"$tmp/infyae" 300 7 & b=$!
 sleep 0.2
-got=$(pids_matching infynitae 7)
+got=$(pids_matching infyae 7)
 [ "$got" = "$b" ] || { echo "FAIL: expected only $b, got: $got (other copy is $a)"; exit 1; }
-if pids_matching infynitae 9 >/dev/null; then echo "FAIL: no copy has that argument"; exit 1; fi
+if pids_matching infyae 9 >/dev/null; then echo "FAIL: no copy has that argument"; exit 1; fi
 echo "ok: only the matching copy"
 
 # ---- Finding 12: Wildcard path expansion when scanning process cmdlines
@@ -68,7 +68,7 @@ first() {
 }
 BIN_DIR="$tmp/bin"
 LIVE="$here/live"
-sed -n '/^reload_wallpaper() {/,/^}/p' "$here/live/infynitae-reload" > "$tmp/fn_wallpaper"
+sed -n '/^reload_wallpaper() {/,/^}/p' "$here/live/infyae-reload" > "$tmp/fn_wallpaper"
 . "$tmp/fn_wallpaper"
 
 WALLPAPER='~/Pictures/bg.png'
@@ -84,7 +84,7 @@ case "$SPAWN_ARGS" in
 esac
 
 # Also test config.sh expanding tilde and $HOME in WALLPAPER
-cfg_dir="$tmp/cfg_test/.config/infynitae"
+cfg_dir="$tmp/cfg_test/.config/infyae"
 mkdir -p "$cfg_dir"
 printf "WALLPAPER='~/Wallpapers/nature.png'\n" > "$cfg_dir/config"
 got_cfg_wp=$(
@@ -106,7 +106,7 @@ cfg_dir2="$tmp/portal_wlr/.config/xdg-desktop-portal-wlr"
 mkdir -p "$cfg_dir2"
 cfg_file2="$cfg_dir2/config"
 
-sed -n '/^reload_screenshare() {/,/^}/p' "$here/live/infynitae-reload" > "$tmp/fn_screenshare"
+sed -n '/^reload_screenshare() {/,/^}/p' "$here/live/infyae-reload" > "$tmp/fn_screenshare"
 eval "$(sed -n '/^infy_on() {/,/^}/p' "$here/live/config.sh")"
 . "$tmp/fn_screenshare"
 
@@ -156,11 +156,11 @@ parts="$tmp/parts"
 mkdir -p "$parts/bin" "$parts/ps/BAT0" "$parts/home/.config/xdg-desktop-portal" \
     "$parts/home/.local/share/xdg-desktop-portal/portals"
 for f in first spawn stop_helper reload_settings reload_battery_limit reload_autorotate reload_portal; do
-    sed -n "/^$f() {/,/^}/p" "$here/live/infynitae-reload" > "$parts/fn_$f"
+    sed -n "/^$f() {/,/^}/p" "$here/live/infyae-reload" > "$parts/fn_$f"
 done
 (
     LIVE="$here/live" BIN_DIR="$parts/none" LOG="$parts/helpers.log" HOME="$parts/home"
-    export INFYNITAE_POWER_SUPPLY="$parts/ps" PATH="$parts/bin:$PATH"
+    export INFYAE_POWER_SUPPLY="$parts/ps" PATH="$parts/bin:$PATH"
     . "$parts/fn_first"
     . "$parts/fn_reload_battery_limit"
     . "$parts/fn_reload_autorotate"
@@ -208,8 +208,8 @@ stop autorotate" ] || fail "autorotate: calls were $(cat "$parts/calls")"
     chmod +x "$parts/bin/systemctl"
     [ "$(command -v systemctl 2>/dev/null || true)" = "$parts/bin/systemctl" ] \
         || fail "portal: systemctl did not resolve to parts stub"
-    conf="$HOME/.config/xdg-desktop-portal/infynitae-portals.conf"
-    pfile="$HOME/.local/share/xdg-desktop-portal/portals/infynitae.portal"
+    conf="$HOME/.config/xdg-desktop-portal/infyae-portals.conf"
+    pfile="$HOME/.local/share/xdg-desktop-portal/portals/infyae.portal"
     : > "$conf"
     : > "$pfile"
     touch -d @1000 "$conf" "$pfile"
@@ -223,8 +223,8 @@ stop autorotate" ] || fail "autorotate: calls were $(cat "$parts/calls")"
 ) || exit 1
 echo "ok reload parts: battery-limit, autorotate, and portal on a routing change"
 
-# ---- Recorder reload: never falls back to checkout live/record/infynitae-recorder when not installed
-sed -n '/^reload_recorder() {/,/^}/p' "$here/live/infynitae-reload" > "$parts/fn_reload_recorder"
+# ---- Recorder reload: never falls back to checkout live/record/infyae-recorder when not installed
+sed -n '/^reload_recorder() {/,/^}/p' "$here/live/infyae-reload" > "$parts/fn_reload_recorder"
 (
     LIVE="$here/live" BIN_DIR="$parts/emptybin" ENABLE_REPLAY_BUFFER="true"
     XDG_RUNTIME_DIR="$parts/rt" XDG_CACHE_HOME="$parts/cache"
@@ -242,32 +242,32 @@ sed -n '/^reload_recorder() {/,/^}/p' "$here/live/infynitae-reload" > "$parts/fn
 echo "ok reload_recorder does not fall back to checkout when recorder is not installed"
 
 # ---- Wallpaper reload: empty WALLPAPER (autodetect default) must still restart the wallpaper
-# daemon, and infynitae-reload must find and harden it while running on infynitae.previous.
-sed -n '/^reload_wallpaper() {/,/^}/p' "$here/live/infynitae-reload" > "$parts/fn_reload_wallpaper"
+# daemon, and infyae-reload must find and harden it while running on infyae.previous.
+sed -n '/^reload_wallpaper() {/,/^}/p' "$here/live/infyae-reload" > "$parts/fn_reload_wallpaper"
 (
     LIVE="$parts/none" BIN_DIR="$parts/wpbin" WALLPAPER="" WALLPAPER_MODE=""
     mkdir -p "$BIN_DIR"
-    printf '#!/bin/sh\n' > "$BIN_DIR/infynitae-wallpaper"
-    chmod +x "$BIN_DIR/infynitae-wallpaper"
+    printf '#!/bin/sh\n' > "$BIN_DIR/infyae-wallpaper"
+    chmod +x "$BIN_DIR/infyae-wallpaper"
     . "$parts/fn_first"
     . "$parts/fn_reload_wallpaper"
     spawn() { echo "spawn $*" >> "$parts/wp_calls"; }
     : > "$parts/wp_calls"
     out=$(reload_wallpaper)
     [ "$out" = "wallpaper: restarted" ] || { echo "FAIL reload_wallpaper empty WALLPAPER said: $out"; exit 1; }
-    [ "$(cat "$parts/wp_calls")" = "spawn $BIN_DIR/infynitae-wallpaper" ] \
+    [ "$(cat "$parts/wp_calls")" = "spawn $BIN_DIR/infyae-wallpaper" ] \
         || { echo "FAIL reload_wallpaper empty WALLPAPER calls: $(cat "$parts/wp_calls")"; exit 1; }
 ) || exit 1
 
 wp_dir="$tmp/wp_prev"
 wp_home="$wp_dir/home"
-mkdir -p "$wp_home/.config/infynitae" "$wp_home/.local/bin" "$wp_home/.local/state/infynitae" "$wp_dir/bin"
-printf 'WALLPAPER=""\nENABLE_EDGE="false"\n' > "$wp_home/.config/infynitae/config"
-cp "$(command -v sleep)" "$wp_home/.local/bin/infynitae.previous"
-"$wp_home/.local/bin/infynitae.previous" 30 &
+mkdir -p "$wp_home/.config/infyae" "$wp_home/.local/bin" "$wp_home/.local/state/infyae" "$wp_dir/bin"
+printf 'WALLPAPER=""\nENABLE_EDGE="false"\n' > "$wp_home/.config/infyae/config"
+cp "$(command -v sleep)" "$wp_home/.local/bin/infyae.previous"
+"$wp_home/.local/bin/infyae.previous" 30 &
 comp_pid=$!
 trap 'kill $a $b "$comp_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT INT TERM
-printf '%s\n' "$comp_pid" > "$wp_home/.local/state/infynitae/compositor.pid"
+printf '%s\n' "$comp_pid" > "$wp_home/.local/state/infyae/compositor.pid"
 i=0
 while [ ! -d "/proc/$comp_pid" ] && [ $i -lt 50 ]; do sleep 0.05; i=$((i + 1)); done
 
@@ -278,23 +278,23 @@ exec /usr/bin/setpriv "\$@"
 EOF
 chmod +x "$wp_dir/bin/setpriv"
 
-cat > "$wp_home/.local/bin/infynitae-wallpaper" <<EOF
+cat > "$wp_home/.local/bin/infyae-wallpaper" <<EOF
 #!/bin/sh
 awk '/^NoNewPrivs:/ { print \$2 }' /proc/self/status > "$wp_dir/wp_nnp"
 EOF
-chmod +x "$wp_home/.local/bin/infynitae-wallpaper"
+chmod +x "$wp_home/.local/bin/infyae-wallpaper"
 
 [ "$(PATH="$wp_dir/bin:$wp_home/.local/bin:$PATH" command -v systemctl 2>/dev/null || true)" = "$stub_bin/systemctl" ] || {
-    echo "FAIL: systemctl not stubbed for infynitae-reload wallpaper/status"
+    echo "FAIL: systemctl not stubbed for infyae-reload wallpaper/status"
     exit 1
 }
 out_wp=$(HOME="$wp_home" WAYLAND_DISPLAY="wayland-prev" PATH="$wp_dir/bin:$wp_home/.local/bin:$PATH" \
-    sh "$here/live/infynitae-reload" wallpaper 2>&1) || {
-    echo "FAIL infynitae-reload wallpaper on infynitae.previous failed: $out_wp"
+    sh "$here/live/infyae-reload" wallpaper 2>&1) || {
+    echo "FAIL infyae-reload wallpaper on infyae.previous failed: $out_wp"
     exit 1
 }
 [ "$out_wp" = "wallpaper: restarted" ] || {
-    echo "FAIL infynitae-reload wallpaper output: $out_wp"
+    echo "FAIL infyae-reload wallpaper output: $out_wp"
     exit 1
 }
 i=0
@@ -304,16 +304,16 @@ got_nnp=$(cat "$wp_dir/wp_nnp" 2>/dev/null || echo missing)
     echo "FAIL reload wallpaper NoNewPrivs: expected 1, got $got_nnp"
     exit 1
 }
-grep -q -- "--no-new-privs --inh-caps=-all .*infynitae-wallpaper" "$wp_dir/setpriv_calls" 2>/dev/null || {
+grep -q -- "--no-new-privs --inh-caps=-all .*infyae-wallpaper" "$wp_dir/setpriv_calls" 2>/dev/null || {
     echo "FAIL reload wallpaper did not use setpriv --no-new-privs --inh-caps=-all"
     exit 1
 }
 status_out=$(HOME="$wp_home" WAYLAND_DISPLAY="wayland-prev" PATH="$wp_dir/bin:$wp_home/.local/bin:$PATH" \
-    sh "$here/live/infynitae-reload" status 2>&1) || {
-    echo "FAIL infynitae-reload status on infynitae.previous failed: $status_out"
+    sh "$here/live/infyae-reload" status 2>&1) || {
+    echo "FAIL infyae-reload status on infyae.previous failed: $status_out"
     exit 1
 }
-echo "$status_out" | grep -q "infynitae[[:space:]]*$comp_pid" || {
+echo "$status_out" | grep -q "infyae[[:space:]]*$comp_pid" || {
     echo "FAIL status missed fallback compositor pid $comp_pid: $status_out"
     exit 1
 }

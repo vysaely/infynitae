@@ -6,7 +6,7 @@ exec(open("/home/tester/vmlib.py").read())
 # Shots "n-*" are looked at; "z-*" are compared on the host with "z-base".
 RT = "/run/user/1000"
 NOUT = "/tmp/notify-out"
-sh(f"rm -rf {NOUT}; mkdir -p {NOUT}; chmod 777 {NOUT}; rm -f {RT}/infynitae/do-not-disturb {RT}/infynitae/game-quiet")
+sh(f"rm -rf {NOUT}; mkdir -p {NOUT}; chmod 777 {NOUT}; rm -f {RT}/infyae/do-not-disturb {RT}/infyae/game-quiet")
 sh("pkill -x mako; true"); wait(0.5)
 sh(f"sed -i '/^NOTIFICATIONS=/d; /^PANEL_CONTROL=/d' {CFG}")
 open(CFG, "a").write('NOTIFICATIONS="auto"\nPANEL_CONTROL="SUPER+A top right 380 clock wifi bluetooth dnd notifications session"\n')
@@ -14,7 +14,7 @@ restart_edge(); at(300, 600); wait(1.0)
 shot("z-base")
 
 info = sh("gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation", 10)
-check("the edge holds org.freedesktop.Notifications", "Infynitae" in info, info)
+check("the edge holds org.freedesktop.Notifications", "Infyae" in info, info)
 
 # the first pop-up's place (POPUP_W 360, MARGIN 24, strip 400 at the right of 1920)
 X0, Y0, W = 1920 - 24 - 360, 24, 360
@@ -48,12 +48,12 @@ wait(0.3); shot("n-4-volume-60")
 wait(2.0); at(300, 600); wait(0.4); shot("z-after-volume")
 
 # 5. Do not disturb: a normal one held back, a critical one shows; a game: none
-sh(f"mkdir -p {RT}/infynitae; : > {RT}/infynitae/do-not-disturb")
+sh(f"mkdir -p {RT}/infyae; : > {RT}/infyae/do-not-disturb")
 notify("-a Test -t 1500 \"Held back by Do not disturb\" \"x\"", "d1"); wait(0.8); shot("z-dnd-normal-held")
 notify("-a Test -u critical -t 1500 \"Critical shows through Do not disturb\" \"x\"", "d2"); wait(0.8); shot("n-5-dnd-critical")
-sh(f"rm -f {RT}/infynitae/do-not-disturb; : > {RT}/infynitae/game-quiet")
+sh(f"rm -f {RT}/infyae/do-not-disturb; : > {RT}/infyae/game-quiet")
 wait(2.0); notify("-a Test -u critical -t 1500 \"Held back during a game\" \"x\"", "g1"); wait(0.8); at(300, 600); wait(0.3); shot("z-game-held")
-sh(f"rm -f {RT}/infynitae/game-quiet")
+sh(f"rm -f {RT}/infyae/game-quiet")
 
 # the screen after each pop-up went is the desktop as before (z-* against z-base on the host)
 # 6. the card lists them (newest first); Clear all empties it

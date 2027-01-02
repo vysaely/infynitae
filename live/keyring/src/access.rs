@@ -262,7 +262,7 @@ pub async fn permit(
             let wanted: HashSet<u64> = need.iter().map(|(id, _, _)| *id).collect();
             let saved = sh.st().allow_always(&wanted, &e);
             if let Err(err) = saved {
-                eprintln!("infynitae-keyring: remembering an always-allow: {err:?}");
+                eprintln!("infyae-keyring: remembering an always-allow: {err:?}");
             }
             HashSet::new()
         }

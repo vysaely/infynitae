@@ -7,7 +7,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-windows-run.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-windows-run.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail=0
@@ -58,7 +58,7 @@ check "the newest of Steam's with the Wayland driver" "$(pick_proton)" "$STEAM_P
 
 NAME="Setup-Tool"
 PREFIX="$WINDOWS_PREFIXES/$NAME"
-SOCKET="$XDG_RUNTIME_DIR/infynitae-windows/$NAME.1"
+SOCKET="$XDG_RUNTIME_DIR/infyae-windows/$NAME.1"
 PROTON=$(pick_proton)
 FILE="$HOME/Downloads/Setup Tool.exe" FILE_DIR=""
 OFFLINE=false X11=false
@@ -90,13 +90,13 @@ uid=$(id -u)
 home_mounts=$(mounts | grep -F -- "$HOME" | sort)
 # the runtime: an overlay where bubblewrap has them (0.10+), read-only before that
 if bwrap --help 2>&1 | grep -q -- --overlay-src; then
-    runtime_mounts="--overlay-src $HOME/.local/share/infynitae/windows-runtime
---tmp-overlay $HOME/.local/share/infynitae/windows-runtime"
+    runtime_mounts="--overlay-src $HOME/.local/share/infyae/windows-runtime
+--tmp-overlay $HOME/.local/share/infyae/windows-runtime"
 else
-    runtime_mounts="--ro-bind $HOME/.local/share/infynitae/windows-runtime -> $HOME/.local/share/infynitae/windows-runtime"
+    runtime_mounts="--ro-bind $HOME/.local/share/infyae/windows-runtime -> $HOME/.local/share/infyae/windows-runtime"
 fi
 expected=$(printf '%s\n' \
-    "--bind $HOME/.local/share/infynitae/windows/Setup-Tool -> $HOME/.local/share/infynitae/windows/Setup-Tool" \
+    "--bind $HOME/.local/share/infyae/windows/Setup-Tool -> $HOME/.local/share/infyae/windows/Setup-Tool" \
     "--bind $HOME/Windows -> $HOME/Windows" \
     "$runtime_mounts" \
     "--ro-bind $HOME/.local/share/Steam/compatibilitytools.d/Proton-CachyOS Latest -> $HOME/.local/share/Steam/compatibilitytools.d/Proton-CachyOS Latest" \
@@ -130,9 +130,9 @@ check "with none, umu fetches GE-Proton" "$(PROTON=""; sandbox_args setup; proto
 stubs="$TMP/stubs"
 mkdir -p "$stubs"
 printf '#!/bin/sh\n[ -z "$STUB_VERSION" ] || echo "$STUB_VERSION" > "$PREFIX/version"\nexit 1\n' \
-    > "$stubs/infynitae-sandbox-socket"
+    > "$stubs/infyae-sandbox-socket"
 printf '#!/bin/sh\n' > "$stubs/notify-send"
-chmod +x "$stubs/infynitae-sandbox-socket" "$stubs/notify-send"
+chmod +x "$stubs/infyae-sandbox-socket" "$stubs/notify-send"
 setup() { # VERSION: the version file the stub Proton writes, or none
     (
         export PATH="$stubs:$PATH" PREFIX="$WINDOWS_PREFIXES/setup-$1" STUB_VERSION="$1"
@@ -254,28 +254,28 @@ ln -s steamuser "$PREFIX/drive_c/users/$(id -un)"
 : > "$menu/bad%f.lnk"
 ln -s "$HOME/.ssh/id_ed25519" "$menu/link.lnk"
 mkdir -p "$HOME/.local/share/applications"
-echo stale > "$HOME/.local/share/applications/infynitae-windows-${NAME}_1.desktop"
-echo other > "$HOME/.local/share/applications/infynitae-windows-${NAME}-2_1.desktop"
+echo stale > "$HOME/.local/share/applications/infyae-windows-${NAME}_1.desktop"
+echo other > "$HOME/.local/share/applications/infyae-windows-${NAME}-2_1.desktop"
 # $0 is this test inside write_shortcuts; the entries name it as the program to start
 write_shortcuts
 apps="$HOME/.local/share/applications"
 check "one entry per real shortcut, the unsafe names and the link left out" \
-    "$(grep -h '^Name=' "$apps"/infynitae-windows-"${NAME}"_*.desktop | sort | tr '\n' ' ')" "Name=Tool Name=Tool Desktop "
+    "$(grep -h '^Name=' "$apps"/infyae-windows-"${NAME}"_*.desktop | sort | tr '\n' ' ')" "Name=Tool Name=Tool Desktop "
 check "the old entries of this prefix are gone, another prefix's stay" \
-    "$({ ls "$apps" | grep -c stale || true; }; cat "$apps/infynitae-windows-${NAME}-2_1.desktop")" "0
+    "$({ ls "$apps" | grep -c stale || true; }; cat "$apps/infyae-windows-${NAME}-2_1.desktop")" "0
 other"
 self=$(realpath -e "$0")
 check "an entry starts the shortcut through windows-run with its prefix" \
-    "$(grep -h '^Exec=' "$apps"/infynitae-windows-"${NAME}"_*.desktop | grep -F 'Tool.lnk')" \
+    "$(grep -h '^Exec=' "$apps"/infyae-windows-"${NAME}"_*.desktop | grep -F 'Tool.lnk')" \
     "Exec=\"$self\" --prefix $NAME \"$menu/Tool.lnk\""
 
 # Files gave an entry the icon of its program; the entries written after the next run keep it
-tool=$(grep -lF 'Tool.lnk' "$apps"/infynitae-windows-"${NAME}"_*.desktop)
-icon="$HOME/.local/share/infynitae/added-icons/$(basename "$tool" .desktop).png"
+tool=$(grep -lF 'Tool.lnk' "$apps"/infyae-windows-"${NAME}"_*.desktop)
+icon="$HOME/.local/share/infyae/added-icons/$(basename "$tool" .desktop).png"
 echo "Icon=$icon" >> "$tool"
 write_shortcuts
 check "an entry written again keeps the icon Files gave it" \
-    "$(grep -h '^Icon=' "$apps"/infynitae-windows-"${NAME}"_*.desktop)" \
+    "$(grep -h '^Icon=' "$apps"/infyae-windows-"${NAME}"_*.desktop)" \
     "Icon=$icon"
 
 exit "$fail"

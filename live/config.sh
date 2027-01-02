@@ -1,16 +1,16 @@
 #!/bin/sh
-# Sourced by the session scripts instead of ~/.config/infynitae/config itself: loads the user's
+# Sourced by the session scripts instead of ~/.config/infyae/config itself: loads the user's
 # settings, then fixes the ones that are also environment variables other programs read.
-# Rule for writers: values written into ~/.config/infynitae/config must be single-quoted shell
+# Rule for writers: values written into ~/.config/infyae/config must be single-quoted shell
 # literals, never interpolated raw.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 
 # the layout env.sh found (the system's), for a config that leaves it empty
 _infy_layout="${XKB_DEFAULT_LAYOUT:-}" _infy_options="${XKB_DEFAULT_OPTIONS:-}"
-_infy_config="${CONFIG_FILE:-$HOME/.config/infynitae/config}"
+_infy_config="${CONFIG_FILE:-$HOME/.config/infyae/config}"
 if [ -f "$_infy_config" ]; then
     # Remember a clean syntax check in the runtime dir with the config's mtime, so warm
     # Super+key presses skip spawning `sh -n` while any edit, rollback or path change re-checks.
@@ -19,7 +19,7 @@ if [ -f "$_infy_config" ]; then
     case "$_infy_config" in
         /*)
             if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
-                _infy_cfg_stamp="$XDG_RUNTIME_DIR/infynitae-config-ok"
+                _infy_cfg_stamp="$XDG_RUNTIME_DIR/infyae-config-ok"
                 if [ -r "$_infy_cfg_stamp" ] \
                     && ! [ "$_infy_config" -nt "$_infy_cfg_stamp" ] \
                     && ! [ "$_infy_config" -ot "$_infy_cfg_stamp" ]; then
@@ -70,7 +70,7 @@ if [ -f "$_infy_config" ]; then
 fi
 unset _infy_config
 # A switch is on for 1, true, yes or on in any case, as the compositor reads it (parse_bool in
-# crates/infynitae-wayland/src/lib.rs); the patterns spare a process per call
+# crates/infyae-wayland/src/lib.rs); the patterns spare a process per call
 infy_on() {
     case "${1:-}" in
         1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;;
@@ -83,7 +83,7 @@ infy_on() {
 # the word A in the old value is B in the new one. "last": the last line in the config among the new
 # name and the old ones merged into it with "last" gives the value, whichever name it has. An update
 # writes the result into the config (install_config in live/install-lib.sh asks this loop for it).
-_infy_renames_file="${_infy_renames:-$INFYNITAE_DIR/live/config-renames}"
+_infy_renames_file="${_infy_renames:-$INFYAE_DIR/live/config-renames}"
 if [ -f "$_infy_renames_file" ]; then
     _infy_merged=" "
     while read -r _infy_old _infy_new _infy_how _infy_rest; do
@@ -103,7 +103,7 @@ if [ -f "$_infy_renames_file" ]; then
                 ;;
             last)
                 _infy_w=$(awk -v n="$_infy_new" '$2 == n && $3 == "last" { printf "|%s", $1 }' "$_infy_renames_file")
-                _infy_w=$(grep -E "^($_infy_new$_infy_w)=" "${CONFIG_FILE:-$HOME/.config/infynitae/config}" | tail -n 1)
+                _infy_w=$(grep -E "^($_infy_new$_infy_w)=" "${CONFIG_FILE:-$HOME/.config/infyae/config}" | tail -n 1)
                 [ "${_infy_w%%=*}" = "$_infy_old" ] || continue
                 ;;
             *=*)
@@ -128,9 +128,9 @@ unset _infy_renames_file
 
 # the compositor checked the layout it uses makes a keymap (an empty or misspelled one does
 # not) and gives it to what it starts: the apps use that one, never another
-if [ -n "${INFYNITAE_XKB_LAYOUT:-}" ]; then
-    export XKB_DEFAULT_LAYOUT="$INFYNITAE_XKB_LAYOUT"
-    if [ -n "${INFYNITAE_XKB_OPTIONS:-}" ]; then export XKB_DEFAULT_OPTIONS="$INFYNITAE_XKB_OPTIONS"; else unset XKB_DEFAULT_OPTIONS; fi
+if [ -n "${INFYAE_XKB_LAYOUT:-}" ]; then
+    export XKB_DEFAULT_LAYOUT="$INFYAE_XKB_LAYOUT"
+    if [ -n "${INFYAE_XKB_OPTIONS:-}" ]; then export XKB_DEFAULT_OPTIONS="$INFYAE_XKB_OPTIONS"; else unset XKB_DEFAULT_OPTIONS; fi
 fi
 # XKB_DEFAULT_LAYOUT="" in the config means the system's layout: never an empty variable, which
 # xkbcommon takes as no layout, so apps that build their own keymap from it (kitty) type nothing
@@ -162,8 +162,8 @@ infy_bin() {
         if [ -x "$HOME/.local/bin/$_infy_b" ]; then
             echo "$HOME/.local/bin/$_infy_b"
             return 0
-        elif [ -x "$INFYNITAE_DIR/live/$_infy_b" ]; then
-            echo "$INFYNITAE_DIR/live/$_infy_b"
+        elif [ -x "$INFYAE_DIR/live/$_infy_b" ]; then
+            echo "$INFYAE_DIR/live/$_infy_b"
             return 0
         elif command -v "$_infy_b" >/dev/null 2>&1; then
             command -v "$_infy_b"

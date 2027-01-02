@@ -9,7 +9,7 @@ the owner's decision.
 ## Part 1: how it works (built)
 
 It comes with the foreign-apps extra (`install.sh --with-foreign-apps`, or later
-`infynitae-update --with-foreign-apps`; [DEFAULT_BUILD.md](DEFAULT_BUILD.md)).
+`infyae-update --with-foreign-apps`; [DEFAULT_BUILD.md](DEFAULT_BUILD.md)).
 
 ### The folder
 
@@ -18,10 +18,10 @@ time a program runs in it (umu-run makes it; this takes a minute). Its `drive_c`
 every program installed there, so they share one registry, one set of fonts and one
 `Program Files`.
 
-### Opening a program: `infynitae-winapp run`
+### Opening a program: `infyae-winapp run`
 
 Double-clicking an `.exe` or `.msi` in a file manager runs
-`infynitae-winapp run FILE`. It starts the file through **umu-run** with Proton:
+`infyae-winapp run FILE`. It starts the file through **umu-run** with Proton:
 
 | What | Where it comes from |
 |---|---|
@@ -35,13 +35,13 @@ folder its shortcut names (`--cwd DIR`). When it ends, the Start menu is read on
 a fresh install shows in the launcher even when the watcher is not running.
 
 The programs here are **not sandboxed**: they run as you, with your files, like a program started
-from Faugus, Lutris or Bottles. For a program you do not trust, `infynitae-windows-run` (Open with
+from Faugus, Lutris or Bottles. For a program you do not trust, `infyae-windows-run` (Open with
 "Windows program, in a sandbox", installed with `--with-foreign-apps`) runs it in its own C: drive inside
 bubblewrap ([SECURITY.md](SECURITY.md), "Windows and Android programs").
 
-### Installed programs in the launcher: `infynitae-winapp watch`
+### Installed programs in the launcher: `infyae-winapp watch`
 
-The session starts `infynitae-winapp watch` (and `infynitae-reload winapps` restarts it, to read a
+The session starts `infyae-winapp watch` (and `infyae-reload winapps` restarts it, to read a
 changed `WINDOWS_APPS_PREFIX`). It ends at once on a PC with neither umu-run nor the folder. It
 watches the Start menu folders of the prefix with inotify, so it does nothing until the kernel
 says something changed there:
@@ -51,16 +51,16 @@ says something changed there:
 
 Before those folders exist it watches the nearest folder on the way to them for that one name
 only. Half a second after the last change, each shortcut (`.lnk`) becomes
-`~/.local/share/applications/infynitae-winapp-<name>.desktop`:
+`~/.local/share/applications/infyae-winapp-<name>.desktop`:
 
 - **Name**: the shortcut's file name, as the Start menu shows it; **Comment**: its description.
 - **Icon**: the largest picture in the program's icon (or the icon file the shortcut names), saved
-  as `~/.local/share/infynitae/winapp-icons/infynitae-winapp-<name>.png`.
-- **Exec**: `infynitae-winapp run --cwd <working folder> <program> <arguments>`; `\` in the
+  as `~/.local/share/infyae/winapp-icons/infyae-winapp-<name>.png`.
+- **Exec**: `infyae-winapp run --cwd <working folder> <program> <arguments>`; `\` in the
   arguments becomes `/` (Windows reads both in paths). **Path**: the working folder.
 
 A shortcut whose file is removed (an uninstaller ran) has its entry and icon removed. Only entries
-with the line `X-Infynitae-Winapp-Link=` are ever changed or removed.
+with the line `X-Infyae-Winapp-Link=` are ever changed or removed.
 
 Left out:
 
@@ -73,7 +73,7 @@ Left out:
   (they cannot be written in Exec the same way for the edge, which runs Exec through a shell, and
   for launchers that follow the desktop entry rules)
 
-`infynitae-winapp sync` does one pass by hand and names each shortcut left out and why.
+`infyae-winapp sync` does one pass by hand and names each shortcut left out and why.
 
 ### Settings
 
@@ -84,13 +84,13 @@ WINDOWS_APPS_PROTON="auto"              # auto · a folder name, e.g. "GE-Proton
 
 ### Install
 
-`live/build-helpers.sh` builds `infynitae-winapp` (crate `live/winapp`). On a PC with umu-run,
-`install_winapp` (install and update) puts `live/winapp/infynitae-winapp.desktop` in
+`live/build-helpers.sh` builds `infyae-winapp` (crate `live/winapp`). On a PC with umu-run,
+`install_winapp` (install and update) puts `live/winapp/infyae-winapp.desktop` in
 `~/.local/share/applications` and, the first time only, makes it the default for
 `application/x-ms-dos-executable`, `application/x-msdownload` and `application/x-msi`, also when
 another launcher (Faugus) had them. A default you choose after that is kept
-(`~/.local/state/infynitae/winapp-default` records that it was done). With `--with-foreign-apps`,
-`infynitae-windows-run` stays in "Open with" for the same files.
+(`~/.local/state/infyae/winapp-default` records that it was done). With `--with-foreign-apps`,
+`infyae-windows-run` stays in "Open with" for the same files.
 
 ### Tests
 
@@ -109,7 +109,7 @@ things part 1 has no place for.
 
 ### What it shows
 
-One window, `infynitae-winapp` started without arguments (and a launcher entry "Windows apps"):
+One window, `infyae-winapp` started without arguments (and a launcher entry "Windows apps"):
 
 - **Top bar**: the folder (`WINDOWS_APPS_PREFIX`) and the default Proton, with **Add** and
   **Open folder** (the prefix's `drive_c` in the file manager).
@@ -131,8 +131,8 @@ gets an entry directly, with no shortcut file.
 
 ### Where the per-program choices live
 
-`~/.config/infynitae/winapps`, one block per program, keyed by its path under the prefix, written
-by the window and read by `infynitae-winapp run`, so a launcher entry, a double-click and the window
+`~/.config/infyae/winapps`, one block per program, keyed by its path under the prefix, written
+by the window and read by `infyae-winapp run`, so a launcher entry, a double-click and the window
 start a program the same way. Removing a program removes its block.
 
 ### Questions for the owner

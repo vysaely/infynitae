@@ -904,7 +904,7 @@ fn draw_places(
             };
             draw_place_icon(
                 cr,
-                infynitae_ui::icons::place_folder_icon_names(&folder.name, folder.is_home),
+                infyae_ui::icons::place_folder_icon_names(&folder.name, folder.is_home),
                 ic,
                 row_r.x + 7.0,
                 row_r.y + 6.0,
@@ -1093,7 +1093,7 @@ fn draw_places(
 
     let content_h = (y - start_y) + 16.0;
     hits.places_max_scroll = (content_h - r.h).max(0.0);
-    let _ = infynitae_ui::controls::draw_scrollbar(
+    let _ = infyae_ui::controls::draw_scrollbar(
         cr,
         r.x + r.w,
         r.y,
@@ -2035,7 +2035,7 @@ fn draw_pane(
 
             let name_col =
                 (if is_sel { look.accent_text } else { look.text }).alpha(look.text.3 * row_alpha);
-            infynitae_ui::draw::text_center_wrap_lines(
+            infyae_ui::draw::text_center_wrap_lines(
                 cr,
                 tile_r.x + 6.0,
                 tile_r.y + 88.0,
@@ -2209,7 +2209,7 @@ fn draw_pane(
         }
     }
 
-    let _ = infynitae_ui::controls::draw_scrollbar(
+    let _ = infyae_ui::controls::draw_scrollbar(
         cr,
         list_r.x + list_r.w,
         list_r.y,
@@ -2747,7 +2747,7 @@ mod tests {
     fn renders_tabs_split_view_trash_and_live_theme_reload() {
         let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
         let root =
-            std::env::temp_dir().join(format!("infynitae-files-mgrui-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-files-mgrui-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let home = root.join("home");
         let data_home = root.join("data");
@@ -2837,10 +2837,8 @@ mod tests {
     #[test]
     fn grid_view_layout_hit_testing_and_missing_thumb_requests() {
         let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "infynitae-files-gridui-{}-{id}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("infyae-files-gridui-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let home = root.join("home");
         let data_home = root.join("data");
@@ -2920,7 +2918,7 @@ mod tests {
     #[test]
     fn context_menu_backdrop_blocks_clicks_on_disabled_rows_and_outside() {
         let root =
-            std::env::temp_dir().join(format!("infynitae-files-mgr-ctx-bg-{}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-files-mgr-ctx-bg-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let home = root.join("home");
         let data_home = root.join("data");

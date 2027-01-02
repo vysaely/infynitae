@@ -210,7 +210,7 @@ fn add_u(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 
 /// The compositor and the user's service manager, by process name: ending either ends the
 /// session, so their groups are never ended from the list.
-const SESSION: [&str; 2] = ["infynitae", "systemd"];
+const SESSION: [&str; 2] = ["infyae", "systemd"];
 
 /// Groups `procs` (sorted by pid, as [`crate::procs::ProcReader`] reads them) into apps and
 /// background groups. `app_names` are the installed apps' names; `uid` the user's.
@@ -320,7 +320,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "infynitae_tasks_apps_{tag}_{}_{:?}",
+            "infyae_tasks_apps_{tag}_{}_{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -432,7 +432,7 @@ Exec=/usr/bin/flatpak run --branch=stable --command=discord com.discordapp.Disco
             proc(500, 1, "NetworkManager", 0, None),
             proc(900, 1, "systemd", 1000, None),
             proc(950, 900, "pipewire", 1000, None),
-            proc(1100, 1, "infynitae", 1000, None),
+            proc(1100, 1, "infyae", 1000, None),
             proc(1200, 1100, "kitty", 1000, Some(1)),
             proc(1201, 1200, "zsh", 1000, None),
             proc(1202, 1201, "cargo", 1000, None),
@@ -466,7 +466,7 @@ Exec=/usr/bin/flatpak run --branch=stable --command=discord com.discordapp.Disco
                 ("Kernel", Kind::Background, vec![2, 3]),
                 ("NetworkManager", Kind::Background, vec![500]),
                 ("pipewire", Kind::Background, vec![950, 1500]),
-                ("infynitae", Kind::Background, vec![1100]),
+                ("infyae", Kind::Background, vec![1100]),
                 ("kitty", Kind::App, vec![1200, 1201, 1202]),
                 ("Firefox", Kind::App, vec![1300, 1301, 1302, 1303]),
                 ("Firefox", Kind::App, vec![1400]),

@@ -1,13 +1,13 @@
 /*
- * The desktop journal, for Infynitae's C helpers: one event appended to
- * $XDG_STATE_HOME/infynitae/journal/journal.tsv (else ~/.local/state/...), in the compositor's
- * format (crates/infynitae-wayland/src/journal.rs): UTC time, event, program, pid, detail and
+ * The desktop journal, for Infyae's C helpers: one event appended to
+ * $XDG_STATE_HOME/infyae/journal/journal.tsv (else ~/.local/state/...), in the compositor's
+ * format (crates/infyae-wayland/src/journal.rs): UTC time, event, program, pid, detail and
  * outcome, separated by tabs. One write(2) with O_APPEND, so a line never mixes with the
  * compositor's; the compositor rotates the file. A failure is silent: the journal records, it
  * never stops the prompt or the lock screen.
  */
-#ifndef INFYNITAE_JOURNAL_H
-#define INFYNITAE_JOURNAL_H
+#ifndef INFYAE_JOURNAL_H
+#define INFYAE_JOURNAL_H
 
 #include <errno.h>
 #include <fcntl.h>
@@ -56,9 +56,9 @@ static void journal_write(const char *event, pid_t pid, const char *detail, cons
     const char *state = getenv("XDG_STATE_HOME");
     const char *home = getenv("HOME");
     if (state && *state) {
-        snprintf(dir, sizeof(dir), "%s/infynitae/journal", state);
+        snprintf(dir, sizeof(dir), "%s/infyae/journal", state);
     } else if (home && *home) {
-        snprintf(dir, sizeof(dir), "%s/.local/state/infynitae/journal", home);
+        snprintf(dir, sizeof(dir), "%s/.local/state/infyae/journal", home);
     } else {
         return;
     }

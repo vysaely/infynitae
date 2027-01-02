@@ -1,5 +1,5 @@
 //! Portal stdin/stdout JSON contract between `live/portal/file-chooser.c` and
-//! `infynitae-files --portal`, raw-byte base64 + percent-encoded `file://` URIs, mnemonic
+//! `infyae-files --portal`, raw-byte base64 + percent-encoded `file://` URIs, mnemonic
 //! stripping, `current_file` splitting, and `SaveFiles` collision renaming.
 
 use crate::text_input::normalize_lexical;
@@ -322,10 +322,8 @@ mod tests {
         assert_eq!(dir, Some(PathBuf::from("/home/alice/Docs")));
         assert_eq!(name.as_deref(), Some("report.pdf"));
 
-        let tmp = std::env::temp_dir().join(format!(
-            "infynitae-files-collide-test-{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("infyae-files-collide-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::write(tmp.join("report.pdf"), b"1").unwrap();

@@ -3,8 +3,8 @@
  * way over the socket in $GREETD_SOCK. greetd runs as root, checks the password through PAM, opens
  * the login session and starts the desktop as the user; the login screen only asks and answers.
  */
-#ifndef INFYNITAE_GREETD_H
-#define INFYNITAE_GREETD_H
+#ifndef INFYAE_GREETD_H
+#define INFYAE_GREETD_H
 
 #include <stddef.h>
 

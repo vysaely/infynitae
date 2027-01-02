@@ -1,9 +1,9 @@
 #![no_main]
 
-use infynitae_core::navigation::PersistedCameras;
-use infynitae_core::Core;
-use infynitae_ipc::json;
-use infynitae_ipc::protocol::{error_reply, ok_reply, parse_request};
+use infyae_core::navigation::PersistedCameras;
+use infyae_core::Core;
+use infyae_ipc::json;
+use infyae_ipc::protocol::{error_reply, ok_reply, parse_request};
 use libfuzzer_sys::fuzz_target;
 
 thread_local! {

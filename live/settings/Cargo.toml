@@ -2,11 +2,11 @@
 # the System window (live/tasks) share: a library of their own, std only, outside the compositor
 # workspace.
 [package]
-name = "infynitae-settings"
+name = "infyae-settings"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Infynitae's settings as tables: key, label, control, reload"
+description = "Infyae's settings as tables: key, label, control, reload"
 
 [lib]
 path = "src/lib.rs"

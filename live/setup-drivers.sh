@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# infynitae-drivers: finds the GPUs (AMD, Intel, NVIDIA, virtual machines) and installs their
+# infyae-drivers: finds the GPUs (AMD, Intel, NVIDIA, virtual machines) and installs their
 # Vulkan and Xwayland packages; with --gaming also the 32-bit ones (multilib: Steam, Wine, 32-bit
 # games), and on their own when Steam or Wine is installed already. --dry-run only says what it
 # would do.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 set -e
 # files it creates are readable by everyone, like any installed file: the session's private
-# umask (077) would make /etc/pam.d/infynitae unreadable to the lock screen, and the session
+# umask (077) would make /etc/pam.d/infyae unreadable to the lock screen, and the session
 # entry unreadable to a display manager
 umask 022
 
@@ -30,8 +30,8 @@ fi
 
 # the shared, unattended pacman (waits for another package manager, replaces a conflicting
 # package instead of stopping); next to this script in the repo, or in the checkout when this is
-# the installed ~/.local/bin/infynitae-drivers
-for lib in "$(dirname "$0")/install-lib.sh" "$INFYNITAE_DIR/live/install-lib.sh"; do
+# the installed ~/.local/bin/infyae-drivers
+for lib in "$(dirname "$0")/install-lib.sh" "$INFYAE_DIR/live/install-lib.sh"; do
     if [ -f "$lib" ]; then
         # shellcheck disable=SC1090
         . "$lib"
@@ -233,9 +233,9 @@ if [ "$DETECTED_NVIDIA" = true ] && [ -z "$NVIDIA_NOTE" ] \
     && ! grep -rqs 'nvidia.drm.*modeset=1' /etc/modprobe.d /usr/lib/modprobe.d \
     && ! grep -qs 'nvidia.drm.modeset=1' /proc/cmdline; then
     if [ "$DRY_RUN" = true ]; then
-        echo "==> [Dry-run] would turn on NVIDIA kernel modesetting (/etc/modprobe.d/infynitae-nvidia.conf)"
+        echo "==> [Dry-run] would turn on NVIDIA kernel modesetting (/etc/modprobe.d/infyae-nvidia.conf)"
     else
-        echo "options nvidia_drm modeset=1 fbdev=1" | sudo tee /etc/modprobe.d/infynitae-nvidia.conf >/dev/null
+        echo "options nvidia_drm modeset=1 fbdev=1" | sudo tee /etc/modprobe.d/infyae-nvidia.conf >/dev/null
         echo "==> NVIDIA kernel modesetting turned on (applies after a reboot)"
     fi
 fi
@@ -244,9 +244,9 @@ if [ "$DETECTED_NVIDIA" = true ] && [ -z "$NVIDIA_NOTE" ] \
     && ! grep -rqs 'NVreg_PreserveVideoMemoryAllocations=1' /etc/modprobe.d /usr/lib/modprobe.d \
     && ! grep -qs 'NVreg_PreserveVideoMemoryAllocations=1' /proc/cmdline; then
     if [ "$DRY_RUN" = true ]; then
-        echo "==> [Dry-run] would preserve NVIDIA video memory across sleep (/etc/modprobe.d/infynitae-nvidia-sleep.conf)"
+        echo "==> [Dry-run] would preserve NVIDIA video memory across sleep (/etc/modprobe.d/infyae-nvidia-sleep.conf)"
     else
-        echo "options nvidia NVreg_PreserveVideoMemoryAllocations=1" | sudo tee /etc/modprobe.d/infynitae-nvidia-sleep.conf >/dev/null
+        echo "options nvidia NVreg_PreserveVideoMemoryAllocations=1" | sudo tee /etc/modprobe.d/infyae-nvidia-sleep.conf >/dev/null
         sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
         echo "==> NVIDIA sleep memory preservation turned on (applies after a reboot)"
     fi

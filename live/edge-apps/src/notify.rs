@@ -10,7 +10,7 @@
 //!   `volume` / `brightness` tags such as `launch.sh` mute) show as one bottom-centre OSD without
 //!   entering the history, gone after 1.2 s by default and replaced on each press.
 //! - One with the same `x-canonical-private-synchronous` / `synchronous` tag replaces the last one.
-//! - Do not disturb (`$XDG_RUNTIME_DIR/infynitae/do-not-disturb`) shows only critical ones; a game
+//! - Do not disturb (`$XDG_RUNTIME_DIR/infyae/do-not-disturb`) shows only critical ones; a game
 //!   (`.../game-quiet`, launch.sh's GAME_QUIET) shows none: a pop-up over a game ends its direct
 //!   path to the screen. Either way non-OSD notifications go to the history.
 //! - One from an app in PRIVACY_APPS (its name, desktop entry or program, matched as window app
@@ -296,7 +296,7 @@ pub enum Quiet {
 
 /// Do not disturb or a game, from the files the switches and launch.sh keep.
 pub fn quiet_now() -> Quiet {
-    let dir = crate::paths::runtime_path("infynitae");
+    let dir = crate::paths::runtime_path("infyae");
     if dir.join("game-quiet").exists() {
         Quiet::Game
     } else if dir.join("do-not-disturb").exists() {
@@ -1280,7 +1280,7 @@ mod tests {
         let mut n = Notify::default();
         let t0 = Instant::now();
         let mut privacy = note(1);
-        privacy.app = "Infynitae".into();
+        privacy.app = "Infyae".into();
         privacy.summary = "This window is hidden from captures".into();
         privacy.sync = Some("privacy".into());
         privacy.value = None;

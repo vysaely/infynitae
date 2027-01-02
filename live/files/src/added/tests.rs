@@ -33,8 +33,7 @@ fn script(path: &Path, text: &str) {
 
 impl Sandbox {
     fn new(tag: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("infynitae-added-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("infyae-added-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for dir in ["home/Downloads", "data", "bin", "state"] {
             fs::create_dir_all(root.join(dir)).unwrap();
@@ -70,7 +69,7 @@ impl Sandbox {
     }
 
     fn windows(&self, body: &str) {
-        self.tool("infynitae-windows-run", body);
+        self.tool("infyae-windows-run", body);
         self.tool("umu-run", "");
         self.tool("bwrap", "");
     }
@@ -182,15 +181,15 @@ fn appimage_gets_its_own_name_and_icon_and_stays_where_it_is() {
     let done = add(&s.env, &file, false).unwrap();
     assert_eq!(done.message, "Added Paint Box to apps");
     assert_eq!(done.file, file);
-    let entry = s.entry("infynitae-added-box-1-0.desktop");
-    let icon = s.env.icons().join("infynitae-added-box-1-0.svg");
+    let entry = s.entry("infyae-added-box-1-0.desktop");
+    let icon = s.env.icons().join("infyae-added-box-1-0.svg");
     for line in [
         "Name=Paint Box".to_string(),
-        format!("Exec=infynitae-files --run-added {}", file.display()),
+        format!("Exec=infyae-files --run-added {}", file.display()),
         format!("Icon={}", icon.display()),
         "Categories=Graphics;".to_string(),
         "StartupWMClass=PaintBox".to_string(),
-        format!("X-Infynitae-File={}", file.display()),
+        format!("X-Infyae-File={}", file.display()),
     ] {
         assert!(entry.lines().any(|l| l == line), "{line} not in {entry}");
     }
@@ -309,7 +308,7 @@ fn appimage_can_move_to_applications_and_never_over_another_file() {
     assert_eq!(done.file, target);
     assert!(!file.exists() && target.exists());
     // nothing inside: the file's name and the generic icon
-    let entry = s.entry("infynitae-added-tool.desktop");
+    let entry = s.entry("infyae-added-tool.desktop");
     assert!(entry.contains("\nName=Tool\n"), "{entry}");
     assert!(entry.contains("\nIcon=application-x-executable\n"));
     assert!(entry.contains(&format!("--run-added {}\n", target.display())));
@@ -326,7 +325,7 @@ fn appimage_links_out_of_the_image_are_not_followed() {
     );
     add(&s.env, &file, false).unwrap();
     assert!(s
-        .entry("infynitae-added-sly.desktop")
+        .entry("infyae-added-sly.desktop")
         .contains("\nIcon=application-x-executable\n"));
 }
 
@@ -362,20 +361,20 @@ fn windows_program_is_named_by_its_version_info_and_gets_its_own_drive() {
     s.windows("");
     assert!(s.env.offers(Kind::Exe, &file));
     add(&s.env, &file, false).unwrap();
-    let entry = s.entry("infynitae-added-paint-box-setup.desktop");
+    let entry = s.entry("infyae-added-paint-box-setup.desktop");
     assert!(entry.contains("\nName=Paint Box\n"), "{entry}");
     assert!(entry.contains(&format!(
-        "\nExec=infynitae-windows-run --prefix infynitae-added-paint-box-setup \"{}\"\n",
+        "\nExec=infyae-windows-run --prefix infyae-added-paint-box-setup \"{}\"\n",
         file.display()
     )));
-    let icon = s.env.icons().join("infynitae-added-paint-box-setup.png");
+    let icon = s.env.icons().join("infyae-added-paint-box-setup.png");
     assert!(entry.contains(&format!("\nIcon={}\n", icon.display())));
     assert!(fs::read(icon).unwrap().starts_with(b"\x89PNG"));
 
     // nothing to read in it: the file's name, the generic icon
     let plain = s.file("Viewer.exe", b"MZ");
     add(&s.env, &plain, false).unwrap();
-    let entry = s.entry("infynitae-added-viewer.desktop");
+    let entry = s.entry("infyae-added-viewer.desktop");
     assert!(entry.contains("\nName=Viewer\n"));
     assert!(entry.contains("\nIcon=application-x-executable\n"));
 }
@@ -393,8 +392,8 @@ fn windows_shortcut_is_offered_only_inside_its_drive_and_runs_there() {
     assert!(s.env.offers(Kind::Lnk, &inside));
     add(&s.env, &inside, false).unwrap();
     assert!(s
-        .entry("infynitae-added-play.desktop")
-        .contains("\nExec=infynitae-windows-run --prefix Game "));
+        .entry("infyae-added-play.desktop")
+        .contains("\nExec=infyae-windows-run --prefix Game "));
 }
 
 #[test]
@@ -411,14 +410,14 @@ fn msi_runs_the_installer_and_remove_takes_its_shortcuts() {
     assert_eq!(s.entries(), 0);
 
     s.windows(&format!(
-        "mkdir -p '{0}' && touch '{0}/infynitae-windows-'\"$2\"'_1.desktop'",
+        "mkdir -p '{0}' && touch '{0}/infyae-windows-'\"$2\"'_1.desktop'",
         shortcuts.display()
     ));
     add(&s.env, &file, false).unwrap();
-    let made = shortcuts.join("infynitae-windows-infynitae-added-office_1.desktop");
+    let made = shortcuts.join("infyae-windows-infyae-added-office_1.desktop");
     assert!(made.exists());
     assert!(s
-        .entry("infynitae-added-office.desktop")
+        .entry("infyae-added-office.desktop")
         .contains("\nNoDisplay=true\n"));
     remove(&s.env, &file).unwrap();
     assert!(!made.exists());
@@ -430,10 +429,7 @@ fn msi_shortcuts_get_the_icon_of_their_program_and_remove_takes_it() {
     let s = Sandbox::new("msi-icon");
     let file = s.file("Tool.msi", b"msi");
     // what the installer leaves in the C: drive: the program and its Start menu shortcut
-    let drive = s
-        .env
-        .windows_prefixes()
-        .join("infynitae-added-tool/drive_c");
+    let drive = s.env.windows_prefixes().join("infyae-added-tool/drive_c");
     let program = drive.join("Program Files/Tool");
     let menu = drive.join("ProgramData/Microsoft/Windows/Start Menu/Programs");
     fs::create_dir_all(&program).unwrap();
@@ -449,9 +445,9 @@ fn msi_shortcuts_get_the_icon_of_their_program_and_remove_takes_it() {
         crate::lnk::tests::wine_link("C:\\Program Files\\Tool\\tool.exe", "", "", ""),
     )
     .unwrap();
-    // the entry infynitae-windows-run writes for it, with no icon
+    // the entry infyae-windows-run writes for it, with no icon
     let shortcuts = s.env.windows_shortcuts();
-    let made = shortcuts.join("infynitae-windows-infynitae-added-tool_1.desktop");
+    let made = shortcuts.join("infyae-windows-infyae-added-tool_1.desktop");
     s.windows(&format!(
         "mkdir -p '{}' && printf '[Desktop Entry]\\nName=Tool\\nExec=\"/x/windows-run\" --prefix %s \"%s\"\\n' \"$2\" '{}' > '{}'",
         shortcuts.display(),
@@ -475,28 +471,28 @@ fn remove_cleans_dedicated_windows_prefix_but_keeps_shared_drives() {
     let s = Sandbox::new("win-prefix-cleanup");
     s.windows("");
 
-    // 1. Portable .exe with its own infynitae-added-* drive: remove deletes the prefix data
+    // 1. Portable .exe with its own infyae-added-* drive: remove deletes the prefix data
     let exe = s.file("Portable.exe", b"MZ");
     add(&s.env, &exe, false).unwrap();
-    let own_pfx = s.env.windows_prefixes().join("infynitae-added-portable");
+    let own_pfx = s.env.windows_prefixes().join("infyae-added-portable");
     fs::create_dir_all(own_pfx.join("drive_c/users/steamuser")).unwrap();
     fs::write(own_pfx.join("drive_c/users/steamuser/prefs.ini"), "x=1").unwrap();
     remove(&s.env, &exe).unwrap();
     assert!(!own_pfx.exists(), "dedicated prefix should be removed");
-    let trashed = s.env.data_home.join("Trash/files/infynitae-added-portable");
+    let trashed = s.env.data_home.join("Trash/files/infyae-added-portable");
     assert!(
         trashed.join("drive_c/users/steamuser/prefs.ini").is_file(),
         "what the program saved should be in the Trash"
     );
     assert!(exe.exists(), "original exe file stays");
 
-    // 2. MSI with its own infynitae-added-* drive: remove deletes shortcuts, icon and prefix
+    // 2. MSI with its own infyae-added-* drive: remove deletes shortcuts, icon and prefix
     let msi = s.file("Setup.msi", b"msi");
     let shortcuts = s.env.windows_shortcuts();
-    let msi_pfx = s.env.windows_prefixes().join("infynitae-added-setup");
+    let msi_pfx = s.env.windows_prefixes().join("infyae-added-setup");
     fs::create_dir_all(msi_pfx.join("drive_c/Program Files/Setup")).unwrap();
     s.windows(&format!(
-        "mkdir -p '{0}' && touch '{0}/infynitae-windows-'\"$2\"'_1.desktop'",
+        "mkdir -p '{0}' && touch '{0}/infyae-windows-'\"$2\"'_1.desktop'",
         shortcuts.display()
     ));
     add(&s.env, &msi, false).unwrap();
@@ -516,9 +512,9 @@ fn remove_cleans_dedicated_windows_prefix_but_keeps_shared_drives() {
         "shared Game drive must not be deleted"
     );
 
-    // 4. Another added record referencing the same infynitae-added-* prefix keeps it alive
+    // 4. Another added record referencing the same infyae-added-* prefix keeps it alive
     let msi2 = s.file("Suite.msi", b"msi");
-    let suite_pfx = s.env.windows_prefixes().join("infynitae-added-suite");
+    let suite_pfx = s.env.windows_prefixes().join("infyae-added-suite");
     let suite_lnk = suite_pfx.join("drive_c/Extra.lnk");
     fs::create_dir_all(suite_lnk.parent().unwrap()).unwrap();
     fs::write(&suite_lnk, "L").unwrap();
@@ -549,7 +545,7 @@ fn a_failing_runner_says_why_and_leaves_no_entry() {
 fn a_cancelled_installer_leaves_no_drive_but_an_older_one_stays() {
     let s = Sandbox::new("msi-cancel");
     let file = s.file("Tool.msi", b"msi");
-    let drive = s.env.windows_prefixes().join("infynitae-added-tool");
+    let drive = s.env.windows_prefixes().join("infyae-added-tool");
     s.windows(&format!(
         "mkdir -p '{}/drive_c'; echo cancelled >&2; exit 66",
         drive.display()
@@ -559,7 +555,7 @@ fn a_cancelled_installer_leaves_no_drive_but_an_older_one_stays() {
     assert!(s
         .env
         .data_home
-        .join("Trash/files/infynitae-added-tool")
+        .join("Trash/files/infyae-added-tool")
         .exists());
 
     fs::create_dir_all(&drive).unwrap();
@@ -571,10 +567,10 @@ fn a_cancelled_installer_leaves_no_drive_but_an_older_one_stays() {
 fn an_installer_that_asks_for_a_restart_counts_as_installed_in_a_new_drive() {
     let s = Sandbox::new("msi-restart");
     let file = s.file("Tool.msi", b"msi");
-    let drive = s.env.windows_prefixes().join("infynitae-added-tool");
+    let drive = s.env.windows_prefixes().join("infyae-added-tool");
     // 194 is what is left of Windows' 3010 in a Unix exit status
     s.windows(&format!(
-        "mkdir -p '{0}/drive_c' '{1}' && touch '{1}/infynitae-windows-'\"$2\"'_1.desktop'; echo restart >&2; exit 194",
+        "mkdir -p '{0}/drive_c' '{1}' && touch '{1}/infyae-windows-'\"$2\"'_1.desktop'; echo restart >&2; exit 194",
         drive.display(),
         s.env.windows_shortcuts().display()
     ));
@@ -589,7 +585,7 @@ fn apk_is_installed_and_removed_through_android() {
     assert!(!s.env.offers(Kind::Apk, &file));
     let runner = |remove: &str| {
         s.tool(
-            "infynitae-android-run",
+            "infyae-android-run",
             &format!("case $1 in --record) echo org.example.paint > \"$2\" ;; --remove) {remove} ;; esac"),
         )
     };
@@ -597,9 +593,9 @@ fn apk_is_installed_and_removed_through_android() {
     s.tool("waydroid", "");
     assert!(s.env.offers(Kind::Apk, &file));
     add(&s.env, &file, false).unwrap();
-    let entry = s.entry("infynitae-added-app.desktop");
+    let entry = s.entry("infyae-added-app.desktop");
     assert!(entry.contains("\nNoDisplay=true\n"));
-    assert!(entry.contains("\nX-Infynitae-Package=org.example.paint\n"));
+    assert!(entry.contains("\nX-Infyae-Package=org.example.paint\n"));
 
     // Waydroid's own `app remove` exits 0 when Android refused: the runner checks, Files keeps
     // the entry and says why
@@ -614,12 +610,12 @@ fn apk_is_installed_and_removed_through_android() {
     remove(&s.env, &file).unwrap();
     assert!(s
         .calls()
-        .contains("infynitae-android-run --remove org.example.paint\n"));
+        .contains("infyae-android-run --remove org.example.paint\n"));
     assert!(!s.calls().contains("waydroid app remove"));
     assert_eq!(s.entries(), 0);
 
     // an update: Android names no new package
-    s.tool("infynitae-android-run", ": > \"$2\"");
+    s.tool("infyae-android-run", ": > \"$2\"");
     let done = add(&s.env, &file, false).unwrap();
     assert!(done.message.contains("remove it there"), "{}", done.message);
     assert_eq!(s.entries(), 0);
@@ -640,8 +636,8 @@ fn flatpak_files_install_for_the_user_and_uninstall() {
     let bundle = s.file("b.flatpak", b"flatpak");
     add(&s.env, &bundle, false).unwrap();
     assert!(s
-        .entry("infynitae-added-b.desktop")
-        .contains("\nX-Infynitae-Flatpak=org.example.Bundle\n"));
+        .entry("infyae-added-b.desktop")
+        .contains("\nX-Infyae-Flatpak=org.example.Bundle\n"));
     assert!(s.calls().contains(&format!(
         "flatpak install --user --assumeyes --noninteractive --bundle {}\n",
         bundle.display()
@@ -662,8 +658,8 @@ fn flatpak_files_install_for_the_user_and_uninstall() {
     add(&s.env, &named, false).unwrap();
     assert!(s.calls().contains("--noninteractive --from "));
     assert!(s
-        .entry("infynitae-added-r.desktop")
-        .contains("\nX-Infynitae-Flatpak=org.example.Ref\n"));
+        .entry("infyae-added-r.desktop")
+        .contains("\nX-Infyae-Flatpak=org.example.Ref\n"));
 
     let option = s.file("o.flatpakref", b"[Flatpak Ref]\nName=--system\n");
     assert_eq!(
@@ -679,7 +675,7 @@ fn executables_and_scripts_are_added_as_they_are() {
     script(&run, "#!/bin/sh\n");
     assert_eq!(kind_of(&run), Some(Kind::Program { script: true }));
     add(&s.env, &run, false).unwrap();
-    let entry = s.entry("infynitae-added-my-tool.desktop");
+    let entry = s.entry("infyae-added-my-tool.desktop");
     assert!(entry.contains(&format!("\nExec=\"{}\"\n", run.display())));
     assert!(entry.contains("\nTerminal=true\n"));
 
@@ -688,7 +684,7 @@ fn executables_and_scripts_are_added_as_they_are() {
     make_executable(&elf).unwrap();
     assert_eq!(kind_of(&elf), Some(Kind::Program { script: false }));
     add(&s.env, &elf, false).unwrap();
-    assert!(!s.entry("infynitae-added-game.desktop").contains("Terminal"));
+    assert!(!s.entry("infyae-added-game.desktop").contains("Terminal"));
 
     // executable by its mode only, as on a disk without Unix permissions
     let text = s.file("notes.txt", b"hello");
@@ -710,7 +706,7 @@ fn two_files_with_one_name_get_two_entries() {
     add(&s.env, &a, false).unwrap();
     add(&s.env, &b, false).unwrap();
     assert!(s
-        .entry("infynitae-added-run-2.desktop")
+        .entry("infyae-added-run-2.desktop")
         .contains(&format!("\nExec={}\n", b.display())));
     remove(&s.env, &a).unwrap();
     assert!(s.env.is_added(&b));
@@ -730,12 +726,12 @@ fn entries_follow_moves_and_go_with_permanent_deletes() {
     fs::rename(&dir, &moved).unwrap();
     follow(&s.env, &dir, &moved).unwrap();
     let new = moved.join("go.sh");
-    let entry = s.entry("infynitae-added-go.desktop");
+    let entry = s.entry("infyae-added-go.desktop");
     assert!(
         entry.contains(&format!("\nExec=\"{}\"\n", new.display())),
         "{entry}"
     );
-    assert!(entry.contains(&format!("\nX-Infynitae-File={}\n", new.display())));
+    assert!(entry.contains(&format!("\nX-Infyae-File={}\n", new.display())));
 
     // nothing moved: nothing changes
     follow(&s.env, &new, &old).unwrap();

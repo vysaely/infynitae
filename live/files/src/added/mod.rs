@@ -1,8 +1,8 @@
 //! "Add to apps": a launcher entry for a program file where it is (AppImage, Windows program,
 //! Android package, Flatpak file, executable), and "Remove from apps", which undoes it.
 //!
-//! Each added file has one entry, `infynitae-added-<name>.desktop`, naming it in
-//! `X-Infynitae-File`. The launcher leaves an entry out while its file is not there
+//! Each added file has one entry, `infyae-added-<name>.desktop`, naming it in
+//! `X-Infyae-File`. The launcher leaves an entry out while its file is not there
 //! (live/edge-apps), and Files rewrites it when it moves or renames the file. Where another
 //! installer makes the launcher entry (MSI, Android, Flatpak), ours is hidden and only records
 //! what to remove.
@@ -20,11 +20,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const PREFIX: &str = "infynitae-added-";
-const FILE_KEY: &str = "X-Infynitae-File";
-const PREFIX_KEY: &str = "X-Infynitae-Prefix";
-const PACKAGE_KEY: &str = "X-Infynitae-Package";
-const FLATPAK_KEY: &str = "X-Infynitae-Flatpak";
+const PREFIX: &str = "infyae-added-";
+const FILE_KEY: &str = "X-Infyae-File";
+const PREFIX_KEY: &str = "X-Infyae-Prefix";
+const PACKAGE_KEY: &str = "X-Infyae-Package";
+const FLATPAK_KEY: &str = "X-Infyae-Flatpak";
 const GENERIC_ICON: &str = "application-x-executable";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,12 +118,12 @@ impl Env {
     }
 
     fn icons(&self) -> PathBuf {
-        self.data_home.join("infynitae/added-icons")
+        self.data_home.join("infyae/added-icons")
     }
 
-    /// infynitae-windows-run keeps its C: drives and writes its shortcuts under HOME
+    /// infyae-windows-run keeps its C: drives and writes its shortcuts under HOME
     fn windows_prefixes(&self) -> PathBuf {
-        self.home.join(".local/share/infynitae/windows")
+        self.home.join(".local/share/infyae/windows")
     }
 
     fn windows_shortcuts(&self) -> PathBuf {
@@ -147,7 +147,7 @@ impl Env {
     }
 
     pub fn runs_windows(&self) -> bool {
-        self.has(&["infynitae-windows-run", "umu-run", "bwrap"])
+        self.has(&["infyae-windows-run", "umu-run", "bwrap"])
     }
 
     /// Whether the menu offers `file`: Windows, Android and Flatpak files only where what runs
@@ -157,7 +157,7 @@ impl Env {
             Kind::Exe | Kind::Msi => self.runs_windows(),
             // a shortcut only means something inside its own C: drive
             Kind::Lnk => self.runs_windows() && self.prefix_of(file).is_some(),
-            Kind::Apk => self.has(&["infynitae-android-run", "waydroid"]),
+            Kind::Apk => self.has(&["infyae-android-run", "waydroid"]),
             Kind::FlatpakBundle | Kind::FlatpakRef => self.has(&["flatpak"]),
             Kind::AppImage | Kind::Program { .. } => true,
         }
@@ -343,7 +343,7 @@ impl WorkDir {
     fn new() -> Result<Self, String> {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("infynitae-add-{}-{n}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("infyae-add-{}-{n}", std::process::id()));
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new()
             .mode(0o700)
@@ -356,7 +356,7 @@ impl WorkDir {
 impl Drop for WorkDir {
     fn drop(&mut self) {
         if let Err(e) = fs::remove_dir_all(&self.0) {
-            eprintln!("infynitae-files: cannot remove {}: {e}", self.0.display());
+            eprintln!("infyae-files: cannot remove {}: {e}", self.0.display());
         }
     }
 }
@@ -405,10 +405,10 @@ fn flatpak_apps(flatpak: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// The files in `dir` infynitae-windows-run named for `prefix`'s shortcuts: their entries in
+/// The files in `dir` infyae-windows-run named for `prefix`'s shortcuts: their entries in
 /// the applications folder, the icons Files saved for them in its own.
 fn windows_shortcut_files(dir: &Path, prefix: &str, ext: &str) -> Vec<PathBuf> {
-    let start = format!("infynitae-windows-{prefix}_");
+    let start = format!("infyae-windows-{prefix}_");
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -421,7 +421,7 @@ fn windows_shortcut_files(dir: &Path, prefix: &str, ext: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Gives a shortcut's entry from infynitae-windows-run the icon of its program, read as winapp
+/// Gives a shortcut's entry from infyae-windows-run the icon of its program, read as winapp
 /// reads it. The entry's Exec ends with the shortcut's path; a shortcut that does not start a
 /// program in the drive (7-Zip's help file) or whose program has no icon keeps the entry as it is.
 fn add_shortcut_icon(env: &Env, prefix: &str, entry: &Path) -> Result<(), String> {
@@ -509,14 +509,14 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
                 q
             };
             // through Files, which sets the exec bit again on a new version of the file
-            l.exec = Some(format!("infynitae-files --run-added {q}"));
+            l.exec = Some(format!("infyae-files --run-added {q}"));
         }
         Kind::Program { script } => {
             l.exec = Some(q);
             l.terminal = script;
         }
         Kind::Exe | Kind::Lnk => {
-            env.tool("infynitae-windows-run")?;
+            env.tool("infyae-windows-run")?;
             // a C: drive of its own, unless the file is already inside one
             let prefix = env.prefix_of(&file).unwrap_or_else(|| {
                 stem_of(&entry)
@@ -534,11 +534,11 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
                     l.icon = Some(save_icon(env, &entry, &png, "png")?);
                 }
             }
-            l.exec = Some(format!("infynitae-windows-run --prefix {prefix} {q}"));
+            l.exec = Some(format!("infyae-windows-run --prefix {prefix} {q}"));
             l.extra.push((PREFIX_KEY, prefix));
         }
         Kind::Msi => {
-            let runner = env.tool("infynitae-windows-run")?;
+            let runner = env.tool("infyae-windows-run")?;
             let prefix: String = stem_of(&entry)
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -577,7 +577,7 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
             l.extra.push((PREFIX_KEY, prefix));
         }
         Kind::Apk => {
-            let runner = env.tool("infynitae-android-run")?;
+            let runner = env.tool("infyae-android-run")?;
             let work = WorkDir::new()?;
             let record = work.0.join("package");
             run(
@@ -586,7 +586,7 @@ pub fn add(env: &Env, file: &Path, move_it: bool) -> Result<Done, String> {
                 &work,
             )?;
             let package = fs::read_to_string(&record)
-                .map_err(|e| format!("infynitae-android-run named no package: {e}"))?;
+                .map_err(|e| format!("infyae-android-run named no package: {e}"))?;
             let Some(package) = id(&package) else {
                 return Ok(Done {
                     message: format!(
@@ -759,7 +759,7 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
         // the runner starts the session and checks the app is gone: Waydroid's `app remove`
         // does neither and exits 0 when Android refused. It can wait for the user's answer to
         // Android's uninstall question
-        let android = env.tool("infynitae-android-run")?;
+        let android = env.tool("infyae-android-run")?;
         run(&android, &["--remove".as_ref(), package.as_ref()], &work)?;
     }
     if let Some(app) = field(&text, FLATPAK_KEY).and_then(id) {
@@ -795,7 +795,7 @@ pub fn remove(env: &Env, file: &Path) -> Result<Done, String> {
             .records()
             .into_iter()
             .any(|(p, t)| p != entry && field(&t, PREFIX_KEY) == Some(prefix.as_str()));
-        // Remove a dedicated sandbox drive (infynitae-added-*) only when the file itself is not
+        // Remove a dedicated sandbox drive (infyae-added-*) only when the file itself is not
         // inside it and no other added entry still shares that prefix.
         let own_prefix = prefix.starts_with(PREFIX) && !file.starts_with(&pfx_dir) && !shared;
         if kind_of(file) == Some(Kind::Msi) || own_prefix {
@@ -873,7 +873,7 @@ pub fn forget_deleted(env: &Env, paths: &[PathBuf]) -> Result<(), String> {
 }
 
 fn asked_file(env: &Env) -> PathBuf {
-    env.data_home.join("infynitae/added-asked")
+    env.data_home.join("infyae/added-asked")
 }
 
 /// Whether opening `file` should first ask "run or add to apps": a Windows program, not added,
@@ -899,7 +899,7 @@ pub fn remember_asked(env: &Env, file: &Path) -> Result<(), String> {
         .map_err(|e| format!("Cannot write {}: {e}", list.display()))
 }
 
-/// `infynitae-files --run-added FILE [ARGS]`, what an added AppImage's entry runs: sets the exec
+/// `infyae-files --run-added FILE [ARGS]`, what an added AppImage's entry runs: sets the exec
 /// bit a downloaded new version comes without, then becomes the program. The AppImage mounts
 /// itself as always, so what names programs by their file (the keyring) sees no difference.
 pub fn run_added(file: &Path, args: &[std::ffi::OsString]) -> String {

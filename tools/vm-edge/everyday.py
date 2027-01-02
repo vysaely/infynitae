@@ -7,7 +7,7 @@ smaller screen and the apps it opens. In the VM's session:
 Tests ending in SEE-SHOT need a person to look at the screenshot."""
 import fcntl, json, os, re, struct, subprocess, sys, time
 E = dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", DISPLAY=":1",
-         XAUTHORITY="/run/user/1000/infynitae-xauth", HOME="/home/tester", USER="tester", LANG="en_US.UTF-8",
+         XAUTHORITY="/run/user/1000/infyae-xauth", HOME="/home/tester", USER="tester", LANG="en_US.UTF-8",
          PATH="/home/tester/.local/bin:/usr/local/bin:/usr/bin:/bin")
 OUT = "/home/tester/results"; os.makedirs(OUT, exist_ok=True); os.chown(OUT, 1000, 1000)
 KEYS = {"esc":1,"bs":14,"tab":15,"enter":28,"ctrl":29,"shift":42,"alt":56,"space":57,"super":125,"del":111,
@@ -51,7 +51,7 @@ def sh(cmd, t=30):
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=t)
     return r.stdout.strip()
 def snap():
-    try: return json.loads(sh("infynitae msg snapshot"))["snapshot"]
+    try: return json.loads(sh("infyae msg snapshot"))["snapshot"]
     except Exception as e: return {"elements": [], "error": str(e)}
 def els(): return snap().get("elements", [])
 def ids(): return [e.get("app_id") or e.get("title") for e in els()]
@@ -89,7 +89,7 @@ def focused():
 def launcher_type_enter():
     close_all(); chord("super+w"); wait(1); shot("launcher-open"); text("mousep", 0.12); wait(0.6); shot("launcher-typed"); chord("enter")
     rec("Super+W, type, Enter starts the app", bool(until(lambda: has("mousepad"))), str(ids()))
-    r = sh("cat ~/.local/state/infynitae/recent-apps"); rec("the start is remembered", "mousepad" in r.lower(), r[:80])
+    r = sh("cat ~/.local/state/infyae/recent-apps"); rec("the start is remembered", "mousepad" in r.lower(), r[:80])
 @test
 def launcher_fast_enter():
     close_all(); chord("super+w"); wait(0.8); text("alac", 0); emit((1, 28, 1)); emit((1, 28, 0))
@@ -123,14 +123,14 @@ rm -f /tmp/waitres /tmp/waiterr""")
 def window_list_keys():
     close_all(); run_bg("mousepad"); run_bg("alacritty"); until(lambda: len(els()) >= 2); wait(1)
     chord("super+l"); wait(1); shot("window-list"); locked = pid_alive("swaylock") ; chord("esc"); wait(.5)
-    st = sh("pgrep -c -x infynitae-lock || true"); rec("Super+L opens the list, not the lock", st.strip() in ("0", ""), f"lock processes {st}")
+    st = sh("pgrep -c -x infyae-lock || true"); rec("Super+L opens the list, not the lock", st.strip() in ("0", ""), f"lock processes {st}")
     chord("super+d"); wait(.6); shot("super-d-free"); rec("Super+D is free", "SEE-SHOT", "")
 @test
 def lock_unlock():
-    chord("super+shift+l"); locked = until(lambda: sh("pgrep -c -x infynitae-lock || true").strip() not in ("0", ""), 6)
+    chord("super+shift+l"); locked = until(lambda: sh("pgrep -c -x infyae-lock || true").strip() not in ("0", ""), 6)
     rec("Super+Shift+L locks", bool(locked)); wait(1.5); shot("locked")
-    text("wrong"); chord("enter"); wait(4); still = sh("pgrep -c -x infynitae-lock || true").strip() not in ("0", ""); rec("a wrong password stays locked", still); shot("locked-wrong")
-    text("tester"); chord("enter"); gone = until(lambda: sh("pgrep -c -x infynitae-lock || true").strip() in ("0", ""), 8); rec("the right password unlocks", bool(gone)); wait(1); shot("unlocked")
+    text("wrong"); chord("enter"); wait(4); still = sh("pgrep -c -x infyae-lock || true").strip() not in ("0", ""); rec("a wrong password stays locked", still); shot("locked-wrong")
+    text("tester"); chord("enter"); gone = until(lambda: sh("pgrep -c -x infyae-lock || true").strip() in ("0", ""), 8); rec("the right password unlocks", bool(gone)); wait(1); shot("unlocked")
 @test
 def system_monitor():
     close_all(); chord("super+shift+esc"); ok = until(lambda: pid_alive("btop"), 8); wait(1.5); shot("system-monitor"); rec("Super+Shift+Escape opens the system monitor", bool(ok), str(ids())); close_all()
@@ -265,14 +265,14 @@ def notifications_real():
     # the edge serves org.freedesktop.Notifications; notify-send -p prints the id it was given
     info = sh(f"gdbus call --session --dest org.freedesktop.Notifications --object-path {NOTES} --method org.freedesktop.Notifications.GetServerInformation", 10)
     i = sh("notify-send -p -a Tester 'Hello' 'A notification body'"); wait(1); shot("notification")
-    rec("a notification shows", "Infynitae" in info and i.isdigit() and int(i) > 0, f"id {i!r} / server {info[:60]}")
+    rec("a notification shows", "Infyae" in info and i.isdigit() and int(i) > 0, f"id {i!r} / server {info[:60]}")
     chord("super+w"); wait(.8); shot("notification-with-panel"); chord("esc")
 @test
 def recording_and_clip():
-    close_all(); run_bg("alacritty"); until(lambda: has("alacritty")); wait(1); b = sh("find ~ -type f \\( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' \\) 2>/dev/null | wc -l"); chord("super+alt+p"); wait(5); shot("recording"); chord("super+alt+p"); wait(4); a = sh("find ~ -type f \\( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' \\) 2>/dev/null | wc -l"); rec("Super+Alt+P records a video", int(a or 0) > int(b or 0), f"videos {b}->{a}; " + sh("tail -2 ~/.local/state/infynitae/helpers.log | cut -c1-100")); close_all()
+    close_all(); run_bg("alacritty"); until(lambda: has("alacritty")); wait(1); b = sh("find ~ -type f \\( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' \\) 2>/dev/null | wc -l"); chord("super+alt+p"); wait(5); shot("recording"); chord("super+alt+p"); wait(4); a = sh("find ~ -type f \\( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' \\) 2>/dev/null | wc -l"); rec("Super+Alt+P records a video", int(a or 0) > int(b or 0), f"videos {b}->{a}; " + sh("tail -2 ~/.local/state/infyae/helpers.log | cut -c1-100")); close_all()
 @test
 def session_restore():
-    close_all(); wait(1); run_bg("mousepad"); run_bg("alacritty"); run_bg("thunar"); until(lambda: len(els()) >= 3, 12); wait(3); sh("cat ~/.local/state/infynitae/session.json 2>/dev/null | python3 -c \"import json,sys; print(len(json.load(sys.stdin).get('windows',[])))\" > /tmp/saved; true"); rec("three windows are saved for the next start", "INFO", sh("cat /tmp/saved"))
+    close_all(); wait(1); run_bg("mousepad"); run_bg("alacritty"); run_bg("thunar"); until(lambda: len(els()) >= 3, 12); wait(3); sh("cat ~/.local/state/infyae/session.json 2>/dev/null | python3 -c \"import json,sys; print(len(json.load(sys.stdin).get('windows',[])))\" > /tmp/saved; true"); rec("three windows are saved for the next start", "INFO", sh("cat /tmp/saved"))
 @test
 def typing_fresh_apps():
     def editor(name, cmd, marker, wait_s):
@@ -309,7 +309,7 @@ def small_screen():
     run_bg("firefox"); until(lambda: has("firefox"), 30, .5); wait(4); shot("small-firefox"); e = [x for x in els() if "firefox" in x["app_id"]][0]; ok, d = on_screen(e); rec("a browser fits the small screen", ok, d); close_all()
 @test
 def usb_drive():
-    r = sh("lsblk -rno NAME,SIZE,MOUNTPOINT,RM | grep -E '^sd' | head -5"); m = sh("findmnt -rno TARGET,SOURCE | grep -E '/run/media|/media' | head -3"); shot("usb-plugged"); rec("a plugged USB drive is mounted", bool(m), f"disks [{r}] mounted [{m}]"); rec("drive notification", "INFO", sh("tail -3 ~/.local/state/infynitae/automount.log 2>/dev/null | cut -c1-110"))
+    r = sh("lsblk -rno NAME,SIZE,MOUNTPOINT,RM | grep -E '^sd' | head -5"); m = sh("findmnt -rno TARGET,SOURCE | grep -E '/run/media|/media' | head -3"); shot("usb-plugged"); rec("a plugged USB drive is mounted", bool(m), f"disks [{r}] mounted [{m}]"); rec("drive notification", "INFO", sh("tail -3 ~/.local/state/infyae/automount.log 2>/dev/null | cut -c1-110"))
 @test
 def two_screens():
     s = snap(); rec("two screens are seen", len(s["outputs"]) >= 2, str([(o["name"], o["mode"]) for o in s["outputs"]])); shot("two-screens"); run_bg("alacritty"); until(lambda: has("alacritty")); wait(1); shot("two-screens-window"); close_all(); chord("super+w"); wait(1); shot("two-screens-launcher"); chord("esc")
@@ -343,19 +343,19 @@ def notifications_audio():
 def session_restore_and_crash():
     close_all(); run_bg("alacritty"); until(lambda: has("alacritty")); wait(1)
     p = sh("pgrep -x alacritty | head -1"); sh(f"kill -9 {p}"); rec("a killed app's window goes", bool(until(lambda: not els(), 5)), str(ids()))
-    e0 = sh("pgrep -x infynitae-edge | head -1"); sh(f"kill -9 {e0}"); wait(4); e1 = sh("pgrep -x infynitae-edge | head -1"); chord("super+w"); wait(1.5); shot("launcher-after-edge-crash"); e2 = sh("pgrep -x infynitae-edge | head -1"); rec("after a launcher crash, Super+W starts it again", e2 not in ("", e0), f"before {e0}, after crash {e1 or 'none'}, after Super+W {e2}"); chord("esc")
+    e0 = sh("pgrep -x infyae-edge | head -1"); sh(f"kill -9 {e0}"); wait(4); e1 = sh("pgrep -x infyae-edge | head -1"); chord("super+w"); wait(1.5); shot("launcher-after-edge-crash"); e2 = sh("pgrep -x infyae-edge | head -1"); rec("after a launcher crash, Super+W starts it again", e2 not in ("", e0), f"before {e0}, after crash {e1 or 'none'}, after Super+W {e2}"); chord("esc")
 @test
 def many_windows():
     close_all(); [run_bg("xterm") for _ in range(25)]; n = until(lambda: len(els()) >= 25, 25) ; wait(1.5); shot("many-windows"); rec("25 windows", bool(n), str(len(els())))
     chord("super+l"); wait(1.2); shot("many-window-list"); chord("esc"); chord("super+shift+tab"); wait(1.5); shot("many-overview"); chord("esc"); wait(.5)
-    cpu = sh("P=''; F=\"$HOME/.local/state/infynitae/compositor.pid\"; [ -r \"$F\" ] && read -r P < \"$F\"; case \"$P\" in \"\"|*[!0-9]*) P='' ;; *) { [ -d \"/proc/$P\" ] && read -r C < \"/proc/$P/comm\" 2>/dev/null && case \"$C\" in infynitae|infynitae.*) true ;; *) false ;; esac; } || P='' ;; esac; [ -n \"$P\" ] || P=$(pgrep -x infynitae | head -1); a=$(awk '{print $14+$15}' /proc/$P/stat); sleep 5; b=$(awk '{print $14+$15}' /proc/$P/stat); echo $(( (b-a)/5 ))% CPU, $(awk '/VmRSS/{print $2/1024\" MB\"}' /proc/$P/status)"); rec("the compositor with 25 windows", "INFO", cpu); close_all()
+    cpu = sh("P=''; F=\"$HOME/.local/state/infyae/compositor.pid\"; [ -r \"$F\" ] && read -r P < \"$F\"; case \"$P\" in \"\"|*[!0-9]*) P='' ;; *) { [ -d \"/proc/$P\" ] && read -r C < \"/proc/$P/comm\" 2>/dev/null && case \"$C\" in infyae|infyae.*) true ;; *) false ;; esac; } || P='' ;; esac; [ -n \"$P\" ] || P=$(pgrep -x infyae | head -1); a=$(awk '{print $14+$15}' /proc/$P/stat); sleep 5; b=$(awk '{print $14+$15}' /proc/$P/stat); echo $(( (b-a)/5 ))% CPU, $(awk '/VmRSS/{print $2/1024\" MB\"}' /proc/$P/status)"); rec("the compositor with 25 windows", "INFO", cpu); close_all()
     rec("all closed", bool(until(lambda: not els(), 8)), str(len(els())))
 @test
 def config_changes():
-    sh("cp ~/.config/infynitae/config /tmp/config.bak; printf 'BIND_TERMINAL=\"SUPER+Y\"\\nBROKEN LINE (\\n' >> ~/.config/infynitae/config"); wait(3); shot("config-broken")
+    sh("cp ~/.config/infyae/config /tmp/config.bak; printf 'BIND_TERMINAL=\"SUPER+Y\"\\nBROKEN LINE (\\n' >> ~/.config/infyae/config"); wait(3); shot("config-broken")
     chord("super+y"); ok = until(lambda: len(els()) >= 1, 5); rec("a broken config line keeps the rest working", bool(ok), f"Super+Y gives {ids()}"); close_all()
-    sh("cp /tmp/config.bak ~/.config/infynitae/config"); wait(2)
-    sh("sh ~/infynitae/live/config-check 2>&1 | head -3"); rec("config-check names settings an old config still has", "INFO", sh("sh ~/infynitae/live/config-check 2>&1 | head -3"))
+    sh("cp /tmp/config.bak ~/.config/infyae/config"); wait(2)
+    sh("sh ~/infyae/live/config-check 2>&1 | head -3"); rec("config-check names settings an old config still has", "INFO", sh("sh ~/infyae/live/config-check 2>&1 | head -3"))
 
 names = sys.argv[1:]
 open(f"{OUT}/results.txt", "a").write(f"--- {time.strftime('%H:%M:%S')} {names or 'all'}\n")

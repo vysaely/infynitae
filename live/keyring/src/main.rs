@@ -1,19 +1,19 @@
-//! infynitae-keyring: the Secret Service of the Infynitae desktop.
+//! infyae-keyring: the Secret Service of the Infyae desktop.
 //!
 //! ```text
-//! infynitae-keyring serve [--replace]   run the service on the session bus (what the user unit starts)
-//! infynitae-keyring init                make the keyring file, the password read from standard input
-//! infynitae-keyring import              copy every item from the keyring serving the bus now (gnome-keyring)
+//! infyae-keyring serve [--replace]   run the service on the session bus (what the user unit starts)
+//! infyae-keyring init                make the keyring file, the password read from standard input
+//! infyae-keyring import              copy every item from the keyring serving the bus now (gnome-keyring)
 //!                                       into the file; its password read from standard input
-//! infynitae-keyring lock                lock it (forget the key until the next unlock)
-//! infynitae-keyring pam-unlock          unlock with the password on standard input, through the control socket
+//! infyae-keyring lock                lock it (forget the key until the next unlock)
+//! infyae-keyring pam-unlock          unlock with the password on standard input, through the control socket
 //!                                       (what pam_exec runs at the lock screen; quiet, always exits 0)
-//! infynitae-keyring status              where the file is, how many items, who serves the bus name
+//! infyae-keyring status              where the file is, how many items, who serves the bus name
 //! ```
 //!
-//! The keyring file: `$INFYNITAE_KEYRING_DIR/login.keyring`, else `$XDG_DATA_HOME/infynitae-keyring/login.keyring`
-//! (`~/.local/share/...`). The password prompt: `infynitae-edge ask --secret TITLE`, or the program named by
-//! `INFYNITAE_KEYRING_ASK` (the tests answer with a script).
+//! The keyring file: `$INFYAE_KEYRING_DIR/login.keyring`, else `$XDG_DATA_HOME/infyae-keyring/login.keyring`
+//! (`~/.local/share/...`). The password prompt: `infyae-edge ask --secret TITLE`, or the program named by
+//! `INFYAE_KEYRING_ASK` (the tests answer with a script).
 
 mod access;
 mod control;
@@ -32,21 +32,21 @@ use zbus::fdo::RequestNameFlags;
 use zeroize::Zeroizing;
 
 fn keyring_path() -> Result<PathBuf, String> {
-    let dir = if let Some(d) = std::env::var_os("INFYNITAE_KEYRING_DIR") {
+    let dir = if let Some(d) = std::env::var_os("INFYAE_KEYRING_DIR") {
         PathBuf::from(d)
     } else if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-        PathBuf::from(d).join("infynitae-keyring")
+        PathBuf::from(d).join("infyae-keyring")
     } else {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-        PathBuf::from(home).join(".local/share/infynitae-keyring")
+        PathBuf::from(home).join(".local/share/infyae-keyring")
     };
     Ok(dir.join("login.keyring"))
 }
 
 fn ask_command() -> Vec<String> {
-    match std::env::var("INFYNITAE_KEYRING_ASK") {
+    match std::env::var("INFYAE_KEYRING_ASK") {
         Ok(p) if !p.is_empty() => vec![p],
-        _ => vec!["infynitae-edge".into(), "ask".into()],
+        _ => vec!["infyae-edge".into(), "ask".into()],
     }
 }
 
@@ -56,7 +56,7 @@ fn harden() {
     let r = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     if r != 0 {
         eprintln!(
-            "infynitae-keyring: could not turn off core dumps: {}",
+            "infyae-keyring: could not turn off core dumps: {}",
             std::io::Error::last_os_error()
         );
     }
@@ -75,12 +75,12 @@ fn main() {
         }
         Some("status") => status(),
         _ => {
-            eprintln!("usage: infynitae-keyring serve [--replace] | init | import | lock | pam-unlock | status");
+            eprintln!("usage: infyae-keyring serve [--replace] | init | import | lock | pam-unlock | status");
             std::process::exit(2);
         }
     };
     if let Err(e) = r {
-        eprintln!("infynitae-keyring: {e}");
+        eprintln!("infyae-keyring: {e}");
         std::process::exit(1);
     }
 }
@@ -108,7 +108,7 @@ fn lock_folder(file: &std::path::Path) -> Result<FolderLock, String> {
     // SAFETY: flock on a descriptor this File owns
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(format!(
-            "{} is in use by another infynitae-keyring (the service?): stop it first",
+            "{} is in use by another infyae-keyring (the service?): stop it first",
             dir.display()
         ));
     }
@@ -161,7 +161,7 @@ fn import() -> Result<(), String> {
     let _lock = lock_folder(&path)?;
     if !path.exists() {
         return Err(format!(
-            "{} is not made yet: run infynitae-keyring init first",
+            "{} is not made yet: run infyae-keyring init first",
             path.display()
         ));
     }
@@ -248,8 +248,8 @@ fn pam_unlock() {
     body.extend_from_slice(&buf[..end]);
     match control::request(&body) {
         Ok(r) if r == "unlocked" || r == "none" => {}
-        Ok(r) => eprintln!("infynitae-keyring: the keyring said {r}"),
-        Err(e) => eprintln!("infynitae-keyring: {e}"),
+        Ok(r) => eprintln!("infyae-keyring: the keyring said {r}"),
+        Err(e) => eprintln!("infyae-keyring: {e}"),
     }
 }
 

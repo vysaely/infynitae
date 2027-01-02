@@ -277,7 +277,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "infynitae-files-undo-{label}-{}-{id}",
+                "infyae-files-undo-{label}-{}-{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);

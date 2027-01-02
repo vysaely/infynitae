@@ -15,7 +15,7 @@ use crate::locate::{is_locatable, Located};
 use crate::provider::{CardKind, Size};
 use crate::ui::{self, Row};
 use cairo::Context;
-use infynitae_settings::pages::{self, Page};
+use infyae_settings::pages::{self, Page};
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -402,7 +402,7 @@ impl ResultsCard {
         }
         let mut groups = self.find_for_terms(cx, &self.terms);
         if groups.is_empty() {
-            if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(&self.query) {
+            if let Some(mapped) = infyae_ui::search::cyrillic_to_latin(&self.query) {
                 let alt: Vec<String> = mapped.split_whitespace().map(str::to_lowercase).collect();
                 if !alt.is_empty() {
                     groups = self.find_for_terms(cx, &alt);
@@ -569,7 +569,7 @@ impl Card for ResultsCard {
         ];
         groups.retain(|(_, items)| !items.is_empty());
         if groups.is_empty() {
-            if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(&self.query) {
+            if let Some(mapped) = infyae_ui::search::cyrillic_to_latin(&self.query) {
                 let alt: Vec<String> = mapped.split_whitespace().map(str::to_lowercase).collect();
                 if !alt.is_empty() {
                     groups.push((Kind::Settings, self.settings_matches(&alt)));

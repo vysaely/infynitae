@@ -1,0 +1,4 @@
+#!/bin/sh
+# /usr/local/bin/infyae-session: display managers start sessions without ~/.local/bin on PATH.
+# Runs the user's own, always current infyae-session.
+exec "$HOME/.local/bin/infyae-session" "$@"

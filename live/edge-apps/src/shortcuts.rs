@@ -6,9 +6,7 @@ use crate::draw::{self, Text, PAD_X, PAD_Y};
 use crate::shell::OutputId;
 use crate::ui::{self, TextField};
 use cairo::Context;
-use infynitae_settings::pages::keys::{
-    chord_cap_labels, row_matches, shortcut_rows, KeyRow, TABLES,
-};
+use infyae_settings::pages::keys::{chord_cap_labels, row_matches, shortcut_rows, KeyRow, TABLES};
 use std::collections::HashMap;
 
 pub const HIT_CHANGE: u32 = 1;
@@ -102,7 +100,7 @@ pub(crate) fn visible_sections(keys: &HashMap<String, String>, query: &str) -> V
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let out = filter(&words);
     if out.is_empty() && !words.is_empty() {
-        if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(query) {
+        if let Some(mapped) = infyae_ui::search::cyrillic_to_latin(query) {
             let alt: Vec<String> = mapped.split_whitespace().map(str::to_lowercase).collect();
             if !alt.is_empty() {
                 return filter(&alt);

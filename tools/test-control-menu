@@ -5,14 +5,14 @@ set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CM="$REPO_DIR/live/control-menu"
-TMP=$(mktemp -d "/tmp/infynitae-test-control-menu.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-control-menu.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 BIN="$TMP/bin"
 HOMEDIR="$TMP/home"
 RUN="$TMP/run"
 LOG="$TMP/calls"
-mkdir -p "$BIN" "$HOMEDIR/.config/infynitae" "$RUN"
+mkdir -p "$BIN" "$HOMEDIR/.config/infyae" "$RUN"
 chmod 700 "$RUN"
 
 cat > "$BIN/fuzzel" << 'EOF'
@@ -105,7 +105,7 @@ case "$1" in
 esac
 EOF
 
-cat > "$BIN/infynitae" << 'EOF'
+cat > "$BIN/infyae" << 'EOF'
 #!/bin/sh
 printf '{}\n'
 EOF
@@ -245,7 +245,7 @@ check "bt: MAC addresses are not shown in the menu" \
 check "bt: disconnected 'My Connected Speaker' connects instead of disconnecting" \
     "$(grep '^bt:connect \|^bt:disconnect ' "$LOG" || true)" "bt:connect AA:BB:CC:DD:EE:03"
 check "bt: notify shows Connected with exact device name" \
-    "$(grep '^notify:' "$LOG" || true)" "notify:-a Infynitae Connected My Connected Speaker"
+    "$(grep '^notify:' "$LOG" || true)" "notify:-a Infyae Connected My Connected Speaker"
 
 printf '%s\n' "● Buds" > "$TMP/picks"
 run_menu bluetooth
@@ -257,7 +257,7 @@ run_menu bluetooth
 check "bt: connected device disconnects by MAC" \
     "$(grep '^bt:disconnect ' "$LOG" || true)" "bt:disconnect AA:BB:CC:DD:EE:01"
 check "bt: notify shows Disconnected with exact device name" \
-    "$(grep '^notify:' "$LOG" || true)" "notify:-a Infynitae Disconnected Sony WH-1000XM5"
+    "$(grep '^notify:' "$LOG" || true)" "notify:-a Infyae Disconnected Sony WH-1000XM5"
 
 printf '%s\n' "Turn Bluetooth off" > "$TMP/picks"
 run_menu bluetooth
@@ -320,13 +320,13 @@ check "systemctl stub was not invoked during menu tests" \
 # ---- 7. Replay buffer: read and written as settings.sh writes it (single quotes, audit B8).
 # The checkout is this repository, so control-menu loads config.sh and settings.sh from it; the
 # recorder, ffmpeg and the reload of the recorder are stand-ins.
-echo "$REPO_DIR" > "$HOMEDIR/.config/infynitae/checkout"
+echo "$REPO_DIR" > "$HOMEDIR/.config/infyae/checkout"
 mkdir -p "$HOMEDIR/.local/bin"
-printf '#!/bin/sh\necho "reload:$*" >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infynitae-reload"
-printf '#!/bin/sh\nexit 0\n' > "$HOMEDIR/.local/bin/infynitae-recorder"
+printf '#!/bin/sh\necho "reload:$*" >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infyae-reload"
+printf '#!/bin/sh\nexit 0\n' > "$HOMEDIR/.local/bin/infyae-recorder"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/ffmpeg"
-chmod +x "$HOMEDIR/.local/bin/infynitae-reload" "$HOMEDIR/.local/bin/infynitae-recorder" "$BIN/ffmpeg"
-printf "ENABLE_REPLAY_BUFFER='true'\n" > "$HOMEDIR/.config/infynitae/config"
+chmod +x "$HOMEDIR/.local/bin/infyae-reload" "$HOMEDIR/.local/bin/infyae-recorder" "$BIN/ffmpeg"
+printf "ENABLE_REPLAY_BUFFER='true'\n" > "$HOMEDIR/.config/infyae/config"
 : > "$TMP/picks"
 run_menu
 check "replay: ENABLE_REPLAY_BUFFER='true' shows on" \
@@ -334,19 +334,19 @@ check "replay: ENABLE_REPLAY_BUFFER='true' shows on" \
 printf 'Replay: on (turn off)\n' > "$TMP/picks"
 run_menu
 check "replay: turning it off writes false" \
-    "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infynitae/config")" false
+    "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infyae/config")" false
 check "replay: and restarts the recorder" "$(grep -c '^reload:recorder' "$LOG" || true)" 1
-printf 'ENABLE_REPLAY_BUFFER="no"\n' > "$HOMEDIR/.config/infynitae/config"
+printf 'ENABLE_REPLAY_BUFFER="no"\n' > "$HOMEDIR/.config/infyae/config"
 printf 'Replay: off (turn on)\n' > "$TMP/picks"
 run_menu
 check "replay: \"no\" shows off, and turning it on writes true" \
-    "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infynitae/config")" true
+    "$(sh -c '. "$1"; echo "$ENABLE_REPLAY_BUFFER"' sh "$HOMEDIR/.config/infyae/config")" true
 
 # ---- 8. The edge's ask card takes a list it can show whole; a longer one goes to fuzzel.
-rm -f "$HOMEDIR/.config/infynitae/checkout"
-echo ask > "$RUN/infynitae-edge.features"
-printf '#!/bin/sh\necho "ask:$*" >> "$CALL_LOG"\ncat >/dev/null\nexit 1\n' > "$HOMEDIR/.local/bin/infynitae-edge"
-chmod +x "$HOMEDIR/.local/bin/infynitae-edge"
+rm -f "$HOMEDIR/.config/infyae/checkout"
+echo ask > "$RUN/infyae-edge.features"
+printf '#!/bin/sh\necho "ask:$*" >> "$CALL_LOG"\ncat >/dev/null\nexit 1\n' > "$HOMEDIR/.local/bin/infyae-edge"
+chmod +x "$HOMEDIR/.local/bin/infyae-edge"
 wifi_rows() { i=0; while [ "$i" -lt "$1" ]; do echo " :50::Net$i"; i=$((i + 1)); done > "$TMP/wifi.list"; }
 wifi_rows 3
 : > "$TMP/picks"

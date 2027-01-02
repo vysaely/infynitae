@@ -17,11 +17,11 @@
 ---
 
 ## Verified Facts
-1. **What the source is.** One 41 KB report written by AGY on 2026-10-14 (archived byte-identically in `~/Infynitae-KNOWLEDGE-SOURCES-2026-10-14/`). It cites Microsoft Learn page *titles* only, without URLs, and no recovered session fetched any Microsoft page. KNOW-RES-004..007 condensed four of its seven sections and labelled the Microsoft statements "Verified Facts"; this record replaces that label with the classification below. KNOW-RES-004..007 are kept unchanged for provenance.
+1. **What the source is.** One 41 KB report written by AGY on 2026-10-14 (archived byte-identically in `~/Infyae-KNOWLEDGE-SOURCES-2026-10-14/`). It cites Microsoft Learn page *titles* only, without URLs, and no recovered session fetched any Microsoft page. KNOW-RES-004..007 condensed four of its seven sections and labelled the Microsoft statements "Verified Facts"; this record replaces that label with the classification below. KNOW-RES-004..007 are kept unchanged for provenance.
 2. **Classes used here.**
    - **MS-DOC** — a statement of documented Microsoft behaviour, as the source reports it. Not re-checked against Microsoft documentation in any session.
    - **INTERP** — the source's interpretation (an inferred internal, a "parity" claim, a magnitude).
-   - **APPLY** — a proposed application to Infynitae. A candidate, not a requirement; only `docs/foundation/` can make it one.
+   - **APPLY** — a proposed application to Infyae. A candidate, not a requirement; only `docs/foundation/` can make it one.
    - **WIN-ONLY** — a Windows mechanism with no direct Linux/Wayland transfer.
 3. **Presentation and scheduling (source §1, §2).**
    | Claim | Class |
@@ -63,9 +63,9 @@
    | Raw Input (`WM_INPUT`) delivers uncoalesced HID input; `WM_MOUSEMOVE` coalesces | MS-DOC |
    | `GetMessageTime` is a 32-bit ms tick; QPC is high resolution | MS-DOC |
    | Windows "suffers time-stamp inversion" mixing the two | INTERP (unsourced) |
-7. **Statements about Infynitae in the source, checked against main `f323c2d`.**
+7. **Statements about Infyae in the source, checked against main `f323c2d`.**
    - "INV-CAMERA-4 → no spurious damage on fullscreen outputs": INV-CAMERA-4 is about configures and pointer events from a pan, not damage. No damage claim is sealed. Unsupported.
-   - "Infynitae tracks damage deterministically per surface tree node": Core has no damage model; frames are produced "through the adapter's damage trackers" (Smithay's, `infynitae-backend-headless/src/lib.rs` module doc) and the winit backend submits Smithay's damage rects. Unsupported as stated.
+   - "Infyae tracks damage deterministically per surface tree node": Core has no damage model; frames are produced "through the adapter's damage trackers" (Smithay's, `infyae-backend-headless/src/lib.rs` module doc) and the winit backend submits Smithay's damage rects. Unsupported as stated.
    - "Allocation ratchets 15/9/4": real, but on the INC-6 line (`f1ef262`), not on main.
    - "Hidden or off-screen windows get no frame callbacks until uncovered": true on main (INC-7 residual R-10, audit A-7, owned by INC-8).
    - "INC-8 must incorporate a gated heartbeat": APPLY, not a requirement. INV-FRAME-1 ("only completes frame callbacks clients requested; never invents them") governs; a throttled completion of a requested callback is compatible with it, an unrequested one is not.
@@ -86,7 +86,7 @@
 
 ## Reproduction Instructions
 ```bash
-sha256sum ~/Infynitae-KNOWLEDGE-SOURCES-2026-10-14/agy-scratch/MICROSOFT_GRAPHICS_ARCHITECTURE_RESEARCH.md
+sha256sum ~/Infyae-KNOWLEDGE-SOURCES-2026-10-14/agy-scratch/MICROSOFT_GRAPHICS_ARCHITECTURE_RESEARCH.md
 # a031a2cf721e6430c62553c5c233b3d7019db931a26f7427c4667595e411d36b
 git show main:docs/foundation/FOUNDATION_INVARIANTS.md | grep -A1 '^### INV-FRAME-1'
 ```

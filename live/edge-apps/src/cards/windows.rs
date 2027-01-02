@@ -10,7 +10,7 @@ use crate::draw::{self, Text};
 use crate::provider::{CardKind, Claim, Listed, Provider, Size};
 use crate::ui;
 use cairo::Context;
-use infynitae_settings::config::ConfigData;
+use infyae_settings::config::ConfigData;
 use std::any::Any;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -187,7 +187,7 @@ fn place_matches_filter(place: &Place, query: &str) -> bool {
             .all(|word| name_low.contains(word) || chord_low.contains(word))
     };
     matches(&q)
-        || infynitae_ui::search::cyrillic_to_latin(&q)
+        || infyae_ui::search::cyrillic_to_latin(&q)
             .as_deref()
             .is_some_and(matches)
 }
@@ -239,7 +239,7 @@ fn matches_filter(win: &Window, app_name: &str, query: &str) -> bool {
             .all(|word| title_low.contains(word) || app_low.contains(word) || id_low.contains(word))
     };
     matches(&q)
-        || infynitae_ui::search::cyrillic_to_latin(&q)
+        || infyae_ui::search::cyrillic_to_latin(&q)
             .as_deref()
             .is_some_and(matches)
 }
@@ -287,7 +287,7 @@ fn activate_item(item: &ListItem<'_>, out: &mut Vec<Action>) {
         }
         ListItem::Place(place) => {
             out.push(Action::Run(format!(
-                "infynitae msg navigate {} {} {} >/dev/null 2>&1",
+                "infyae msg navigate {} {} {} >/dev/null 2>&1",
                 place.x, place.y, place.zoom
             )));
             out.push(Action::ClosePanel);
@@ -1208,7 +1208,7 @@ mod tests {
 
     #[test]
     fn config_places_parse_filter_draw_click_and_enter() {
-        use infynitae_settings::config::parse_config;
+        use infyae_settings::config::parse_config;
         use std::collections::{HashMap, HashSet};
 
         let th = test_theme();
@@ -1257,7 +1257,7 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Action::Run("infynitae msg navigate 800 -40 1 >/dev/null 2>&1".into()),
+                Action::Run("infyae msg navigate 800 -40 1 >/dev/null 2>&1".into()),
                 Action::ClosePanel,
             ]
         );
@@ -1270,7 +1270,7 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Action::Run("infynitae msg navigate -200 150 1.25 >/dev/null 2>&1".into()),
+                Action::Run("infyae msg navigate -200 150 1.25 >/dev/null 2>&1".into()),
                 Action::ClosePanel,
             ]
         );

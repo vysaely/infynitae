@@ -1,26 +1,26 @@
 #!/bin/sh
 # The screen-sharing portal's chooser: it gets one "Monitor: DP-1" or "Window: title (app)" line
-# per source the app asked for and prints the one(s) to share. infynitae-portal runs it with no
+# per source the app asked for and prints the one(s) to share. infyae-portal runs it with no
 # arguments: MODE from SCREENSHARE_ASK ("true": ask, else first), PICKER from MENU_PICKER, and
-# INFYNITAE_CHOOSER_MULTIPLE=1 when SelectSources asked for multiple sources. A portal from before
-# 2026-11-25 passes screen sharing to xdg-desktop-portal-wlr, whose config (infynitae-reload) names
+# INFYAE_CHOOSER_MULTIPLE=1 when SelectSources asked for multiple sources. A portal from before
+# 2026-11-25 passes screen sharing to xdg-desktop-portal-wlr, whose config (infyae-reload) names
 # both.
 #
 #   screenshare-chooser first PICKER   an app sharing a screen gets the first one at once (or all
-#                                      screens when INFYNITAE_CHOOSER_MULTIPLE=1); an app asking
+#                                      screens when INFYAE_CHOOSER_MULTIPLE=1); an app asking
 #                                      for a window (Discord's window tab) gets the menu
 #   screenshare-chooser ask PICKER     always the menu (with "All monitors" first when
-#                                      INFYNITAE_CHOOSER_MULTIPLE=1 and more than one monitor exists)
+#                                      INFYAE_CHOOSER_MULTIPLE=1 and more than one monitor exists)
 #
-# PICKER is a dmenu-style command (MENU_PICKER). Empty: the edge's own card (infynitae-edge ask,
+# PICKER is a dmenu-style command (MENU_PICKER). Empty: the edge's own card (infyae-edge ask,
 # in the system's look) when the edge runs and the list fits it (12 lines), else fuzzel --dmenu.
 # Nothing printed: the share is cancelled.
 
 if [ $# -eq 0 ]; then
-    # the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-    INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-    INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
-    [ -f "$INFYNITAE_DIR/live/config.sh" ] && . "$INFYNITAE_DIR/live/config.sh"
+    # the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+    INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+    INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
+    [ -f "$INFYAE_DIR/live/config.sh" ] && . "$INFYAE_DIR/live/config.sh"
     case "${SCREENSHARE_ASK:-app}" in
         1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) set -- ask "${MENU_PICKER:-}" ;;
         *) set -- first "${MENU_PICKER:-}" ;;
@@ -28,12 +28,12 @@ if [ $# -eq 0 ]; then
 fi
 mode="$1"
 picker="${2:-}"
-case "${INFYNITAE_CHOOSER_MULTIPLE:-0}" in
+case "${INFYAE_CHOOSER_MULTIPLE:-0}" in
     1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) multiple=1 ;;
     *) multiple=0 ;;
 esac
 sources=$(cat)
-log="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/screenshare.log"
+log="${XDG_STATE_HOME:-$HOME/.local/state}/infyae/screenshare.log"
 note() { { printf '%s %s\n' "$(date '+%F %T')" "$1" >> "$log"; } 2>/dev/null; }
 # the log names screens only: a window's title can be private (a document, a chat)
 what() {
@@ -78,8 +78,8 @@ if [ "$mode" = "first" ]; then
     fi
 fi
 
-edge="$HOME/.local/bin/infynitae-edge"
-[ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
+edge="$HOME/.local/bin/infyae-edge"
+[ -x "$edge" ] || edge=$(command -v infyae-edge 2>/dev/null || true)
 if [ -z "$picker" ] && [ -n "$edge" ] && [ -x "$edge" ] && [ "$(printf '%s\n' "$menu" | grep -c .)" -le 12 ]; then
     # the edge's card; it answers with the line as it showed it (a long one cut at 159 bytes), so
     # the answer is matched back to the whole line the portal gave

@@ -1,4 +1,4 @@
-/* The Screenshot portal for Infynitae's portal (screenshot.c). */
+/* The Screenshot portal for Infyae's portal (screenshot.c). */
 #pragma once
 #include <gio/gio.h>
 

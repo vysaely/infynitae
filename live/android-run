@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# infynitae-android-run FILE.apk: installs an Android app in Waydroid and opens it, each Android
+# infyae-android-run FILE.apk: installs an Android app in Waydroid and opens it, each Android
 # app its own window on the canvas (docs/SECURITY.md, "Windows and Android programs").
 #
 # Starts the Waydroid session when it is not running, through a security-context-v1 socket
-# (infynitae-sandbox-socket, app id infynitae.android), so Infynitae treats Android as sandboxed.
+# (infyae-sandbox-socket, app id infyae.android), so Infyae treats Android as sandboxed.
 # Turns on Waydroid's window mode (persist.waydroid.multi_windows) once; Waydroid's documentation
 # says most settings apply from the next session, so the session is restarted that one time.
 # `waydroid app install` prints nothing, not even the app's package name: the new package is the
@@ -23,9 +23,9 @@ INSTALL_WAIT=60
 # seconds the user has to answer Android's uninstall question
 REMOVE_WAIT=120
 
-note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infynitae "$1" "${2:-}"; }
+note() { command -v notify-send >/dev/null 2>&1 && notify-send -a Infyae "$1" "${2:-}"; }
 fail() {
-    echo "infynitae-android-run: $1${2:+: $2}" >&2
+    echo "infyae-android-run: $1${2:+: $2}" >&2
     note "$1" "${2:-}"
     exit 1
 }
@@ -50,12 +50,12 @@ session_ended() {
 # Starts the session in the background, through the sandbox socket, and waits until Waydroid
 # says it runs. Waydroid gives no signal for that, so its status is asked once a second.
 start_session() {
-    local sockets="$XDG_RUNTIME_DIR/infynitae-android" socket i
+    local sockets="$XDG_RUNTIME_DIR/infyae-android" socket i
     session_ended
     mkdir -p -m 700 "$sockets"
     socket="$sockets/wayland.$$"
     # an absolute WAYLAND_DISPLAY is the socket's path (Waydroid's session_manager.py)
-    setsid -f infynitae-sandbox-socket "$socket" infynitae.android waydroid -- \
+    setsid -f infyae-sandbox-socket "$socket" infyae.android waydroid -- \
         env WAYLAND_DISPLAY="$socket" waydroid session start >/dev/null 2>&1 < /dev/null
     for i in $(seq 60); do
         session_running && return 0
@@ -82,10 +82,10 @@ start() {
         || fail "Android apps need Waydroid" "Install it: sudo pacman -S waydroid, then sudo waydroid init"
     [ -d "$WAYDROID_ROOTFS" ] \
         || fail "Waydroid is not set up" "Run once: sudo waydroid init (downloads Android, about 1 GB), then sudo systemctl enable --now waydroid-container"
-    command -v infynitae-sandbox-socket >/dev/null 2>&1 \
-        || fail "infynitae-sandbox-socket is not installed" "Run infynitae-update"
+    command -v infyae-sandbox-socket >/dev/null 2>&1 \
+        || fail "infyae-sandbox-socket is not installed" "Run infyae-update"
     [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
-        || fail "Not in a Wayland session" "Start Android apps from Infynitae"
+        || fail "Not in a Wayland session" "Start Android apps from Infyae"
     session_running || start_session
 }
 
@@ -117,10 +117,10 @@ open_app() {
     local i try
     for try in 1 2 3 4 5 6; do
         waydroid app launch "$1"
-        command -v infynitae >/dev/null 2>&1 || return 0
+        command -v infyae >/dev/null 2>&1 || return 0
         for i in 1 2 3 4 5; do
             sleep 1
-            infynitae msg snapshot 2>/dev/null | grep -qF "\"waydroid.$1\"" && return 0
+            infyae msg snapshot 2>/dev/null | grep -qF "\"waydroid.$1\"" && return 0
         done
     done
     note "Installed $1, but it did not open" "Open it from the app list"
@@ -159,7 +159,7 @@ main() {
         record=$2
         shift 2
     fi
-    [ $# -eq 1 ] || { echo "usage: infynitae-android-run [--record OUT] FILE.apk | --remove PACKAGE" >&2; exit 2; }
+    [ $# -eq 1 ] || { echo "usage: infyae-android-run [--record OUT] FILE.apk | --remove PACKAGE" >&2; exit 2; }
     file=$(realpath -e "$1") || fail "Cannot open" "$1"
 
     start

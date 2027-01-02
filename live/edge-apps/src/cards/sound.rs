@@ -1,4 +1,4 @@
-//! Sound, Infynitae's own: the Volume card (the volume, the screen's brightness where it can be set,
+//! Sound, Infyae's own: the Volume card (the volume, the screen's brightness where it can be set,
 //! the output in use), from the same commands as today's edge (`pactl`, `brightnessctl`;
 //! live/edge-rs/src/modules/volume.rs). A level that cannot be read is not shown as a number.
 

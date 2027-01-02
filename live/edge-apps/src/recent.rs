@@ -1,4 +1,4 @@
-//! The apps started from the edge, in `$XDG_STATE_HOME/infynitae/recent-apps`: one
+//! The apps started from the edge, in `$XDG_STATE_HOME/infyae/recent-apps`: one
 //! "<unix seconds>\t<desktop file>" line per start, newest first. The frozen edges wrote the same
 //! file with one line per app; both read the newest line of an app first.
 
@@ -20,7 +20,7 @@ pub struct Recent {
 pub static NONE: Recent = Recent { lines: Vec::new() };
 
 pub fn path() -> Option<PathBuf> {
-    crate::paths::state_dir().map(|d| d.join("infynitae/recent-apps"))
+    crate::paths::state_dir().map(|d| d.join("infyae/recent-apps"))
 }
 
 impl Recent {
@@ -153,7 +153,7 @@ mod tests {
     fn save_writes_the_whole_file_and_load_reads_it_back() {
         let dir = std::env::temp_dir().join(format!("edge-apps-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("infynitae/recent-apps");
+        let path = dir.join("infyae/recent-apps");
         assert_eq!(Recent::load(&path).unwrap(), Recent::default());
         let mut r = Recent::parse("100\tfirefox.desktop\n");
         r.note("foot", 200);

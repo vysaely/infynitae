@@ -1,5 +1,5 @@
-//! The control socket, `$XDG_RUNTIME_DIR/infynitae-keyring/control`: how the lock screen's password unlocks the
-//! keyring (`infynitae-keyring pam-unlock`, run by pam_exec with the password on standard input) without the
+//! The control socket, `$XDG_RUNTIME_DIR/infyae-keyring/control`: how the lock screen's password unlocks the
+//! keyring (`infyae-keyring pam-unlock`, run by pam_exec with the password on standard input) without the
 //! password ever crossing the session bus. Only processes of the same user may connect (the folder is 0700 and each
 //! peer's uid is checked); the password is checked by opening the file with it, as any unlock is.
 //!
@@ -25,7 +25,7 @@ pub fn socket_path() -> Result<PathBuf, String> {
         // SAFETY: getuid has no preconditions
         None => PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })),
     };
-    Ok(dir.join("infynitae-keyring").join("control"))
+    Ok(dir.join("infyae-keyring").join("control"))
 }
 
 /// Binds the socket (the folder lock held by the caller makes this the only service of this keyring, so an old

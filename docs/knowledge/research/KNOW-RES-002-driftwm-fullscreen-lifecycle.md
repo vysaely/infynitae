@@ -8,7 +8,7 @@
 | **source_rev** | 352333a8fa1b22171492d4b71a54102045c9a19d |
 | **date** | 2026-10-14 |
 | **evidence_class** | SOURCE-DERIVED |
-| **applicability** | Comparison with Infynitae Finding A-1 and A-3 |
+| **applicability** | Comparison with Infyae Finding A-1 and A-3 |
 | **affected_branches** | N/A (External Reference) |
 | **related_invariants** | INV-PRES-1, M9 |
 | **adoption_status** | RESEARCH |
@@ -25,8 +25,8 @@
 - Hypothesized that DriftWM's `pending_recenter` drops reflow anchors when a client acks the exit configure but keeps its pre-exit size; verified in DriftWM caveats documentation line 113.
 
 ## Performance & Correctness Implications
-- Infynitae's camera-independent projection view (`KNOW-ARCH-001`) completely avoids DriftWM's physical relocation vulnerabilities.
-- Infynitae implemented A-3 pre-map protection in Core commit `07acfeb`.
+- Infyae's camera-independent projection view (`KNOW-ARCH-001`) completely avoids DriftWM's physical relocation vulnerabilities.
+- Infyae implemented A-3 pre-map protection in Core commit `07acfeb`.
 
 ## Limitations & Counterexamples
 - DriftWM does not check if an output is fullscreen when assigning keyboard focus (`src/state/keyboard_focus.rs:106`), permitting focus on invisible windows.

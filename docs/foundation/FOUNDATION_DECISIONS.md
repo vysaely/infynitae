@@ -41,7 +41,7 @@ Evidence class: P protocol · S Smithay source · M math/model · H harness expe
   - per-output `Space`s as cameras;
   - a scene graph.
 - **Rejected:** all three. A mirror is a second, lossy authority that has to be resynchronised on every pan; per-output `Space`s are integer-only; a scene graph is a C16 non-goal.
-- **Consequences:** Infynitae owns membership, hit-testing and render collection (ADR-03). Every Smithay helper that assumes `Space` is bypassed. That is W-SM-1/2, and the workarounds are adapter-local (ADR-13).
+- **Consequences:** Infyae owns membership, hit-testing and render collection (ADR-03). Every Smithay helper that assumes `Space` is bypassed. That is W-SM-1/2, and the workarounds are adapter-local (ADR-13).
 - **Invariants:** INV-STAGE-1, INV-STAGE-2, INV-STAGE-6, INV-RENDER-3, INV-RENDER-4.
 - **Obligations:** OB-26 (regression guard).
 - **Revisit trigger:** a Smithay `Space` that supports i64/fixed-point locations and non-activating raises **and** passes xsnap/xhit/X5 unmodified.
@@ -119,7 +119,7 @@ Evidence class: P protocol · S Smithay source · M math/model · H harness expe
   - **PD-F2-01 (A):** fit re-fit and animation mutate cameras without a port;
   - **PD-F2-06:** fit exit keeps the zoom, so zoomed panning is reachable;
   - **PD-F2-11:** shared cameras versus output-keyed fit state.
-- **Context:** Infynitae is a spatial desktop in which each output is a view into one Stage. Outputs differ in size and scale and come and go.
+- **Context:** Infyae is a spatial desktop in which each output is a view into one Stage. Outputs differ in size and scale and come and go.
 - **Decision:**
   - Cameras live beside the Stage in `navigation`.
   - A camera is a centre (Q16) plus a zoom.
@@ -368,7 +368,7 @@ Evidence class: P protocol · S Smithay source · M math/model · H harness expe
   - The shell sends semantic commands through the same validated single-writer paths as user input.
   - Its view is a generation-stamped derived copy: Snapshot plus Subscribe.
   - The shell owns no authoritative state.
-  - `ShellPort` lives only in `infynitae-ipc`.
+  - `ShellPort` lives only in `infyae-ipc`.
 - **Evidence:** D: C7; same-uid trust statement.
 - **Alternatives:** a raw state API; a shell inside the compositor; Wayland-protocol-based shell control.
 - **Rejected:**
@@ -387,7 +387,7 @@ Evidence class: P protocol · S Smithay source · M math/model · H harness expe
 - **Context:** Prototype 01 redrew continuously (EV-P14). Budgets invented without a baseline are fiction. Authority boundaries erode at the first implementation commit if their enforcement is postponed.
 - **Decision:**
   - No invented budgets; each is frozen only after its T4 baseline.
-  - No Infynitae wakeups while product-idle; every timer has an obligation behind it.
+  - No Infyae wakeups while product-idle; every timer has an obligation behind it.
   - No heap allocation on core hot paths in steady state.
   - The first production-workspace commit must install `verify-architecture`, the forbid/deny lints and the locked pins before any feature work (OB-19, unconditional).
 - **Evidence:**
@@ -405,7 +405,7 @@ Evidence class: P protocol · S Smithay source · M math/model · H harness expe
 
 - **Status:** Accepted (D-B12-PIN, C9; INV-ARCH-3).
 - **Context:**
-  - Infynitae relies on specific Smithay 0.7.0 behaviour and on 13 catalogued quirks (W-SM-1…13), several of them confirmed defects (W-SM-2, W-SM-4b, W-SM-11, W-SM-12).
+  - Infyae relies on specific Smithay 0.7.0 behaviour and on 13 catalogued quirks (W-SM-1…13), several of them confirmed defects (W-SM-2, W-SM-4b, W-SM-11, W-SM-12).
   - Phase D added two source-level behaviours with authority impact: `PopupKeyboardGrab` (ED-3) and the `OutputDamageTracker` scale (ED-4).
 - **Decision:**
   - Exact `=0.7.0` pin with a committed lockfile.

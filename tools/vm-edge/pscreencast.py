@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A real screen share through xdg-desktop-portal in the test VM (PR #171: infynitae-portal shares by itself):
+# A real screen share through xdg-desktop-portal in the test VM (PR #171: infyae-portal shares by itself):
 # CreateSession, SelectSources (a screen, then a window), Start, OpenPipeWireRemote, then the PipeWire stream
 # is read with GStreamer for a few seconds while a terminal scrolls. Checks that frames arrive, their size, and
 # the frame rate. Run in the session as the user (not root): XDG_RUNTIME_DIR, WAYLAND_DISPLAY set, the config's

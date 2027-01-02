@@ -4,15 +4,15 @@ import time
 
 exec(open("/home/tester/vmlib.py").read())
 
-# Volume and brightness OSD in the VM with real key presses and INFYNITAE_EDGE_BOXES:
+# Volume and brightness OSD in the VM with real key presses and INFYAE_EDGE_BOXES:
 # key-to-first-frame timing, bottom-centre placement, replacement without stacking, mute/unmute,
 # 1.2 s auto-hide, pass-through keyboard focus, and exclusion from notification history.
 # Shots "osd-*" show the drawn OSD; "z-*" are compared on the host against "z-base".
 
 BIN = "/home/tester/.local/bin"
-CFG = "/home/tester/.config/infynitae/config"
+CFG = "/home/tester/.config/infyae/config"
 RT = "/run/user/1000"
-EDGE = sys.argv[1] if len(sys.argv) > 1 else f"{BIN}/infynitae-edge-apps"
+EDGE = sys.argv[1] if len(sys.argv) > 1 else f"{BIN}/infyae-edge-apps"
 
 
 def osd_lines():
@@ -29,8 +29,8 @@ def boxes_text():
         return ""
 
 
-sh(f"rm -f {RT}/infynitae/do-not-disturb {RT}/infynitae/game-quiet /tmp/osd-kbd-ok")
-sh("pkill -x infynitae-edge; pkill -x mako; pkill -f '[i]nfynitae-edge-apps'; true")
+sh(f"rm -f {RT}/infyae/do-not-disturb {RT}/infyae/game-quiet /tmp/osd-kbd-ok")
+sh("pkill -x infyae-edge; pkill -x mako; pkill -f '[i]nfyae-edge-apps'; true")
 wait(0.8)
 sh(f"sed -i '/^PANEL_CONTROL=/d' {CFG}")
 open(CFG, "a").write(
@@ -38,7 +38,7 @@ open(CFG, "a").write(
 )
 close_all()
 sh("pactl set-sink-mute @DEFAULT_SINK@ 0 2>/dev/null; pactl set-sink-volume @DEFAULT_SINK@ 45% 2>/dev/null; true")
-run_bg(f"PATH={BIN}:$PATH INFYNITAE_EDGE_BOXES={BOX} {EDGE}")
+run_bg(f"PATH={BIN}:$PATH INFYAE_EDGE_BOXES={BOX} {EDGE}")
 wait(2.0)
 at(300, 300)
 wait(0.4)
@@ -167,7 +167,7 @@ check(
 chord("esc")
 wait(0.6)
 
-sh("rm -f /tmp/osd-kbd-ok; pkill -f '[i]nfynitae-edge-apps'; true")
+sh("rm -f /tmp/osd-kbd-ok; pkill -f '[i]nfyae-edge-apps'; true")
 sh(f"sed -i '/^PANEL_CONTROL=/d' {CFG}")
 restart_edge()
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)

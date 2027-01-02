@@ -9,7 +9,7 @@ Settings, Apps, More: "Name drives by Roman numeral").
 
 - **Drives named by hand keep their names.** A line you wrote in `/etc/fstab` with a mount folder
   `/mnt/<numeral>` or the option `x-gvfs-name=<numeral>` holds that numeral (for example `/` as I,
-  `/mnt/II` as II). Infynitae never changes those lines.
+  `/mnt/II` as II). Infyae never changes those lines.
 - **A partition inside the PC** (a Windows partition, a second disk) gets a numeral the first time
   the automount watcher sees it unmounted, and keeps it. It is not mounted then: it shows in the
   file manager as that numeral and opens at its folder when you open it.
@@ -24,20 +24,20 @@ Settings, Apps, More: "Name drives by Roman numeral").
   `/run/media/<you>/<label>`.
 
 The notification says "V mounted", with the drive's label below it, and offers Open and Eject.
-`infynitae-automount eject` ejects every USB drive or card that is mounted, named or not.
+`infyae-automount eject` ejects every USB drive or card that is mounted, named or not.
 
 ## Where the names are written
 
 At the end of `/etc/fstab`, between two marker lines, one comment and one line per drive:
 
 ```
-# infynitae drives: begin
-# Drive names given by Infynitae (docs/DRIVES.md): rename a drive by changing its /mnt/ and x-gvfs-name=, forget it by deleting its two lines
+# infyae drives: begin
+# Drive names given by Infyae (docs/DRIVES.md): rename a drive by changing its /mnt/ and x-gvfs-name=, forget it by deleting its two lines
 # removable: <the drive's label>
 UUID=<uuid> /mnt/V exfat noauto,nofail,x-systemd.device-timeout=5s,x-udisks-auth,x-gvfs-show,x-gvfs-name=V,nosuid,nodev,uid=<your uid>,gid=<your gid>,umask=022,iocharset=utf8,errors=remount-ro 0 0
 # fixed: <the partition's label>
 UUID=<uuid> /mnt/VI ntfs3 noauto,nofail,x-systemd.device-timeout=5s,x-udisks-auth,x-gvfs-show,x-gvfs-name=VI,nosuid,nodev,uid=<your uid>,gid=<your gid>,umask=022 0 0
-# infynitae drives: end
+# infyae drives: end
 ```
 
 What the options do: `noauto,nofail` and the 5 second timeout mean the computer never waits for
@@ -46,14 +46,14 @@ these drives when it starts; `x-udisks-auth` lets udisks mount them for you; `x-
 owners of their own, `uid` and `gid` make the files yours. The other options are the ones udisks
 uses for that filesystem.
 
-The lines are written by `/usr/local/lib/infynitae-drive-name`, a small program that runs as root
+The lines are written by `/usr/local/lib/infyae-drive-name`, a small program that runs as root
 (through pkexec) and changes nothing outside the block. Before each change it keeps the file as it
-was in `/etc/fstab.infynitae-bak`, and it writes the new file only when `findmnt --verify` finds no
+was in `/etc/fstab.infyae-bak`, and it writes the new file only when `findmnt --verify` finds no
 error in it that the old file did not have. The rule
-`/etc/polkit-1/rules.d/50-infynitae-drive-names.rules` lets the person at the computer run that
+`/etc/polkit-1/rules.d/50-infyae-drive-names.rules` lets the person at the computer run that
 program and mount these drives without a password (SECURITY.md). The installer and
-`infynitae-update` put both in place; without them, drives mount under `/run/media` by their
-label, as before, and `~/.local/state/infynitae/automount.log` says why.
+`infyae-update` put both in place; without them, drives mount under `/run/media` by their
+label, as before, and `~/.local/state/infyae/automount.log` says why.
 
 ## Renaming or forgetting a drive
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Infynitae's C helpers and installs them into a bin directory (install.sh, update.sh).
+# Builds Infyae's C helpers and installs them into a bin directory (install.sh, update.sh).
 #   build-helpers.sh <repo> <bin dir> [extras]
 # The extras are the ones chosen (install-lib.sh's WITH, "recorder music"): the parts of the
 # others are not built. Without that argument every part is.
@@ -46,7 +46,7 @@ build() {
     done
     [ "$1" = "--" ] && shift
     if ! pkg-config --exists $mods 2>/dev/null; then
-        echo "[build-helpers] $name: missing libraries ($mods); install them and run infynitae-update" >&2
+        echo "[build-helpers] $name: missing libraries ($mods); install them and run infyae-update" >&2
         FAILED="$FAILED $name"
         return
     fi
@@ -61,23 +61,23 @@ build() {
     fi
 }
 
-build infynitae-portal "gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm" \
-    "$LIVE/portal/infynitae-portal.c" "$LIVE/portal/remote-desktop.c" "$LIVE/portal/settings.c" \
+build infyae-portal "gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm" \
+    "$LIVE/portal/infyae-portal.c" "$LIVE/portal/remote-desktop.c" "$LIVE/portal/settings.c" \
     "$LIVE/portal/screencast.c" "$LIVE/portal/screenshot.c" "$LIVE/portal/file-chooser.c" "$LIVE/portal/file-manager.c" \
     "$LIVE/portal/wlr-virtual-pointer-protocol.c" "$LIVE/portal/virtual-keyboard-protocol.c" \
     "$LIVE/portal/xdg-output-protocol.c" "$LIVE/portal/ext-image-copy-capture-v1-protocol.c" \
     "$LIVE/portal/ext-image-capture-source-v1-protocol.c" \
     "$LIVE/portal/ext-foreign-toplevel-list-v1-protocol.c" "$LIVE/portal/linux-dmabuf-v1-protocol.c"
 # drives mounting when plugged in and the lock before sleep, on one watcher of the system bus
-build infynitae-bus-watch "gio-2.0 gio-unix-2.0" "$LIVE/bus-watch/infynitae-bus-watch.c"
-build infynitae-polkit "polkit-agent-1 gtk+-3.0" "$LIVE/polkit/infynitae-polkit.c"
-build infynitae-lock "wayland-client cairo pangocairo xkbcommon pam" \
-    "$LIVE/lock/infynitae-lock.c" "$LIVE/lock/greetd.c" "$LIVE/lock/ext-session-lock-v1-protocol.c" -- -lm -lpthread
-build infynitae-wallpaper "wayland-client cairo gdk-pixbuf-2.0" \
-    "$LIVE/wallpaper/infynitae-wallpaper.c" "$LIVE/wallpaper/wlr-layer-shell-protocol.c" \
+build infyae-bus-watch "gio-2.0 gio-unix-2.0" "$LIVE/bus-watch/infyae-bus-watch.c"
+build infyae-polkit "polkit-agent-1 gtk+-3.0" "$LIVE/polkit/infyae-polkit.c"
+build infyae-lock "wayland-client cairo pangocairo xkbcommon pam" \
+    "$LIVE/lock/infyae-lock.c" "$LIVE/lock/greetd.c" "$LIVE/lock/ext-session-lock-v1-protocol.c" -- -lm -lpthread
+build infyae-wallpaper "wayland-client cairo gdk-pixbuf-2.0" \
+    "$LIVE/wallpaper/infyae-wallpaper.c" "$LIVE/wallpaper/wlr-layer-shell-protocol.c" \
     "$LIVE/wallpaper/xdg-shell-protocol.c" "$LIVE/wallpaper/viewporter-protocol.c" -- -lm
 # the edge was called the island before 2026-10-31: its old binary goes
-[ -x "$BIN/infynitae-edge" ] && rm -f "$BIN/infynitae-island"
+[ -x "$BIN/infyae-edge" ] && rm -f "$BIN/infyae-island"
 # Shared Cargo target directory for the unified live/ workspace (respects CARGO_TARGET_DIR so
 # builds can live on a secondary disk rather than wearing the system NVMe).
 RUST_TARGET="${CARGO_TARGET_DIR:-$LIVE/target}"
@@ -144,26 +144,26 @@ for _old_crate in ctl edge-apps files health keyring sandbox-socket settings sho
 done
 
 # the edge (docs/EDGE_APPS.md), with the cards of the extras chosen (its Cargo features), and
-# infynitae-edge pointing at it (live/edge-pick)
+# infyae-edge pointing at it (live/edge-pick)
 EDGE_FEATURES=""
 for f in music; do
     chosen "$f" && EDGE_FEATURES="$EDGE_FEATURES $f"
 done
-build_rust infynitae-edge-apps --no-default-features --features "$EDGE_FEATURES"
-sh "$LIVE/edge-pick" "$BIN" || FAILED="$FAILED infynitae-edge"
+build_rust infyae-edge-apps --no-default-features --features "$EDGE_FEATURES"
+sh "$LIVE/edge-pick" "$BIN" || FAILED="$FAILED infyae-edge"
 if chosen recorder; then
-    build infynitae-record-stream "wayland-client" \
-        "$LIVE/record/infynitae-record-stream.c" "$LIVE/record/wlr-screencopy-protocol.c" -- -pthread -lrt
+    build infyae-record-stream "wayland-client" \
+        "$LIVE/record/infyae-record-stream.c" "$LIVE/record/wlr-screencopy-protocol.c" -- -pthread -lrt
 fi
-# the process of an X11 window, from the X server (infynitae-xkill)
-build infynitae-xres-pid "xcb xcb-res" "$LIVE/xres/infynitae-xres-pid.c"
+# the process of an X11 window, from the X server (infyae-xkill)
+build infyae-xres-pid "xcb xcb-res" "$LIVE/xres/infyae-xres-pid.c"
 # bridges X11 XEmbed tray icons (Wine/Proton, legacy X11 apps) into StatusNotifierItem
-build infynitae-xembed-tray "gio-2.0 gio-unix-2.0 xcb xcb-res cairo" "$LIVE/xembed-tray/infynitae-xembed-tray.c"
+build infyae-xembed-tray "gio-2.0 gio-unix-2.0 xcb xcb-res cairo" "$LIVE/xembed-tray/infyae-xembed-tray.c"
 
-RUST_PKGS="infynitae-calc infynitae-ctl infynitae-shot infynitae-files infynitae-tasks infynitae-health infynitae-keyring"
+RUST_PKGS="infyae-calc infyae-ctl infyae-shot infyae-files infyae-tasks infyae-health infyae-keyring"
 if chosen foreign-apps; then
     # the Wayland socket of a sandboxed Windows program (live/windows-run) and Windows apps runner
-    RUST_PKGS="$RUST_PKGS infynitae-sandbox-socket infynitae-winapp"
+    RUST_PKGS="$RUST_PKGS infyae-sandbox-socket infyae-winapp"
 fi
 # shellcheck disable=SC2086
 build_rust_batch $RUST_PKGS

@@ -1,4 +1,4 @@
-//! `infynitae-keyring import`: copies every item from the keyring serving the bus now (gnome-keyring, before the
+//! `infyae-keyring import`: copies every item from the keyring serving the bus now (gnome-keyring, before the
 //! switch) into this keyring's file. It reads through the Secret Service like any app, over an encrypted (dh)
 //! session, so it sees what the running keyring shows: items of unlocked collections only.
 

@@ -1,6 +1,6 @@
-# Infynitae Native — Engineering Knowledge System Index
+# Infyae Native — Engineering Knowledge System Index
 
-Records of what was learned while building Infynitae: research on other compositors, decisions,
+Records of what was learned while building Infyae: research on other compositors, decisions,
 measurements, rejected approaches. They describe the code as of 2026-10-14 (`f323c2d`); later
 work is in `docs/STATUS.md` and `docs/DECISIONS.md`, which win where they differ. Kinds:
 `research/` (other systems), `decisions/`, `architecture/`, `experiments/` (measurements),
@@ -18,7 +18,7 @@ work is in `docs/STATUS.md` and `docs/DECISIONS.md`, which win where they differ
 | **libinput** | KNOW-ARCH-002 (R-04, R-05) | KNOW-PITFALL-004 |
 | **DRM/KMS backend** | KNOW-RES-008 (what transfers from Windows and what does not), KNOW-ROAD-001 | KNOW-RES-004, KNOW-RES-006, KNOW-RES-007, KNOW-RES-010 (scanout gating, fence wait), KNOW-EXP-004, KNOW-ROAD-002..004 |
 | **Any DriftWM-inspired idea** | KNOW-RES-010 | the record its row names |
-| **Camera, zoom, culling, hit-test or spatial-index work** | KNOW-RES-011 (DriftWM vs Infynitae, traced complexity) | KNOW-ARCH-004, KNOW-RES-009, KNOW-PITFALL-002 |
+| **Camera, zoom, culling, hit-test or spatial-index work** | KNOW-RES-011 (DriftWM vs Infyae, traced complexity) | KNOW-ARCH-004, KNOW-RES-009, KNOW-PITFALL-002 |
 | **Fullscreen / presentation / focus changes** | KNOW-ARCH-001, KNOW-DEC-001, KNOW-DEC-002, KNOW-DEC-006 | KNOW-ARCH-003, KNOW-DEC-003, KNOW-PITFALL-001 |
 
 ---

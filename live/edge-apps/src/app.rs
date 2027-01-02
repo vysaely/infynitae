@@ -44,7 +44,7 @@ pub fn clean_exec(raw: &str) -> String {
 
 /// The file an entry from Files' "Add to apps" runs (live/files/src/added).
 fn added_file(line: &str) -> Option<&Path> {
-    line.strip_prefix("X-Infynitae-File=").map(Path::new)
+    line.strip_prefix("X-Infyae-File=").map(Path::new)
 }
 
 /// One desktop entry's text as an app; None when it is hidden (NoDisplay, Hidden), has no name or
@@ -111,11 +111,7 @@ pub fn dir_mtimes(dirs: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
         };
         let mut added: Vec<_> = rd
             .filter_map(Result::ok)
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("infynitae-added-")
-            })
+            .filter(|e| e.file_name().to_string_lossy().starts_with("infyae-added-"))
             .map(|e| e.path())
             .collect();
         added.sort();
@@ -260,9 +256,9 @@ mod tests {
         let file = t.join("Tool.AppImage");
         std::fs::write(&file, "").unwrap();
         std::fs::write(
-            apps.join("infynitae-added-tool.desktop"),
+            apps.join("infyae-added-tool.desktop"),
             format!(
-                "[Desktop Entry]\nName=Tool\nExec=tool\nX-Infynitae-File={}\n",
+                "[Desktop Entry]\nName=Tool\nExec=tool\nX-Infyae-File={}\n",
                 file.display()
             ),
         )

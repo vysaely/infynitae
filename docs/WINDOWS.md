@@ -62,13 +62,13 @@ with held sizes it no longer changes their size.
 
 A cluster is the windows within 300 px of each other (`Core::clusters`). These are the only
 times one window's change moves other windows, and each is the person's asking: a key or a shell
-command (owner, 2026-11-21; `crates/infynitae-core/src/arrange.rs`). Nothing re-arranges by
+command (owner, 2026-11-21; `crates/infyae-core/src/arrange.rs`). Nothing re-arranges by
 itself: a window that closes or is minimized leaves its gap (owner, 2026-11-28).
 
 | Asked by | What |
 | :--- | :--- |
-| Super+Shift+G (since 2026-12-05), `BIND_CLUSTER_LAYOUT`, `infynitae msg arrange magnet [inst elem]` | The focused window's cluster — plus any other arrangeable windows currently visible on the same screen at normal zoom (not overview), so closing a middle window (> 300 px gap) does not strand the remaining visible windows — pulled together flush edge-to-edge (a dialog uses its parent; nothing when the focused window is fullscreen or kept on top). The window whose centre is nearest the middle of the group's bounding box stays. The others, nearest the staying window first, snap flush against an already-placed neighbour with positive shared border length, aligning to placed edges (top, bottom, left, right, or centre) to minimise bounding-box growth and travel while filling pockets cleanly. Pressing it again leaves an already-packed layout in place. Every window keeps its size: no configure is sent. The camera frames the result on the pointer's screen, at zoom 1 at most. |
-| `BIND_CLUSTER_BY_APP` (no default key since 2026-12-05), `infynitae msg arrange app` | The focused window's cluster sorted by app: every window at its own size (nothing asked to resize), one row per app in the order the apps' first windows read, left to right, rows 12 px apart and as wide as they need (not squeezed into one view); the camera frames the result. |
+| Super+Shift+G (since 2026-12-05), `BIND_CLUSTER_LAYOUT`, `infyae msg arrange magnet [inst elem]` | The focused window's cluster — plus any other arrangeable windows currently visible on the same screen at normal zoom (not overview), so closing a middle window (> 300 px gap) does not strand the remaining visible windows — pulled together flush edge-to-edge (a dialog uses its parent; nothing when the focused window is fullscreen or kept on top). The window whose centre is nearest the middle of the group's bounding box stays. The others, nearest the staying window first, snap flush against an already-placed neighbour with positive shared border length, aligning to placed edges (top, bottom, left, right, or centre) to minimise bounding-box growth and travel while filling pockets cleanly. Pressing it again leaves an already-packed layout in place. Every window keeps its size: no configure is sent. The camera frames the result on the pointer's screen, at zoom 1 at most. |
+| `BIND_CLUSTER_BY_APP` (no default key since 2026-12-05), `infyae msg arrange app` | The focused window's cluster sorted by app: every window at its own size (nothing asked to resize), one row per app in the order the apps' first windows read, left to right, rows 12 px apart and as wide as they need (not squeezed into one view); the camera frames the result. |
 
 Fullscreen, minimized, kept-on-top and notification windows and dialogs are left out; a dialog
 moves with its parent. `CLUSTER_SORT` "app" only picks where a new window opens (First map,
@@ -86,7 +86,7 @@ old config (`live/config-check` names it).
 
 ## After a restart
 
-`infynitae restore` (`crates/infynitae/src/restore.rs`) saves every 15 s each window's app,
+`infyae restore` (`crates/infyae/src/restore.rs`) saves every 15 s each window's app,
 title, anchor, size, fullscreen flag and maximized state (its place and size before the maximize)
 and each screen's camera centre and zoom. At login it launches each app, moves each new window of
 a saved app to the next saved anchor of that app (unless a window open before covers it), asks it
@@ -100,10 +100,10 @@ reopens at every login, `false` saves nothing.
 
 ## Tests
 
-`crates/infynitae-backend-headless/tests/`: `t1_window_states` (held sizes; maximized and
+`crates/infyae-backend-headless/tests/`: `t1_window_states` (held sizes; maximized and
 fullscreen windows across 1920x1080, 1366x768, 2560x1440 at 1/1.5/2, 3840x2160 at 2, portrait,
 and every change between them; unplug; Super+Shift+Enter moves nothing), `t1_protocol_bounds`
 (room, oversize fit), `t1_fit_constraints`, `t1_fit_bindings`, `t1_window_slots`,
 `t1_window_drag`, `t1_fullscreen`, `t1_transform`, `t1_outputs`, `t1_cluster_layout` (the magnet,
-1 to 10 windows); the layouts and `CLUSTER_SORT` also in `crates/infynitae-core/src/arrange.rs`. Free space (new windows near
+1 to 10 windows); the layouts and `CLUSTER_SORT` also in `crates/infyae-core/src/arrange.rs`. Free space (new windows near
 the cursor, self-resize, back from fullscreen in every way): `t1_window_states` too.

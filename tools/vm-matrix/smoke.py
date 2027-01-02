@@ -21,7 +21,7 @@ def check(name, ok, detail="", picture=""):
 
 def locked(): return snap().get("locked") is True
 
-def compositor(): return sh("P=''; F=\"$HOME/.local/state/infynitae/compositor.pid\"; [ -r \"$F\" ] && read -r P < \"$F\"; case \"$P\" in \"\"|*[!0-9]*) P='' ;; *) { [ -d \"/proc/$P\" ] && read -r C < \"/proc/$P/comm\" 2>/dev/null && case \"$C\" in infynitae|infynitae.*) true ;; *) false ;; esac; } || P='' ;; esac; [ -n \"$P\" ] && echo \"$P\" || pgrep -f -- 'infynitae --tty' | head -1")
+def compositor(): return sh("P=''; F=\"$HOME/.local/state/infyae/compositor.pid\"; [ -r \"$F\" ] && read -r P < \"$F\"; case \"$P\" in \"\"|*[!0-9]*) P='' ;; *) { [ -d \"/proc/$P\" ] && read -r C < \"/proc/$P/comm\" 2>/dev/null && case \"$C\" in infyae|infyae.*) true ;; *) false ;; esac; } || P='' ;; esac; [ -n \"$P\" ] && echo \"$P\" || pgrep -f -- 'infyae --tty' | head -1")
 
 def png_size(path):
     try:
@@ -47,7 +47,7 @@ def wholly_on_screen(e, outs):
 pid = compositor()
 s = snap()
 check("session up", bool(pid) and "error" not in s, f"compositor pid {pid or 'none'} {s.get('error', '')}")
-if locked() or sh("pgrep -x infynitae-lock") != "":
+if locked() or sh("pgrep -x infyae-lock") != "":
     text("tester"); chord("enter")
 check("unlocks at start", until(lambda: not locked(), 10), f"locked {snap().get('locked')}")
 close_all()
@@ -78,8 +78,8 @@ close_all()
 
 # 4. Super+A: the edge, restarted with its box dump (as tools/vm-edge/pflow.py does), draws the control menu
 BOX = "/tmp/vm-matrix-boxes"
-sh(f"rm -f {BOX}; pkill -x infynitae-edge; true"); wait(1.0)
-run_bg(f"INFYNITAE_EDGE_BOXES={BOX} infynitae-edge"); wait(2.5)
+sh(f"rm -f {BOX}; pkill -x infyae-edge; true"); wait(1.0)
+run_bg(f"INFYAE_EDGE_BOXES={BOX} infyae-edge"); wait(2.5)
 def boxes():
     try: return open(BOX).read()
     except OSError: return ""
@@ -100,7 +100,7 @@ check("screenshot (grim)", got is not None and (want is None or got == want), f"
 
 # 6. lock and unlock with real keys
 chord("super+shift+l")
-check("Super+Shift+L locks", until(lambda: locked() and sh("pgrep -x infynitae-lock") != "", 8), f"locked {snap().get('locked')}")
+check("Super+Shift+L locks", until(lambda: locked() and sh("pgrep -x infyae-lock") != "", 8), f"locked {snap().get('locked')}")
 wait(1.5); shot("mx-locked")
 text("tester"); chord("enter")
 check("the password unlocks", until(lambda: not locked(), 10), f"locked {snap().get('locked')}", "mx-locked")
@@ -184,5 +184,5 @@ if args.no_xwayland:
     check("XWAYLAND=false: the compositor runs on", compositor() == pid, f"pid {pid} -> {compositor() or 'none'}")
     close_all()
 
-sh("pkill -x infynitae-edge; true"); wait(0.8); run_bg("infynitae-edge")
+sh("pkill -x infyae-edge; true"); wait(0.8); run_bg("infyae-edge")
 fcntl.ioctl(fd, 0x5502)

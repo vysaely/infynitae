@@ -5,13 +5,13 @@ set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 ENV_SCRIPT="$REPO_DIR/live/env.sh"
 
-TMP=$(mktemp -d "/tmp/infynitae-test-env.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-env.XXXXXX")
 trap '[ -f "$TMP/portal_pid" ] && kill "$(cat "$TMP/portal_pid")" 2>/dev/null; rm -rf "$TMP"' EXIT INT TERM
 # env.sh's /tmp paths go to a folder of the test's own (never the machine's X sockets), and nothing reaches a
 # session bus or a display
-export INFYNITAE_ENV_TMP="$TMP/tmp"
+export INFYAE_ENV_TMP="$TMP/tmp"
 STUB_BIN="$TMP/stub_bin"
-mkdir -p "$INFYNITAE_ENV_TMP" "$STUB_BIN"
+mkdir -p "$INFYAE_ENV_TMP" "$STUB_BIN"
 cat > "$STUB_BIN/systemctl" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$TMP/systemctl.calls"
@@ -26,7 +26,7 @@ fi
 unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY DISPLAY
 
 # ---- 1. Finding 6: DISPLAY auto-detection ignores foreign X11 sockets
-X11="$INFYNITAE_ENV_TMP/.X11-unix"
+X11="$INFYAE_ENV_TMP/.X11-unix"
 mkdir -p "$X11"
 # /etc/pacman.d/gnupg/S.gpg-agent is an existing socket not owned by the test user
 FOREIGN_SOCK="/etc/pacman.d/gnupg/S.gpg-agent"
@@ -61,9 +61,9 @@ fi
 echo "ok Finding 6: DISPLAY auto-detect skips foreign X11 sockets (systemctl stubbed)"
 
 # ---- 2. Finding 7: Insecure predictable temporary files in shared /tmp
-# A: When /tmp/infynitae-runtime-$(id -u) exists as a regular file (attacker blocked it),
+# A: When /tmp/infyae-runtime-$(id -u) exists as a regular file (attacker blocked it),
 # env.sh must create a secure fallback directory instead of reusing the file.
-blocker="$INFYNITAE_ENV_TMP/infynitae-runtime-$(id -u)"
+blocker="$INFYAE_ENV_TMP/infyae-runtime-$(id -u)"
 rm -rf "$blocker"
 touch "$blocker"
 res_dir=$(
@@ -111,17 +111,17 @@ fi
 EOF
 chmod +x "$MOCK_BIN/pgrep"
 
-# Create a mock infynitae-portal in HOME/.local/bin that marks when it was started
+# Create a mock infyae-portal in HOME/.local/bin that marks when it was started
 PORTAL_FLAG="$TMP/portal_started"
 rm -f "$PORTAL_FLAG"
 mkdir -p "$TMP/home3/.local/bin"
-cat > "$TMP/home3/.local/bin/infynitae-portal" <<EOF
+cat > "$TMP/home3/.local/bin/infyae-portal" <<EOF
 #!/bin/sh
 touch "$PORTAL_FLAG"
 echo \$\$ > "$TMP/portal_pid"
 exec sleep 100
 EOF
-chmod +x "$TMP/home3/.local/bin/infynitae-portal"
+chmod +x "$TMP/home3/.local/bin/infyae-portal"
 
 (
     export PATH="$MOCK_BIN:$PATH"
@@ -137,12 +137,12 @@ chmod +x "$TMP/home3/.local/bin/infynitae-portal"
 # Without -u, pgrep matched the foreign process and skipped starting portal.
 sleep 0.2
 if [ ! -f "$PORTAL_FLAG" ]; then
-    echo "FAIL Finding 11: infynitae-portal was not started because pgrep matched foreign process"
+    echo "FAIL Finding 11: infyae-portal was not started because pgrep matched foreign process"
     exit 1
 fi
 echo "ok Finding 11: pgrep filters by user ID to prevent foreign process hijacking"
 
-# ---- 4. The portal routing files are written only when their content changes: infynitae-reload
+# ---- 4. The portal routing files are written only when their content changes: infyae-reload
 # portal restarts xdg-desktop-portal when one is newer than its start (REMOTE_DESKTOP)
 portal_env() {
     (
@@ -152,8 +152,8 @@ portal_env() {
         . "$ENV_SCRIPT" >/dev/null 2>&1
     )
 }
-conf="$TMP/home4/.config/xdg-desktop-portal/infynitae-portals.conf"
-pfile="$TMP/home4/.local/share/xdg-desktop-portal/portals/infynitae.portal"
+conf="$TMP/home4/.config/xdg-desktop-portal/infyae-portals.conf"
+pfile="$TMP/home4/.local/share/xdg-desktop-portal/portals/infyae.portal"
 portal_env false
 touch -d @1000 "$conf" "$pfile"
 portal_env false
@@ -162,7 +162,7 @@ if [ "$(stat -c %Y "$conf") $(stat -c %Y "$pfile")" != "1000 1000" ]; then
     exit 1
 fi
 portal_env true
-if ! grep -qx 'org.freedesktop.impl.portal.RemoteDesktop=infynitae' "$conf" \
+if ! grep -qx 'org.freedesktop.impl.portal.RemoteDesktop=infyae' "$conf" \
     || ! grep -q 'org.freedesktop.impl.portal.RemoteDesktop;' "$pfile" \
     || [ "$(stat -c %Y "$conf")" = 1000 ] || [ "$(stat -c %Y "$pfile")" = 1000 ]; then
     echo "FAIL portal files: REMOTE_DESKTOP=true not written"
@@ -187,18 +187,18 @@ check_route() {
 }
 route="an older portal" check_route 'default=gtk;wlr' 'org.freedesktop.impl.portal.Screenshot=wlr'
 mkdir -p "$TMP/home4/.local/bin"
-printf 'infynitae-screencast\n' > "$TMP/home4/.local/bin/infynitae-portal"
+printf 'infyae-screencast\n' > "$TMP/home4/.local/bin/infyae-portal"
 portal_env false
-route="own screen sharing" check_route 'default=gtk' 'org.freedesktop.impl.portal.Screenshot=infynitae' \
-    'org.freedesktop.impl.portal.ScreenCast=infynitae' 'org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.Screenshot;'
+route="own screen sharing" check_route 'default=gtk' 'org.freedesktop.impl.portal.Screenshot=infyae' \
+    'org.freedesktop.impl.portal.ScreenCast=infyae' 'org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.Screenshot;'
 portal_env true
-route="own screen sharing, REMOTE_DESKTOP" check_route 'default=gtk' 'org.freedesktop.impl.portal.RemoteDesktop=infynitae' \
+route="own screen sharing, REMOTE_DESKTOP" check_route 'default=gtk' 'org.freedesktop.impl.portal.RemoteDesktop=infyae' \
     'org.freedesktop.impl.portal.RemoteDesktop;org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.Screenshot;'
-rm -f "$TMP/home4/.local/bin/infynitae-portal"
+rm -f "$TMP/home4/.local/bin/infyae-portal"
 echo "ok portal routing: ScreenCast and Screenshot by our portal once it has them, wlr before"
 
-# ---- 6. FILE_PICKER routing: default infynitae; infynitae/auto routes FileChooser to infynitae;gtk
-# only when both infynitae-portal advertises FileChooser and infynitae-files is executable.
+# ---- 6. FILE_PICKER routing: default infyae; infyae/auto routes FileChooser to infyae;gtk
+# only when both infyae-portal advertises FileChooser and infyae-files is executable.
 fc_env() {
     (
         export HOME="$TMP/home4" XDG_RUNTIME_DIR="$TMP/run4" FILE_PICKER="$1"
@@ -207,25 +207,25 @@ fc_env() {
         . "$ENV_SCRIPT" >/dev/null 2>&1
     )
 }
-printf 'infynitae-screencast\norg.freedesktop.impl.portal.FileChooser\n' > "$TMP/home4/.local/bin/infynitae-portal"
-printf '#!/bin/sh\nexit 0\n' > "$TMP/home4/.local/bin/infynitae-files"
-chmod +x "$TMP/home4/.local/bin/infynitae-files"
+printf 'infyae-screencast\norg.freedesktop.impl.portal.FileChooser\n' > "$TMP/home4/.local/bin/infyae-portal"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/home4/.local/bin/infyae-files"
+chmod +x "$TMP/home4/.local/bin/infyae-files"
 fc_env gtk
 route="FILE_PICKER=gtk" check_route 'org.freedesktop.impl.portal.FileChooser=gtk'
 if grep -q 'org.freedesktop.impl.portal.FileChooser;' "$pfile"; then
-    echo "FAIL portal routing (FILE_PICKER=gtk): unexpected FileChooser in infynitae.portal"
+    echo "FAIL portal routing (FILE_PICKER=gtk): unexpected FileChooser in infyae.portal"
     exit 1
 fi
-fc_env infynitae
-route="FILE_PICKER=infynitae" check_route 'org.freedesktop.impl.portal.FileChooser=infynitae;gtk' \
+fc_env infyae
+route="FILE_PICKER=infyae" check_route 'org.freedesktop.impl.portal.FileChooser=infyae;gtk' \
     'org.freedesktop.impl.portal.FileChooser;'
 fc_env auto
-route="FILE_PICKER=auto" check_route 'org.freedesktop.impl.portal.FileChooser=infynitae;gtk' \
+route="FILE_PICKER=auto" check_route 'org.freedesktop.impl.portal.FileChooser=infyae;gtk' \
     'org.freedesktop.impl.portal.FileChooser;'
-rm -f "$TMP/home4/.local/bin/infynitae-files"
-fc_env infynitae
-route="FILE_PICKER=infynitae without binary" check_route 'org.freedesktop.impl.portal.FileChooser=gtk'
-rm -f "$TMP/home4/.local/bin/infynitae-portal"
+rm -f "$TMP/home4/.local/bin/infyae-files"
+fc_env infyae
+route="FILE_PICKER=infyae without binary" check_route 'org.freedesktop.impl.portal.FileChooser=gtk'
+rm -f "$TMP/home4/.local/bin/infyae-portal"
 echo "ok portal routing: FILE_PICKER switch and binary probe"
 
 # ---- 7. Apps ask the portal for Open and Save dialogs unless FILE_PICKER="gtk": GTK 3 and Firefox
@@ -244,14 +244,14 @@ app_env() {  # $1 FILE_PICKER, $2 GDK_DEBUG before -> "GTK_USE_PORTAL|GDK_DEBUG|
     )
 }
 if command -v qt6ct >/dev/null 2>&1; then qt_theme="qt6ct"; else qt_theme="xdgdesktopportal"; fi
-for picker in infynitae auto; do
+for picker in infyae auto; do
     got=$(app_env "$picker" "")
     if [ "$got" != "1|portals|$qt_theme" ]; then
         echo "FAIL app dialogs (FILE_PICKER=$picker): got '$got', expected '1|portals|$qt_theme'"
         exit 1
     fi
 done
-got=$(app_env infynitae "events")
+got=$(app_env infyae "events")
 if [ "$got" != "1|events,portals|$qt_theme" ]; then
     echo "FAIL app dialogs (user's GDK_DEBUG=events): got '$got', expected '1|events,portals|$qt_theme'"
     exit 1
@@ -291,14 +291,14 @@ done
 echo "ok activation env: toolkit Wayland, Steam scaling and portal variables imported for D-Bus-activated apps"
 
 # ---- 10. DCONF_PROFILE is created and exported BEFORE settings.sh apply runs so first-login
-# gsettings writes land in user-db:infynitae; STEAM_FORCE_DESKTOPUI_SCALING follows OUTPUT_SCALE.
+# gsettings writes land in user-db:infyae; STEAM_FORCE_DESKTOPUI_SCALING follows OUTPUT_SCALE.
 ORD_HOME="$TMP/home_ord"
 ORD_RUN="$TMP/run_ord"
 ORD_BIN="$TMP/ord_bin"
 ORD_LOG="$TMP/ord_dconf.log"
-mkdir -p "$ORD_HOME/.config/infynitae" "$ORD_RUN" "$ORD_BIN"
-printf '%s\n' "$REPO_DIR" > "$ORD_HOME/.config/infynitae/checkout"
-printf 'OUTPUT_SCALE="1.5"\n' > "$ORD_HOME/.config/infynitae/config"
+mkdir -p "$ORD_HOME/.config/infyae" "$ORD_RUN" "$ORD_BIN"
+printf '%s\n' "$REPO_DIR" > "$ORD_HOME/.config/infyae/checkout"
+printf 'OUTPUT_SCALE="1.5"\n' > "$ORD_HOME/.config/infyae/config"
 cat > "$ORD_BIN/gsettings" <<EOF
 #!/bin/sh
 printf '%s|%s\n' "\${DCONF_PROFILE:-UNSET}" "\$(cat "\${DCONF_PROFILE:-/nonexistent}" 2>/dev/null || echo MISSING)" >> "$ORD_LOG"
@@ -306,14 +306,14 @@ exit 0
 EOF
 chmod +x "$ORD_BIN/gsettings"
 ord_steam=$(
-    unset DCONF_PROFILE INFYNITAE_SETTINGS_APPLIED STEAM_FORCE_DESKTOPUI_SCALING
+    unset DCONF_PROFILE INFYAE_SETTINGS_APPLIED STEAM_FORCE_DESKTOPUI_SCALING
     export HOME="$ORD_HOME" XDG_RUNTIME_DIR="$ORD_RUN" PATH="$ORD_BIN:$PATH"
     set +eu
     . "$ENV_SCRIPT" >/dev/null 2>&1
     printf '%s\n' "${STEAM_FORCE_DESKTOPUI_SCALING:-UNSET}"
 )
 first_gset=$(head -1 "$ORD_LOG" 2>/dev/null || echo NONE)
-if [ "$first_gset" != "$ORD_HOME/.config/infynitae/dconf-profile|user-db:infynitae" ]; then
+if [ "$first_gset" != "$ORD_HOME/.config/infyae/dconf-profile|user-db:infyae" ]; then
     echo "FAIL dconf ordering: gsettings saw '$first_gset'"
     exit 1
 fi
@@ -323,18 +323,18 @@ if [ "$ord_steam" != "1.5" ]; then
 fi
 echo "ok dconf ordering and Steam scaling: DCONF_PROFILE exported before settings.sh apply, STEAM_FORCE_DESKTOPUI_SCALING=1.5"
 
-# ---- 11. What infynitae-portal can do is asked again after a rollback, an upgrade and a removal
+# ---- 11. What infyae-portal can do is asked again after a rollback, an upgrade and a removal
 # in the running session, for all three of its optional interfaces.
 SC_HOME="$TMP/home_sc"
 SC_RUN="$TMP/run_sc"
 mkdir -p "$SC_HOME/.local/bin" "$SC_RUN"
-sc_conf="$SC_HOME/.config/xdg-desktop-portal/infynitae-portals.conf"
-sc_bin="$SC_HOME/.local/bin/infynitae-portal"
-printf '#!/bin/sh\nexit 0\n' > "$SC_HOME/.local/bin/infynitae-files"
-chmod +x "$SC_HOME/.local/bin/infynitae-files"
+sc_conf="$SC_HOME/.config/xdg-desktop-portal/infyae-portals.conf"
+sc_bin="$SC_HOME/.local/bin/infyae-portal"
+printf '#!/bin/sh\nexit 0\n' > "$SC_HOME/.local/bin/infyae-files"
+chmod +x "$SC_HOME/.local/bin/infyae-files"
 sc_check() { # STEP SCREENSHOT SETTINGS FILECHOOSER
     (
-        export HOME="$SC_HOME" XDG_RUNTIME_DIR="$SC_RUN" FILE_PICKER=infynitae
+        export HOME="$SC_HOME" XDG_RUNTIME_DIR="$SC_RUN" FILE_PICKER=infyae
         set +eu
         . "$ENV_SCRIPT" >/dev/null 2>&1
     )
@@ -346,22 +346,22 @@ sc_check() { # STEP SCREENSHOT SETTINGS FILECHOOSER
     done
 }
 sc_new() {
-    printf 'infynitae-screencast\norg.freedesktop.impl.portal.Settings\norg.freedesktop.impl.portal.FileChooser\n' > "$sc_bin"
+    printf 'infyae-screencast\norg.freedesktop.impl.portal.Settings\norg.freedesktop.impl.portal.FileChooser\n' > "$sc_bin"
     touch -d "$1" "$sc_bin"
 }
 sc_new @2000
-sc_check "first start" infynitae "infynitae;gtk" "infynitae;gtk"
-sc_check "unchanged" infynitae "infynitae;gtk" "infynitae;gtk"
+sc_check "first start" infyae "infyae;gtk" "infyae;gtk"
+sc_check "unchanged" infyae "infyae;gtk" "infyae;gtk"
 printf 'old-portal-binary\n' > "$sc_bin"
 touch -d @1000 "$sc_bin"
 sc_check "rollback" wlr gtk gtk
 sc_new @3000
-sc_check "upgrade" infynitae "infynitae;gtk" "infynitae;gtk"
+sc_check "upgrade" infyae "infyae;gtk" "infyae;gtk"
 rm -f "$sc_bin"
 sc_check "removal" wlr gtk gtk
 echo "ok portal probe: asked again after a rollback, an upgrade and a removal"
 
-# ---- 12. XAUTHORITY scan finds the newest infynitae-xauth-* without spawning ls
+# ---- 12. XAUTHORITY scan finds the newest infyae-xauth-* without spawning ls
 XA_HOME="$TMP/home_xa"
 XA_RUN="$TMP/run_xa"
 XA_BIN="$TMP/xa_bin"
@@ -384,9 +384,9 @@ if [ -s "$XA_LOG" ]; then
     echo "FAIL xauth scan (none): spawned $(cat "$XA_LOG")"
     exit 1
 fi
-touch -d @1000 "$XA_RUN/infynitae-xauth-100-1"
-touch -d @3000 "$XA_RUN/infynitae-xauth-200-2"
-touch -d @2000 "$XA_RUN/infynitae-xauth-300-3"
+touch -d @1000 "$XA_RUN/infyae-xauth-100-1"
+touch -d @3000 "$XA_RUN/infyae-xauth-200-2"
+touch -d @2000 "$XA_RUN/infyae-xauth-300-3"
 : > "$XA_LOG"
 xa_got=$(
     export HOME="$XA_HOME" XDG_RUNTIME_DIR="$XA_RUN" PATH="$XA_BIN:$PATH"
@@ -395,12 +395,12 @@ xa_got=$(
     . "$ENV_SCRIPT" >/dev/null 2>&1
     printf '%s' "${XAUTHORITY:-}"
 )
-if [ "$xa_got" != "$XA_RUN/infynitae-xauth-200-2" ]; then
-    echo "FAIL xauth scan (newest): expected $XA_RUN/infynitae-xauth-200-2, got '$xa_got'"
+if [ "$xa_got" != "$XA_RUN/infyae-xauth-200-2" ]; then
+    echo "FAIL xauth scan (newest): expected $XA_RUN/infyae-xauth-200-2, got '$xa_got'"
     exit 1
 fi
 if [ -s "$XA_LOG" ]; then
     echo "FAIL xauth scan (newest): spawned $(cat "$XA_LOG")"
     exit 1
 fi
-echo "ok xauth scan: selects newest infynitae-xauth-* without spawning ls"
+echo "ok xauth scan: selects newest infyae-xauth-* without spawning ls"

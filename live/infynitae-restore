@@ -1,4 +1,0 @@
-#!/bin/sh
-# Session restore (watch | restore | check): the compositor's own binary does it
-# (`infynitae restore`, crates/infynitae/src/restore.rs). This name stays for the session script.
-exec "${INFYNITAE_BIN:-$HOME/.local/bin/infynitae}" restore "$@"

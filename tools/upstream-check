@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/upstream-check: the newest Smithay and xwayland-satellite releases against the versions
-# Infynitae builds (vendor/smithay-*, live/build-satellite.sh), and the entries of their release
+# Infyae builds (vendor/smithay-*, live/build-satellite.sh), and the entries of their release
 # notes since ours that name a security-relevant change (crash, overflow, leak, unsound...). For
 # Smithay also the unreleased part of CHANGELOG.md on its main branch: its fixes wait there for
 # months (none released between 0.7.0 and 2026-11-26). Reads GitHub without a token (2 API requests
@@ -9,7 +9,7 @@
 set -u
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-upstream-check.XXXXXX") || exit 1
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/infyae-upstream-check.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 smithay=$(sed -n 's|^smithay = { path = "vendor/smithay-\(.*\)" }$|\1|p' "$REPO_DIR/Cargo.toml")

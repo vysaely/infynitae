@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
-# infynitae-update: pull the source, install new packages, rebuild, reinstall; the config is
+# infyae-update: pull the source, install new packages, rebuild, reinstall; the config is
 # never overwritten and a running session keeps its windows.
 set -e
 # files it creates are readable by everyone, like any installed file: the session's private
-# umask (077) would make /etc/pam.d/infynitae unreadable to the lock screen, and the session
+# umask (077) would make /etc/pam.d/infyae unreadable to the lock screen, and the session
 # entry unreadable to a display manager
 umask 022
 
 # the source: next to this script, or for the installed copy the checkout install.sh recorded
-# (else ~/infynitae)
+# (else ~/infyae)
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 if [ ! -f "$REPO_DIR/Cargo.toml" ]; then
-    REPO_DIR=; { IFS= read -r REPO_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-    REPO_DIR="${REPO_DIR:-$HOME/infynitae}"
+    REPO_DIR=; { IFS= read -r REPO_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+    if [ -z "$REPO_DIR" ]; then
+        { IFS= read -r REPO_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
+    fi
+    if [ -z "$REPO_DIR" ]; then
+        if [ -f "$HOME/infyae/Cargo.toml" ]; then
+            REPO_DIR="$HOME/infyae"
+        elif [ -f "$HOME/infynitae/Cargo.toml" ]; then
+            REPO_DIR="$HOME/infynitae"
+        else
+            REPO_DIR="$HOME/infyae"
+        fi
+    fi
     if [ ! -f "$REPO_DIR/Cargo.toml" ]; then
-        echo "==> Infynitae source not found (expected $REPO_DIR)." >&2
+        echo "==> Infyae source not found (expected $REPO_DIR)." >&2
         exit 1
     fi
 fi
@@ -23,12 +34,13 @@ cd "$REPO_DIR"
 
 # the shared, unattended pacman, the parts left out at install, and one password for the run
 . "$REPO_DIR/live/install-lib.sh"
+migrate_from_infynitae "$HOME/.local/bin"
 
 MODE="update"
 # extras added (--with-music, --with-all) or removed (--without-music, --without-all)
 ADD=""
 REMOVE=""
-USAGE="Usage: infynitae-update [--rollback] [--with-<extra>…] [--with-all] [--without-<extra>…] [--without-all]
+USAGE="Usage: infyae-update [--rollback] [--with-<extra>…] [--with-all] [--without-<extra>…] [--without-all]
 The extras: $(extra_groups | paste -sd ' ') (docs/DEFAULT_BUILD.md)"
 for arg in "$@"; do
     case "$arg" in
@@ -49,11 +61,11 @@ done
 
 ROLLBACK_STATE="$INFY_STATE/update-rollback"
 
-# Recorded PID first (catches infynitae.previous, whose kernel comm is truncated to
-# infynitae.previ); fall back to -x infynitae for sessions started before PID tracking.
+# Recorded PID first (catches infyae.previous, whose kernel comm is truncated to
+# infyae.previous); fall back to -x infyae for sessions started before PID tracking.
 compositor_running() {
     local pid_file pid comm
-    for pid_file in "$INFY_STATE/compositor.pid" "$HOME/.local/state/infynitae/compositor.pid"; do
+    for pid_file in "$INFY_STATE/compositor.pid" "$HOME/.local/state/infyae/compositor.pid"; do
         [ -r "$pid_file" ] || continue
         IFS= read -r pid < "$pid_file" 2>/dev/null || continue
         case "$pid" in
@@ -63,13 +75,13 @@ compositor_running() {
         [ "$(stat -c '%u' "/proc/$pid" 2>/dev/null)" = "$(id -u)" ] || continue
         IFS= read -r comm < "/proc/$pid/comm" 2>/dev/null || continue
         case "$comm" in
-            infynitae|infynitae.*) return 0 ;;
+            infyae|infyae.*) return 0 ;;
         esac
     done
-    pgrep -u "$(id -u)" -x infynitae >/dev/null 2>&1
+    pgrep -u "$(id -u)" -x infyae >/dev/null 2>&1
 }
 
-rollback_infynitae() {
+rollback_infyae() {
     local pre_head="" post_head="" scripts_changed=false cur_head=""
     local scripts_reverted=false scripts_manual=false k v
     mkdir -p "$INFY_STATE"
@@ -115,20 +127,20 @@ rollback_infynitae() {
 
     if compositor_running; then
         echo "==> Restarting the helpers (windows stay open)..."
-        "$HOME/.local/bin/infynitae-reload" settings wallpaper edge portal polkit || true
+        "$HOME/.local/bin/infyae-reload" settings wallpaper edge portal polkit || true
     fi
 
     if [ "$ROLLBACK_COMPOSITOR_SWAPPED" = true ]; then
-        echo "==> Rolled back Infynitae ($ROLLBACK_SWAPPED binaries swapped). Log out (Ctrl+Alt+Backspace) or reboot to run the previous compositor."
+        echo "==> Rolled back Infyae ($ROLLBACK_SWAPPED binaries swapped). Log out (Ctrl+Alt+Backspace) or reboot to run the previous compositor."
     else
-        echo "==> Rolled back Infynitae ($ROLLBACK_SWAPPED binaries swapped)."
+        echo "==> Rolled back Infyae ($ROLLBACK_SWAPPED binaries swapped)."
     fi
 }
 
 # the choices also say which extras' scripts a rollback puts back
 load_install_choices
 if [ "$MODE" = "rollback" ]; then
-    rollback_infynitae
+    rollback_infyae
     exit $?
 fi
 WITH="$WITH $ADD"
@@ -147,7 +159,7 @@ trap 'kill "${SUDO_KEEPER:-}" 2>/dev/null || true' EXIT
 mkdir -p "$INFY_STATE"
 LOG="$INFY_STATE/install.log"
 exec > >(tee -a "$LOG") 2>&1
-echo "==> $(date '+%F %T') Updating Infynitae in $REPO_DIR"
+echo "==> $(date '+%F %T') Updating Infyae in $REPO_DIR"
 
 PRE_HEAD=""
 POST_HEAD=""
@@ -162,7 +174,7 @@ if [ -d ".git" ]; then
     if ! git diff-index --quiet HEAD -- 2>/dev/null; then
         echo "==> Stashing local changes..."
         STASH_BEFORE=$(git rev-parse -q --verify refs/stash 2>/dev/null || true)
-        if git stash push -m "infynitae-auto-update-$(date +%s)" >/dev/null 2>&1; then
+        if git stash push -m "infyae-auto-update-$(date +%s)" >/dev/null 2>&1; then
             STASH_AFTER=$(git rev-parse -q --verify refs/stash 2>/dev/null || true)
             if [ -n "$STASH_AFTER" ] && [ "$STASH_AFTER" != "$STASH_BEFORE" ]; then
                 PUSHED_STASH=true
@@ -176,8 +188,8 @@ if [ -d ".git" ]; then
     # an unsigned or otherwise signed one is not taken, and the source stays as it is
     if git fetch origin "$CURRENT_BRANCH"; then
         SIGNER=""
-        if [ -f "$HOME/.config/infynitae/config" ]; then
-            SIGNER=$(CONFIG_FILE="$HOME/.config/infynitae/config" sh "$REPO_DIR/live/settings.sh" get UPDATE_SIGNING_KEY 2>/dev/null || true)
+        if [ -f "$HOME/.config/infyae/config" ]; then
+            SIGNER=$(CONFIG_FILE="$HOME/.config/infyae/config" sh "$REPO_DIR/live/settings.sh" get UPDATE_SIGNING_KEY 2>/dev/null || true)
         fi
         if [ -n "$SIGNER" ] && [ "$(git rev-parse FETCH_HEAD)" != "$(git rev-parse HEAD)" ] \
             && ! signed_by "$SIGNER" FETCH_HEAD; then
@@ -219,7 +231,7 @@ fi
 # 2. Packages added since: the required ones, the optional parts not left out at install and the
 #    hardware parts chosen then (install-choices). Installed onto the current package lists:
 #    when a package is gone from them, the system needs an update first (sudo pacman -Syu),
-#    which is the user's to start. Graphics drivers: infynitae-drivers.
+#    which is the user's to start. Graphics drivers: infyae-drivers.
 if command -v pacman >/dev/null 2>&1; then
     [ -n "$REMOVE" ] && remove_extra_pkgs
     # Windows programs need [multilib] (umu-launcher) and 32-bit drivers, as install.sh --with-foreign-apps does
@@ -240,7 +252,7 @@ if command -v pacman >/dev/null 2>&1; then
     if [ ${#NEW_PKGS[@]} -gt 0 ]; then
         echo "==> Installing: ${NEW_PKGS[*]}"
         pacman_run -S --needed "${NEW_PKGS[@]}" || {
-            echo "==> Could not install ${NEW_PKGS[*]}: run sudo pacman -Syu, then infynitae-update again." >&2
+            echo "==> Could not install ${NEW_PKGS[*]}: run sudo pacman -Syu, then infyae-update again." >&2
             exit 1
         }
         record_installed_pkgs "${NEW_PKGS[@]}"
@@ -250,9 +262,9 @@ if command -v pacman >/dev/null 2>&1; then
 fi
 
 # GPU, joystick and uinput access come from systemd (70-uaccess) and the steam package
-# (60-steam-input); Infynitae needs no udev rules of its own.
+# (60-steam-input); Infyae needs no udev rules of its own.
 
-# 3. what Infynitae needs outside the home folder (files of the source, none built): done with
+# 3. what Infyae needs outside the home folder (files of the source, none built): done with
 #    root now, so that the build runs with no sudo permission left (a build script of a
 #    dependency can never use it)
 install_system_files "$REPO_DIR"
@@ -266,12 +278,13 @@ if [ -L target ] && [ ! -d target/ ]; then
 fi
 JOBS=$(build_jobs)
 echo "==> Building ($JOBS jobs)..."
-cargo build --release -p infynitae -j "$JOBS"
+cargo build --release -p infyae -j "$JOBS"
 
 # 5. the programs, into ~/.local/bin (a running compositor keeps its old file until it restarts;
 #    the compositor's file is replaced only when it changed: COMPOSITOR_CHANGED)
 export UPDATE_SCRIPTS_CHANGED
 install_programs "$REPO_DIR"
+migrate_from_infynitae "$HOME/.local/bin"
 
 # 6. the session scripts run from this source from now on (shortcuts, reload, the edge's
 #    commands); a running compositor keeps the folder it started with for launch.sh itself
@@ -294,7 +307,7 @@ want_foreign_apps && install_foreign_apps "$REPO_DIR"
 install_winapp "$REPO_DIR"
 
 # 8. a running session: restart the helpers in place (windows stay open)
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infyae"
 STATUS_FILE="$STATE_DIR/update-status"
 if [ -f "$STATUS_FILE" ]; then
     sys_val=$(sed -n 's/^system=//p' "$STATUS_FILE" | head -n1)
@@ -302,7 +315,7 @@ if [ -f "$STATUS_FILE" ]; then
     now_ts=$(date +%s 2>/dev/null || printf '0')
     {
         printf 'system=%s\n' "$sys_val"
-        printf 'infynitae=0\n'
+        printf 'infyae=0\n'
         printf 'checkupdates=%s\n' "${cu_val:-present}"
         printf 'checked_at=%s\n' "$now_ts"
     } > "$STATUS_FILE.tmp.$$" && mv -f "$STATUS_FILE.tmp.$$" "$STATUS_FILE"
@@ -318,13 +331,13 @@ if compositor_running; then
     RELOAD_PARTS="settings wallpaper edge portal polkit"
     case " $ADD " in *" foreign-apps "* | *" all "*) RELOAD_PARTS="$RELOAD_PARTS winapps" ;; esac
     # shellcheck disable=SC2086
-    "$HOME/.local/bin/infynitae-reload" $RELOAD_PARTS || true
-    echo "    The replay recorder keeps running; infynitae-reload recorder restarts it (clears its buffer)."
+    "$HOME/.local/bin/infyae-reload" $RELOAD_PARTS || true
+    echo "    The replay recorder keeps running; infyae-reload recorder restarts it (clears its buffer)."
 fi
 
 echo ""
 if [ "$COMPOSITOR_CHANGED" = false ]; then
-    echo "==> Infynitae is up to date. The compositor did not change: nothing needs a restart."
+    echo "==> Infyae is up to date. The compositor did not change: nothing needs a restart."
 else
-    echo "==> Infynitae is up to date. The new compositor runs from the next login or reboot."
+    echo "==> Infyae is up to date. The new compositor runs from the next login or reboot."
 fi

@@ -1,4 +1,4 @@
-//! History: the CPU and GPU time each app used over the last 30 days. `infynitae-tasks --sample`,
+//! History: the CPU and GPU time each app used over the last 30 days. `infyae-tasks --sample`,
 //! started with the session, reads the processes once a minute and appends a line for each app
 //! that has used a whole second since its last line: `<minute> <CPU s> <GPU s> <name>`, the
 //! minute counted from 1970. Writing only whole seconds keeps an idle desktop to a few lines a
@@ -6,8 +6,8 @@
 
 use crate::apps::{self, Desktop, Group};
 use crate::procs::{Machine, Proc, ProcReader, KFD_DIR};
-use infynitae_settings::config::{is_on, line_pair, value_text};
-use infynitae_sysread::{
+use infyae_settings::config::{is_on, line_pair, value_text};
+use infyae_sysread::{
     cpu_percent, find_drm_card_device, find_hwmon_temp_file, parse_hwmon_temp, parse_meminfo,
     parse_proc_stat, read_gpu_now,
 };
@@ -24,7 +24,7 @@ const CAP: u64 = 5 << 20;
 const KEEP: usize = 4 << 20;
 const EVERY: Duration = Duration::from_secs(60);
 
-/// Settings read by `--sample` and the History tab from `~/.config/infynitae/config`.
+/// Settings read by `--sample` and the History tab from `~/.config/infyae/config`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorConfig {
     pub background: bool,
@@ -74,7 +74,7 @@ pub fn load_monitor_config() -> MonitorConfig {
     let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
         return MonitorConfig::default();
     };
-    let path = PathBuf::from(home).join(".config/infynitae/config");
+    let path = PathBuf::from(home).join(".config/infyae/config");
     std::fs::read_to_string(path)
         .map(|t| parse_monitor_config(&t))
         .unwrap_or_default()
@@ -84,12 +84,12 @@ pub fn monitor_log_file() -> Result<PathBuf, String> {
     Ok(crate::lists::state_dir()?.join("monitor.log"))
 }
 
-/// Exports the summarized app history to `~/infynitae-history.csv`.
+/// Exports the summarized app history to `~/infyae-history.csv`.
 pub fn export_csv(history: &History) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .ok_or_else(|| "HOME is not set".to_string())?;
-    let path = PathBuf::from(home).join("infynitae-history.csv");
+    let path = PathBuf::from(home).join("infyae-history.csv");
     let mut out = String::from("app,cpu_seconds,gpu_seconds\n");
     for u in &history.apps {
         let escaped = u.name.replace('"', "\"\"");
@@ -455,7 +455,7 @@ pub fn run() -> Result<std::convert::Infallible, String> {
         if !lines.is_empty() {
             if let Err(e) = append_with_days(&path, &lines, cfg.retention_days) {
                 // a full disk: this sample is lost, the next one tries again
-                eprintln!("infynitae-tasks: could not write the history: {e}");
+                eprintln!("infyae-tasks: could not write the history: {e}");
             }
         }
         if cfg.log_system {
@@ -492,7 +492,7 @@ pub fn run() -> Result<std::convert::Infallible, String> {
                     .map_or_else(|| "-".into(), |v| v.to_string()),
             );
             if let Err(e) = append_capped(&sys_log_path, &row, CAP, KEEP) {
-                eprintln!("infynitae-tasks: could not write monitor.log: {e}");
+                eprintln!("infyae-tasks: could not write monitor.log: {e}");
             }
         }
         std::thread::sleep(sleep_for);
@@ -607,8 +607,7 @@ garbage line
 
     #[test]
     fn appends_and_cuts_the_file_past_the_cap() {
-        let dir =
-            std::env::temp_dir().join(format!("infynitae_tasks_history_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("infyae_tasks_history_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history");

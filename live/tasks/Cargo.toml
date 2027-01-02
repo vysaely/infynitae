@@ -1,24 +1,24 @@
-# Infynitae's task manager (`infynitae-tasks`): its own crate and lockfile, outside the compositor
+# Infyae's task manager (`infyae-tasks`): its own crate and lockfile, outside the compositor
 # workspace, like live/files, whose theme and drawing code it builds from (src/main.rs).
 [package]
-name = "infynitae-tasks"
+name = "infyae-tasks"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Infynitae's task manager: apps and processes, the machine's use, startup, services"
+description = "Infyae's task manager: apps and processes, the machine's use, startup, services"
 
 [[bin]]
-name = "infynitae-tasks"
+name = "infyae-tasks"
 path = "src/main.rs"
 
 [dependencies]
 cairo-rs = "0.22"
 # the /proc and sysfs readers it shares with the edge's monitor cards
-infynitae-sysread = { path = "../sysread" }
+infyae-sysread = { path = "../sysread" }
 # the settings tables, their search and the config reading and writing it shares with the edge
-infynitae-settings = { path = "../settings" }
+infyae-settings = { path = "../settings" }
 # shared theme tokens, Cairo/Pango primitives, controls, and layout-aware search
-infynitae-ui = { path = "../ui" }
+infyae-ui = { path = "../ui" }
 libc = "0.2"
 serde_json = "1.0"
 smithay-client-toolkit = "0.21"

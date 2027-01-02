@@ -1,4 +1,4 @@
-//! Calendar, Infynitae's own (no desktop entry): Clock and Month (docs/EDGE_APPS.md section 6),
+//! Calendar, Infyae's own (no desktop entry): Clock and Month (docs/EDGE_APPS.md section 6),
 //! ported from `live/edge-rs/src/modules/clock.rs` and `calendar.rs`. Both read `cx.now`; Month
 //! has no event source, so size L draws the month grid only.
 

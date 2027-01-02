@@ -879,14 +879,14 @@ impl Drop for PartFileGuard {
 
 /// Safe single-file copy pipeline:
 /// 1. Open source with `O_NOFOLLOW`, record `(size, mtime)`.
-/// 2. Create hidden temp file `.infynitae-part-<pid>-<seq>` in destination folder (`O_CREAT|O_EXCL`).
+/// 2. Create hidden temp file `.infyae-part-<pid>-<seq>` in destination folder (`O_CREAT|O_EXCL`).
 /// 3. Copy in 256 KiB chunks with cancel/pause checks and streaming SHA-256 digest.
 /// 4. On cross-FS move: re-fstat source to verify it was not modified mid-read.
 /// 5. Preserve timestamps (`futimens`) and mode (`fchmod`), tolerating non-POSIX mount errors.
 /// 6. `fsync()` the temp file.
 /// 7. On cross-FS move: `POSIX_FADV_DONTNEED` + read back temp file and verify SHA-256 matches.
 /// 8. Atomic publish (`renameat2(..., RENAME_NOREPLACE)` or `rename` when overwriting) + `fsync(dir)`.
-/// 9. Any error or cancel before step 8 unlinks `.infynitae-part-*` via `PartFileGuard`.
+/// 9. Any error or cancel before step 8 unlinks `.infyae-part-*` via `PartFileGuard`.
 fn copy_file_safe<F: FnMut(JobProgress)>(
     ctx: &mut TransferCtx<'_, F>,
     src: &Path,
@@ -1027,7 +1027,7 @@ fn copy_symlink_atomic(src: &Path, dst: &Path, replace_existing: bool) -> Result
         .parent()
         .ok_or_else(|| format!("Invalid destination path: {}", dst.display()))?;
     let seq = PART_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".infynitae-part-{}-{seq}", std::process::id()));
+    let tmp = parent.join(format!(".infyae-part-{}-{seq}", std::process::id()));
     std::os::unix::fs::symlink(&target, &tmp)
         .map_err(|e| format!("Cannot create symlink at {}: {e}", dst.display()))?;
     let mut guard = PartFileGuard::new(tmp.clone());
@@ -1537,7 +1537,7 @@ fn create_part_file(dest_dir: &Path) -> io::Result<(PathBuf, File)> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = PART_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = dest_dir.join(format!(".infynitae-part-{pid}-{seq}"));
+        let path = dest_dir.join(format!(".infyae-part-{pid}-{seq}"));
         let c_path = path_to_cstring(&path)?;
         let fd = unsafe {
             libc::open(
@@ -1756,7 +1756,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "infynitae-files-ops-{label}-{}-{id}",
+                "infyae-files-ops-{label}-{}-{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);
@@ -2013,7 +2013,7 @@ mod tests {
         assert!(out.cancelled);
         assert!(big.exists());
         assert!(!dst_dir.join("big.bin").exists());
-        // No leftover .infynitae-part-* file in dst_dir.
+        // No leftover .infyae-part-* file in dst_dir.
         let leftovers: Vec<_> = fs::read_dir(&dst_dir)
             .unwrap()
             .flatten()
@@ -2099,11 +2099,7 @@ mod tests {
         let has_part = fs::read_dir(dst.join("album/cd1"))
             .unwrap()
             .flatten()
-            .any(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(".infynitae-part-")
-            });
+            .any(|e| e.file_name().to_string_lossy().starts_with(".infyae-part-"));
         assert!(!has_part);
     }
 

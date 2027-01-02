@@ -13,10 +13,10 @@ echo "powerprofilesctl $*" >> /tmp/stand-in.log
 """)
 os.chmod(f"{BIN}/powerprofilesctl", 0o755)
 sh(f"rm -f {LOG}; touch {LOG}; chmod 666 {LOG}")
-EDGE = f"{BIN}/infynitae-edge-apps"
+EDGE = f"{BIN}/infyae-edge-apps"
 def apps_edge():
-    sh("pkill -x infynitae-edge; pkill -x mako; pkill -f '[i]nfynitae-edge-apps'; true"); wait(0.8)
-    run_bg(f"PATH={BIN}:$PATH INFYNITAE_EDGE_BOXES={BOX} {EDGE}"); wait(2.0)
+    sh("pkill -x infyae-edge; pkill -x mako; pkill -f '[i]nfyae-edge-apps'; true"); wait(0.8)
+    run_bg(f"PATH={BIN}:$PATH INFYAE_EDGE_BOXES={BOX} {EDGE}"); wait(2.0)
 def hits():
     wait(0.3)
     out = {}
@@ -95,7 +95,7 @@ if len(rows) >= 2:
 run_bg("notify-send -a \"Edge test\" \"First note\" \"its body\""); wait(1.0); shot("a-5-popup")
 run_bg("notify-send -a \"Edge test\" \"Second note\""); wait(1.0)
 owner = sh("busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.Notifications 2>/dev/null | awk '{print $2}'")
-check("the edge holds org.freedesktop.Notifications", owner != "" and "infynitae-edge-apps" in sh(f"cat /proc/{owner or 0}/cmdline | tr '\\0' ' '"), owner)
+check("the edge holds org.freedesktop.Notifications", owner != "" and "infyae-edge-apps" in sh(f"cat /proc/{owner or 0}/cmdline | tr '\\0' ' '"), owner)
 panel("control"); shot("a-6-control")
 h = hits(); notes = sorted(k for k in h if k[0] == "notifications/list" and 100 <= k[1] < 1000)
 check("the Notifications card lists both", len(notes) == 2, str(notes))
@@ -110,10 +110,10 @@ if notes:
 h = hits()
 sw = [k for k in h if k[0] == "settings/quick" and k[1] == 30]
 if sw: click_at(*mid(h[sw[0]]))
-check("the do-not-disturb switch turns it on", until(lambda: os.path.exists(f"{RUN}/infynitae/do-not-disturb"), 4))
+check("the do-not-disturb switch turns it on", until(lambda: os.path.exists(f"{RUN}/infyae/do-not-disturb"), 4))
 h = hits()
 if sw: click_at(*mid(h[sw[0]]))
-check("and off again", until(lambda: not os.path.exists(f"{RUN}/infynitae/do-not-disturb"), 4))
+check("and off again", until(lambda: not os.path.exists(f"{RUN}/infyae/do-not-disturb"), 4))
 
 # 7. the keyboard: the first arrow shows the selection, Enter presses it (a power mode)
 at(300, 300)  # the pointer away from the panel; a later move would hide the selection
@@ -141,10 +141,10 @@ ask_bg(3, f"printf 'a\\nb\\n' | {EDGE} ask 'Cancel me'")
 chord("esc")
 a = answer(3); check("Escape cancels: exit 1, no answer", a == ["1"], str(a))
 at(300, 300); wait(0.4); shot("z-after-all")
-check("the edge is still running", sh("pgrep -f '[i]nfynitae-edge-apps$' | head -1") != "")
+check("the edge is still running", sh("pgrep -f '[i]nfyae-edge-apps$' | head -1") != "")
 
 sh(f"rm -f {BIN}/powerprofilesctl; sed -i '/^PANEL_CONTROL=/d; /^FAVORITES=/d' {CFG}")
-sh("pkill -f '[i]nfynitae-edge-apps'; pkill -f 'wl-paste --watch'; true"); close_all(); restart_edge()
+sh("pkill -f '[i]nfyae-edge-apps'; pkill -f 'wl-paste --watch'; true"); close_all(); restart_edge()
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
 for n, ok in RES:
     if not ok: print("  failed:", n)

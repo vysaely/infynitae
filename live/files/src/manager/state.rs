@@ -1,4 +1,4 @@
-//! Pure state machine for Infynitae's standalone file manager mode: multi-tab browsing,
+//! Pure state machine for Infyae's standalone file manager mode: multi-tab browsing,
 //! toggleable dual-pane split view, Trash browsing/restore/empty, clipboard copy/cut/paste,
 //! inline rename / new folder / new file / permanent delete confirmation, bounded undo stack,
 //! right-click context menu, Properties card, and background job progress/conflict handling.
@@ -1431,7 +1431,7 @@ impl ManagerState {
                 &xbel,
                 std::slice::from_ref(&path),
                 &self.mime_db,
-                "infynitae-files",
+                "infyae-files",
             );
         }
         vec![ManagerEffect::OpenFile(path)]
@@ -3789,7 +3789,7 @@ impl ManagerState {
             return Vec::new();
         }
         let needle: String = c.to_lowercase().collect();
-        let alt = infynitae_ui::search::cyrillic_to_latin(&needle);
+        let alt = infyae_ui::search::cyrillic_to_latin(&needle);
         let start = pane.cursor.map_or(0, |cur| (cur + 1) % len);
         for offset in 0..len {
             let idx = (start + offset) % len;
@@ -4019,7 +4019,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
             let root = std::env::temp_dir().join(format!(
-                "infynitae-files-mgr-{label}-{}-{id}",
+                "infyae-files-mgr-{label}-{}-{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&root);
@@ -4326,7 +4326,7 @@ mod tests {
         let bin = env.root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let tools: &[&str] = if windows {
-            &["infynitae-windows-run", "umu-run", "bwrap"]
+            &["infyae-windows-run", "umu-run", "bwrap"]
         } else {
             &[]
         };

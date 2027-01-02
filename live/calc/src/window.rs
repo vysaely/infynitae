@@ -1,13 +1,13 @@
-//! Native Wayland window (`xdg_toplevel`, app id `infynitae-calc`) on SCTK 0.21 + calloop:
-//! HiDPI SHM Cairo rendering via `infynitae_ui::surface`, live theme reload via `LookWatcher`,
+//! Native Wayland window (`xdg_toplevel`, app id `infyae-calc`) on SCTK 0.21 + calloop:
+//! HiDPI SHM Cairo rendering via `infyae_ui::surface`, live theme reload via `LookWatcher`,
 //! native Wayland clipboard copy/paste off the UI thread, and debounced auto-save.
 
 use crate::state::{Effect, Hit, State, TOAST_TTL};
 use crate::store;
 use crate::ui::{self, Layout, MIN_H, MIN_W, ROW_H};
-use infynitae_ui::clipboard;
-use infynitae_ui::look::{look_path, Look, LookWatcher};
-use infynitae_ui::surface;
+use infyae_ui::clipboard;
+use infyae_ui::look::{look_path, Look, LookWatcher};
+use infyae_ui::surface;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Event as ChanEvent, Sender};
@@ -50,7 +50,7 @@ use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 
-pub const APP_ID: &str = "infynitae-calc";
+pub const APP_ID: &str = "infyae-calc";
 const DEFAULT_W: u32 = 760;
 const DEFAULT_H: u32 = 520;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(400);
@@ -273,7 +273,7 @@ impl App {
         self.state.needs_save = false;
         if let Some(ref dir) = self.store_dir {
             if let Err(e) = store::save(dir, &self.state.nb) {
-                eprintln!("infynitae-calc: save: {e}");
+                eprintln!("infyae-calc: save: {e}");
             }
         }
     }
@@ -404,7 +404,7 @@ impl App {
         let latin_ctrl = if ctrl {
             ev.keysym
                 .key_char()
-                .and_then(infynitae_ui::search::shortcut_latin)
+                .and_then(infyae_ui::search::shortcut_latin)
         } else {
             None
         };

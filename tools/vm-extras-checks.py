@@ -22,8 +22,8 @@ import zlib
 
 HOME = "/home/tester"
 BIN = f"{HOME}/.local/bin"
-CFG = f"{HOME}/.config/infynitae/config"
-STATE = f"{HOME}/.local/state/infynitae"
+CFG = f"{HOME}/.config/infyae/config"
+STATE = f"{HOME}/.local/state/infyae"
 RUN = "/run/user/1000"
 
 OFFICIAL_7ZIP_MSI = "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi"
@@ -56,7 +56,7 @@ class UInput:
             fcntl.ioctl(self.fd, 0x40045565, k)
         for r in (0, 1, 8):
             fcntl.ioctl(self.fd, 0x40045566, r)
-        setup = b"infynitae-extras-input".ljust(80, b"\0") + struct.pack("<4HI", 3, 0x1234, 0x5678, 1, 0) + b"\0" * 1024
+        setup = b"infyae-extras-input".ljust(80, b"\0") + struct.pack("<4HI", 3, 0x1234, 0x5678, 1, 0) + b"\0" * 1024
         os.write(self.fd, setup)
         fcntl.ioctl(self.fd, 0x5501)
         time.sleep(1.5)
@@ -155,7 +155,7 @@ def run_bg(cmd):
 
 
 def snap():
-    rc, out = sh("infynitae msg snapshot", timeout=10)
+    rc, out = sh("infyae msg snapshot", timeout=10)
     if rc != 0:
         return {"elements": [], "outputs": [], "error": out}
     try:
@@ -180,7 +180,7 @@ def compositor_pid():
             return pid
     except OSError:
         pass
-    return sh_out("pgrep -u tester -x infynitae | head -1")
+    return sh_out("pgrep -u tester -x infyae | head -1")
 
 
 def until(pred, timeout=15.0, step=0.25):
@@ -196,19 +196,19 @@ def until(pred, timeout=15.0, step=0.25):
 def focus_el(e):
     eid = e.get("id")
     if isinstance(eid, list) and len(eid) == 2:
-        sh(f"infynitae msg focus {eid[0]} {eid[1]}")
+        sh(f"infyae msg focus {eid[0]} {eid[1]}")
 
 
 def close_all():
     for e in els():
         eid = e.get("id")
         if isinstance(eid, list) and len(eid) == 2:
-            sh(f"infynitae msg close {eid[0]} {eid[1]}")
+            sh(f"infyae msg close {eid[0]} {eid[1]}")
     if not until(lambda: not els(), 6.0, 0.25):
         for e in els():
             eid = e.get("id")
             if isinstance(eid, list) and len(eid) == 2:
-                sh(f"infynitae msg force-close {eid[0]} {eid[1]}")
+                sh(f"infyae msg force-close {eid[0]} {eid[1]}")
         until(lambda: not els(), 4.0, 0.25)
     time.sleep(0.3)
 
@@ -234,11 +234,11 @@ def restart_compositor(ui, group, label="compositor restart"):
     old_pid = compositor_pid()
     ui.chord("ctrl+alt+bs")
     restarted = until(lambda: (p := compositor_pid()) != "" and p != old_pid, 25, 0.4)
-    lock_after = until(lambda: locked() and sh_out("pgrep -u tester -x infynitae-lock") != "", 15, 0.3)
+    lock_after = until(lambda: locked() and sh_out("pgrep -u tester -x infyae-lock") != "", 15, 0.3)
     if lock_after:
         ui.text("tester")
         ui.chord("enter")
-        until(lambda: not locked() and sh_out("pgrep -u tester -x infynitae-lock") == "", 15, 0.3)
+        until(lambda: not locked() and sh_out("pgrep -u tester -x infyae-lock") == "", 15, 0.3)
     time.sleep(3.0)
     ok = bool(restarted) and not locked()
     check(group, f"{label} recovers and unlocks cleanly", ok, f"pid {old_pid} -> {compositor_pid()} locked={locked()}")
@@ -249,9 +249,9 @@ def edge_boxes(ui, chord, typed_text=None, before_open=None):
     """The layout dump of a fresh Edge with the panel of `chord` open. `before_open` runs once that
     Edge is up: a notification sent earlier went to the Edge this one replaces."""
     box = "/tmp/vm-extras-boxes"
-    sh(f"rm -f {box}; pkill -u tester -f 'infynitae-supervise.*infynitae-edge'; pkill -u tester -f infynitae-edge; true")
+    sh(f"rm -f {box}; pkill -u tester -f 'infyae-supervise.*infyae-edge'; pkill -u tester -f infyae-edge; true")
     time.sleep(0.7)
-    run_bg(f"INFYNITAE_EDGE_BOXES={box} infynitae-edge")
+    run_bg(f"INFYAE_EDGE_BOXES={box} infyae-edge")
     time.sleep(1.8)
     if before_open:
         before_open()
@@ -265,7 +265,7 @@ def edge_boxes(ui, chord, typed_text=None, before_open=None):
     content = open(box).read() if os.path.exists(box) else ""
     ui.chord("esc")
     time.sleep(0.4)
-    sh("infynitae-reload edge >/dev/null 2>&1")
+    sh("infyae-reload edge >/dev/null 2>&1")
     time.sleep(1.0)
     return content
 
@@ -319,7 +319,7 @@ def read_proc_rss_mb(pid):
 
 def measure_replay_cost(duration=8.0):
     hz = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-    names = ["infynitae-record-stream", "ffmpeg", "gpu-screen-recorder", "gsr-kms-server", "infynitae"]
+    names = ["infyae-record-stream", "ffmpeg", "gpu-screen-recorder", "gsr-kms-server", "infyae"]
     def find_pids():
         out = {}
         for d in os.listdir("/proc"):
@@ -330,16 +330,16 @@ def measure_replay_cost(duration=8.0):
                 comm = open(f"/proc/{d}/comm").read().strip()
             except Exception:
                 continue
-            if "infynitae-record-stream" in cmd:
-                out.setdefault("infynitae-record-stream", []).append(int(d))
-            elif cmd.startswith("ffmpeg ") and "infynitae-replay/chunk" in cmd:
+            if "infyae-record-stream" in cmd:
+                out.setdefault("infyae-record-stream", []).append(int(d))
+            elif cmd.startswith("ffmpeg ") and "infyae-replay/chunk" in cmd:
                 out.setdefault("ffmpeg", []).append(int(d))
             elif comm.startswith("gpu-screen-reco"):
                 out.setdefault("gpu-screen-recorder", []).append(int(d))
             elif comm == "gsr-kms-server":
                 out.setdefault("gsr-kms-server", []).append(int(d))
-            elif comm == "infynitae":
-                out.setdefault("infynitae", []).append(int(d))
+            elif comm == "infyae":
+                out.setdefault("infyae", []).append(int(d))
         return out
     p0 = find_pids()
     t0 = time.monotonic()
@@ -402,7 +402,7 @@ def launcher_labels(boxes):
 
 
 def update_cmd(args, timeout=600):
-    return sh(f"infynitae-update {args} 2>&1", timeout=timeout)
+    return sh(f"infyae-update {args} 2>&1", timeout=timeout)
 
 
 def check_recorder(ui):
@@ -413,9 +413,9 @@ def check_recorder(ui):
     q_before = quick_row_count(b_before)
     sr_before = search_result_labels(s_before)
     check(g, "before install: recorder binaries and packages absent",
-          not os.path.exists(f"{BIN}/infynitae-recorder") and not os.path.exists(f"{BIN}/infynitae-record-stream")
+          not os.path.exists(f"{BIN}/infyae-recorder") and not os.path.exists(f"{BIN}/infyae-record-stream")
           and sh("pacman -Qq ffmpeg gpu-screen-recorder 2>/dev/null")[0] != 0,
-          f"bins={os.path.exists(f'{BIN}/infynitae-recorder')}/{os.path.exists(f'{BIN}/infynitae-record-stream')}")
+          f"bins={os.path.exists(f'{BIN}/infyae-recorder')}/{os.path.exists(f'{BIN}/infyae-record-stream')}")
     check(g, "before install: Quick Settings hides Replay switch",
           q_before == 2, [l for l in b_before.splitlines() if "settings/quick" in l][:6])
     check(g, "before install: launcher search hides Recording settings",
@@ -423,8 +423,8 @@ def check_recorder(ui):
 
     # 2. Install --with-recorder
     rc, out = update_cmd("--with-recorder")
-    check(g, "infynitae-update --with-recorder succeeds",
-          rc == 0 and os.access(f"{BIN}/infynitae-recorder", os.X_OK) and os.access(f"{BIN}/infynitae-record-stream", os.X_OK)
+    check(g, "infyae-update --with-recorder succeeds",
+          rc == 0 and os.access(f"{BIN}/infyae-recorder", os.X_OK) and os.access(f"{BIN}/infyae-record-stream", os.X_OK)
           and sh("pacman -Qi ffmpeg gpu-screen-recorder >/dev/null 2>&1")[0] == 0,
           out[-220:])
 
@@ -440,16 +440,16 @@ def check_recorder(ui):
 
     # 4. Replay buffer runs, measure cost, save clip, continuous recording
     sh("rm -rf ~/Videos/Clips ~/Videos/Recordings")
-    sh("infynitae-settings set ENABLE_REPLAY_BUFFER true && infynitae-reload recorder 2>&1")
-    sup_up = until(lambda: sh_out("cat $XDG_RUNTIME_DIR/infynitae-recorder-supervisor.pid 2>/dev/null") != "", 10)
+    sh("infyae-settings set ENABLE_REPLAY_BUFFER true && infyae-reload recorder 2>&1")
+    sup_up = until(lambda: sh_out("cat $XDG_RUNTIME_DIR/infyae-recorder-supervisor.pid 2>/dev/null") != "", 10)
     time.sleep(13.0)
-    engine = sh_out("cat $XDG_RUNTIME_DIR/infynitae-replay-engine 2>/dev/null || echo none")
+    engine = sh_out("cat $XDG_RUNTIME_DIR/infyae-replay-engine 2>/dev/null || echo none")
     cost = measure_replay_cost(8.0)
     check(g, "replay buffer runs continuously (cost measured)",
-          bool(sup_up) and (any(k in cost for k in ("infynitae-record-stream", "ffmpeg", "gpu-screen-recorder"))),
+          bool(sup_up) and (any(k in cost for k in ("infyae-record-stream", "ffmpeg", "gpu-screen-recorder"))),
           f"engine={engine} cpu%_pssMB={cost}")
 
-    rc_clip, out_clip = sh("infynitae-recorder replay-save 2>&1", timeout=30)
+    rc_clip, out_clip = sh("infyae-recorder replay-save 2>&1", timeout=30)
     time.sleep(1.5)
     clip_file = sh_out("ls -1t ~/Videos/Clips/*.mp4 2>/dev/null | head -1")
     clip_probe = sh_out(f"ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 '{clip_file}' 2>&1") if clip_file else ""
@@ -457,27 +457,27 @@ def check_recorder(ui):
           rc_clip == 0 and bool(clip_file) and "," in clip_probe,
           f"rc={rc_clip} file={clip_file} probe={clip_probe} out={out_clip[:100]}")
 
-    rc_rs, out_rs = sh("infynitae-recorder record-start 2>&1", timeout=20)
+    rc_rs, out_rs = sh("infyae-recorder record-start 2>&1", timeout=20)
     time.sleep(3.5)
-    rc_rp, out_rp = sh("infynitae-recorder record-stop 2>&1", timeout=20)
+    rc_rp, out_rp = sh("infyae-recorder record-stop 2>&1", timeout=20)
     rec_file = sh_out("ls -1t ~/Videos/Recordings/*.mp4 2>/dev/null | head -1")
     rec_probe = sh_out(f"ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 '{rec_file}' 2>&1") if rec_file else ""
-    sup_still = sh("kill -0 $(cat $XDG_RUNTIME_DIR/infynitae-recorder-supervisor.pid) 2>/dev/null")[0] == 0
+    sup_still = sh("kill -0 $(cat $XDG_RUNTIME_DIR/infyae-recorder-supervisor.pid) 2>/dev/null")[0] == 0
     check(g, "continuous recording produces valid MP4 without killing replay",
           rc_rs == 0 and rc_rp == 0 and bool(rec_file) and "," in rec_probe and sup_still,
           f"file={rec_file} probe={rec_probe} sup_still={sup_still}")
 
     # 5. Survives reload + compositor restart with ONE supervisor
-    rc_rel, _ = sh("infynitae-reload all 2>&1", timeout=40)
+    rc_rel, _ = sh("infyae-reload all 2>&1", timeout=40)
     time.sleep(2.5)
-    sups_rel = find_user_procs(lambda comm, cmd: "infynitae-recorder supervisor" in cmd)
-    check(g, "survives infynitae-reload all with single supervisor",
+    sups_rel = find_user_procs(lambda comm, cmd: "infyae-recorder supervisor" in cmd)
+    check(g, "survives infyae-reload all with single supervisor",
           rc_rel == 0 and len(sups_rel) == 1, f"rc={rc_rel} supervisors={len(sups_rel)} {sups_rel}")
 
     restart_compositor(ui, g)
     time.sleep(4.0)
-    sups_rst = find_user_procs(lambda comm, cmd: "infynitae-recorder supervisor" in cmd)
-    eng_alive = bool(find_user_procs(lambda comm, cmd: "infynitae-record-stream" in cmd or comm.startswith("gpu-screen-reco")))
+    sups_rst = find_user_procs(lambda comm, cmd: "infyae-recorder supervisor" in cmd)
+    eng_alive = bool(find_user_procs(lambda comm, cmd: "infyae-record-stream" in cmd or comm.startswith("gpu-screen-reco")))
     check(g, "survives compositor restart with single supervisor and live capture",
           len(sups_rst) == 1 and eng_alive, f"supervisors={len(sups_rst)} eng_alive={eng_alive} {sups_rst}")
 
@@ -485,27 +485,27 @@ def check_recorder(ui):
     rc_rm, out_rm = update_cmd("--without-recorder")
     time.sleep(1.5)
     procs_left = find_user_procs(lambda comm, cmd: any(x in cmd for x in (
-        "infynitae-recorder", "infynitae-record-stream", "gpu-screen-recorder", "infynitae-replay/chunk"
+        "infyae-recorder", "infyae-record-stream", "gpu-screen-recorder", "infyae-replay/chunk"
     )))
     b_rm = edge_boxes(ui, "super+a")
     s_rm = edge_boxes(ui, "super+w", "Replay keeps")
     q_rm = quick_row_count(b_rm)
     sr_rm = search_result_labels(s_rm)
-    check(g, "infynitae-update --without-recorder removes binaries, packages and stops services",
-          rc_rm == 0 and not os.path.exists(f"{BIN}/infynitae-recorder")
-          and not os.path.exists(f"{BIN}/infynitae-record-stream")
+    check(g, "infyae-update --without-recorder removes binaries, packages and stops services",
+          rc_rm == 0 and not os.path.exists(f"{BIN}/infyae-recorder")
+          and not os.path.exists(f"{BIN}/infyae-record-stream")
           and sh("pacman -Qq gpu-screen-recorder 2>/dev/null")[0] != 0
           and not procs_left,
           f"rc={rc_rm} procs={procs_left} out={out_rm[-160:]}")
     check(g, "after removal: Quick Settings and search hide recorder UI",
           q_rm == q_before and "Replay keeps" not in sr_rm,
           f"quick_rows={q_rm} (want {q_before}) search={sr_rm[:100]}")
-    sh("infynitae-reload all >/dev/null 2>&1")
+    sh("infyae-reload all >/dev/null 2>&1")
     time.sleep(1.0)
-    after_rel = find_user_procs(lambda comm, cmd: "infynitae-recorder" in cmd or "infynitae-record-stream" in cmd)
-    check(g, "after removal: infynitae-reload all does not spawn checkout recorder",
+    after_rel = find_user_procs(lambda comm, cmd: "infyae-recorder" in cmd or "infyae-record-stream" in cmd)
+    check(g, "after removal: infyae-reload all does not spawn checkout recorder",
           not after_rel, f"procs={after_rel}")
-    sh("infynitae-settings set ENABLE_REPLAY_BUFFER false >/dev/null 2>&1")
+    sh("infyae-settings set ENABLE_REPLAY_BUFFER false >/dev/null 2>&1")
 
 
 def check_files(ui):
@@ -513,13 +513,13 @@ def check_files(ui):
     check(g, "before install: thunar and xarchiver absent",
           sh("pacman -Qq thunar xarchiver 2>/dev/null")[0] != 0, "")
     rc, out = update_cmd("--with-files")
-    check(g, "infynitae-update --with-files installs packages cleanly",
+    check(g, "infyae-update --with-files installs packages cleanly",
           rc == 0 and sh("pacman -Qi thunar tumbler ffmpegthumbnailer poppler-glib thunar-archive-plugin xarchiver gvfs-mtp >/dev/null 2>&1")[0] == 0,
           out[-220:])
     mime_dir = sh_out("gio mime inode/directory 2>&1 | head -1")
     mime_zip = sh_out("gio mime application/zip 2>&1 | head -1")
-    check(g, "keeps infynitae-files for folders and registers xarchiver for archives",
-          "infynitae-files.desktop" in mime_dir and "xarchiver.desktop" in mime_zip,
+    check(g, "keeps infyae-files for folders and registers xarchiver for archives",
+          "infyae-files.desktop" in mime_dir and "xarchiver.desktop" in mime_zip,
           f"dir={mime_dir} zip={mime_zip}")
 
     close_all()
@@ -532,14 +532,14 @@ def check_files(ui):
     check(g, "tumbler thumbnailer D-Bus service responds", rc_tumb == 0 and "image/png" in out_tumb, out_tumb[:140])
 
     # FILE_MANAGER=thunar switches Super+E
-    sh("infynitae-settings set FILE_MANAGER thunar")
+    sh("infyae-settings set FILE_MANAGER thunar")
     ui.chord("super+e")
     th_e = until(lambda: any("thunar" in str(e.get("app_id", "")).lower() for e in els()), 8)
     check(g, "FILE_MANAGER=thunar opens Thunar on Super+E", bool(th_e), [e.get("app_id") for e in els()])
     close_all()
-    sh("infynitae-settings set FILE_MANAGER auto")
+    sh("infyae-settings set FILE_MANAGER auto")
 
-    sh("infynitae-reload all >/dev/null 2>&1")
+    sh("infyae-reload all >/dev/null 2>&1")
     restart_compositor(ui, g)
     run_bg("thunar /tmp")
     th_win2 = until(lambda: any("thunar" in str(e.get("app_id", "")).lower() for e in els()), 10)
@@ -549,10 +549,10 @@ def check_files(ui):
     rc_rm, out_rm = update_cmd("--without-files")
     mime_after = sh_out("cat ~/.config/mimeapps.list 2>/dev/null || true")
     mime_dir2 = sh_out("gio mime inode/directory 2>&1 | head -1")
-    check(g, "infynitae-update --without-files removes packages and cleans mimeapps",
+    check(g, "infyae-update --without-files removes packages and cleans mimeapps",
           rc_rm == 0 and sh("pacman -Qq thunar xarchiver 2>/dev/null")[0] != 0
           and "thunar.desktop" not in mime_after and "xarchiver.desktop" not in mime_after
-          and "infynitae-files.desktop" in mime_dir2,
+          and "infyae-files.desktop" in mime_dir2,
           f"rc={rc_rm} dir={mime_dir2} out={out_rm[-140:]}")
 
 
@@ -561,7 +561,7 @@ def check_viewers(ui):
     check(g, "before install: celluloid, ristretto, mousepad absent",
           sh("pacman -Qq celluloid ristretto mousepad 2>/dev/null")[0] != 0, "")
     rc, out = update_cmd("--with-viewers")
-    check(g, "infynitae-update --with-viewers installs packages",
+    check(g, "infyae-update --with-viewers installs packages",
           rc == 0 and sh("pacman -Qi celluloid ristretto mousepad >/dev/null 2>&1")[0] == 0, out[-220:])
     m_txt = sh_out("gio mime text/plain 2>&1 | head -1")
     m_png = sh_out("gio mime image/png 2>&1 | head -1")
@@ -584,7 +584,7 @@ def check_viewers(ui):
         check(g, label, bool(ok), [e.get("app_id") for e in els()])
         close_all()
 
-    sh("infynitae-reload all >/dev/null 2>&1")
+    sh("infyae-reload all >/dev/null 2>&1")
     restart_compositor(ui, g)
     run_bg("xdg-open /tmp/vm-view.txt")
     ok2 = until(lambda: any("mousepad" in str(e.get("app_id", "")).lower() for e in els()), 10)
@@ -593,7 +593,7 @@ def check_viewers(ui):
 
     rc_rm, out_rm = update_cmd("--without-viewers")
     ma = sh_out("cat ~/.config/mimeapps.list 2>/dev/null || true")
-    check(g, "infynitae-update --without-viewers removes packages and stale mime defaults",
+    check(g, "infyae-update --without-viewers removes packages and stale mime defaults",
           rc_rm == 0 and sh("pacman -Qq celluloid ristretto mousepad 2>/dev/null")[0] != 0
           and not any(x in ma for x in ("mousepad.desktop", "ristretto.desktop", "Celluloid.desktop")),
           f"rc={rc_rm} out={out_rm[-140:]}")
@@ -609,7 +609,7 @@ def check_gamemode(ui):
 
     rc, out = update_cmd("--with-gamemode")
     in_grp = sh("grep -E '^gamemode:.*\\btester\\b' /etc/group >/dev/null 2>&1")[0] == 0
-    check(g, "infynitae-update --with-gamemode installs package and adds user to gamemode group",
+    check(g, "infyae-update --with-gamemode installs package and adds user to gamemode group",
           rc == 0 and sh("pacman -Qi gamemode >/dev/null 2>&1")[0] == 0 and in_grp,
           f"rc={rc} group={in_grp} out={out[-160:]}")
 
@@ -631,7 +631,7 @@ def check_gamemode(ui):
         check(g, label, rc_gm == 0 and "(0,)" in out_gm and ("(1,)" in out_gm or "(2,)" in out_gm), out_gm)
 
     test_dbus("gamemoded D-Bus RegisterGame/QueryStatus/UnregisterGame works")
-    sh("infynitae-reload all >/dev/null 2>&1")
+    sh("infyae-reload all >/dev/null 2>&1")
     restart_compositor(ui, g)
     test_dbus("gamemoded works after reload and compositor restart")
 
@@ -639,7 +639,7 @@ def check_gamemode(ui):
     s_rm = edge_boxes(ui, "super+w", "Game mode")
     sr_rm = search_result_labels(s_rm)
     gm_left = find_user_procs(lambda comm, cmd: comm == "gamemoded")
-    check(g, "infynitae-update --without-gamemode removes package, stops daemon, hides setting",
+    check(g, "infyae-update --without-gamemode removes package, stops daemon, hides setting",
           rc_rm == 0 and sh("pacman -Qq gamemode 2>/dev/null")[0] != 0
           and not gm_left and "Game mode" not in sr_rm,
           f"rc={rc_rm} daemons={gm_left} search={sr_rm[:100]} out={out_rm[-140:]}")
@@ -650,8 +650,8 @@ def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, data_hit, c
     g = extra
     cfg_orig = open(CFG).read()
     try:
-        sh(f"infynitae-settings set PANEL_CONTROL 'SUPER+A bottom right hover clock volume {panel_token} dnd replay session'")
-        sh("infynitae-reload edge >/dev/null 2>&1")
+        sh(f"infyae-settings set PANEL_CONTROL 'SUPER+A bottom right hover clock volume {panel_token} dnd replay session'")
+        sh("infyae-reload edge >/dev/null 2>&1")
         time.sleep(1.0)
         b_before = edge_boxes(ui, "super+a")
         check(g, f"before install: {card_id} hidden with no broken card",
@@ -659,7 +659,7 @@ def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, data_hit, c
               [l for l in b_before.splitlines() if l.startswith("card ")])
 
         rc, out = update_cmd(f"--with-{extra}")
-        check(g, f"infynitae-update --with-{extra} rebuilds Edge and succeeds", rc == 0, out[-200:])
+        check(g, f"infyae-update --with-{extra} rebuilds Edge and succeeds", rc == 0, out[-200:])
 
         setup_fn()
         b_on = edge_boxes(ui, "super+a", before_open=before_open)
@@ -667,7 +667,7 @@ def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, data_hit, c
               f"card {card_id} " in b_on and f"hit {card_id} {data_hit} " in b_on,
               [l for l in b_on.splitlines() if card_id in l or l.startswith("card ")][:8])
 
-        sh("infynitae-reload all >/dev/null 2>&1")
+        sh("infyae-reload all >/dev/null 2>&1")
         restart_compositor(ui, g)
         b_rst = edge_boxes(ui, "super+a")
         check(g, f"survives reload and compositor restart: {card_id} still renders",
@@ -676,14 +676,14 @@ def check_edge_card_extra(ui, extra, panel_token, card_id, setup_fn, data_hit, c
 
         rc_rm, out_rm = update_cmd(f"--without-{extra}")
         b_rm = edge_boxes(ui, "super+a")
-        check(g, f"infynitae-update --without-{extra} removes card cleanly without broken placeholder",
+        check(g, f"infyae-update --without-{extra} removes card cleanly without broken placeholder",
               rc_rm == 0 and f"card {card_id} " not in b_rm and "not installed" not in b_rm.lower(),
               f"rc={rc_rm} cards={[l for l in b_rm.splitlines() if l.startswith('card ')]}")
     finally:
         cleanup_fn()
         open(CFG, "w").write(cfg_orig)
         os.chown(CFG, 1000, 1000)
-        sh("infynitae-reload edge >/dev/null 2>&1")
+        sh("infyae-reload edge >/dev/null 2>&1")
 
 
 def check_games(ui):
@@ -767,7 +767,7 @@ def check_chat(ui):
         with open(f"{apps}/discord.desktop", "w") as f:
             f.write("[Desktop Entry]\nType=Application\nName=Discord\nExec=true\n")
         os.chown(f"{apps}/discord.desktop", 1000, 1000)
-        sh("infynitae-reload edge >/dev/null 2>&1")
+        sh("infyae-reload edge >/dev/null 2>&1")
         time.sleep(1.5)
     def notify():
         sh('notify-send -a Discord "Alice" "Hello from chat extra"')
@@ -781,8 +781,8 @@ def files_menu(ui, path, letter):
     """Files with `path` selected: opens its menu, goes to the row starting with `letter`, Enter.
     "a" is "Add to apps", "r" is "Remove from apps". Files stays open: it does the work."""
     close_all()
-    run_bg(f"infynitae-files --select '{path}'")
-    win = until(lambda: next((e for e in els() if e.get("app_id") == "infynitae-files"), None), 10)
+    run_bg(f"infyae-files --select '{path}'")
+    win = until(lambda: next((e for e in els() if e.get("app_id") == "infyae-files"), None), 10)
     if win:
         focus_el(win)
     time.sleep(1.2)
@@ -797,9 +797,9 @@ def files_menu(ui, path, letter):
 
 def added_entry(path):
     """(entry file, its fields) of the launcher entry Files made for `path`, or (None, {})."""
-    for entry in glob.glob(f"{HOME}/.local/share/applications/infynitae-added-*.desktop"):
+    for entry in glob.glob(f"{HOME}/.local/share/applications/infyae-added-*.desktop"):
         fields = dict(l.split("=", 1) for l in open(entry).read().splitlines() if "=" in l)
-        if fields.get("X-Infynitae-File") == path:
+        if fields.get("X-Infyae-File") == path:
             return entry, fields
     return None, {}
 
@@ -834,7 +834,7 @@ def open_from_launcher(ui, name, opened, timeout=40):
 def window(text):
     """The first window whose app id or title contains `text`. Not a Files window: its title is
     the folder it shows, which can have the app's name."""
-    return next((e for e in els() if e.get("app_id") != "infynitae-files" and text in f"{e.get('app_id')} {e.get('title')}".lower()), None)
+    return next((e for e in els() if e.get("app_id") != "infyae-files" and text in f"{e.get('app_id')} {e.get('title')}".lower()), None)
 
 
 def windows():
@@ -868,23 +868,23 @@ def waydroid_ready(g):
 def check_foreign_apps(ui):
     g = "foreign-apps"
     check(g, "before install: foreign-apps binaries and handlers absent",
-          not any(os.path.exists(f"{BIN}/{b}") for b in ("infynitae-windows-run", "infynitae-android-run", "infynitae-sandbox-socket", "infynitae-winapp"))
-          and not os.path.exists(f"{HOME}/.local/share/applications/infynitae-winapp.desktop"),
+          not any(os.path.exists(f"{BIN}/{b}") for b in ("infyae-windows-run", "infyae-android-run", "infyae-sandbox-socket", "infyae-winapp"))
+          and not os.path.exists(f"{HOME}/.local/share/applications/infyae-winapp.desktop"),
           "clean default")
 
     rc, out = update_cmd("--with-foreign-apps", timeout=900)
     multilib = sh("grep -q '^\\[multilib\\]' /etc/pacman.conf")[0] == 0
     pkgs_ok = sh("pacman -Qi bubblewrap fuse2 libsm waydroid flatpak umu-launcher lib32-mesa >/dev/null 2>&1")[0] == 0
-    bins_ok = all(os.access(f"{BIN}/{b}", os.X_OK) for b in ("infynitae-windows-run", "infynitae-android-run", "infynitae-sandbox-socket", "infynitae-winapp"))
+    bins_ok = all(os.access(f"{BIN}/{b}", os.X_OK) for b in ("infyae-windows-run", "infyae-android-run", "infyae-sandbox-socket", "infyae-winapp"))
     flathub = "flathub" in sh_out("flatpak remotes --user 2>&1")
-    handlers_ok = all(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
-    check(g, "infynitae-update --with-foreign-apps installs multilib, 32-bit drivers, umu, bwrap, waydroid, flatpak, Flathub and handlers",
+    handlers_ok = all(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infyae-winapp.desktop", "infyae-windows-run.desktop", "infyae-android-run.desktop"))
+    check(g, "infyae-update --with-foreign-apps installs multilib, 32-bit drivers, umu, bwrap, waydroid, flatpak, Flathub and handlers",
           rc == 0 and multilib and pkgs_ok and bins_ok and flathub and handlers_ok,
           f"rc={rc} multilib={multilib} pkgs={pkgs_ok} bins={bins_ok} flathub={flathub} handlers={handlers_ok} tail={out[-120:]}")
 
     # Check winapp watcher started
-    watchers = find_user_procs(lambda comm, cmd: "infynitae-winapp watch" in cmd)
-    check(g, "infynitae-winapp watch runs after install", len(watchers) == 1, f"watchers={len(watchers)} {watchers}")
+    watchers = find_user_procs(lambda comm, cmd: "infyae-winapp watch" in cmd)
+    check(g, "infyae-winapp watch runs after install", len(watchers) == 1, f"watchers={len(watchers)} {watchers}")
 
     # Download official test files into ~/Downloads
     sh("mkdir -p ~/Downloads ~/Windows ~/Apps")
@@ -899,10 +899,10 @@ def check_foreign_apps(ui):
           rc_dl1 == 0 and rc_dl2 == 0 and rc_dl3 == 0 and os.path.exists(f"{HOME}/Apps/NotepadPP/notepad++.exe"),
           f"7zip={rc_dl1} npp={rc_dl2} markor={rc_dl3}")
 
-    # --- 1. Windows .msi installer via infynitae-winapp ---
+    # --- 1. Windows .msi installer via infyae-winapp ---
     if rc_dl1 == 0 and pkgs_ok:
-        rc_msi, out_msi = sh("infynitae-winapp run ~/Downloads/7z2606-x64.msi /qn 2>&1", timeout=600)
-        desktop_7z = until(lambda: glob.glob(f"{HOME}/.local/share/applications/infynitae-winapp-*7-zip*.desktop"), 15, 0.5)
+        rc_msi, out_msi = sh("infyae-winapp run ~/Downloads/7z2606-x64.msi /qn 2>&1", timeout=600)
+        desktop_7z = until(lambda: glob.glob(f"{HOME}/.local/share/applications/infyae-winapp-*7-zip*.desktop"), 15, 0.5)
         entry_txt = open(desktop_7z[0]).read() if desktop_7z else ""
         icon_m = re.search(r"^Icon=(.+)$", entry_txt, re.M)
         icon_ok = bool(icon_m and os.path.exists(icon_m.group(1)) and open(icon_m.group(1), "rb").read(8) == b"\x89PNG\r\n\x1a\n")
@@ -932,8 +932,8 @@ def check_foreign_apps(ui):
         # Shared folder open/save via installed 7z.exe in ~/Games/Windows
         sh("printf 'shared-winapp-data\\n' > ~/Windows/in.txt && rm -rf ~/Windows/out.zip ~/Windows/extracted")
         rc_io, out_io = sh(
-            "infynitae-winapp run ~/Games/Windows/drive_c/Program\\ Files/7-Zip/7z.exe a 'Z:\\home\\tester\\Windows\\out.zip' 'Z:\\home\\tester\\Windows\\in.txt' 2>&1 "
-            "&& infynitae-winapp run ~/Games/Windows/drive_c/Program\\ Files/7-Zip/7z.exe x -y '-oZ:\\home\\tester\\Windows\\extracted' 'Z:\\home\\tester\\Windows\\out.zip' 2>&1",
+            "infyae-winapp run ~/Games/Windows/drive_c/Program\\ Files/7-Zip/7z.exe a 'Z:\\home\\tester\\Windows\\out.zip' 'Z:\\home\\tester\\Windows\\in.txt' 2>&1 "
+            "&& infyae-winapp run ~/Games/Windows/drive_c/Program\\ Files/7-Zip/7z.exe x -y '-oZ:\\home\\tester\\Windows\\extracted' 'Z:\\home\\tester\\Windows\\out.zip' 2>&1",
             timeout=120,
         )
         io_ok = rc_io == 0 and os.path.exists(f"{HOME}/Windows/extracted/in.txt") and open(f"{HOME}/Windows/extracted/in.txt").read().strip() == "shared-winapp-data"
@@ -945,7 +945,7 @@ def check_foreign_apps(ui):
         rc_py, out_py = sh(f"curl -fsSL -o ~/Downloads/winpython.zip '{OFFICIAL_PYTHON_EMBED_ZIP}' 2>&1 && unzip -qo ~/Downloads/winpython.zip -d ~/Apps/WinPython 2>&1", timeout=120)
         with open(f"{HOME}/Windows/beep.py", "w") as f:
             f.write("import winsound\nwinsound.PlaySound(r'Z:\\home\\tester\\Windows\\beep.wav', winsound.SND_FILENAME)\n")
-        run_bg("infynitae-winapp run ~/Apps/WinPython/python.exe 'Z:\\home\\tester\\Windows\\beep.py' >/tmp/vm-winsound.log 2>&1")
+        run_bg("infyae-winapp run ~/Apps/WinPython/python.exe 'Z:\\home\\tester\\Windows\\beep.py' >/tmp/vm-winsound.log 2>&1")
         snd_seen = until(lambda: "Sink Input" in sh_out("pactl list sink-inputs 2>&1"), 40, 0.25)
         check(g, "winapp: sound plays through PipeWire/PulseAudio", bool(snd_seen),
               sh_out("pactl list short sink-inputs 2>&1") + f" python={rc_py} {out_py[-60:]} log=" + sh_out("tail -n 3 /tmp/vm-winsound.log 2>&1")[-140:])
@@ -954,27 +954,27 @@ def check_foreign_apps(ui):
 
         # Uninstall 7-Zip MSI -> removes .desktop, icon, and installed Program Files
         rc_un, out_un = sh(
-            "infynitae-winapp run ~/Games/Windows/drive_c/windows/system32/msiexec.exe /x 'Z:\\home\\tester\\Downloads\\7z2606-x64.msi' /qn 2>&1",
+            "infyae-winapp run ~/Games/Windows/drive_c/windows/system32/msiexec.exe /x 'Z:\\home\\tester\\Downloads\\7z2606-x64.msi' /qn 2>&1",
             timeout=180,
         )
-        gone_entry = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infynitae-winapp-*7-zip*.desktop"), 15, 0.5)
+        gone_entry = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infyae-winapp-*7-zip*.desktop"), 15, 0.5)
         gone_icon = not (icon_m and os.path.exists(icon_m.group(1)))
         gone_data = not os.path.exists(f"{HOME}/Games/Windows/drive_c/Program Files/7-Zip/7zFM.exe")
         check(g, "winapp: uninstall removes launcher entry, icon and installed data",
               rc_un == 0 and bool(gone_entry) and gone_icon and gone_data,
               f"rc={rc_un} entry_gone={gone_entry} icon_gone={gone_icon} data_gone={gone_data} tail={out_un[-100:]}")
 
-    # --- 2. Portable .exe via Files "Add to apps" + infynitae-windows-run (sandboxed) ---
+    # --- 2. Portable .exe via Files "Add to apps" + infyae-windows-run (sandboxed) ---
     if rc_dl2 == 0 and pkgs_ok:
         f_el = files_menu(ui, f"{HOME}/Apps/NotepadPP/notepad++.exe", "a")
-        added_npp = until(lambda: glob.glob(f"{HOME}/.local/share/applications/infynitae-added-notepad*.desktop"), 12, 0.3)
+        added_npp = until(lambda: glob.glob(f"{HOME}/.local/share/applications/infyae-added-notepad*.desktop"), 12, 0.3)
         npp_txt = open(added_npp[0]).read() if added_npp else ""
         npp_icon_m = re.search(r"^Icon=(.+)$", npp_txt, re.M)
         npp_icon_ok = bool(npp_icon_m and os.path.exists(npp_icon_m.group(1)) and open(npp_icon_m.group(1), "rb").read(8) == b"\x89PNG\r\n\x1a\n")
-        npp_pfx_m = re.search(r"^X-Infynitae-Prefix=(.+)$", npp_txt, re.M)
+        npp_pfx_m = re.search(r"^X-Infyae-Prefix=(.+)$", npp_txt, re.M)
         check(g, "Add to apps (portable .exe): creates .desktop with PE name and PNG icon",
               bool(f_el) and bool(added_npp) and "Notepad++" in npp_txt and npp_icon_ok,
-              f"desktop={added_npp} icon_ok={npp_icon_ok} all_added={glob.glob(f'{HOME}/.local/share/applications/infynitae-added-*.desktop')}")
+              f"desktop={added_npp} icon_ok={npp_icon_ok} all_added={glob.glob(f'{HOME}/.local/share/applications/infyae-added-*.desktop')}")
         close_all()
 
         # Verify in launcher
@@ -983,7 +983,7 @@ def check_foreign_apps(ui):
         check(g, "Add to apps (portable .exe): Notepad++ appears in launcher",
               "Notepad" in l_npp_lbls, l_npp_lbls[:160])
 
-        # Launch via its Exec= (infynitae-windows-run sandboxed)
+        # Launch via its Exec= (infyae-windows-run sandboxed)
         npp_exec_m = re.search(r"^Exec=(.+)$", npp_txt, re.M)
         sh("printf 'hello-from-shared\\n' > ~/Windows/npp-test.txt")
         if npp_exec_m:
@@ -1000,8 +1000,8 @@ def check_foreign_apps(ui):
 
         # Remove from apps via Files GUI context menu (Menu -> 'r' -> Remove from apps -> Enter)
         files_menu(ui, f"{HOME}/Apps/NotepadPP/notepad++.exe", "r")
-        removed_npp = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infynitae-added-notepad*.desktop"), 15, 0.5)
-        pfx_path = f"{HOME}/.local/share/infynitae/windows/{npp_pfx_m.group(1)}" if npp_pfx_m else ""
+        removed_npp = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/infyae-added-notepad*.desktop"), 15, 0.5)
+        pfx_path = f"{HOME}/.local/share/infyae/windows/{npp_pfx_m.group(1)}" if npp_pfx_m else ""
         pfx_gone = bool(npp_pfx_m) and (not os.path.exists(pfx_path))
         icon_gone = bool(npp_icon_m) and (not os.path.exists(npp_icon_m.group(1)))
         check(g, "Remove from apps (portable .exe): removes entry, icon and prefix data",
@@ -1009,10 +1009,10 @@ def check_foreign_apps(ui):
               f"had_entry={bool(added_npp)} entry_gone={removed_npp} icon_gone={icon_gone} pfx_gone={pfx_gone} pfx={pfx_path}")
         close_all()
 
-    # --- 3. Android .apk via Waydroid + infynitae-android-run + Add to apps ---
+    # --- 3. Android .apk via Waydroid + infyae-android-run + Add to apps ---
     if rc_dl3 == 0 and pkgs_ok:
         if waydroid_ready(g):
-            rc_apk, out_apk = sh("infynitae-android-run --record /tmp/vm-apk-pkg ~/Downloads/markor.apk 2>&1", timeout=300)
+            rc_apk, out_apk = sh("infyae-android-run --record /tmp/vm-apk-pkg ~/Downloads/markor.apk 2>&1", timeout=300)
             pkg = open("/tmp/vm-apk-pkg").read().strip() if os.path.exists("/tmp/vm-apk-pkg") else ""
             wd_desktop = until(lambda: glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 20, 0.5)
             wd_diag = "" if rc_apk == 0 else " log=" + sh_out("tail -n 8 /var/lib/waydroid/waydroid.log 2>&1 || true")[-140:]
@@ -1025,33 +1025,33 @@ def check_foreign_apps(ui):
             close_all()
 
             # Starting again right after a stop; removing an app that is not there touches nothing
-            rc_again, out_again = sh("waydroid session stop; infynitae-android-run --remove not.installed 2>&1", timeout=200)
+            rc_again, out_again = sh("waydroid session stop; infyae-android-run --remove not.installed 2>&1", timeout=200)
             check(g, "android-run: a stopped session starts again", rc_again == 0, f"rc={rc_again} {out_again[-140:]}")
 
-            # Uninstall via infynitae-android-run --remove. Waydroid's own removal fails here, so
+            # Uninstall via infyae-android-run --remove. Waydroid's own removal fails here, so
             # Android asks: Tab, Tab, Enter is its OK button.
             run_bg("sleep 12" + "".join(f"; sudo waydroid shell -- input keyevent {k}; sleep 1" for k in ("TAB", "TAB", "ENTER")))
-            rc_arm, out_arm = sh(f"infynitae-android-run --remove {pkg or 'net.gsantner.markor'} 2>&1", timeout=180)
+            rc_arm, out_arm = sh(f"infyae-android-run --remove {pkg or 'net.gsantner.markor'} 2>&1", timeout=180)
             wd_gone = until(lambda: not glob.glob(f"{HOME}/.local/share/applications/waydroid.*markor*.desktop"), 15, 0.5)
             check(g, "android-run: --remove uninstalls package and removes launcher entry",
                   rc_arm == 0 and bool(wd_gone), f"rc={rc_arm} entry_gone={wd_gone} out={out_arm[-140:]}")
 
     # Reload + compositor restart: single winapp watcher
-    sh("infynitae-reload all >/dev/null 2>&1")
+    sh("infyae-reload all >/dev/null 2>&1")
     restart_compositor(ui, g)
-    watchers2 = find_user_procs(lambda comm, cmd: "infynitae-winapp watch" in cmd)
-    check(g, "survives reload and compositor restart with single infynitae-winapp watch",
+    watchers2 = find_user_procs(lambda comm, cmd: "infyae-winapp watch" in cmd)
+    check(g, "survives reload and compositor restart with single infyae-winapp watch",
           len(watchers2) == 1, f"watchers={len(watchers2)} {watchers2}")
 
     # Removal --without-foreign-apps
     rc_rm, out_rm = update_cmd("--without-foreign-apps")
     time.sleep(1.0)
-    w_left = find_user_procs(lambda comm, cmd: "infynitae-winapp watch" in cmd)
-    bins_gone = not any(os.path.exists(f"{BIN}/{b}") for b in ("infynitae-windows-run", "infynitae-android-run", "infynitae-sandbox-socket", "infynitae-winapp"))
-    handlers_gone = not any(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
+    w_left = find_user_procs(lambda comm, cmd: "infyae-winapp watch" in cmd)
+    bins_gone = not any(os.path.exists(f"{BIN}/{b}") for b in ("infyae-windows-run", "infyae-android-run", "infyae-sandbox-socket", "infyae-winapp"))
+    handlers_gone = not any(os.path.exists(f"{HOME}/.local/share/applications/{d}") for d in ("infyae-winapp.desktop", "infyae-windows-run.desktop", "infyae-android-run.desktop"))
     ma = sh_out("cat ~/.config/mimeapps.list 2>/dev/null || true")
-    mime_clean = not any(x in ma for x in ("infynitae-winapp.desktop", "infynitae-windows-run.desktop", "infynitae-android-run.desktop"))
-    check(g, "infynitae-update --without-foreign-apps stops watcher, removes binaries, handlers and packages",
+    mime_clean = not any(x in ma for x in ("infyae-winapp.desktop", "infyae-windows-run.desktop", "infyae-android-run.desktop"))
+    check(g, "infyae-update --without-foreign-apps stops watcher, removes binaries, handlers and packages",
           rc_rm == 0 and not w_left and bins_gone and handlers_gone and mime_clean
           and sh("pacman -Qq umu-launcher waydroid 2>/dev/null")[0] != 0,
           f"rc={rc_rm} w_left={w_left} bins_gone={bins_gone} handlers_gone={handlers_gone} mime_clean={mime_clean} out={out_rm[-140:]}")
@@ -1111,7 +1111,7 @@ def check_add_to_apps(ui):
     if check(g, "Flatpak: downloaded the Calculator .flatpakref", rc == 0, out):
         entry, fields = add_to_apps(ui, ref, 1500)
         check(g, "Flatpak (.flatpakref): installs the app",
-              fields.get("X-Infynitae-Flatpak") == app and installed(), fields)
+              fields.get("X-Infyae-Flatpak") == app and installed(), fields)
         listed, win = open_from_launcher(ui, "Calculator", lambda: window("calculator"), 60)
         check(g, "Flatpak (.flatpakref): the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
         close_all()
@@ -1123,7 +1123,7 @@ def check_add_to_apps(ui):
         if check(g, "Flatpak: made a .flatpak bundle of it", rc_b == 0, out_b):
             entry, fields = add_to_apps(ui, bundle, 1500)
             check(g, "Flatpak (.flatpak): installs the app",
-                  fields.get("X-Infynitae-Flatpak") == app and installed(), fields)
+                  fields.get("X-Infyae-Flatpak") == app and installed(), fields)
             listed, win = open_from_launcher(ui, "Calculator", lambda: window("calculator"), 60)
             check(g, "Flatpak (.flatpak): the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
             gone = remove_from_apps(ui, bundle, 180)
@@ -1133,7 +1133,7 @@ def check_add_to_apps(ui):
     msi = f"{HOME}/Downloads/7z2606-x64.msi"
     rc, out = sh(f"curl -fsSL -o {msi} '{OFFICIAL_7ZIP_MSI}' 2>&1", timeout=120)
     if check(g, "Windows: downloaded the 7-Zip .msi", rc == 0, out):
-        drives = f"{HOME}/.local/share/infynitae/windows"
+        drives = f"{HOME}/.local/share/infyae/windows"
         before = set(os.listdir(drives)) if os.path.isdir(drives) else set()
 
         def installer():
@@ -1173,9 +1173,9 @@ def check_add_to_apps(ui):
                 time.sleep(wait)
 
         entry, fields = add_to_apps(ui, msi, 60, during=click_through)
-        prefix = fields.get("X-Infynitae-Prefix", "")
-        drive = f"{HOME}/.local/share/infynitae/windows/{prefix}"
-        own = f"{HOME}/.local/share/applications/infynitae-windows-{prefix}_*.desktop"
+        prefix = fields.get("X-Infyae-Prefix", "")
+        drive = f"{HOME}/.local/share/infyae/windows/{prefix}"
+        own = f"{HOME}/.local/share/applications/infyae-windows-{prefix}_*.desktop"
         texts = {p: open(p).read() for p in glob.glob(own)} if prefix else {}
         manager = next((t for t in texts.values() if "7-Zip File Manager" in t), "")
         icon_m = re.search(r"^Icon=(.+)$", manager, re.M)
@@ -1191,7 +1191,7 @@ def check_add_to_apps(ui):
         if check(g, "Windows (.lnk): the installer left a shortcut", bool(links), links):
             l_entry, l_fields = add_to_apps(ui, links[0])
             check(g, "Windows (.lnk): added, in the same C: drive",
-                  bool(l_entry) and l_fields.get("X-Infynitae-Prefix") == prefix, l_fields)
+                  bool(l_entry) and l_fields.get("X-Infyae-Prefix") == prefix, l_fields)
             run_bg(l_fields.get("Exec", "false"))
             win = until(lambda: window("7zfm"), 90, 0.5)
             check(g, "Windows (.lnk): its entry opens the program", bool(win), windows())
@@ -1211,7 +1211,7 @@ def check_add_to_apps(ui):
     if check(g, "Android: downloaded the Markor .apk", rc == 0, out) and waydroid_ready(g):
         entry, fields = add_to_apps(ui, apk, 300)
         check(g, "Android (.apk): installs the app",
-              fields.get("X-Infynitae-Package") == "net.gsantner.markor", fields)
+              fields.get("X-Infyae-Package") == "net.gsantner.markor", fields)
         listed, win = open_from_launcher(ui, "Markor", lambda: window("markor"), 60)
         check(g, "Android (.apk): the launcher opens it", listed and bool(win), f"listed={listed} windows={windows()}")
         # Android asks before it removes: Tab, Tab, Enter is its OK button
@@ -1229,19 +1229,19 @@ def check_add_to_apps(ui):
 def check_all(ui, skip_core):
     g = "all"
     rc, out = update_cmd("--with-all", timeout=900)
-    choices = sh_out("cat ~/.local/state/infynitae/install-choices 2>/dev/null || true")
+    choices = sh_out("cat ~/.local/state/infyae/install-choices 2>/dev/null || true")
     all_groups = ["recorder", "files", "viewers", "gamemode", "music", "foreign-apps"]
     in_with = all(grp in choices for grp in all_groups)
-    rc_cfg, out_cfg = sh("~/infynitae/live/config-check 2>&1")
-    check(g, "infynitae-update --with-all installs every extra and passes config-check",
+    rc_cfg, out_cfg = sh("~/infyae/live/config-check 2>&1")
+    check(g, "infyae-update --with-all installs every extra and passes config-check",
           rc == 0 and in_with and rc_cfg == 0 and out_cfg == "",
           f"rc={rc} in_with={in_with} cfg_rc={rc_cfg} cfg={out_cfg} tail={out[-120:]}")
 
-    sh("infynitae-reload all >/dev/null 2>&1")
+    sh("infyae-reload all >/dev/null 2>&1")
     restart_compositor(ui, g, "--with-all compositor restart")
 
     # Verify health check is still clean with all extras installed
-    rc_h, out_h = sh("infynitae-health now --json 2>&1")
+    rc_h, out_h = sh("infyae-health now --json 2>&1")
     h_ok = False
     h_ev = out_h[:180]
     if rc_h == 0:
@@ -1255,7 +1255,7 @@ def check_all(ui, skip_core):
                 h_ev += " failed units: " + sh_out("systemctl --user --failed --plain --no-legend | cut -d' ' -f1 | tr '\\n' ' '")
         except Exception as e:
             h_ev = str(e)
-    check(g, "infynitae-health now clean with --with-all", h_ok, h_ev)
+    check(g, "infyae-health now clean with --with-all", h_ok, h_ev)
 
     if not skip_core:
         # Close our uinput device before delegating to vm-fresh-install-checks.py
@@ -1292,10 +1292,10 @@ def main():
     ui = UInput()
     ui_open = True
     try:
-        if locked() or sh_out("pgrep -u tester -x infynitae-lock") != "":
+        if locked() or sh_out("pgrep -u tester -x infyae-lock") != "":
             ui.text("tester")
             ui.chord("enter")
-        unlocked = until(lambda: not locked() and sh_out("pgrep -u tester -x infynitae-lock") == "", 15)
+        unlocked = until(lambda: not locked() and sh_out("pgrep -u tester -x infyae-lock") == "", 15)
         check("session", "fresh boot unlocks with password", bool(unlocked), f"locked={locked()}")
         time.sleep(2.0)
 

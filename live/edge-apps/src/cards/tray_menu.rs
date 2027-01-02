@@ -273,7 +273,7 @@ pub struct MenusSource;
 
 impl Source for MenusSource {
     fn fetch(&mut self) -> Data {
-        if std::env::var_os("INFYNITAE_EDGE_RENDER_DATA").is_some_and(|p| !p.is_empty()) {
+        if std::env::var_os("INFYAE_EDGE_RENDER_DATA").is_some_and(|p| !p.is_empty()) {
             return Box::new(parse_fixture(&run_sh("traymenu", "")));
         }
         let mut d = MenusData::default();

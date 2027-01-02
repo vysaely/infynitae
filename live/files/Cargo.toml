@@ -1,15 +1,15 @@
-# Infynitae's file picker and file manager (`infynitae-files`): one crate and lockfile shared
+# Infyae's file picker and file manager (`infyae-files`): one crate and lockfile shared
 # between portal picker mode (`--portal`, stage 1) and file manager mode (stage 2), outside the
 # compositor workspace, like live/edge-apps and live/shot-rs.
 [package]
-name = "infynitae-files"
+name = "infyae-files"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Infynitae's portal file picker and file manager"
+description = "Infyae's portal file picker and file manager"
 
 [[bin]]
-name = "infynitae-files"
+name = "infyae-files"
 path = "src/main.rs"
 
 [dependencies]
@@ -17,7 +17,7 @@ cairo-rs = { version = "0.22", features = ["png"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Pure-Rust in-process decoding for PNG, JPEG, WebP and GIF previews without pulling GObject
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-infynitae-ui = { path = "../ui" }
+infyae-ui = { path = "../ui" }
 libc = "0.2"
 pango = "0.22"
 pangocairo = "0.22"

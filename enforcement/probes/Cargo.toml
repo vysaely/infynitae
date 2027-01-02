@@ -1,5 +1,5 @@
 [package]
-name = "infynitae-architecture-probes"
+name = "infyae-architecture-probes"
 description = "Protocol-side negative compile probes against the production crates (OB-19). Enforcement only."
 version.workspace = true
 edition.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 # `&mut Core` but no port). tools/verify-architecture builds each alone and requires failure with the
 # asserted diagnostic and no other error; `p5_control_compiles` must build.
 [dependencies]
-infynitae-core = { path = "../../crates/infynitae-core" }
-infynitae-wayland = { path = "../../crates/infynitae-wayland" }
+infyae-core = { path = "../../crates/infyae-core" }
+infyae-wayland = { path = "../../crates/infyae-wayland" }
 
 [features]
 p1_mutate_through_read_accessor = []

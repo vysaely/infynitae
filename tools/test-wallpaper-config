@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/test-wallpaper-config: how infynitae-wallpaper reads the config (load_config_defaults),
+# tools/test-wallpaper-config: how infyae-wallpaper reads the config (load_config_defaults),
 # compiled from the helper's own source into a small program that prints what it read:
 # WALLPAPER_PARALLAX takes the yes/no words every other reader takes (audit B5), and a key
 # written twice reads as its last line (B4).
@@ -10,7 +10,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 cat > "$TMP/t.c" <<'C'
 #define main wallpaper_main
-#include "infynitae-wallpaper.c"
+#include "infyae-wallpaper.c"
 #undef main
 int main(void) {
     char target[1024] = "", mode[64] = "";
@@ -21,10 +21,10 @@ int main(void) {
 C
 cc -O1 -Wall -Wextra -I "$W" -o "$TMP/t" "$TMP/t.c" "$W/wlr-layer-shell-protocol.c" "$W/xdg-shell-protocol.c" \
     "$W/viewporter-protocol.c" $(pkg-config --cflags --libs wayland-client cairo gdk-pixbuf-2.0) -lm
-mkdir -p "$TMP/home/.config/infynitae"
+mkdir -p "$TMP/home/.config/infyae"
 fails=0
 read_config() {
-    printf '%b' "$1" > "$TMP/home/.config/infynitae/config"
+    printf '%b' "$1" > "$TMP/home/.config/infyae/config"
     HOME="$TMP/home" "$TMP/t"
 }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fails=$((fails + 1)); fi; }

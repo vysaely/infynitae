@@ -108,7 +108,7 @@ mod tests {
             static SEQ: AtomicUsize = AtomicUsize::new(0);
             let n = SEQ.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "infynitae-edge-apps-dbus-{tag}-{}-{n}",
+                "infyae-edge-apps-dbus-{tag}-{}-{n}",
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&dir);
@@ -165,7 +165,7 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             use std::os::linux::net::SocketAddrExt;
-            let abs_name = format!("infynitae-edge-apps-test-{}", std::process::id());
+            let abs_name = format!("infyae-edge-apps-test-{}", std::process::id());
             let sock_addr = SocketAddr::from_abstract_name(abs_name.as_bytes()).unwrap();
             let listener = UnixListener::bind_addr(&sock_addr).unwrap();
             let addr = Address::try_from(format!("unix:abstract={abs_name}").as_str()).unwrap();

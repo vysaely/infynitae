@@ -1,4 +1,4 @@
-//! `infynitae-health`: system health snapshot, 60 s JSONL sampler, and condensed event log
+//! `infyae-health`: system health snapshot, 60 s JSONL sampler, and condensed event log
 //! (documented in `docs/HEALTH.md`).
 
 mod collect;
@@ -15,9 +15,9 @@ fn print_usage() {
     eprintln!(
         "\
 Usage:
-  infynitae-health now [--json]
-  infynitae-health log [--since DURATION|TIMESTAMP] [--json]
-  infynitae-health sample [--no-notify] [--json]
+  infyae-health now [--json]
+  infyae-health log [--since DURATION|TIMESTAMP] [--json]
+  infyae-health sample [--no-notify] [--json]
 
 Durations: 30m, 1h (default), 24h, 7d, or an ISO timestamp (2026-11-28T07:00:00Z)."
     );
@@ -94,7 +94,7 @@ fn main() -> ExitCode {
     let cmd = match parse_args(&args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("infynitae-health: {e}");
+            eprintln!("infyae-health: {e}");
             print_usage();
             return ExitCode::from(2);
         }
@@ -112,7 +112,7 @@ fn main() -> ExitCode {
                 match serde_json::to_string_pretty(&snap) {
                     Ok(s) => println!("{s}"),
                     Err(e) => {
-                        eprintln!("infynitae-health: json error: {e}");
+                        eprintln!("infyae-health: json error: {e}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -124,7 +124,7 @@ fn main() -> ExitCode {
         Command::Log { since, json } => {
             let env = SysEnv::system(false);
             let Some(since_unix) = parse_since_arg(&since, env.now_unix) else {
-                eprintln!("infynitae-health: invalid --since value: {since}");
+                eprintln!("infyae-health: invalid --since value: {since}");
                 return ExitCode::from(2);
             };
             let report = log::collect_log(&env, since_unix);
@@ -132,7 +132,7 @@ fn main() -> ExitCode {
                 match serde_json::to_string_pretty(&report) {
                     Ok(s) => println!("{s}"),
                     Err(e) => {
-                        eprintln!("infynitae-health: json error: {e}");
+                        eprintln!("infyae-health: json error: {e}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -146,7 +146,7 @@ fn main() -> ExitCode {
             let snap = collect::collect_snapshot(&env);
             if let Err(e) = history::append_and_rotate(&env.health_dir(), &snap, history::KEEP_DAYS)
             {
-                eprintln!("infynitae-health: failed to write sample: {e}");
+                eprintln!("infyae-health: failed to write sample: {e}");
                 return ExitCode::FAILURE;
             }
             if notify {
@@ -156,7 +156,7 @@ fn main() -> ExitCode {
                 match serde_json::to_string(&snap) {
                     Ok(s) => println!("{s}"),
                     Err(e) => {
-                        eprintln!("infynitae-health: json error: {e}");
+                        eprintln!("infyae-health: json error: {e}");
                         return ExitCode::FAILURE;
                     }
                 }

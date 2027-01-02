@@ -1,8 +1,8 @@
 import sys, os, time
 exec(open("/home/tester/g/everyday.py").read().split("names = sys.argv[1:]")[0])
-# The lock screen with real keys in the VM (live/lock/infynitae-lock.c): Super+Shift+L locks, a
+# The lock screen with real keys in the VM (live/lock/infyae-lock.c): Super+Shift+L locks, a
 # wrong password keeps it locked, the right one unlocks, and the lock draws (a screenshot).
-def live_lock(): return sh("ps -o stat= -C infynitae-lock | grep -vc Z || true").strip() not in ("0", "")
+def live_lock(): return sh("ps -o stat= -C infyae-lock | grep -vc Z || true").strip() not in ("0", "")
 RES = []
 def rec(name, ok, info=""):
     RES.append((name, ok)); print(("PASS " if ok else "FAIL ") + name, info, flush=True)

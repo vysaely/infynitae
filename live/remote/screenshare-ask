@@ -1,15 +1,15 @@
 #!/bin/sh
-# Asked by infynitae-portal before an app shares the screen (the ScreenCast portal): prints
+# Asked by infyae-portal before an app shares the screen (the ScreenCast portal): prints
 # "once", "always" or nothing (deny). With SCREENSHARE_ASK="false" it allows without asking.
 # "Always" is offered only to an app with a sandbox app id (one outside a sandbox has none, so
-# it is asked each time). Uses the edge's question card (infynitae-edge ask), or MENU_PICKER
+# it is asked each time). Uses the edge's question card (infyae-edge ask), or MENU_PICKER
 # when set.
 #   screenshare-ask -- <app id>
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
-[ -f "$INFYNITAE_DIR/live/config.sh" ] && . "$INFYNITAE_DIR/live/config.sh"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
+[ -f "$INFYAE_DIR/live/config.sh" ] && . "$INFYAE_DIR/live/config.sh"
 [ "${1:-}" = "--" ] && shift
 case "${SCREENSHARE_ASK:-app}" in
     false | 0 | no | off) echo once; exit 0 ;;
@@ -20,8 +20,8 @@ app=$(printf '%s' "${1:-}" | tr '\000-\037\177' ' ' | sed 's/^ *//; s/ *$//' | L
 
 notify_unavailable() {
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
-        notify-send -a Infynitae "Screen share denied" \
-            "Start infynitae-edge or set MENU_PICKER in config to confirm screen-share requests." \
+        notify-send -a Infyae "Screen share denied" \
+            "Start infyae-edge or set MENU_PICKER in config to confirm screen-share requests." \
             2>/dev/null || true
     fi
 }
@@ -33,8 +33,8 @@ ask_choice() {
         printf '%s\n' "$@" | $MENU_PICKER
         return
     fi
-    edge="$HOME/.local/bin/infynitae-edge"
-    [ -x "$edge" ] || edge=$(command -v infynitae-edge 2>/dev/null || true)
+    edge="$HOME/.local/bin/infyae-edge"
+    [ -x "$edge" ] || edge=$(command -v infyae-edge 2>/dev/null || true)
     if [ -z "$edge" ] || [ ! -x "$edge" ]; then
         notify_unavailable
         return 1

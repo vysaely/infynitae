@@ -14,10 +14,10 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 U="$TMP/home"
 mkdir -p "$U/.local/bin" "$TMP/bin" "$TMP/pam"
-printf '#!/bin/sh\n' > "$U/.local/bin/infynitae-lock"
+printf '#!/bin/sh\n' > "$U/.local/bin/infyae-lock"
 printf '#!/bin/sh\necho "systemctl $*" >> "%s/systemctl.log"\n' "$TMP" > "$TMP/bin/systemctl"
-chmod +x "$U/.local/bin/infynitae-lock" "$TMP/bin/systemctl"
-: > "$TMP/pam/infynitae"
+chmod +x "$U/.local/bin/infyae-lock" "$TMP/bin/systemctl"
+: > "$TMP/pam/infyae"
 # uid 0 inside the namespace, so the script's chown to the user works
 { grep -v '^tester:' /etc/passwd; echo "tester:x:0:0::$U:/bin/sh"; } > "$TMP/passwd"
 
@@ -27,25 +27,25 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2],
 run() {
     rm -rf "$U/.config" "$U/.profile"
     if [ "$1" != none ]; then
-        mkdir -p "$U/.config/infynitae"
-        printf '%b' "$1" > "$U/.config/infynitae/config"
+        mkdir -p "$U/.config/infyae"
+        printf '%b' "$1" > "$U/.config/infyae/config"
     fi
     bwrap --unshare-user --uid 0 --gid 0 --unshare-ipc --unshare-net --unshare-pid \
         --ro-bind / / --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp --bind "$TMP" "$TMP" \
-        --ro-bind "$TMP/passwd" /etc/passwd --tmpfs /etc/pam.d --ro-bind "$TMP/pam/infynitae" /etc/pam.d/infynitae \
+        --ro-bind "$TMP/passwd" /etc/passwd --tmpfs /etc/pam.d --ro-bind "$TMP/pam/infyae" /etc/pam.d/infyae \
         --tmpfs /etc/systemd/system \
         env -i PATH="$TMP/bin:/usr/bin:/bin" HOME=/root SUDO_USER=tester sh "$ROOT/live/setup-autologin.sh" \
         2>&1 >/dev/null || true
 }
 # START_LOCKED as the shell reads the config, and how many lines set it
-value() { (. "$U/.config/infynitae/config"; printf '%s' "${START_LOCKED:-}"); }
-lines() { grep -c '^START_LOCKED=' "$U/.config/infynitae/config" || true; }
+value() { (. "$U/.config/infyae/config"; printf '%s' "${START_LOCKED:-}"); }
+lines() { grep -c '^START_LOCKED=' "$U/.config/infyae/config" || true; }
 
 err=$(run "TERMINAL=\"kitty\"\nSTART_LOCKED='false'\n")
 check "a line in single quotes (settings.sh) is set" "$(value)" true
 check "  autologin is not refused" "$err" ""
 check "  one line" "$(lines)" 1
-check "  the other settings stay" "$(grep -c '^TERMINAL="kitty"$' "$U/.config/infynitae/config")" 1
+check "  the other settings stay" "$(grep -c '^TERMINAL="kitty"$' "$U/.config/infyae/config")" 1
 err=$(run 'START_LOCKED="false"\n')
 check "a line in double quotes is set" "$(value)" true
 check "  autologin is not refused" "$err" ""
@@ -58,7 +58,7 @@ check "  autologin is not refused" "$err" ""
 err=$(run none)
 check "no config: the shipped one, set" "$(value)" true
 check "  autologin is not refused" "$err" ""
-check "  with the shipped settings" "$(grep -c '^TERMINAL=' "$U/.config/infynitae/config")" \
+check "  with the shipped settings" "$(grep -c '^TERMINAL=' "$U/.config/infyae/config")" \
     "$(grep -c '^TERMINAL=' "$ROOT/config/config")"
 check "the getty is reloaded through the stub only" "$(sort -u "$TMP/systemctl.log")" "systemctl daemon-reload"
 

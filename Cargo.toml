@@ -1,17 +1,17 @@
-# Infynitae Native workspace (Phase F, INC-0).
+# Infyae Native workspace (Phase F, INC-0).
 #
 # crates/       production crates (FOUNDATION_ARCHITECTURE C1.1, C7.1)
 # enforcement/  architecture enforcement only (OB-19); never a dependency of a product crate
 [workspace]
 resolver = "2"
 members = [
-    "crates/infynitae-core",
-    "crates/infynitae-wayland",
-    "crates/infynitae-backend-headless",
-    "crates/infynitae-backend-winit",
-    "crates/infynitae-backend-drm",
-    "crates/infynitae-ipc",
-    "crates/infynitae",
+    "crates/infyae-core",
+    "crates/infyae-wayland",
+    "crates/infyae-backend-headless",
+    "crates/infyae-backend-winit",
+    "crates/infyae-backend-drm",
+    "crates/infyae-ipc",
+    "crates/infyae",
     "enforcement/probes",
     "enforcement/source-rules",
 ]

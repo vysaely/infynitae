@@ -1,7 +1,7 @@
 # The test VM in several shapes
 
-Infynitae is tried on one AMD PC with one monitor setup. `run` boots the test VM
-(`~/.cache/infynitae-vm/run`, the one `vm.sh` and `device.sh` start) once per shape and checks each:
+Infyae is tried on one AMD PC with one monitor setup. `run` boots the test VM
+(`~/.cache/infyae-vm/run`, the one `vm.sh` and `device.sh` start) once per shape and checks each:
 
     tools/vm-matrix/run                    all shapes, one after another (each boots twice: once
                                            to write its settings, once to start with them)
@@ -26,7 +26,7 @@ In each shape, in this order:
 1. `smoke.py` (copied in as `~/vm-matrix-smoke.py`, run as root because it drives uinput): the
    session is up and unlocks with the password; the screens, their modes and scales are the ones the
    shape asks for (two screens: side by side); Super+Q opens a terminal wholly on a screen; Super+A
-   draws the control menu and Escape closes it (read from the edge's `INFYNITAE_EDGE_BOXES` dump);
+   draws the control menu and Escape closes it (read from the edge's `INFYAE_EDGE_BOXES` dump);
    `grim` takes a screenshot of the screen's size; Super+Shift+L locks and the password unlocks.
    Laptop: a battery appears and the session runs on at 5% without power; a backlight is looked
    for; a touchpad tap outside the open control menu closes it. No XWayland: `xterm` gets no
@@ -37,7 +37,7 @@ In each shape, in this order:
    run only where the VM image has that file (it is not in this repository); otherwise their row
    says SKIP.
 
-Results in `OUT` (default `~/.cache/infynitae-vm/run/matrix/DATE-TIME`): `results.tsv` with one row
+Results in `OUT` (default `~/.cache/infyae-vm/run/matrix/DATE-TIME`): `results.tsv` with one row
 per check (shape, check, PASS / FAIL / SKIP, or LOOK where a person must look at the screenshot, and
 the screenshot's path), printed as a table at the end; per shape the screenshots in `shots/`, each
 test's output, the session log of the checked boot and the serial log.

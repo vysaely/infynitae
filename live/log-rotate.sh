@@ -1,5 +1,5 @@
 #!/bin/sh
-# Log rotation for Infynitae append-only logs.
+# Log rotation for Infyae append-only logs.
 # Rotates a log file to .old when its size exceeds the limit (default 2 MB).
 # Replaces any existing .old.
 # log() appends a line, stamped to the millisecond, to the sourcing script's $LOG.

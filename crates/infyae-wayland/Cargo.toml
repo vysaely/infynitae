@@ -1,0 +1,34 @@
+[package]
+name = "infyae-wayland"
+description = "Smithay adapter of Infyae Native (FOUNDATION_ARCHITECTURE C1.2)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+infyae-core = { path = "../infyae-core" }
+# INV-ARCH-3 / ADR-13: exact pin, no git source (patched at the workspace root under D-B12-PIN
+# to vendor/smithay-0.7.0). Features per C1.3.
+# backend_drm: explicit sync's timelines (`syncobj`) are DRM objects; it adds the drm and drm-ffi
+# crates, already in the locked graph through the DRM backend.
+smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend", "desktop", "backend_drm"] }
+# Owner decision 2026-10-19: SIGTERM/SIGINT/SIGCHLD reach the event loop through a self-pipe
+# (`signals`, its `unsafe` listed in UNSAFE_INVENTORY U-005/U-006); signal-hook rejected, libc used
+# instead (already in the locked graph through Smithay's dependencies: no new crate). Unlike
+# calloop's signalfd source it blocks no signal, so the session's children inherit no blocked mask.
+libc = { version = "=0.2.192", default-features = false }
+# Server-side bindings for wlr-gamma-control-unstable-v1 and wlr-output-power-management-unstable-v1
+# (already in the locked graph through Smithay and winit: no new crate).
+wayland-protocols-wlr = { version = "=0.3.12", default-features = false, features = ["server"] }
+
+
+# Negative probes (OB-19); see tools/verify-architecture. Never enabled by default.
+[features]
+probe_store_port_in_state = []
+probe_store_output_token_in_state = []
+probe_sticky_fit = ["infyae-core/probe_sticky_fit_retains_authority"]
+probe_unsafe_block = []
+probe_preemption_strategy = []
+probe_nested_grab_keep_pointer = []
+probe_test_keyboard_grab = []

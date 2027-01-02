@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Import from a real gnome-keyring: one runs on a private bus with its own home, holds items stored by secret-tool,
-# and infynitae-keyring import copies them; then this keyring serves the bus and secret-tool reads them back.
-#   tests/import.sh [path to infynitae-keyring]
+# and infyae-keyring import copies them; then this keyring serves the bus and secret-tool reads them back.
+#   tests/import.sh [path to infyae-keyring]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${1:-${CARGO_TARGET_DIR:-$here/../target}/release/infynitae-keyring}
+bin=${1:-${CARGO_TARGET_DIR:-$here/../target}/release/infyae-keyring}
 [ -x "$bin" ] || { echo "no binary at $bin (cargo build --release)"; exit 2; }
 if [ -z "${IKR_INNER:-}" ]; then
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -28,7 +28,7 @@ check "gnome-keyring holds the three" "$(secret-tool lookup service mael user me
 attrs() { for q in "service mael" "service notes" "ssid Home"; do secret-tool search --all $q 2>&1 | grep -e '^attribute' -e '^label' | sort; done; }
 attrs > "$T/attrs.before"
 
-export INFYNITAE_KEYRING_DIR=$T/ours
+export INFYAE_KEYRING_DIR=$T/ours
 echo 'our-pw' | "$BIN" init >/dev/null
 check "init refuses to replace a keyring" "$(echo x | "$BIN" init 2>&1 | grep -c 'exists already')" 1
 echo 'our-pw' | "$BIN" import > "$T/import.out"
@@ -53,7 +53,7 @@ cat > "$T/ask" <<'ASK'
 if [ "$1" = --secret ]; then echo our-pw; else cat >/dev/null; echo "$1" >> "$T/asked-access"; echo "Always allow"; fi
 ASK
 chmod +x "$T/ask"
-INFYNITAE_KEYRING_ASK=$T/ask "$BIN" serve 2>"$T/daemon.log" & pid=$!
+INFYAE_KEYRING_ASK=$T/ask "$BIN" serve 2>"$T/daemon.log" & pid=$!
 for _ in $(seq 50); do owned && break; sleep 0.1; done
 check "import refuses while the service has the folder" "$(echo our-pw | "$BIN" import 2>&1 | grep -c 'in use')" 1
 check "mail secret, through ours" "$(secret-tool lookup service mael user me@example.org)" mail-secret

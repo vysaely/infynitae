@@ -1,19 +1,19 @@
 #!/bin/sh
-# tools/test-xkill: live/infynitae-xkill (Super+Shift+Delete on an X11 window) with the X tools
+# tools/test-xkill: live/infyae-xkill (Super+Shift+Delete on an X11 window) with the X tools
 # stubbed and real processes standing for the session:
-# - the process comes from the X server's answer (infynitae-xres-pid), never from _NET_WM_PID alone
+# - the process comes from the X server's answer (infyae-xres-pid), never from _NET_WM_PID alone
 # - only a process below the session's root is ended; the satellite and what runs under it never
 # - the process and what it started are killed
 set -u
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-xkill.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-xkill.XXXXXX")
 pids_to_end=""
 trap 'kill -KILL $pids_to_end 2>/dev/null; rm -rf "$TMP"' EXIT INT TERM
 
 BIN="$TMP/bin"
 mkdir -p "$BIN" "$TMP/props" "$TMP/xres"
-cp "$REPO_DIR/live/infynitae-xkill" "$BIN/infynitae-xkill"
+cp "$REPO_DIR/live/infyae-xkill" "$BIN/infyae-xkill"
 # the windows: one id per file in props/ (xprop's output) and xres/ (the server's answer)
 cat << 'EOF' > "$BIN/xwininfo"
 #!/bin/sh
@@ -23,7 +23,7 @@ cat << 'EOF' > "$BIN/xprop"
 #!/bin/sh
 cat "$STUB/props/$2" 2>/dev/null
 EOF
-cat << 'EOF' > "$BIN/infynitae-xres-pid"
+cat << 'EOF' > "$BIN/infyae-xres-pid"
 #!/bin/sh
 for w; do echo "$w $(cat "$STUB/xres/$w" 2>/dev/null || echo -)"; done
 EOF
@@ -54,7 +54,7 @@ xkill() {
     env -i PATH="$BIN:/usr/bin:/bin" STUB="$TMP" DISPLAY=:99 "$@"
 }
 dry() {
-    out=$(xkill INFYNITAE_XKILL_DRY=1 "$BIN/infynitae-xkill" "$@" 2>"$TMP/err")
+    out=$(xkill INFYAE_XKILL_DRY=1 "$BIN/infyae-xkill" "$@" 2>"$TMP/err")
     rc=$?
     echo "$rc:$out"
 }
@@ -121,16 +121,16 @@ check "another title does not match" "$(dry game "Game 2" "$session")" "1:"
 check "an empty app id matches nothing" "$(dry "" "Game" "$session")" "1:"
 check "without the session's process nothing is done" "$(dry game "Game")" "2:"
 rc=0
-env -i PATH="$BIN:/usr/bin:/bin" STUB="$TMP" INFYNITAE_XKILL_DRY=1 \
-    "$BIN/infynitae-xkill" game Game "$session" >/dev/null 2>&1 || rc=$?
+env -i PATH="$BIN:/usr/bin:/bin" STUB="$TMP" INFYAE_XKILL_DRY=1 \
+    "$BIN/infyae-xkill" game Game "$session" >/dev/null 2>&1 || rc=$?
 check "without a display nothing is done" "$rc" 2
-mv "$BIN/infynitae-xres-pid" "$TMP/xres-pid.off"
-check "without infynitae-xres-pid nothing is done" "$(dry game "Game" "$session")" "2:"
-mv "$TMP/xres-pid.off" "$BIN/infynitae-xres-pid"
+mv "$BIN/infyae-xres-pid" "$TMP/xres-pid.off"
+check "without infyae-xres-pid nothing is done" "$(dry game "Game" "$session")" "2:"
+mv "$TMP/xres-pid.off" "$BIN/infyae-xres-pid"
 
 # the kill itself: the app and its helper end, the rest of the session stays
 rc=0
-xkill "$BIN/infynitae-xkill" game "Game" "$session" || rc=$?
+xkill "$BIN/infyae-xkill" game "Game" "$session" || rc=$?
 check "the real run succeeds" "$rc" 0
 gone() {
     i=0
@@ -150,8 +150,8 @@ check "  the process outside stays" "$(kill -0 "$outside" 2>/dev/null && echo ye
 # Native --match path: works with NO xprop and NO xwininfo installed
 NATIVE_BIN="$TMP/native-bin"
 mkdir -p "$NATIVE_BIN"
-cp "$REPO_DIR/live/infynitae-xkill" "$NATIVE_BIN/infynitae-xkill"
-cat << EOF > "$NATIVE_BIN/infynitae-xres-pid"
+cp "$REPO_DIR/live/infyae-xkill" "$NATIVE_BIN/infyae-xkill"
+cat << EOF > "$NATIVE_BIN/infyae-xres-pid"
 #!/bin/sh
 if [ "\$1" = "--match" ] && [ "\$2" = "NativeApp" ] && [ "\$3" = "Win" ]; then
     echo "0xabc123 $outside $outside"
@@ -159,9 +159,9 @@ if [ "\$1" = "--match" ] && [ "\$2" = "NativeApp" ] && [ "\$3" = "Win" ]; then
 fi
 exit 0
 EOF
-chmod +x "$NATIVE_BIN/infynitae-xres-pid" "$NATIVE_BIN/infynitae-xkill"
+chmod +x "$NATIVE_BIN/infyae-xres-pid" "$NATIVE_BIN/infyae-xkill"
 native_rc=0
-PATH="/usr/bin:/bin" DISPLAY=:99 INFYNITAE_XKILL_DRY=1 "$NATIVE_BIN/infynitae-xkill" NativeApp Win "$session" >/dev/null 2>&1 || native_rc=$?
+PATH="/usr/bin:/bin" DISPLAY=:99 INFYAE_XKILL_DRY=1 "$NATIVE_BIN/infyae-xkill" NativeApp Win "$session" >/dev/null 2>&1 || native_rc=$?
 # outside is not under session, so exit 3 proves --match ran without xprop/xwininfo and enforced the session boundary
 check "native --match path runs without xprop/xwininfo" "$native_rc" "3"
 

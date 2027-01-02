@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds xwayland-satellite with Infynitae's patch into a bin directory (install.sh, update.sh).
+# Builds xwayland-satellite with Infyae's patch into a bin directory (install.sh, update.sh).
 #   build-satellite.sh <repo> <bin dir>
 # The patch answers a window's request to minimize; without it Proton games stay black after a
 # focus change (patches/xwayland-satellite-*.patch). A failed build changes nothing: the session
@@ -9,7 +9,7 @@ BIN="$2"
 TAG="v0.8.3"
 COMMIT="b83eab900644e4c7c77982ce3d44cb490f0c5e1d"
 PATCH="$REPO/patches/xwayland-satellite-0001-answer-minimize.patch"
-WORK="${XDG_CACHE_HOME:-$HOME/.cache}/infynitae-satellite"
+WORK="${XDG_CACHE_HOME:-$HOME/.cache}/infyae-satellite"
 STAMP="$BIN/.xwayland-satellite.stamp"
 
 fail() {
@@ -49,4 +49,4 @@ else
     mv -f "$BIN/.xwayland-satellite.new" "$BIN/xwayland-satellite" || fail "could not install it"
 fi
 echo "$want" > "$STAMP"
-echo "[build-satellite] xwayland-satellite $TAG with Infynitae's patch installed"
+echo "[build-satellite] xwayland-satellite $TAG with Infyae's patch installed"

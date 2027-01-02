@@ -507,7 +507,7 @@ struct SnapshotEnvelope {
     snapshot: Option<Snapshot>,
 }
 
-/// Parses `infynitae msg snapshot` output (either full IPC reply envelope or bare snapshot).
+/// Parses `infyae msg snapshot` output (either full IPC reply envelope or bare snapshot).
 pub fn parse_snapshot_json(json: &str) -> Result<Snapshot, String> {
     if let Ok(env) = serde_json::from_str::<SnapshotEnvelope>(json) {
         if let Some(snap) = env.snapshot {

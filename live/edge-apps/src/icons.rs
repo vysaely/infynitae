@@ -6,7 +6,7 @@
 use crate::card::Cx;
 use crate::draw::{self, Text};
 use cairo::Context;
-use infynitae_ui::icons::{
+use infyae_ui::icons::{
     icon_base_dirs, load_icon_surface as ui_load_icon_surface, theme_chain, user_icon_theme,
 };
 use std::cell::RefCell;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guest-side app compatibility matrix runner for tools/vm-app-checks (docs/APP_CHECKS.md).
 
-Tests native and Flatpak desktop apps inside a real Infynitae VM session via real /dev/uinput
+Tests native and Flatpak desktop apps inside a real Infyae VM session via real /dev/uinput
 input, localhost WebRTC/HTML5 probe pages, D-Bus portal/notification/tray inspection, and
 compositor IPC snapshots.
 
@@ -53,7 +53,7 @@ class UInput:
             fcntl.ioctl(self.fd, 0x40045565, k)
         for r in (0, 1, 8):
             fcntl.ioctl(self.fd, 0x40045566, r)
-        setup = b"infynitae-app-input".ljust(80, b"\0") + struct.pack("<4HI", 3, 0x1234, 0x5679, 1, 0) + b"\0" * 1024
+        setup = b"infyae-app-input".ljust(80, b"\0") + struct.pack("<4HI", 3, 0x1234, 0x5679, 1, 0) + b"\0" * 1024
         os.write(self.fd, setup)
         fcntl.ioctl(self.fd, 0x5501)
         time.sleep(1.5)
@@ -171,7 +171,7 @@ def launch_in_session(cmd):
     os.chmod(tag, 0o755)
     sh("rm -f /tmp/vm-app-last.log")
     subprocess.Popen(
-        ["su", "tester", "-c", f"setsid sh /home/tester/infynitae/live/launch.sh exec {tag} >/tmp/vm-app-last.log 2>&1 &"],
+        ["su", "tester", "-c", f"setsid sh /home/tester/infyae/live/launch.sh exec {tag} >/tmp/vm-app-last.log 2>&1 &"],
         env=session_env(),
     )
     time.sleep(0.3)
@@ -185,7 +185,7 @@ def last_app_log():
 
 
 def snap():
-    rc, out = sh("infynitae msg snapshot", timeout=10)
+    rc, out = sh("infyae msg snapshot", timeout=10)
     if rc != 0:
         return {"elements": [], "outputs": [], "error": out}
     try:
@@ -247,7 +247,7 @@ def kill_apps():
         "firefox", "chromium", "chrome", "brave", "code", "electron", "discord",
         "thunar", "nautilus", "dolphin", "soffice", "oosplash", "mpv", "vlc",
         "gimp", "steam", "zenity", "obs", "gnome-text-edit", "kate", "xterm",
-        "infynitae-files", "flatpak", "bwrap",
+        "infyae-files", "flatpak", "bwrap",
     )
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
@@ -343,7 +343,7 @@ class BrowserProbeServer:
                     self.send_header("Content-Type", "application/octet-stream")
                     self.send_header("Content-Disposition", 'attachment; filename="infy-dl-test.txt"')
                     self.end_headers()
-                    self.wfile.write(b"infynitae download test payload\n")
+                    self.wfile.write(b"infyae download test payload\n")
                 elif parsed.path == "/sample.webm" and os.path.exists(parent.vid_path):
                     data = open(parent.vid_path, "rb").read()
                     self.send_response(200)
@@ -465,7 +465,7 @@ window.addEventListener('keydown', (e) => {
 def test_browser(ui, label, launch_cmd, win_pat, is_chromium=False):
     """Runs the full browser compatibility matrix against one browser (native or Flatpak)."""
     kill_apps()
-    sh("infynitae-settings set SCREENSHARE_ASK false && infynitae-settings set COLOR_SCHEME prefer-dark")
+    sh("infyae-settings set SCREENSHARE_ASK false && infyae-settings set COLOR_SCHEME prefer-dark")
     time.sleep(0.5)
     vid = ensure_test_video()
     srv = BrowserProbeServer(vid)
@@ -536,7 +536,7 @@ def test_browser(ui, label, launch_cmd, win_pat, is_chromium=False):
         check(label, "drag and drop delivers payload", bool(dnd_ok), f"dnd={srv.events.get('dnd')!r}")
 
         # Keyboard layout switch us -> de (re-click input after alt+shift so Alt does not blur input)
-        sh("infynitae-settings set XKB_DEFAULT_LAYOUT us,de && infynitae-settings set XKB_DEFAULT_OPTIONS grp:alt_shift_toggle")
+        sh("infyae-settings set XKB_DEFAULT_LAYOUT us,de && infyae-settings set XKB_DEFAULT_OPTIONS grp:alt_shift_toggle")
         time.sleep(0.8)
         ui.chord("alt+shift"); time.sleep(0.25)
         ui.move_abs(wx + 180, wy + 130); ui.click(); time.sleep(0.15)
@@ -544,7 +544,7 @@ def test_browser(ui, label, launch_cmd, win_pat, is_chromium=False):
         time.sleep(0.4)
         de_typed = srv.events.get("typed", "")
         ui.chord("alt+shift")
-        sh("infynitae-settings set XKB_DEFAULT_LAYOUT us && infynitae-settings set XKB_DEFAULT_OPTIONS ''")
+        sh("infyae-settings set XKB_DEFAULT_LAYOUT us && infyae-settings set XKB_DEFAULT_OPTIONS ''")
         time.sleep(0.5)
         check(label, "keyboard layout switch (us->de) types 'z'", "z" in de_typed, f"typed={de_typed!r}")
 
@@ -560,14 +560,14 @@ def test_browser(ui, label, launch_cmd, win_pat, is_chromium=False):
               bool(fs_on) and bool(fs_off) and str(srv.events.get("video", "")).startswith("ok:"),
               f"fs_on={fs_on} fs_off={fs_off} video={srv.events.get('video')}")
 
-        # Portal Open dialog (Ctrl+O -> infynitae-files)
+        # Portal Open dialog (Ctrl+O -> infyae-files)
         open(f"{WORK}/open-probe.txt", "w").write("portal open probe\n")
         ui.move_abs(cx, cy); ui.click()
         ui.chord("ctrl+o")
-        fc = until(lambda: find_win("infynitae-files"), 10, 0.3)
+        fc = until(lambda: find_win("infyae-files"), 10, 0.3)
         gtk_fc = find_win("portal-gtk")
-        check(label, "Open dialog uses portal infynitae-files", fc is not None and gtk_fc is None,
-              f"infynitae_files={fc is not None} gtk_fallback={gtk_fc is not None}")
+        check(label, "Open dialog uses portal infyae-files", fc is not None and gtk_fc is None,
+              f"infyae_files={fc is not None} gtk_fallback={gtk_fc is not None}")
         ui.chord("esc"); time.sleep(0.5)
 
         # Screen sharing (getDisplayMedia -> ScreenCast portal)
@@ -597,10 +597,10 @@ def test_browser(ui, label, launch_cmd, win_pat, is_chromium=False):
         check(label, "download saves to ~/Downloads", bool(dl_ok), sh_out("ls -1 ~/Downloads 2>/dev/null | head -5"))
         if dl_ok:
             rc_fm, out_fm = sh(f'gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems "[\'file://{HOME}/Downloads/infy-dl-test.txt\']" "" 2>&1')
-            fm_win = until(lambda: find_win("infynitae-files") is not None, 8, 0.3)
-            check(label, "download 'open folder' via FileManager1 opens infynitae-files",
+            fm_win = until(lambda: find_win("infyae-files") is not None, 8, 0.3)
+            check(label, "download 'open folder' via FileManager1 opens infyae-files",
                   rc_fm == 0 and bool(fm_win), f"rc={rc_fm} win={fm_win} out={out_fm}")
-            sh("pkill -u tester -x infynitae-files 2>/dev/null || true")
+            sh("pkill -u tester -x infyae-files 2>/dev/null || true")
             time.sleep(0.4)
 
         # Clipboard persistence after closing browser
@@ -613,7 +613,7 @@ def test_browser(ui, label, launch_cmd, win_pat, is_chromium=False):
         check(label, "clipboard persists after browser closes", after_close == "afterclose88", f"got={after_close!r}")
     finally:
         srv.close()
-        sh("infynitae-settings set SCREENSHARE_ASK app")
+        sh("infyae-settings set SCREENSHARE_ASK app")
         kill_apps()
 
 
@@ -652,10 +652,10 @@ def test_simple_app(ui, label, launch_cmd, win_pat, checks_portal_open=False, ch
         cx, cy = win_center(w)
         ui.move_abs(cx, cy); ui.click()
         ui.chord("ctrl+o")
-        fc = until(lambda: find_win("infynitae-files"), 10, 0.3)
+        fc = until(lambda: find_win("infyae-files"), 10, 0.3)
         gtk_fc = find_win("portal-gtk")
-        check(label, "Open dialog routes through portal infynitae-files", fc is not None and gtk_fc is None,
-              f"infynitae_files={fc is not None} gtk={gtk_fc is not None}")
+        check(label, "Open dialog routes through portal infyae-files", fc is not None and gtk_fc is None,
+              f"infyae_files={fc is not None} gtk={gtk_fc is not None}")
         ui.chord("esc"); time.sleep(0.4)
 
     if checks_copy:
@@ -686,11 +686,11 @@ def main():
     try:
         # Unlock session if locked at boot
         for _ in range(3):
-            if snap().get("locked") is False and sh_out("pgrep -u tester -x infynitae-lock") == "":
+            if snap().get("locked") is False and sh_out("pgrep -u tester -x infyae-lock") == "":
                 break
             time.sleep(1.0)
             ui.text("tester"); ui.chord("enter")
-            if until(lambda: snap().get("locked") is False and sh_out("pgrep -u tester -x infynitae-lock") == "", 10):
+            if until(lambda: snap().get("locked") is False and sh_out("pgrep -u tester -x infyae-lock") == "", 10):
                 break
         time.sleep(1.5)
         pacman_install("wlr-randr", "xclip")
@@ -724,12 +724,12 @@ def main():
                 check(name, f"install {pkg}", ok, msg)
                 if ok:
                     test_simple_app(ui, name, cmd, pat)
-                    # Verify FileManager1 integration when switched via infynitae-settings
-                    sh(f"infynitae-settings set FILE_MANAGER {pkg}")
+                    # Verify FileManager1 integration when switched via infyae-settings
+                    sh(f"infyae-settings set FILE_MANAGER {pkg}")
                     mime = sh_out("gio mime inode/directory 2>&1 | head -n 1")
                     check(name, "FILE_MANAGER setting updates inode/directory MIME",
                           pkg in mime.lower(), mime)
-            sh("infynitae-settings set FILE_MANAGER infynitae-files")
+            sh("infyae-settings set FILE_MANAGER infyae-files")
 
         elif b == "office-media":
             vid = ensure_test_video()
@@ -765,7 +765,7 @@ def main():
             ok, msg = pacman_install("gnome-text-editor", "kate", "xterm", "qt6ct")
             check("toolkits-x11", "install gnome-text-editor, kate, xterm, qt6ct", ok, msg)
             if ok:
-                sh("infynitae-settings apply >/dev/null 2>&1")
+                sh("infyae-settings apply >/dev/null 2>&1")
                 test_simple_app(ui, "gtk4-gnome-text-editor", "gnome-text-editor", "texteditor",
                                 checks_portal_open=True, checks_copy=True)
                 sh(f": > {WORK}/kate-probe.txt")

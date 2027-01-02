@@ -1,11 +1,11 @@
-//! Cairo/Pango drawing primitives (re-exported from `infynitae-ui`) and `files`-specific
+//! Cairo/Pango drawing primitives (re-exported from `infyae-ui`) and `files`-specific
 //! 16 px / 1.6 px line icons. Every colour comes from `Look`.
 
 use crate::look::Rgba;
 use cairo::Context;
 use std::f64::consts::PI;
 
-pub use infynitae_ui::draw::{
+pub use infyae_ui::draw::{
     bar, fill_round_rect, hline, measure, round_rect, set, stroke_round_rect, text, text_center,
     text_index_x, text_max, text_right, text_wrapped_clipped, text_x_to_index, vline, with_font,
     with_measure_context, wrapped, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE,

@@ -7,15 +7,15 @@ set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/home/.config/infynitae" "$T/bin"
-echo "$REPO" > "$T/home/.config/infynitae/checkout"
-cat > "$T/home/.config/infynitae/config" <<EOF
+mkdir -p "$T/home/.config/infyae" "$T/bin"
+echo "$REPO" > "$T/home/.config/infyae/checkout"
+cat > "$T/home/.config/infyae/config" <<EOF
 AUTO_ROTATE_INVERT="true"
 SCREEN_LOCKER="$T/bin/my-lock"
 MENU_PICKER="$T/bin/my-picker"
 EOF
 # the compositor: not locked until the lock screen has run, and without `msg lock`
-cat > "$T/bin/infynitae" <<EOF
+cat > "$T/bin/infyae" <<EOF
 #!/bin/sh
 [ "\$1 \$2" = "msg snapshot" ] || exit 2
 if [ -f "$T/locked" ]; then echo '{"snapshot":{"locked":true}}'; else echo '{"snapshot":{"locked":false}}'; fi
@@ -23,15 +23,15 @@ EOF
 printf '#!/bin/sh\ntouch "%s/locked"; sleep 1\n' "$T" > "$T/bin/my-lock"
 printf '#!/bin/sh\ncat >/dev/null; touch "%s/picked"\n' "$T" > "$T/bin/my-picker"
 chmod +x "$T/bin/"*
-run() { env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" INFYNITAE_BIN="$T/bin/infynitae" "$@"; }
+run() { env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" INFYAE_BIN="$T/bin/infyae" "$@"; }
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; fails=$((fails + 1)); fi; }
 
 check "autorotate reads AUTO_ROTATE_INVERT" "$(run sh "$REPO/live/autorotate" --transform right-up)" 90
 
-run sh "$REPO/live/infynitae-sleep-lock" sleep
-check "infynitae-sleep-lock starts SCREEN_LOCKER" \
-    "$(grep -c "starting the lock screen ($T/bin/my-lock)" "$T/home/.local/state/infynitae/sleep-lock.log" 2>/dev/null)" 1
+run sh "$REPO/live/infyae-sleep-lock" sleep
+check "infyae-sleep-lock starts SCREEN_LOCKER" \
+    "$(grep -c "starting the lock screen ($T/bin/my-lock)" "$T/home/.local/state/infyae/sleep-lock.log" 2>/dev/null)" 1
 
 run sh "$REPO/live/control-menu" >/dev/null 2>&1
 check "control-menu shows MENU_PICKER" "$([ -f "$T/picked" ] && echo yes)" yes

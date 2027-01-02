@@ -1,14 +1,14 @@
 /*
- * org.freedesktop.FileManager1 D-Bus service for Infynitae's portal.
+ * org.freedesktop.FileManager1 D-Bus service for Infyae's portal.
  *
  * Answers ShowFolders, ShowItems, and ShowItemProperties from apps (Firefox, Steam, Discord,
- * Chromium, etc.) by launching ~/.local/bin/infynitae-files directly without a shell:
- *   - ShowFolders:        infynitae-files <path>  (first URI), infynitae-files --tab <path> (rest)
- *   - ShowItems:          infynitae-files --select <path>
- *   - ShowItemProperties: infynitae-files --select <path>
+ * Chromium, etc.) by launching ~/.local/bin/infyae-files directly without a shell:
+ *   - ShowFolders:        infyae-files <path>  (first URI), infyae-files --tab <path> (rest)
+ *   - ShowItems:          infyae-files --select <path>
+ *   - ShowItemProperties: infyae-files --select <path>
  *
- * Only owns org.freedesktop.FileManager1 when ~/.local/bin/infynitae-files is executable and
- * ~/.config/infynitae/config does not configure another FILE_MANAGER. Never steals the bus name
+ * Only owns org.freedesktop.FileManager1 when ~/.local/bin/infyae-files is executable and
+ * ~/.config/infyae/config does not configure another FILE_MANAGER. Never steals the bus name
  * if another file manager service already owns it (G_BUS_NAME_OWNER_FLAGS_NONE).
  */
 
@@ -49,13 +49,13 @@ static guint fm_reg_id = 0;
 static GDBusConnection *fm_conn = NULL;
 
 static char *files_bin_path(void) {
-    return g_build_filename(g_get_home_dir(), ".local", "bin", "infynitae-files", NULL);
+    return g_build_filename(g_get_home_dir(), ".local", "bin", "infyae-files", NULL);
 }
 
-/* Reads FILE_MANAGER="..." from ~/.config/infynitae/config. Returns TRUE if infynitae-files
- * should answer org.freedesktop.FileManager1 (unset, empty, "auto", or "infynitae-files"). */
-static gboolean config_wants_infynitae_files(void) {
-    char *cfg_path = g_build_filename(g_get_home_dir(), ".config", "infynitae", "config", NULL);
+/* Reads FILE_MANAGER="..." from ~/.config/infyae/config. Returns TRUE if infyae-files
+ * should answer org.freedesktop.FileManager1 (unset, empty, "auto", or "infyae-files"). */
+static gboolean config_wants_infyae_files(void) {
+    char *cfg_path = g_build_filename(g_get_home_dir(), ".config", "infyae", "config", NULL);
     gchar *contents = NULL;
     gboolean ok = TRUE;
     if (!g_file_get_contents(cfg_path, &contents, NULL, NULL)) {
@@ -83,7 +83,7 @@ static gboolean config_wants_infynitae_files(void) {
     g_strfreev(lines);
     g_free(contents);
 
-    if (val && *val != '\0' && strcmp(val, "auto") != 0 && strcmp(val, "infynitae-files") != 0) {
+    if (val && *val != '\0' && strcmp(val, "auto") != 0 && strcmp(val, "infyae-files") != 0) {
         ok = FALSE;
     }
     g_free(val);
@@ -94,7 +94,7 @@ static gboolean should_own_file_manager(void) {
     char *bin = files_bin_path();
     gboolean has_bin = g_file_test(bin, G_FILE_TEST_IS_EXECUTABLE);
     g_free(bin);
-    return has_bin && config_wants_infynitae_files();
+    return has_bin && config_wants_infyae_files();
 }
 
 /* Converts a file:// URI or an absolute local path to a newly allocated path; returns NULL for
@@ -143,7 +143,7 @@ static void fm_method_call(GDBusConnection *connection, const gchar *sender,
         g_free(bin);
         g_free(uris);
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_FAILED,
-                                              "infynitae-files is not installed");
+                                              "infyae-files is not installed");
         return;
     }
 
@@ -173,7 +173,7 @@ static void fm_method_call(GDBusConnection *connection, const gchar *sender,
         g_dbus_method_invocation_return_value(invocation, NULL);
     } else if (first_err) {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_FAILED,
-                                              "Could not start infynitae-files: %s",
+                                              "Could not start infyae-files: %s",
                                               first_err->message);
         g_clear_error(&first_err);
     } else {
@@ -200,7 +200,7 @@ static void fm_on_bus_acquired(GDBusConnection *connection, const gchar *name, g
                                                   fm_node_info->interfaces[0],
                                                   &fm_vtable, NULL, NULL, &err);
     if (!fm_reg_id) {
-        g_printerr("[infynitae-portal] FileManager1 not registered: %s\n",
+        g_printerr("[infyae-portal] FileManager1 not registered: %s\n",
                    err ? err->message : "?");
         g_clear_error(&err);
     }

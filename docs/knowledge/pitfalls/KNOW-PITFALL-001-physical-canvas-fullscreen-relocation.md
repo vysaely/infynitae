@@ -5,7 +5,7 @@
 | **id** | KNOW-PITFALL-001 |
 | **title** | Physical Canvas Fullscreen Relocation |
 | **subsystem** | Pitfalls/Presentation |
-| **source_rev** | DriftWM / Infynitae INC-7 Review |
+| **source_rev** | DriftWM / Infyae INC-7 Review |
 | **date** | 2026-10-14 |
 | **evidence_class** | CONTRADICTED |
 | **applicability** | Fullscreen layout architecture |
@@ -19,7 +19,7 @@
 ## Verified Facts
 1. Upstream DriftWM implements fullscreen by physically relocating the window in infinite canvas space to the output's camera origin (`camera_i32`) and forcing zoom to 1.0.
 2. When the window exits fullscreen, DriftWM must execute complex reflow heuristics (`pending_recenter`, `establish_exit_placement`). If a client commits back at its pre-exit size or changes sizes mid-settle, window positioning desynchronizes or corrupts neighboring snapped windows (`dev/docs/caveats.md:113`).
-3. Infynitae formally rejected physical relocation in favor of `INV-PRES-1` (pure camera-independent presentation projection).
+3. Infyae formally rejected physical relocation in favor of `INV-PRES-1` (pure camera-independent presentation projection).
 
 ## Unverified Hypotheses
 - None; the failure modes of physical relocation are documented in DriftWM caveats and configure tests.

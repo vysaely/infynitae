@@ -27,7 +27,7 @@ impl ClipboardState {
         }
         let mut file = File::from(fd);
         if let Err(e) = write_all_ignoring_pipe(&mut file, &self.png_bytes) {
-            eprintln!("infynitae-shot: the clipboard reader got a cut-off picture: {e}");
+            eprintln!("infyae-shot: the clipboard reader got a cut-off picture: {e}");
         }
     }
 }
@@ -267,7 +267,7 @@ pub fn publish_and_fork_clipboard(output_path: Option<&Path>, png_bytes: Vec<u8>
     };
 
     let Ok(seat) = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=9, ()) else {
-        eprintln!("infynitae-shot: clipboard unavailable (missing wl_seat)");
+        eprintln!("infyae-shot: clipboard unavailable (missing wl_seat)");
         std::process::exit(0);
     };
 
@@ -299,7 +299,7 @@ pub fn publish_and_fork_clipboard(output_path: Option<&Path>, png_bytes: Vec<u8>
         device.set_selection(Some(&source));
         ActiveControl::Wlr { device, source }
     } else {
-        eprintln!("infynitae-shot: clipboard unavailable (no data-control global)");
+        eprintln!("infyae-shot: clipboard unavailable (no data-control global)");
         std::process::exit(0);
     };
 
@@ -310,7 +310,7 @@ pub fn publish_and_fork_clipboard(output_path: Option<&Path>, png_bytes: Vec<u8>
     // Must run single-threaded after all prior Wayland/Cairo work before spawning child.
     let pid = unsafe { libc::fork() };
     if pid < 0 {
-        eprintln!("infynitae-shot: failed to fork clipboard daemon");
+        eprintln!("infyae-shot: failed to fork clipboard daemon");
         std::process::exit(0);
     }
     if pid > 0 {

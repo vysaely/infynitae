@@ -37,7 +37,7 @@ pub enum After {
     Restart,
     /// [at login]: when the session starts (it does nothing while one runs)
     Login,
-    /// [reload] of a helper: `infynitae-reload PART`
+    /// [reload] of a helper: `infyae-reload PART`
     Reload(&'static str),
 }
 

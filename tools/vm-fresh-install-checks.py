@@ -20,8 +20,8 @@ import time
 
 HOME = "/home/tester"
 BIN = f"{HOME}/.local/bin"
-CFG = f"{HOME}/.config/infynitae/config"
-STATE = f"{HOME}/.local/state/infynitae"
+CFG = f"{HOME}/.config/infyae/config"
+STATE = f"{HOME}/.local/state/infyae"
 RUN = "/run/user/1000"
 OUT = f"{HOME}/results"
 os.makedirs(OUT, exist_ok=True)
@@ -54,7 +54,7 @@ class UInput:
             fcntl.ioctl(self.fd, 0x40045565, k)
         for r in (0, 1, 8):
             fcntl.ioctl(self.fd, 0x40045566, r)
-        setup = b"infynitae-fresh-input".ljust(80, b"\0") + struct.pack("<4HI", 3, 0x1234, 0x5678, 1, 0) + b"\0" * 1024
+        setup = b"infyae-fresh-input".ljust(80, b"\0") + struct.pack("<4HI", 3, 0x1234, 0x5678, 1, 0) + b"\0" * 1024
         os.write(self.fd, setup)
         fcntl.ioctl(self.fd, 0x5501)
         time.sleep(1.5)
@@ -162,7 +162,7 @@ def run_bg(cmd):
 
 
 def snap():
-    rc, out = sh("infynitae msg snapshot", timeout=10)
+    rc, out = sh("infyae msg snapshot", timeout=10)
     if rc != 0:
         return {"elements": [], "outputs": [], "error": out}
     try:
@@ -187,7 +187,7 @@ def compositor_pid():
             return pid
     except OSError:
         pass
-    return sh_out("pgrep -u tester -x infynitae | head -1")
+    return sh_out("pgrep -u tester -x infyae | head -1")
 
 
 def until(pred, timeout=12.0, step=0.25):
@@ -204,7 +204,7 @@ def close_all():
     for _ in range(15):
         if not els():
             return
-        sh("pkill -u tester -x alacritty; pkill -u tester -x infynitae-files; pkill -u tester -x infynitae-tasks; pkill -u tester -x xterm; pkill -u tester -x zenity; true")
+        sh("pkill -u tester -x alacritty; pkill -u tester -x infyae-files; pkill -u tester -x infyae-tasks; pkill -u tester -x xterm; pkill -u tester -x zenity; true")
         time.sleep(0.35)
 
 
@@ -315,7 +315,7 @@ print(f"OK node={node} size={props.get('size')} frames={frames}")
     run_bg("alacritty -e sh -c 'for i in $(seq 80); do date +%N; sleep 0.05; done'")
     time.sleep(0.8)
     rc, out = sh("python3 /tmp/vm-sc-probe.py", timeout=35)
-    sc_log = sh_out("tail -n 3 ~/.local/state/infynitae/screenshare.log 2>/dev/null || true")
+    sc_log = sh_out("tail -n 3 ~/.local/state/infyae/screenshare.log 2>/dev/null || true")
     wlr = sh_out("pgrep -f '[x]dg-desktop-portal-wlr' || true")
     ok = rc == 0 and "OK node=" in out and "0 screen(s)" not in sc_log
     m = re.search(r"frames=(-?\d+)", out)
@@ -391,7 +391,7 @@ int main(int argc, char **argv) {
 
 
 def run_eject_usb(mountpoint):
-    """Runs infynitae-automount eject from inside the active local graphical session (Alacritty
+    """Runs infyae-automount eject from inside the active local graphical session (Alacritty
     opened via Super+Q) so polkit sees subject.local && subject.active."""
     ui = UInput()
     try:
@@ -400,12 +400,12 @@ def run_eject_usb(mountpoint):
         ui.chord("super+q")
         al = until(lambda: [e for e in els() if "alacritty" in str(e.get("app_id", "")).lower()], 8)
         if not al:
-            check("drives", "infynitae-automount eject unmounts cleanly", False, "could not open terminal in graphical session")
+            check("drives", "infyae-automount eject unmounts cleanly", False, "could not open terminal in graphical session")
             return
         point_at_element(ui, al[0])
         time.sleep(0.4)
         open("/tmp/vm-do-eject.sh", "w").write(
-            "#!/bin/sh\n~/.local/bin/infynitae-automount eject >/tmp/vm-eject.out 2>&1\necho $? >/tmp/vm-eject.rc\n"
+            "#!/bin/sh\n~/.local/bin/infyae-automount eject >/tmp/vm-eject.out 2>&1\necho $? >/tmp/vm-eject.rc\n"
         )
         os.chmod("/tmp/vm-do-eject.sh", 0o755)
         ui.text("sh /tmp/vm-do-eject.sh\n", gap=0.025)
@@ -414,9 +414,9 @@ def run_eject_usb(mountpoint):
         out_str = open("/tmp/vm-eject.out").read().strip() if os.path.exists("/tmp/vm-eject.out") else ""
         time.sleep(0.8)
         still = sh_out(f"findmnt -rn -o TARGET {json.dumps(mountpoint)} 2>/dev/null || true")
-        alog = sh_out("tail -n 3 ~/.local/state/infynitae/automount.log 2>/dev/null || true")
+        alog = sh_out("tail -n 3 ~/.local/state/infyae/automount.log 2>/dev/null || true")
         close_all()
-        check("drives", "infynitae-automount eject unmounts cleanly",
+        check("drives", "infyae-automount eject unmounts cleanly",
               rc_str == "0" and still == "",
               f"rc={rc_str} still={still or 'none'} out={out_str} log={alog}")
     finally:
@@ -426,12 +426,12 @@ def run_eject_usb(mountpoint):
 def verify_wake_unlock():
     ui = UInput()
     try:
-        is_locked = until(lambda: locked() and sh_out("pgrep -u tester -x infynitae-lock") != "", 10)
+        is_locked = until(lambda: locked() and sh_out("pgrep -u tester -x infyae-lock") != "", 10)
         check("sleep", "session wakes locked after resume", bool(is_locked), f"locked={snap().get('locked')}")
         if is_locked:
             ui.text("tester")
             ui.chord("enter")
-            unlocked = until(lambda: not locked() and sh_out("pgrep -u tester -x infynitae-lock") == "", 10)
+            unlocked = until(lambda: not locked() and sh_out("pgrep -u tester -x infyae-lock") == "", 10)
             check("sleep", "password unlocks cleanly after resume", bool(unlocked), f"locked={snap().get('locked')}")
         s = snap()
         check("sleep", "compositor responsive after resume", "error" not in s and len(s.get("outputs", [])) >= 1,
@@ -447,17 +447,17 @@ def verify_greeter():
         ui.text("wrongpw")
         ui.chord("enter")
         time.sleep(3)
-        still_greeter = sh_out("pgrep -u greeter -x infynitae-lock") != ""
+        still_greeter = sh_out("pgrep -u greeter -x infyae-lock") != ""
         check("greeter", "wrong password stays on login screen", still_greeter,
-              f"greeter_lock={sh_out('pgrep -u greeter -x infynitae-lock')}")
+              f"greeter_lock={sh_out('pgrep -u greeter -x infyae-lock')}")
         # Right password signs into desktop as tester without second lock screen
         ui.text("tester")
         ui.chord("enter")
-        up = until(lambda: sh_out("pgrep -u tester -x infynitae") != "", 25, 0.5)
+        up = until(lambda: sh_out("pgrep -u tester -x infyae") != "", 25, 0.5)
         check("greeter", "right password starts tester desktop session", bool(up),
-              f"tester_infynitae={sh_out('pgrep -u tester -x infynitae')}")
+              f"tester_infyae={sh_out('pgrep -u tester -x infyae')}")
         time.sleep(3)
-        second_lock = sh_out("pgrep -u tester -x infynitae-lock") != ""
+        second_lock = sh_out("pgrep -u tester -x infyae-lock") != ""
         s = snap()
         check("greeter", "no second START_LOCKED prompt after greeter login",
               not second_lock and s.get("locked") is False,
@@ -497,41 +497,41 @@ def main():
         s = snap()
         check("session", "compositor running and IPC responds", bool(pid0) and "error" not in s,
               f"pid={pid0 or 'none'} err={s.get('error', '')}")
-        if locked() or sh_out("pgrep -u tester -x infynitae-lock") != "":
+        if locked() or sh_out("pgrep -u tester -x infyae-lock") != "":
             ui.text("tester")
             ui.chord("enter")
-        unlocked = until(lambda: not locked() and sh_out("pgrep -u tester -x infynitae-lock") == "", 12)
+        unlocked = until(lambda: not locked() and sh_out("pgrep -u tester -x infyae-lock") == "", 12)
         check("session", "fresh boot unlocks with password", bool(unlocked), f"locked={snap().get('locked')}")
         time.sleep(2)
 
         if want("defaults"):
             # Pure default build checks BEFORE installing any probe helper packages
-            choices = sh_out("cat ~/.local/state/infynitae/install-choices 2>/dev/null || true")
+            choices = sh_out("cat ~/.local/state/infyae/install-choices 2>/dev/null || true")
             check("defaults", "install-choices has empty WITH (default build)", 'WITH=""' in choices, choices.replace("\n", "; "))
-            req_bins = ["infynitae", "xwayland-satellite", "infynitae-portal", "infynitae-bus-watch",
-                        "infynitae-polkit", "infynitae-lock", "infynitae-wallpaper", "infynitae-edge",
-                        "infynitae-shot", "infynitae-files", "infynitae-tasks", "infynitae-xres-pid",
-                        "infynitae-health"]
+            req_bins = ["infyae", "xwayland-satellite", "infyae-portal", "infyae-bus-watch",
+                        "infyae-polkit", "infyae-lock", "infyae-wallpaper", "infyae-edge",
+                        "infyae-shot", "infyae-files", "infyae-tasks", "infyae-xres-pid",
+                        "infyae-health"]
             missing_bins = [b for b in req_bins if not os.access(f"{BIN}/{b}", os.X_OK)]
             check("defaults", "all default system binaries installed", not missing_bins, f"missing={missing_bins}")
-            extra_bins = ["infynitae-recorder", "infynitae-record-stream", "infynitae-windows-run",
-                          "infynitae-android-run", "infynitae-winapp"]
+            extra_bins = ["infyae-recorder", "infyae-record-stream", "infyae-windows-run",
+                          "infyae-android-run", "infyae-winapp"]
             present_extras = [b for b in extra_bins if os.path.exists(f"{BIN}/{b}")]
             extra_pkgs = sh_out("pacman -Qq thunar celluloid ristretto mousepad gamemode 2>/dev/null || true")
             check("defaults", "no extra binaries or packages in default build",
                   not present_extras and extra_pkgs == "",
                   f"bins={present_extras} pkgs={extra_pkgs}")
             mime_dir = sh_out("gio mime inode/directory 2>&1 | head -n 1")
-            check("defaults", "inode/directory defaults to infynitae-files.desktop",
-                  "infynitae-files.desktop" in mime_dir, mime_dir)
-            rc_cfg, out_cfg = sh("~/infynitae/live/config-check 2>&1")
+            check("defaults", "inode/directory defaults to infyae-files.desktop",
+                  "infyae-files.desktop" in mime_dir, mime_dir)
+            rc_cfg, out_cfg = sh("~/infyae/live/config-check 2>&1")
             check("defaults", "config-check reports zero problems on fresh install", rc_cfg == 0 and out_cfg == "",
                   f"rc={rc_cfg} out={out_cfg}")
-            helpers = ["infynitae-edge", "infynitae-portal", "infynitae-polkit", "infynitae-bus-watch"]
+            helpers = ["infyae-edge", "infyae-portal", "infyae-polkit", "infyae-bus-watch"]
             dead = [h for h in helpers if sh_out(f"pgrep -u tester -f '(^|/){h}' || true") == ""]
             check("defaults", "all session helpers running", not dead, f"missing={dead}")
             senv = sh_out("systemctl --user show-environment")
-            env_ok = all(k in senv for k in ("WAYLAND_DISPLAY=", "XDG_CURRENT_DESKTOP=infynitae:wlroots", "DCONF_PROFILE=", "BROWSER=xdg-open"))
+            env_ok = all(k in senv for k in ("WAYLAND_DISPLAY=", "XDG_CURRENT_DESKTOP=infyae:wlroots", "DCONF_PROFILE=", "BROWSER=xdg-open"))
             check("defaults", "systemd user environment populated", env_ok,
                   " ".join(l for l in senv.splitlines() if l.startswith(("WAYLAND_DISPLAY=", "DISPLAY=", "XDG_CURRENT_DESKTOP=", "BROWSER="))))
 
@@ -543,15 +543,15 @@ def main():
                   rc_st == 0 and "infy-secret-val" in out_st, f"rc={rc_st} out={out_st}")
 
         if want("fresh_portals"):
-            # Test Screenshot, FileManager1, and FileChooser ON FRESH LOGIN before any infynitae-reload!
+            # Test Screenshot, FileManager1, and FileChooser ON FRESH LOGIN before any infyae-reload!
             # 1. Screenshot portal
             rc_ss, out_ss = sh(r'''python3 -c '
 import os, random, subprocess, time
 # pure gdbus call via org.freedesktop.portal.Desktop Screenshot
 ' && gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Screenshot.Screenshot "" "{}" 2>&1''')
-            # Wait briefly and verify screenshot file created in $XDG_RUNTIME_DIR/infynitae/screenshot-*.png
-            shot_ok = until(lambda: sh_out("ls -1 $XDG_RUNTIME_DIR/infynitae/screenshot-*.png 2>/dev/null | head -1") != "", 8)
-            shot_file = sh_out("ls -1t $XDG_RUNTIME_DIR/infynitae/screenshot-*.png 2>/dev/null | head -1")
+            # Wait briefly and verify screenshot file created in $XDG_RUNTIME_DIR/infyae/screenshot-*.png
+            shot_ok = until(lambda: sh_out("ls -1 $XDG_RUNTIME_DIR/infyae/screenshot-*.png 2>/dev/null | head -1") != "", 8)
+            shot_file = sh_out("ls -1t $XDG_RUNTIME_DIR/infyae/screenshot-*.png 2>/dev/null | head -1")
             hdr = open(shot_file, "rb").read(8) if shot_file and os.path.exists(shot_file) else b""
             check("fresh_portals", "Screenshot portal works on fresh login (no reload)",
                   rc_ss == 0 and hdr == b"\x89PNG\r\n\x1a\n", f"rc={rc_ss} file={shot_file} out={out_ss}")
@@ -560,34 +560,34 @@ import os, random, subprocess, time
             close_all()
             sh("touch /tmp/vm-fm1-target.txt")
             rc_fm, out_fm = sh('gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems "[\'file:///tmp/vm-fm1-target.txt\']" "" 2>&1')
-            fm_win = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 8)
-            check("fresh_portals", "FileManager1.ShowItems opens infynitae-files on fresh login",
+            fm_win = until(lambda: any(e.get("app_id") == "infyae-files" for e in els()), 8)
+            check("fresh_portals", "FileManager1.ShowItems opens infyae-files on fresh login",
                   rc_fm == 0 and bool(fm_win), f"rc={rc_fm} win={fm_win} out={out_fm}")
             close_all()
 
-            # 3. FileChooser portal on fresh login (stay-connected Gio client, must open infynitae-files, NOT GTK fallback!)
+            # 3. FileChooser portal on fresh login (stay-connected Gio client, must open infyae-files, NOT GTK fallback!)
             sh("mkdir -p /tmp/vm-fc && printf 'hello\n' > /tmp/vm-fc/pickme.txt")
             fc_probe = ensure_fc_probe()
             run_bg(f"{fc_probe} FreshPick /tmp/vm-fc > /tmp/vm-fc-call.out 2>&1")
-            fc_win = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 8)
+            fc_win = until(lambda: any(e.get("app_id") == "infyae-files" for e in els()), 8)
             gtk_fallback = any("portal-gtk" in str(e.get("app_id", "")) for e in els())
-            check("fresh_portals", "FileChooser.OpenFile opens infynitae-files on fresh login (no GTK fallback)",
+            check("fresh_portals", "FileChooser.OpenFile opens infyae-files on fresh login (no GTK fallback)",
                   bool(fc_win) and not gtk_fallback,
-                  f"infynitae_files={fc_win} gtk_fallback={gtk_fallback} wins={[e.get('app_id') for e in els()]}")
+                  f"infyae_files={fc_win} gtk_fallback={gtk_fallback} wins={[e.get('app_id') for e in els()]}")
             ui.chord("esc")
             time.sleep(0.5)
             close_all()
 
-            # 4. xdg-open on a folder opens infynitae-files
+            # 4. xdg-open on a folder opens infyae-files
             rc_xo, out_xo = sh("xdg-open /tmp/vm-fc 2>&1")
-            xo_win = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 8)
-            check("fresh_portals", "xdg-open folder opens infynitae-files", rc_xo == 0 and bool(xo_win),
+            xo_win = until(lambda: any(e.get("app_id") == "infyae-files" for e in els()), 8)
+            check("fresh_portals", "xdg-open folder opens infyae-files", rc_xo == 0 and bool(xo_win),
                   f"rc={rc_xo} win={xo_win} out={out_xo}")
             close_all()
 
         if want("health_updates"):
             # Health check clean on fresh install
-            rc_h, out_h = sh("infynitae-health now --json 2>&1")
+            rc_h, out_h = sh("infyae-health now --json 2>&1")
             h_ok = False
             h_ev = out_h[:200]
             if rc_h == 0:
@@ -599,18 +599,18 @@ import os, random, subprocess, time
                     h_ev = f"overall={hj.get('overall')} non_ok={bad}"
                 except Exception as e:
                     h_ev = f"json err: {e}"
-            check("health", "infynitae-health now reports clean on fresh install", h_ok, h_ev)
-            rc_hs, out_hs = sh("infynitae-health sample --no-notify 2>&1")
-            rc_hl, out_hl = sh("infynitae-health log --since 1h 2>&1")
-            check("health", "infynitae-health sample and log exit 0", rc_hs == 0 and rc_hl == 0,
+            check("health", "infyae-health now reports clean on fresh install", h_ok, h_ev)
+            rc_hs, out_hs = sh("infyae-health sample --no-notify 2>&1")
+            rc_hl, out_hl = sh("infyae-health log --since 1h 2>&1")
+            check("health", "infyae-health sample and log exit 0", rc_hs == 0 and rc_hl == 0,
                   f"sample={rc_hs} log={rc_hl}")
-            timers = sh_out("systemctl --user is-active infynitae-health.timer infynitae-update-check.timer infynitae-disk-guard.timer 2>&1").splitlines()
+            timers = sh_out("systemctl --user is-active infyae-health.timer infyae-update-check.timer infyae-disk-guard.timer 2>&1").splitlines()
             check("health", "health, update-check and disk-guard timers active",
                   len(timers) == 3 and all(t == "active" for t in timers), str(timers))
-            rc_dg, out_dg = sh("infynitae-disk-guard 2>&1")
-            check("health", "infynitae-disk-guard runs cleanly", rc_dg == 0, f"rc={rc_dg} {out_dg}")
+            rc_dg, out_dg = sh("infyae-disk-guard 2>&1")
+            check("health", "infyae-disk-guard runs cleanly", rc_dg == 0, f"rc={rc_dg} {out_dg}")
             # OOM score check: user app gets 300, compositor stays lower
-            run_bg("sh ~/infynitae/live/launch.sh terminal")
+            run_bg("sh ~/infyae/live/launch.sh terminal")
             until(lambda: any("alacritty" in str(e.get("app_id", "")).lower() for e in els()), 8)
             comp_oom = sh_out(f"cat /proc/{compositor_pid()}/oom_score_adj 2>/dev/null || echo ?")
             app_pid = sh_out("pgrep -u tester -x alacritty | head -1")
@@ -621,10 +621,10 @@ import os, random, subprocess, time
             close_all()
 
             # Update check
-            rc_u, out_u = sh("infynitae-update-check 2>&1", timeout=40)
-            ust = sh_out("cat ~/.local/state/infynitae/update-status 2>/dev/null || true")
-            check("updates", "infynitae-update-check writes update-status",
-                  rc_u == 0 and "checked_at=" in ust and "infynitae=0" in ust and "checkupdates=present" in ust,
+            rc_u, out_u = sh("infyae-update-check 2>&1", timeout=40)
+            ust = sh_out("cat ~/.local/state/infyae/update-status 2>/dev/null || true")
+            check("updates", "infyae-update-check writes update-status",
+                  rc_u == 0 and "checked_at=" in ust and "infyae=0" in ust and "checkupdates=present" in ust,
                   f"rc={rc_u} status={ust.replace(chr(10), ' ')} out={out_u}")
 
         # Install tiny probe tools ONLY needed by test assertions (GStreamer PipeWire reader, wlr-randr, xterm, xclip)
@@ -637,7 +637,7 @@ import os, random, subprocess, time
 
         if want("portal"):
             # 1. ScreenCast before compositor restart (first check consent prompt exists when SCREENSHARE_ASK=app, then automated stream with false)
-            sh("infynitae-settings set SCREENSHARE_ASK false")
+            sh("infyae-settings set SCREENSHARE_ASK false")
             time.sleep(0.5)
             run_portal_screencast_test("before compositor restart")
 
@@ -646,44 +646,44 @@ import os, random, subprocess, time
             # Trigger compositor clean quit (Ctrl+Alt+Backspace)
             ui.chord("ctrl+alt+bs")
             restarted = until(lambda: (p := compositor_pid()) != "" and p != old_pid, 20, 0.4)
-            check("portal", "Ctrl+Alt+Backspace restarts compositor under infynitae-session",
+            check("portal", "Ctrl+Alt+Backspace restarts compositor under infyae-session",
                   bool(restarted), f"pid {old_pid} -> {compositor_pid()}")
-            lock_after = until(lambda: locked() and sh_out("pgrep -u tester -x infynitae-lock") != "", 15, 0.3)
+            lock_after = until(lambda: locked() and sh_out("pgrep -u tester -x infyae-lock") != "", 15, 0.3)
             check("portal", "compositor restart comes back locked", bool(lock_after), f"locked={snap().get('locked')}")
             if lock_after:
                 ui.text("tester")
                 ui.chord("enter")
-                until(lambda: not locked() and sh_out("pgrep -u tester -x infynitae-lock") == "", 12)
+                until(lambda: not locked() and sh_out("pgrep -u tester -x infyae-lock") == "", 12)
             time.sleep(2.5)
-            # DO NOT run infynitae-reload portal: test the known 0-screens reconnect bug directly!
+            # DO NOT run infyae-reload portal: test the known 0-screens reconnect bug directly!
             run_portal_screencast_test("after compositor restart")
 
             # Also verify Screenshot, FileManager1, and FileChooser after compositor restart!
-            sh("rm -f $XDG_RUNTIME_DIR/infynitae/screenshot-*.png")
+            sh("rm -f $XDG_RUNTIME_DIR/infyae/screenshot-*.png")
             rc_ss2, _ = sh('gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Screenshot.Screenshot "" "{}" 2>&1')
-            shot2 = until(lambda: sh_out("ls -1 $XDG_RUNTIME_DIR/infynitae/screenshot-*.png 2>/dev/null | head -1") != "", 8)
+            shot2 = until(lambda: sh_out("ls -1 $XDG_RUNTIME_DIR/infyae/screenshot-*.png 2>/dev/null | head -1") != "", 8)
             check("portal", "Screenshot portal works after compositor restart", rc_ss2 == 0 and bool(shot2), f"rc={rc_ss2} file={shot2}")
 
             close_all()
             rc_fm2, _ = sh('gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems "[\'file:///tmp/vm-fm1-target.txt\']" "" 2>&1')
-            fm2 = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 8)
+            fm2 = until(lambda: any(e.get("app_id") == "infyae-files" for e in els()), 8)
             check("portal", "FileManager1.ShowItems works after compositor restart", rc_fm2 == 0 and bool(fm2), f"rc={rc_fm2} win={fm2}")
             close_all()
 
             fc_probe = ensure_fc_probe()
             run_bg(f"{fc_probe} PostRestartPick /tmp/vm-fc >/dev/null 2>&1")
-            fc2 = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 8)
+            fc2 = until(lambda: any(e.get("app_id") == "infyae-files" for e in els()), 8)
             gtk2 = any("portal-gtk" in str(e.get("app_id", "")) for e in els())
-            check("portal", "FileChooser.OpenFile opens infynitae-files after compositor restart",
-                  bool(fc2) and not gtk2, f"infynitae_files={fc2} gtk_fallback={gtk2} wins={[e.get('app_id') for e in els()]}")
+            check("portal", "FileChooser.OpenFile opens infyae-files after compositor restart",
+                  bool(fc2) and not gtk2, f"infyae_files={fc2} gtk_fallback={gtk2} wins={[e.get('app_id') for e in els()]}")
             ui.chord("esc")
             time.sleep(0.4)
             close_all()
-            sh("infynitae-settings set SCREENSHARE_ASK app")
+            sh("infyae-settings set SCREENSHARE_ASK app")
 
         if want("lock"):
             ui.chord("super+shift+l")
-            is_l = until(lambda: locked() and sh_out("pgrep -u tester -x infynitae-lock") != "", 8)
+            is_l = until(lambda: locked() and sh_out("pgrep -u tester -x infyae-lock") != "", 8)
             check("lock", "Super+Shift+L locks screen", bool(is_l), f"locked={snap().get('locked')}")
             ui.text("wrongpass")
             ui.chord("enter")
@@ -691,7 +691,7 @@ import os, random, subprocess, time
             check("lock", "wrong password stays locked", locked(), f"locked={snap().get('locked')}")
             ui.text("tester")
             ui.chord("enter")
-            un = until(lambda: not locked() and sh_out("pgrep -u tester -x infynitae-lock") == "", 10)
+            un = until(lambda: not locked() and sh_out("pgrep -u tester -x infyae-lock") == "", 10)
             check("lock", "right password unlocks", bool(un), f"locked={snap().get('locked')}")
 
         if want("notifications"):
@@ -705,15 +705,15 @@ import os, random, subprocess, time
                 if pm and os.path.exists(f"/proc/{pm.group(1)}/cmdline"):
                     owner_cmd = open(f"/proc/{pm.group(1)}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
             check("notifications", "edge owns org.freedesktop.Notifications",
-                  "infynitae-edge" in owner_cmd, f"owner_pid={pid_n} cmd={owner_cmd}")
+                  "infyae-edge" in owner_cmd, f"owner_pid={pid_n} cmd={owner_cmd}")
             rc_n, out_n = sh('notify-send -a VmCoreCheck "FreshCheckTitle" "FreshCheckBody" 2>&1')
             check("notifications", "notify-send succeeds", rc_n == 0, f"rc={rc_n} {out_n}")
 
         if want("edge"):
             BOX = "/tmp/vm-fresh-boxes"
-            sh(f"rm -f {BOX}; pkill -u tester -f infynitae-supervise.*infynitae-edge; pkill -u tester -f infynitae-edge; true")
+            sh(f"rm -f {BOX}; pkill -u tester -f infyae-supervise.*infyae-edge; pkill -u tester -f infyae-edge; true")
             time.sleep(0.8)
-            run_bg(f"INFYNITAE_EDGE_BOXES={BOX} infynitae-edge")
+            run_bg(f"INFYAE_EDGE_BOXES={BOX} infyae-edge")
             time.sleep(2.0)
 
             def read_boxes():
@@ -731,7 +731,7 @@ import os, random, subprocess, time
             time.sleep(0.5)
             ui.chord("enter")
             term_up = until(lambda: any("alacritty" in str(e.get("app_id", "")).lower() for e in els()), 8)
-            recent = sh_out("cat ~/.local/state/infynitae/recent-apps 2>/dev/null || true")
+            recent = sh_out("cat ~/.local/state/infyae/recent-apps 2>/dev/null || true")
             check("launcher", "launcher search + Enter opens Alacritty", bool(term_up), f"els={[e.get('app_id') for e in els()]}")
             check("launcher", "launched app recorded in recent-apps", "alacritty" in recent.lower(), recent[:100])
             close_all()
@@ -758,8 +758,8 @@ import os, random, subprocess, time
             ui.chord("mute")
             check("quick_settings", "VolumeMute toggles sink mute", "MUTED" in vmute, vmute)
             # Night light toggle
-            rc_nl1, out_nl1 = sh("infynitae msg night-light on 2>&1")
-            rc_nl2, out_nl2 = sh("infynitae msg night-light off 2>&1")
+            rc_nl1, out_nl1 = sh("infyae msg night-light on 2>&1")
+            rc_nl2, out_nl2 = sh("infyae msg night-light off 2>&1")
             check("quick_settings", "Night Light toggles on and off", rc_nl1 == 0 and rc_nl2 == 0,
                   f"on={rc_nl1}:{out_nl1} off={rc_nl2}:{out_nl2}")
             # Network present
@@ -798,13 +798,13 @@ print(res.unpack()[0])
                 check("edge", f"{label} opens and closes on Escape", bool(shown), first)
 
             # Restore supervised edge
-            sh(f"rm -f {BOX}; pkill -u tester -f infynitae-edge; infynitae-reload edge >/dev/null 2>&1")
+            sh(f"rm -f {BOX}; pkill -u tester -f infyae-edge; infyae-reload edge >/dev/null 2>&1")
             time.sleep(1.5)
 
         if want("settings"):
             # Test EVERY Settings control (every key from live/settings/src/pages/*.rs):
             # sets via settings.sh set, applies its reload/effect, verifies config-check clean,
-            # verifies real side-effect where observable, and verifies survival across infynitae-reload all.
+            # verifies real side-effect where observable, and verifies survival across infyae-reload all.
             cfg_backup = open(CFG).read()
             # (key, new_val, after_reload_part_or_None)
             controls = [
@@ -858,15 +858,15 @@ print(res.unpack()[0])
                 ("OUTPUT_SCALE", "1.25", None),
                 # Apps
                 ("TERMINAL", "alacritty", None),
-                ("FILE_MANAGER", "infynitae-files", None),
+                ("FILE_MANAGER", "infyae-files", None),
                 ("BROWSER", "xdg-open", None),
-                ("SYSTEM_MONITOR", "infynitae", None),
+                ("SYSTEM_MONITOR", "infyae", None),
                 ("SESSION_RESTORE", "restart", "restore"),
                 ("START_TERMINAL", "true", None),
                 ("AUTOMOUNT", "false", "automount"),
                 ("DRIVE_NAMES", "label", "automount"),
                 ("XWAYLAND", "true", None),
-                ("FILE_PICKER", "infynitae", "portal"),
+                ("FILE_PICKER", "infyae", "portal"),
                 # Privacy
                 ("SCREENSHARE_ASK", "true", None),
                 ("CAPTURE_INDICATOR", "dot", None),
@@ -905,19 +905,19 @@ print(res.unpack()[0])
             ]
             set_failures = []
             for k, v, _ in controls:
-                rc_s, out_s = sh(f"infynitae-settings set {k} {json.dumps(v)}")
-                got = sh_out(f"infynitae-settings get {k}")
+                rc_s, out_s = sh(f"infyae-settings set {k} {json.dumps(v)}")
+                got = sh_out(f"infyae-settings get {k}")
                 if rc_s != 0 or got != v:
                     set_failures.append(f"{k}:rc={rc_s},got={got!r},want={v!r}")
             check("settings", f"all {len(controls)} Settings controls write and read back",
                   not set_failures, f"failures={set_failures[:6]}")
 
             # Reload everything once and verify real effects + survival!
-            rc_rel, out_rel = sh("infynitae-reload all 2>&1", timeout=60)
+            rc_rel, out_rel = sh("infyae-reload all 2>&1", timeout=60)
             time.sleep(1.5)
-            check("settings", "infynitae-reload all succeeds after changing all controls",
+            check("settings", "infyae-reload all succeeds after changing all controls",
                   rc_rel == 0, f"rc={rc_rel} tail={out_rel.splitlines()[-2:] if out_rel else ''}")
-            rc_cc, out_cc = sh("~/infynitae/live/config-check 2>&1")
+            rc_cc, out_cc = sh("~/infyae/live/config-check 2>&1")
             check("settings", "config-check clean with all modified settings",
                   rc_cc == 0 and out_cc == "", f"rc={rc_cc} out={out_cc}")
 
@@ -925,11 +925,11 @@ print(res.unpack()[0])
             portal_cs = sh_out("gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance color-scheme 2>&1")
             check("settings", "COLOR_SCHEME=prefer-light updates Settings portal (2)", "uint32 2" in portal_cs, portal_cs)
             # the tonal scheme set above builds its own accent from ACCENT; "yours" uses it as it is
-            sh("infynitae-settings set THEME_SCHEME yours && infynitae-reload settings", timeout=60)
+            sh("infyae-settings set THEME_SCHEME yours && infyae-reload settings", timeout=60)
             time.sleep(1.5)
             portal_ac = sh_out("gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance accent-color 2>&1")
             check("settings", "ACCENT=#ff6600 updates Settings portal accent-color", "(1.0, 0.4" in portal_ac, portal_ac)
-            sh("infynitae-settings set THEME_SCHEME tonal && infynitae-reload settings", timeout=60)
+            sh("infyae-settings set THEME_SCHEME tonal && infyae-reload settings", timeout=60)
             time.sleep(1.5)
             gtk3_ini = sh_out("cat ~/.config/gtk-3.0/settings.ini 2>/dev/null || true")
             check("settings", "FONT_NAME/FONT_SIZE/CURSOR_SIZE synced to GTK3",
@@ -938,21 +938,21 @@ print(res.unpack()[0])
             scale_now = snap().get("outputs", [{}])[0].get("scale")
             check("settings", "OUTPUT_SCALE=1.25 applies live in compositor",
                   scale_now is not None and abs(float(scale_now) - 1.25) < 0.01, f"scale={scale_now}")
-            pconf = sh_out("cat ~/.config/xdg-desktop-portal/infynitae-portals.conf 2>/dev/null || true")
+            pconf = sh_out("cat ~/.config/xdg-desktop-portal/infyae-portals.conf 2>/dev/null || true")
             check("settings", "REMOTE_DESKTOP=true updates portals.conf",
-                  "org.freedesktop.impl.portal.RemoteDesktop=infynitae" in pconf,
+                  "org.freedesktop.impl.portal.RemoteDesktop=infyae" in pconf,
                   [l for l in pconf.splitlines() if "RemoteDesktop" in l])
 
             # Verify EVERY control survived reload
-            lost = [f"{k}:{sh_out(f'infynitae-settings get {k}')!r}!={v!r}"
-                    for k, v, _ in controls if sh_out(f"infynitae-settings get {k}") != v]
-            check("settings", f"all {len(controls)} Settings controls survive infynitae-reload all",
+            lost = [f"{k}:{sh_out(f'infyae-settings get {k}')!r}!={v!r}"
+                    for k, v, _ in controls if sh_out(f"infyae-settings get {k}") != v]
+            check("settings", f"all {len(controls)} Settings controls survive infyae-reload all",
                   not lost, f"lost={lost[:6]}")
 
             # Restore clean config
             open(CFG, "w").write(cfg_backup)
             os.chown(CFG, 1000, 1000)
-            sh("infynitae-reload all >/dev/null 2>&1", timeout=60)
+            sh("infyae-reload all >/dev/null 2>&1", timeout=60)
             time.sleep(1.5)
 
         if want("displays"):
@@ -976,7 +976,7 @@ print(res.unpack()[0])
 
         if want("keyboard_and_shortcuts"):
             # 1. Keyboard layouts: us,de with grp:alt_shift_toggle
-            sh("infynitae-settings set XKB_DEFAULT_LAYOUT us,de && infynitae-settings set XKB_DEFAULT_OPTIONS grp:alt_shift_toggle")
+            sh("infyae-settings set XKB_DEFAULT_LAYOUT us,de && infyae-settings set XKB_DEFAULT_OPTIONS grp:alt_shift_toggle")
             time.sleep(1.0)
             close_all()
             sh("rm -f /tmp/vm-kbd.txt")
@@ -993,11 +993,11 @@ print(res.unpack()[0])
             lines = open("/tmp/vm-kbd.txt").read().splitlines() if os.path.exists("/tmp/vm-kbd.txt") else []
             check("keyboard", "layout switch us -> de turns 'y' into 'z'",
                   lines == ["y", "z"], f"typed={lines}")
-            sh("infynitae-settings set XKB_DEFAULT_LAYOUT us && infynitae-settings set XKB_DEFAULT_OPTIONS ''")
+            sh("infyae-settings set XKB_DEFAULT_LAYOUT us && infyae-settings set XKB_DEFAULT_OPTIONS ''")
             time.sleep(0.8)
             close_all()
 
-            # 2. Every default shortcut in crates/infynitae-core/src/input/keys.rs
+            # 2. Every default shortcut in crates/infyae-core/src/input/keys.rs
             # Super+Q (terminal)
             ui.chord("super+q")
             ok_q = until(lambda: any("alacritty" in str(e.get("app_id", "")).lower() for e in els()), 8)
@@ -1005,8 +1005,8 @@ print(res.unpack()[0])
 
             # Super+E (file manager)
             ui.chord("super+e")
-            ok_e = until(lambda: any(e.get("app_id") == "infynitae-files" for e in els()), 8)
-            check("shortcuts", "Super+E spawns infynitae-files", bool(ok_e), [e.get("app_id") for e in els()])
+            ok_e = until(lambda: any(e.get("app_id") == "infyae-files" for e in els()), 8)
+            check("shortcuts", "Super+E spawns infyae-files", bool(ok_e), [e.get("app_id") for e in els()])
 
             # Super+Tab, Super+1, Super+2, Super+Arrows
             f1 = snap().get("focus")
@@ -1071,15 +1071,15 @@ print(res.unpack()[0])
 
             # Super+Shift+Escape (Task manager / System window)
             ui.chord("super+shift+esc")
-            ok_tm = until(lambda: any(e.get("app_id") == "infynitae-tasks" for e in els()), 8)
-            check("shortcuts", "Super+Shift+Escape spawns infynitae-tasks", bool(ok_tm), [e.get("app_id") for e in els()])
+            ok_tm = until(lambda: any(e.get("app_id") == "infyae-tasks" for e in els()), 8)
+            check("shortcuts", "Super+Shift+Escape spawns infyae-tasks", bool(ok_tm), [e.get("app_id") for e in els()])
 
             # Super+Shift+C (close focused) and Super+Shift+Delete (force close, also X11 xterm)
-            tm = [e for e in els() if e.get("app_id") == "infynitae-tasks"]
+            tm = [e for e in els() if e.get("app_id") == "infyae-tasks"]
             if tm:
                 point_at_element(ui, tm[0])
                 ui.chord("super+shift+c")
-                closed_tm = until(lambda: not any(e.get("app_id") == "infynitae-tasks" for e in els()), 5)
+                closed_tm = until(lambda: not any(e.get("app_id") == "infyae-tasks" for e in els()), 5)
                 check("shortcuts", "Super+Shift+C closes focused window", bool(closed_tm), [e.get("app_id") for e in els()])
             close_all()
 
@@ -1097,7 +1097,7 @@ print(res.unpack()[0])
             ui.chord("super+shift+bs")
             time.sleep(1.5)
             check("shortcuts", "Super+Shift+BackSpace reloads shell cleanly",
-                  compositor_pid() != "" and sh_out("pgrep -u tester -f infynitae-edge") != "", "reloaded")
+                  compositor_pid() != "" and sh_out("pgrep -u tester -f infyae-edge") != "", "reloaded")
 
         if want("screenshots"):
             sh("rm -f ~/Pictures/Screenshots/shot-*.png ~/Pictures/Screenshots/region-*.png")
@@ -1119,16 +1119,16 @@ print(res.unpack()[0])
             sf2 = until(lambda: sh_out("ls -1t ~/Pictures/Screenshots/shot-*.png 2>/dev/null | head -1"), 8)
             check("screenshots", "PrintScreen saves screenshot", bool(sf2), sf2)
 
-            # Super+S region screenshot opens infynitae-shot region and cancels cleanly on Escape
-            # (match 'infynitae-shot region' so the background clipboard daemon from screen mode is excluded)
+            # Super+S region screenshot opens infyae-shot region and cancels cleanly on Escape
+            # (match 'infyae-shot region' so the background clipboard daemon from screen mode is excluded)
             ui.chord("super+s")
-            shot_up = until(lambda: sh_out("pgrep -u tester -f 'infynitae-shot region'") != "", 6)
+            shot_up = until(lambda: sh_out("pgrep -u tester -f 'infyae-shot region'") != "", 6)
             time.sleep(1.8)
             ui.chord("esc")
-            shot_gone = until(lambda: sh_out("pgrep -u tester -f 'infynitae-shot region'") == "", 4)
+            shot_gone = until(lambda: sh_out("pgrep -u tester -f 'infyae-shot region'") == "", 4)
             if not shot_gone:
                 ui.chord("esc")
-                shot_gone = until(lambda: sh_out("pgrep -u tester -f 'infynitae-shot region'") == "", 4)
+                shot_gone = until(lambda: sh_out("pgrep -u tester -f 'infyae-shot region'") == "", 4)
             check("screenshots", "Super+S opens region picker and Escape cancels",
                   bool(shot_up) and bool(shot_gone), f"opened={shot_up} closed={shot_gone}")
 
@@ -1138,7 +1138,7 @@ print(res.unpack()[0])
             sh("printf 'persist-wl-test' | wl-copy >/dev/null 2>&1")
             time.sleep(0.4)
             p1 = sh_out("timeout 3 wl-paste -n 2>&1")
-            hist = sh_out("infynitae msg clipboard 2>&1")
+            hist = sh_out("infyae msg clipboard 2>&1")
             check("clipboard", "Wayland clipboard persists and appears in history",
                   p1 == "persist-wl-test" and "persist-wl-test" in hist, f"paste={p1!r}")
             # Primary selection (middle-click paste)

@@ -1,19 +1,19 @@
 #!/bin/sh
-# tools/test-automount: test live/infynitae-automount without root or real drives.
+# tools/test-automount: test live/infyae-automount without root or real drives.
 # Tests hotplug signals and start-time mounts: udisks2's signals are run through the script as
 # live/bus-watch runs them ($FEED; test 1b runs the watcher itself, on a private bus with
-# tools/bus-stub as UDisks2), and INFYNITAE_AUTOMOUNT_UDISKSCTL stands in for udisksctl.
+# tools/bus-stub as UDisks2), and INFYAE_AUTOMOUNT_UDISKSCTL stands in for udisksctl.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-WATCHER="$REPO_DIR/live/infynitae-automount"
+WATCHER="$REPO_DIR/live/infyae-automount"
 
 if [ ! -x "$WATCHER" ]; then
     echo "FAIL: watcher not found or not executable: $WATCHER" >&2
     exit 1
 fi
 
-TMP=$(mktemp -d "/tmp/infynitae-test-automount.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-automount.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 BIN_DIR="$TMP/bin"
@@ -21,7 +21,7 @@ STATE_DIR="$TMP/state"
 RUN_DIR="$TMP/run"
 mkdir -p "$BIN_DIR" "$STATE_DIR" "$RUN_DIR"
 
-# what infynitae-bus-watch runs in a session, one step after the other: scan, then a step for
+# what infyae-bus-watch runs in a session, one step after the other: scan, then a step for
 # each udisks2 signal of the file, as gdbus monitor prints it
 FEED="$TMP/feed"
 cat > "$FEED" <<'EOF'
@@ -42,9 +42,9 @@ mkdir -p "$ROOT/etc" "$ROOT/mnt" "$ROOT/bin" "$TMP/by-uuid"
 : > "$ROOT/etc/fstab"
 printf '#!/bin/sh\n' > "$ROOT/bin/systemctl"
 chmod +x "$ROOT/bin/systemctl"
-export INFYNITAE_AUTOMOUNT_DRIVE_NAME="$BIN_DIR/no-drive-name-helper"
-export INFYNITAE_AUTOMOUNT_FSTAB="$ROOT/etc/fstab"
-export INFYNITAE_AUTOMOUNT_BY_UUID="$TMP/by-uuid"
+export INFYAE_AUTOMOUNT_DRIVE_NAME="$BIN_DIR/no-drive-name-helper"
+export INFYAE_AUTOMOUNT_FSTAB="$ROOT/etc/fstab"
+export INFYAE_AUTOMOUNT_BY_UUID="$TMP/by-uuid"
 export TEST_DEVICES="$TMP/devices"
 : > "$TEST_DEVICES"
 
@@ -66,7 +66,7 @@ if [ -z "$row" ]; then
 fi
 set -- $row
 uuid="$2" type="$3" label="$4" drive="$5" auto="$6" sys="$7"
-dir=$(awk -v u="$uuid" 'toupper($1) == "UUID=" toupper(u) { print $2; exit }' "$INFYNITAE_AUTOMOUNT_FSTAB")
+dir=$(awk -v u="$uuid" 'toupper($1) == "UUID=" toupper(u) { print $2; exit }' "$INFYAE_AUTOMOUNT_FSTAB")
 if [ "$what" = mount ]; then
     echo "Mounted $dev at ${dir:-/run/media/testuser/$label}"
     exit 0
@@ -229,10 +229,10 @@ EOF
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
 "$FEED" "$WATCHER" "$SIGNALS"
 
-LOG_FILE="$STATE_DIR/infynitae/automount.log"
+LOG_FILE="$STATE_DIR/infyae/automount.log"
 
 if [ ! -f "$LOG_FILE" ]; then
     echo "FAIL: log file not created at $LOG_FILE" >&2
@@ -310,7 +310,7 @@ fi
 echo "PASS: log recorded mount failure details for /dev/sdf1"
 
 echo "--- Checking the desktop journal ---"
-JOURNAL="$STATE_DIR/infynitae/journal/journal.tsv"
+JOURNAL="$STATE_DIR/infyae/journal/journal.tsv"
 if [ ! -f "$JOURNAL" ]; then
     echo "FAIL: no journal at $JOURNAL" >&2
     exit 1
@@ -378,7 +378,7 @@ if grep -q "ALREADY_MOUNTED" "$NOTIFY_LOG"; then
 fi
 echo "PASS: no notification for already mounted disk"
 
-echo "Test 1b: infynitae-bus-watch passes udisks2's signals as gdbus monitor prints them"
+echo "Test 1b: infyae-bus-watch passes udisks2's signals as gdbus monitor prints them"
 mkdir -p "$TMP/bus"
 . "$REPO_DIR/tools/bus-stub.sh"
 bus_build "$TMP/bus"
@@ -411,7 +411,7 @@ echo "PASS: scan first, then each signal in order, as gdbus monitor prints it"
 # mounts
 rm -f "$CALLS_LOG" "$LOG_FILE"
 PATH="$BIN_DIR:$PATH" XDG_STATE_HOME="$STATE_DIR" XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" "$BUS_WATCH" --udisks "$WATCHER" &
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" "$BUS_WATCH" --udisks "$WATCHER" &
 W=$!
 wait_for "$LOG_FILE" "started" || { echo "FAIL: no scan at start" >&2; kill "$W"; exit 1; }
 bus_send "$(sed -n 1p "$SIGNALS")"
@@ -469,7 +469,7 @@ EOF
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
 "$FEED" "$WATCHER"
 
 if ! grep -q "mount --no-user-interaction -b /dev/sdh1" "$CALLS_LOG"; then
@@ -497,8 +497,8 @@ printf 'wrong\nsecret\n' > "$TMP/answers"
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
-INFYNITAE_AUTOMOUNT_ASK="n=\$(wc -l < $ASKS 2>/dev/null || echo 0); echo x >> $ASKS; sed -n \"\$((n + 1))p\" $TMP/answers" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_ASK="n=\$(wc -l < $ASKS 2>/dev/null || echo 0); echo x >> $ASKS; sed -n \"\$((n + 1))p\" $TMP/answers" \
 "$FEED" "$WATCHER" "$ENC"
 if ! wait_for "$CALLS_LOG" "mount --no-user-interaction -b /dev/dm-7"; then
     echo "FAIL: the unlocked drive was not mounted" >&2
@@ -522,7 +522,7 @@ rm -f "$CALLS_LOG" "$NOTIFY_LOG"
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
 "$WATCHER" eject /dev/dm-7
 for want in "unmount --no-user-interaction -b /dev/dm-7" "lock --no-user-interaction -b /dev/sdi1" "power-off --no-user-interaction -b /dev/sdi1"; do
     if ! grep -q -- "$want" "$CALLS_LOG"; then
@@ -541,7 +541,7 @@ rm -f "$CALLS_LOG" "$NOTIFY_LOG"
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
 "$WATCHER" eject /dev/dm-8
 if ! grep -q -- "lock --no-user-interaction -b /dev/dm-0" "$CALLS_LOG"; then
     echo "FAIL: eject did not lock decoded backing device /dev/dm-0" >&2
@@ -561,8 +561,8 @@ PATH="$BIN_DIR:$PATH" \
 USER=testuser \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
-INFYNITAE_AUTOMOUNT_MOUNTS="$MOCK_MOUNTS" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_MOUNTS="$MOCK_MOUNTS" \
 "$WATCHER" eject
 if grep -q -- "/dev/sde1" "$CALLS_LOG"; then
     echo "FAIL: eject unmounted another user's drive /dev/sde1" >&2
@@ -621,7 +621,7 @@ EOF
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
 "$FEED" "$WATCHER"
 if grep -q "mount --no-user-interaction -b /dev/sda2" "$CALLS_LOG" 2>/dev/null; then
     echo "FAIL: a forged entry got the system disk mounted" >&2
@@ -648,7 +648,7 @@ EOF
 PATH="$BIN_DIR:$PATH" \
 XDG_STATE_HOME="$STATE_DIR" \
 XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
 "$FEED" "$WATCHER"
 if ! wait_for "$NOTIFY_LOG" "&lt;b&gt;START&lt;/b&gt;&amp; mounted at"; then
     echo "FAIL: the label was not shown as plain text:" >&2
@@ -666,7 +666,7 @@ NAME_CALLS="$TMP/drive-name-calls"
 cat > "$BIN_DIR/drive-name" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$NAME_CALLS"
-INFYNITAE_DRIVE_NAME_ROOT="$ROOT" exec "$REPO_DIR/live/infynitae-drive-name" "\$@"
+INFYAE_DRIVE_NAME_ROOT="$ROOT" exec "$REPO_DIR/live/infyae-drive-name" "\$@"
 EOF
 chmod +x "$BIN_DIR/drive-name"
 cat > "$FSTAB" <<'EOF'
@@ -695,8 +695,8 @@ run_watcher() {
     PATH="$BIN_DIR:$PATH" \
     XDG_STATE_HOME="$STATE_DIR" \
     XDG_RUNTIME_DIR="$RUN_DIR" \
-    INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
-    INFYNITAE_AUTOMOUNT_DRIVE_NAME="${2:-$BIN_DIR/drive-name}" \
+    INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" \
+    INFYAE_AUTOMOUNT_DRIVE_NAME="${2:-$BIN_DIR/drive-name}" \
     "$FEED" "$WATCHER" "$1"
 }
 plug() {
@@ -816,7 +816,7 @@ cat > "$MOCK_MOUNTS" <<EOF
 /dev/sda3 /mnt/II btrfs rw 0 0
 EOF
 PATH="$BIN_DIR:$PATH" USER=testuser XDG_STATE_HOME="$STATE_DIR" XDG_RUNTIME_DIR="$RUN_DIR" \
-INFYNITAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" INFYNITAE_AUTOMOUNT_MOUNTS="$MOCK_MOUNTS" \
+INFYAE_AUTOMOUNT_UDISKSCTL="$MOCK_UDISKSCTL" INFYAE_AUTOMOUNT_MOUNTS="$MOCK_MOUNTS" \
 "$WATCHER" eject
 if ! grep -q -- "unmount --no-user-interaction -b /dev/sdm1" "$CALLS_LOG"; then
     echo "FAIL: the stick at /mnt/V was not ejected" >&2

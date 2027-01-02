@@ -21,9 +21,9 @@ __pycache__/
 *.log
 !docs/archive/audit/**/*.log
 *.tmp
-live/infynitae-portal
-live/infynitae-polkit
-live/lock/infynitae-lock
-live/wallpaper/infynitae-wallpaper
-live/record/infynitae-record-stream
+live/infyae-portal
+live/infyae-polkit
+live/lock/infyae-lock
+live/wallpaper/infyae-wallpaper
+live/record/infyae-record-stream
 *.o

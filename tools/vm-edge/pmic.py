@@ -26,7 +26,7 @@ check("a click on the microphone's switch mutes or unmutes it", before != after 
 if before != after and mic: click_at(mic[0] + mic[2] - 20, mic[1] + mic[3] / 2)
 chord("esc"); wait(0.6)
 # the password prompt: hidden typing, the answer printed
-open("/tmp/ask-pw.sh", "w").write('#!/bin/sh\ninfynitae-edge ask --text --secret "Password for Test" > /tmp/pw.out\n')
+open("/tmp/ask-pw.sh", "w").write('#!/bin/sh\ninfyae-edge ask --text --secret "Password for Test" > /tmp/pw.out\n')
 sh("rm -f /tmp/pw.out; chmod 755 /tmp/ask-pw.sh"); run_bg("sh /tmp/ask-pw.sh"); wait(2.0); shot("m-3-ask")
 text("hunter2"); wait(0.5); shot("m-4-typed"); chord("enter"); wait(1.0)
 got = sh("cat /tmp/pw.out 2>/dev/null")

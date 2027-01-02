@@ -18,7 +18,7 @@
 
 ## Verified Facts
 1. Wayland clients require non-decreasing monotonic timestamps on `wl_pointer` and `wl_keyboard` wire events.
-2. In early Infynitae implementations (`782a3d3`), synthesized pointer events (`Core::true_position(0)`) passed timestamp `0` during output reconfigurations and presentation switches, violating client monotonicity expectations (Finding A-5).
+2. In early Infyae implementations (`782a3d3`), synthesized pointer events (`Core::true_position(0)`) passed timestamp `0` during output reconfigurations and presentation switches, violating client monotonicity expectations (Finding A-5).
 3. Core now tracks an internal `InputClock` (`input/mod.rs`): `accepted(time_us)` keeps the maximum device time of any accepted physical event; `true_position()` stamps every synthesised pointer event with `self.input.clock.wire_ms()`, and no caller passes a time. The wire conversion `(µs / 1000) as u32` wraps modulo 2³² ms.
 4. A synthesised event therefore never precedes an event already delivered and never precedes a hardware event queued while Core synthesised it (device clocks are monotonic and delivered in order).
 5. Clock domains: the nested backend's input times are Smithay `Clock<Monotonic>` readings (absolute `CLOCK_MONOTONIC`, µs); libinput uses `CLOCK_MONOTONIC` too (not exercised before INC-13). The session clock (ms since session start) is a different base and is never used for wire times.
@@ -40,8 +40,8 @@
 ## Reproduction Instructions
 Execute the adversarial pointer clock verification tests:
 ```bash
-cargo test -p infynitae-core --lib the_input_clock_never_goes_back_and_wraps_like_the_wire
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial pointer_event_times_never_go_back
+cargo test -p infyae-core --lib the_input_clock_never_goes_back_and_wraps_like_the_wire
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial pointer_event_times_never_go_back
 ```
 
 ## Links & Citations

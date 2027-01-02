@@ -1,13 +1,13 @@
 #!/bin/sh
 # tools/test-portal-file-manager: D-Bus integration test for live/portal/file-manager.c on a
-# private dbus-run-session with a stand-in HOME, XDG_RUNTIME_DIR, and fake infynitae-files stub.
+# private dbus-run-session with a stand-in HOME, XDG_RUNTIME_DIR, and fake infyae-files stub.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-portal-fm.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-portal-fm.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
 
-cc -O1 -Wall -Werror -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+cc -O1 -Wall -Werror -o "$TMP/portal" "$P/infyae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
     "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" \
     "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
     "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
@@ -20,9 +20,9 @@ if ! command -v dbus-run-session >/dev/null 2>&1 || ! command -v gdbus >/dev/nul
     exit 0
 fi
 
-# Test 1: infynitae-files installed + default config -> owns org.freedesktop.FileManager1
+# Test 1: infyae-files installed + default config -> owns org.freedesktop.FileManager1
 # Also verifies that when portal starts without WAYLAND_DISPLAY (as before compositor start),
-# spawning infynitae-files learns WAYLAND_DISPLAY from org.freedesktop.systemd1.
+# spawning infyae-files learns WAYLAND_DISPLAY from org.freedesktop.systemd1.
 cat > "$TMP/mock_systemd.c" <<'EOF'
 #include <gio/gio.h>
 static const gchar xml[] =
@@ -59,14 +59,14 @@ HOME1="$TMP/home1"
 RUN1="$TMP/run1"
 LOG="$TMP/calls.log"
 ENV_LOG="$TMP/wd.log"
-mkdir -p "$HOME1/.local/bin" "$HOME1/.config/infynitae" "$RUN1"
+mkdir -p "$HOME1/.local/bin" "$HOME1/.config/infyae" "$RUN1"
 chmod 700 "$RUN1"
-cat > "$HOME1/.local/bin/infynitae-files" <<EOF
+cat > "$HOME1/.local/bin/infyae-files" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$LOG"
 printf '%s\n' "\${WAYLAND_DISPLAY:-}" >> "$ENV_LOG"
 EOF
-chmod +x "$HOME1/.local/bin/infynitae-files"
+chmod +x "$HOME1/.local/bin/infyae-files"
 
 HOME="$HOME1" XDG_RUNTIME_DIR="$RUN1" dbus-run-session -- sh -eu -c '
     "$3" "WAYLAND_DISPLAY=wayland-7" >/dev/null 2>&1 &
@@ -103,7 +103,7 @@ HOME="$HOME1" XDG_RUNTIME_DIR="$RUN1" dbus-run-session -- sh -eu -c '
         --method org.freedesktop.FileManager1.ShowItemProperties \
         "[\"/tmp/raw.png\"]" "" >/dev/null
 
-    # Non-local URI must return an error and not spawn infynitae-files
+    # Non-local URI must return an error and not spawn infyae-files
     if gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
         --method org.freedesktop.FileManager1.ShowItems \
         "[\"https://example.com/evil\"]" "" >/dev/null 2>&1; then
@@ -129,10 +129,10 @@ echo "ok FileManager1: ShowFolders, ShowItems, ShowItemProperties, WAYLAND_DISPL
 # Test 2: explicit FILE_MANAGER="dolphin" -> portal does NOT claim org.freedesktop.FileManager1
 HOME2="$TMP/home2"
 RUN2="$TMP/run2"
-mkdir -p "$HOME2/.local/bin" "$HOME2/.config/infynitae" "$RUN2"
+mkdir -p "$HOME2/.local/bin" "$HOME2/.config/infyae" "$RUN2"
 chmod 700 "$RUN2"
-cp "$HOME1/.local/bin/infynitae-files" "$HOME2/.local/bin/infynitae-files"
-printf 'FILE_MANAGER="dolphin"\n' > "$HOME2/.config/infynitae/config"
+cp "$HOME1/.local/bin/infyae-files" "$HOME2/.local/bin/infyae-files"
+printf 'FILE_MANAGER="dolphin"\n' > "$HOME2/.config/infyae/config"
 
 HOME="$HOME2" XDG_RUNTIME_DIR="$RUN2" dbus-run-session -- sh -eu -c '
     "$1" >/dev/null 2>&1 &
@@ -140,7 +140,7 @@ HOME="$HOME2" XDG_RUNTIME_DIR="$RUN2" dbus-run-session -- sh -eu -c '
     trap "kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true" EXIT
     # Wait until main portal bus name is up
     for _ in $(seq 1 50); do
-        if gdbus introspect --session --dest org.freedesktop.impl.portal.desktop.infynitae --object-path /org/freedesktop/portal/desktop >/dev/null 2>&1; then
+        if gdbus introspect --session --dest org.freedesktop.impl.portal.desktop.infyae --object-path /org/freedesktop/portal/desktop >/dev/null 2>&1; then
             break
         fi
         sleep 0.05

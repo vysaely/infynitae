@@ -9,17 +9,17 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-launch-actions.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-launch-actions.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 BIN="$TMP/bin"
 HOMEDIR="$TMP/home"
 RUN="$TMP/run"
 LOG="$TMP/calls"
-mkdir -p "$BIN" "$HOMEDIR/.config/infynitae" "$RUN" "$TMP/space dir"
+mkdir -p "$BIN" "$HOMEDIR/.config/infyae" "$RUN" "$TMP/space dir"
 chmod 700 "$RUN"
 # launch.sh loads env.sh (and with it config.sh's infy_on) from the checkout, as on the desktop
-printf '%s\n' "$REPO_DIR" > "$HOMEDIR/.config/infynitae/checkout"
+printf '%s\n' "$REPO_DIR" > "$HOMEDIR/.config/infyae/checkout"
 
 cat << 'EOF' > "$TMP/space dir/my-term"
 #!/bin/sh
@@ -82,7 +82,7 @@ run_action() {
     arg="${2:-}"
     shift 2 || shift 1 || true
     env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-        ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 "$@" \
+        ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 "$@" \
         sh "$REPO_DIR/live/launch.sh" "$action" "$arg" >/dev/null 2>&1 || true
 }
 
@@ -97,20 +97,20 @@ check "a terminal with its own arguments executes" "$(grep -c '^term: --single-i
 run_action files "" FILE_MANAGER="\"$TMP/space dir/my-fm\" --custom-flag"
 check "file manager with spaces and flags executes" "$(grep -c '^fm: --custom-flag' "$LOG" 2>/dev/null || true)" 1
 
-# 2b. FILE_MANAGER=auto prefers infynitae-files over fallback file managers
-cat > "$BIN/infynitae-files" <<EOF
+# 2b. FILE_MANAGER=auto prefers infyae-files over fallback file managers
+cat > "$BIN/infyae-files" <<EOF
 #!/bin/sh
-printf 'infynitae-files: %s\n' "\$*" >> "$LOG"
+printf 'infyae-files: %s\n' "\$*" >> "$LOG"
 EOF
 cat > "$BIN/thunar" <<EOF
 #!/bin/sh
 printf 'thunar: %s\n' "\$*" >> "$LOG"
 EOF
-chmod +x "$BIN/infynitae-files" "$BIN/thunar"
+chmod +x "$BIN/infyae-files" "$BIN/thunar"
 : > "$LOG"
 run_action files "" FILE_MANAGER="auto"
-check "FILE_MANAGER=auto prefers infynitae-files" "$(grep -c '^infynitae-files:' "$LOG" 2>/dev/null || true)" 1
-rm -f "$BIN/infynitae-files" "$BIN/thunar"
+check "FILE_MANAGER=auto prefers infyae-files" "$(grep -c '^infyae-files:' "$LOG" 2>/dev/null || true)" 1
+rm -f "$BIN/infyae-files" "$BIN/thunar"
 
 # 2c. Lazy resolve_terminal: yazi uses terminal when available, falls through to thunar without one,
 # explicit FILE_MANAGER=yazi and system-monitor btop resolve terminal without a subshell
@@ -126,7 +126,7 @@ printf '#!/bin/sh\nprintf "thunar: %%s\\n" "$*" >> "$CALL_LOG"\n' > "$FM_ONLY/th
 chmod +x "$FM_ONLY/yazi" "$FM_ONLY/thunar"
 : > "$LOG"
 env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 FILE_MANAGER="auto" TERMINAL="auto" \
+    ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 FILE_MANAGER="auto" TERMINAL="auto" \
     sh "$REPO_DIR/live/launch.sh" files >/dev/null 2>&1 || true
 check "FILE_MANAGER=auto with yazi and no terminal falls through to thunar" \
     "$(grep -c '^thunar:' "$LOG" 2>/dev/null || true)" 1
@@ -134,13 +134,13 @@ printf '#!/bin/sh\nprintf "kitty: %%s\\n" "$*" >> "$CALL_LOG"\n' > "$FM_ONLY/kit
 chmod +x "$FM_ONLY/kitty"
 : > "$LOG"
 env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 FILE_MANAGER="auto" TERMINAL="auto" \
+    ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 FILE_MANAGER="auto" TERMINAL="auto" \
     sh "$REPO_DIR/live/launch.sh" files >/dev/null 2>&1 || true
 check "FILE_MANAGER=auto with yazi and kitty launches kitty -e yazi" \
     "$(cat "$LOG" 2>/dev/null || true)" "kitty: -e yazi"
 : > "$LOG"
 env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 FILE_MANAGER="yazi" TERMINAL="auto" \
+    ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 FILE_MANAGER="yazi" TERMINAL="auto" \
     sh "$REPO_DIR/live/launch.sh" files >/dev/null 2>&1 || true
 check "FILE_MANAGER=yazi resolves terminal and launches kitty -e yazi" \
     "$(cat "$LOG" 2>/dev/null || true)" "kitty: -e yazi"
@@ -148,7 +148,7 @@ printf '#!/bin/sh\nexit 0\n' > "$FM_ONLY/btop"
 chmod +x "$FM_ONLY/btop"
 : > "$LOG"
 env -i HOME="$HOMEDIR" PATH="$FM_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 SYSTEM_MONITOR="auto" TERMINAL="auto" \
+    ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 SYSTEM_MONITOR="auto" TERMINAL="auto" \
     sh "$REPO_DIR/live/launch.sh" system-monitor >/dev/null 2>&1 || true
 check "system-monitor btop fallback resolves terminal and launches kitty -e btop" \
     "$(cat "$LOG" 2>/dev/null || true)" "kitty: -e btop"
@@ -173,34 +173,34 @@ check "screenshot command with spaces executes" "$(grep -c '^shot: ' "$LOG" 2>/d
 run_action game-mode "on 4321"
 check "game-mode calls RegisterGame with PID" "$(grep -c 'com.feralinteractive.GameMode.RegisterGame 4321' "$LOG" 2>/dev/null || true)" 1
 
-# 7. Finding 20: Shortcut socket messages invoke infynitae via fallback path when not in PATH
-mkdir -p "$RUN/infynitae" "$HOMEDIR/.local/bin"
-python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.bind('$RUN/infynitae/shortcuts.sock')"
-cat << 'EOF' > "$HOMEDIR/.local/bin/infynitae"
+# 7. Finding 20: Shortcut socket messages invoke infyae via fallback path when not in PATH
+mkdir -p "$RUN/infyae" "$HOMEDIR/.local/bin"
+python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.bind('$RUN/infyae/shortcuts.sock')"
+cat << 'EOF' > "$HOMEDIR/.local/bin/infyae"
 #!/bin/sh
-echo "infynitae-bin: $*" >> "$CALL_LOG"
+echo "infyae-bin: $*" >> "$CALL_LOG"
 EOF
-chmod +x "$HOMEDIR/.local/bin/infynitae"
+chmod +x "$HOMEDIR/.local/bin/infyae"
 
 : > "$LOG"
 run_action mute ""
-check "mute falls back to ~/.local/bin/infynitae when PATH lacks it" \
-    "$(grep -c 'infynitae-bin: msg shortcut mute' "$LOG" 2>/dev/null || true)" 1
+check "mute falls back to ~/.local/bin/infyae when PATH lacks it" \
+    "$(grep -c 'infyae-bin: msg shortcut mute' "$LOG" 2>/dev/null || true)" 1
 
 : > "$LOG"
 run_action deafen ""
-check "deafen falls back to ~/.local/bin/infynitae when PATH lacks it" \
-    "$(grep -c 'infynitae-bin: msg shortcut deafen' "$LOG" 2>/dev/null || true)" 1
+check "deafen falls back to ~/.local/bin/infyae when PATH lacks it" \
+    "$(grep -c 'infyae-bin: msg shortcut deafen' "$LOG" 2>/dev/null || true)" 1
 
 : > "$LOG"
 run_action toggle-idle-inhibit ""
-check "toggle-idle-inhibit falls back to ~/.local/bin/infynitae when PATH lacks it" \
-    "$(grep -c 'infynitae-bin: msg shortcut idle_inhibit' "$LOG" 2>/dev/null || true)" 1
+check "toggle-idle-inhibit falls back to ~/.local/bin/infyae when PATH lacks it" \
+    "$(grep -c 'infyae-bin: msg shortcut idle_inhibit' "$LOG" 2>/dev/null || true)" 1
 
 : > "$LOG"
 run_action toggle-privacy ""
-check "toggle-privacy falls back to ~/.local/bin/infynitae when PATH lacks it" \
-    "$(grep -c 'infynitae-bin: msg shortcut privacy' "$LOG" 2>/dev/null || true)" 1
+check "toggle-privacy falls back to ~/.local/bin/infyae when PATH lacks it" \
+    "$(grep -c 'infyae-bin: msg shortcut privacy' "$LOG" 2>/dev/null || true)" 1
 
 # 8. Finding 23: Empty BROWSER falls back to default browser
 cat << 'EOF' > "$BIN/gtk-launch"
@@ -232,7 +232,7 @@ EOF
 chmod +x "$GIO_ONLY/gio"
 : > "$LOG"
 env -i HOME="$HOMEDIR" PATH="$GIO_ONLY" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-    ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 BROWSER="xdg-open" \
+    ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 BROWSER="xdg-open" \
     sh "$REPO_DIR/live/launch.sh" browser "" >/dev/null 2>&1 || true
 check "browser queries gio mime x-scheme-handler/https when xdg-settings is absent" \
     "$(cat "$LOG" 2>/dev/null || echo missing)" "gtk-launch: chromium.desktop"
@@ -246,7 +246,7 @@ chmod 666 "$sys_dir/brightness" "$sys_dir/max_brightness"
 # launch brightness-up in subshell; check it exits cleanly and does not terminate with division by 0
 rc=0
 env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-    INFYNITAE_SETTINGS_APPLIED=1 \
+    INFYAE_SETTINGS_APPLIED=1 \
     sh -c "sh '$REPO_DIR/live/launch.sh' brightness-up" 2>"$TMP/b_err" || rc=$?
 check "brightness-up with max_brightness=0 does not divide by zero" "$(grep -c 'division by 0' "$TMP/b_err" 2>/dev/null || true)" 0
 
@@ -266,15 +266,15 @@ check "an app opened by key gets out-of-memory score $app_oom" "$(grep '^oom:' "
 run_action lock-screen "" SCREEN_LOCKER="oom-probe"
 check "  the lock screen keeps the desktop's $base_oom" "$(grep '^oom:' "$LOG")" "oom: $base_oom"
 
-# force-close-x11: infynitae-xkill gets the session's root (launch.sh's parent; the trailing ":"
+# force-close-x11: infyae-xkill gets the session's root (launch.sh's parent; the trailing ":"
 # keeps the shell from exec-ing launch.sh in its own place), and a window
 # whose process was not ended is said in a notification
-cat << 'EOF' > "$HOMEDIR/.local/bin/infynitae-xkill"
+cat << 'EOF' > "$HOMEDIR/.local/bin/infyae-xkill"
 #!/bin/sh
 echo "xkill: $*" >> "$CALL_LOG"
 exit "$XKILL_RC"
 EOF
-chmod +x "$HOMEDIR/.local/bin/infynitae-xkill"
+chmod +x "$HOMEDIR/.local/bin/infyae-xkill"
 cat << 'EOF' > "$BIN/notify-send"
 #!/bin/sh
 echo "notify: $*" >> "$CALL_LOG"
@@ -282,7 +282,7 @@ EOF
 chmod +x "$BIN/notify-send"
 force_close_x11() {
     env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-        ENABLE_EDGE=false INFYNITAE_SETTINGS_APPLIED=1 XKILL_RC="$1" \
+        ENABLE_EDGE=false INFYAE_SETTINGS_APPLIED=1 XKILL_RC="$1" \
         sh -c 'echo $$; sh "$0" force-close-x11 game "The Game"; :' "$REPO_DIR/live/launch.sh" \
         2>/dev/null || true
 }
@@ -294,7 +294,7 @@ check "  ended: nothing to say" "$(grep -c '^notify:' "$LOG" || true)" 0
 : > "$LOG"
 force_close_x11 1 >/dev/null
 check "  no process found: a notification says so" "$(grep '^notify:' "$LOG")" \
-    "notify: -a Infynitae Could not end The Game No single process was found for its window. It was asked to close."
+    "notify: -a Infyae Could not end The Game No single process was found for its window. It was asked to close."
 : > "$LOG"
 force_close_x11 3 >/dev/null
 check "  outside the session: a notification says so" \
@@ -302,83 +302,83 @@ check "  outside the session: a notification says so" \
 
 # not-responding: the edge asks "<title> is not responding" with End and Wait; End force closes
 # the window named, Wait leaves it; without an edge that can ask, a notification
-cat << 'EOF' > "$HOMEDIR/.local/bin/infynitae-edge"
+cat << 'EOF' > "$HOMEDIR/.local/bin/infyae-edge"
 #!/bin/sh
 echo "edge: $* [$(tr '\n' ' ')]" >> "$CALL_LOG"
 [ -n "$EDGE_ANSWER" ] && echo "$EDGE_ANSWER"
 exit "${EDGE_RC:-0}"
 EOF
-chmod +x "$HOMEDIR/.local/bin/infynitae-edge"
+chmod +x "$HOMEDIR/.local/bin/infyae-edge"
 not_responding() {
     env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" CALL_LOG="$LOG" \
-        ENABLE_EDGE=true INFYNITAE_SETTINGS_APPLIED=1 "$@" \
+        ENABLE_EDGE=true INFYAE_SETTINGS_APPLIED=1 "$@" \
         sh "$REPO_DIR/live/launch.sh" not-responding 1 7 "Notes" >/dev/null 2>&1 || true
 }
-echo ask > "$RUN/infynitae-edge-rs.features"
+echo ask > "$RUN/infyae-edge-rs.features"
 : > "$LOG"
 not_responding EDGE_ANSWER=End
 check "not-responding asks the edge with End and Wait" "$(grep '^edge:' "$LOG")" \
     "edge: ask Notes is not responding [End Wait ]"
-check "  End force closes the window named" "$(grep -c '^infynitae-bin: msg force-close 1 7$' "$LOG" || true)" 1
+check "  End force closes the window named" "$(grep -c '^infyae-bin: msg force-close 1 7$' "$LOG" || true)" 1
 : > "$LOG"
 not_responding EDGE_ANSWER=Wait
-check "  Wait leaves it" "$(grep -c '^infynitae-bin:' "$LOG" || true)" 0
+check "  Wait leaves it" "$(grep -c '^infyae-bin:' "$LOG" || true)" 0
 : > "$LOG"
 not_responding EDGE_RC=1
-check "  cancelled leaves it" "$(grep -c '^infynitae-bin:\|^notify:' "$LOG" || true)" 0
+check "  cancelled leaves it" "$(grep -c '^infyae-bin:\|^notify:' "$LOG" || true)" 0
 : > "$LOG"
 not_responding EDGE_RC=3
 check "  the edge gone: a notification instead" "$(grep '^notify:' "$LOG")" \
-    "notify: -a Infynitae -- Notes is not responding Super+Shift+Delete ends it."
-rm "$RUN/infynitae-edge-rs.features"
+    "notify: -a Infyae -- Notes is not responding Super+Shift+Delete ends it."
+rm "$RUN/infyae-edge-rs.features"
 : > "$LOG"
 not_responding EDGE_ANSWER=End
 check "  an edge that cannot ask is not asked" "$(grep -c '^edge:' "$LOG" || true)" 0
 check "  and a notification says it" "$(grep -c '^notify: .*Notes is not responding' "$LOG" || true)" 1
-rm "$HOMEDIR/.local/bin/infynitae-edge"
+rm "$HOMEDIR/.local/bin/infyae-edge"
 
 # remember-window: a per-window toggle kept in the config for the window's app
 remember() {
     env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" ENABLE_EDGE=false \
-        INFYNITAE_SETTINGS_APPLIED=1 sh "$REPO_DIR/live/launch.sh" remember-window "$@" >/dev/null 2>&1 || true
+        INFYAE_SETTINGS_APPLIED=1 sh "$REPO_DIR/live/launch.sh" remember-window "$@" >/dev/null 2>&1 || true
 }
-line() { grep "^$1=" "$HOMEDIR/.config/infynitae/config"; }
-cfg_before=$(cat "$HOMEDIR/.config/infynitae/config" 2>/dev/null || true)
+line() { grep "^$1=" "$HOMEDIR/.config/infyae/config"; }
+cfg_before=$(cat "$HOMEDIR/.config/infyae/config" 2>/dev/null || true)
 printf '%s\n' 'PRIVACY_APPS="bitwarden keepassxc"' '    # Hidden from captures, by app' \
-    'KEEP_ON_TOP="Picture-in-Picture, Picture in picture"' > "$HOMEDIR/.config/infynitae/config"
+    'KEEP_ON_TOP="Picture-in-Picture, Picture in picture"' > "$HOMEDIR/.config/infyae/config"
 remember PRIVACY_APPS telegramdesktop on
 check "privacy on adds the app (spaces in the old value read as separators)" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden, keepassxc, telegramdesktop'"
 remember PRIVACY_APPS TelegramDesktop on
 check "  the same app twice is kept once" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden, keepassxc, telegramdesktop'"
 remember PRIVACY_APPS keepassxc off
 check "privacy off takes it out" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden, telegramdesktop'"
-check "  the comment under the line stays" "$(sed -n 2p "$HOMEDIR/.config/infynitae/config")" '    # Hidden from captures, by app'
+check "  the comment under the line stays" "$(sed -n 2p "$HOMEDIR/.config/infyae/config")" '    # Hidden from captures, by app'
 remember KEEP_ON_TOP mpv on
 check "keep on top keeps titles with spaces whole" "$(line KEEP_ON_TOP)" "KEEP_ON_TOP='Picture-in-Picture, Picture in picture, mpv'"
 remember KEEP_ON_TOP "picture in picture" off
 check "  and takes one out by its name, any case" "$(line KEEP_ON_TOP)" "KEEP_ON_TOP='Picture-in-Picture, mpv'"
 remember DISCORD_KEY_PATCH evil on
-check "any other setting is refused" "$(grep -c DISCORD "$HOMEDIR/.config/infynitae/config" || true)" 0
-printf '%s\n' 'TERMINAL="kitty"' > "$HOMEDIR/.config/infynitae/config"
+check "any other setting is refused" "$(grep -c DISCORD "$HOMEDIR/.config/infyae/config" || true)" 0
+printf '%s\n' 'TERMINAL="kitty"' > "$HOMEDIR/.config/infyae/config"
 remember PRIVACY_APPS bitwarden on
 check "a config without the line gets it" "$(line PRIVACY_APPS)" "PRIVACY_APPS='bitwarden'"
 # the line as settings.sh set writes it (single quotes), and a key written twice: the shell reads
 # the last line, so the toggle starts from that one and no line keeps an older value
-value() { (. "$HOMEDIR/.config/infynitae/config"; eval "printf '%s' \"\${$1}\""); }
-printf '%s\n' "PRIVACY_APPS='firefox'" > "$HOMEDIR/.config/infynitae/config"
+value() { (. "$HOMEDIR/.config/infyae/config"; eval "printf '%s' \"\${$1}\""); }
+printf '%s\n' "PRIVACY_APPS='firefox'" > "$HOMEDIR/.config/infyae/config"
 remember PRIVACY_APPS obsidian on
 check "a line in single quotes keeps its apps" "$(value PRIVACY_APPS)" 'firefox, obsidian'
-check "  and stays one line" "$(grep -c '^PRIVACY_APPS=' "$HOMEDIR/.config/infynitae/config")" 1
-printf '%s\n' 'KEEP_ON_TOP="old"' 'KEEP_ON_TOP="mpv"' > "$HOMEDIR/.config/infynitae/config"
+check "  and stays one line" "$(grep -c '^PRIVACY_APPS=' "$HOMEDIR/.config/infyae/config")" 1
+printf '%s\n' 'KEEP_ON_TOP="old"' 'KEEP_ON_TOP="mpv"' > "$HOMEDIR/.config/infyae/config"
 remember KEEP_ON_TOP vlc on
 check "a key written twice: the last line is the one changed" "$(value KEEP_ON_TOP)" 'mpv, vlc'
-check "  and no line keeps the old value" "$(grep -c 'old' "$HOMEDIR/.config/infynitae/config" || true)" 0
-printf '%s' "$cfg_before" > "$HOMEDIR/.config/infynitae/config"
+check "  and no line keeps the old value" "$(grep -c 'old' "$HOMEDIR/.config/infyae/config" || true)" 0
+printf '%s' "$cfg_before" > "$HOMEDIR/.config/infyae/config"
 
 # Retired CONTROL_MENU and CLIPBOARD_PICKER (2026-11-25): an old line changes nothing. Super+A
 # runs the control menu, Super+V the MENU_PICKER (another command: BIND_ and EXEC_ lines).
-printf '#!/bin/sh\necho control-menu >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infynitae-control-menu"
-chmod +x "$HOMEDIR/.local/bin/infynitae-control-menu"
+printf '#!/bin/sh\necho control-menu >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infyae-control-menu"
+chmod +x "$HOMEDIR/.local/bin/infyae-control-menu"
 : > "$LOG"
 run_action control-menu "" CONTROL_MENU="echo old-control >> $LOG"
 check "an old CONTROL_MENU line: Super+A runs the control menu" "$(cat "$LOG")" "control-menu"
@@ -387,39 +387,39 @@ printf '#!/bin/sh\ncat > /dev/null; echo "picker: $1" >> "$CALL_LOG"\n' > "$BIN/
 chmod +x "$BIN/cliphist" "$BIN/pick"
 : > "$LOG"
 # a compositor without its own clipboard history: cliphist's, through the picker
-run_action clipboard-history "" INFYNITAE_BIN=false CLIPBOARD_PICKER="pick old" MENU_PICKER="pick menu"
+run_action clipboard-history "" INFYAE_BIN=false CLIPBOARD_PICKER="pick old" MENU_PICKER="pick menu"
 check "an old CLIPBOARD_PICKER line: Super+V uses MENU_PICKER" "$(cat "$LOG")" "picker: menu"
-rm -f "$BIN/cliphist" "$BIN/pick" "$HOMEDIR/.local/bin/infynitae-control-menu"
+rm -f "$BIN/cliphist" "$BIN/pick" "$HOMEDIR/.local/bin/infyae-control-menu"
 
 # Super+S: Enter in the screenshot editor copies without writing the file, so it is told as copied;
 # a saved one as saved
-cat << 'EOF' > "$HOMEDIR/.local/bin/infynitae-shot"
+cat << 'EOF' > "$HOMEDIR/.local/bin/infyae-shot"
 #!/bin/sh
 for f; do :; done
 [ "$SHOT_SAVES" = 1 ] && : > "$f"
 exit 0
 EOF
-chmod +x "$HOMEDIR/.local/bin/infynitae-shot"
+chmod +x "$HOMEDIR/.local/bin/infyae-shot"
 : > "$LOG"
 run_action region-screenshot "" SHOT_SAVES=0 SCREENSHOT_DIR="$TMP/shots"
-check "a copied region screenshot is told as copied" "$(cat "$LOG")" "notify: -a Infynitae Screenshot copied"
+check "a copied region screenshot is told as copied" "$(cat "$LOG")" "notify: -a Infyae Screenshot copied"
 : > "$LOG"
 run_action region-screenshot "" SHOT_SAVES=1 SCREENSHOT_DIR="$TMP/shots"
 check "a saved region screenshot is told as saved" "$(grep -c 'Screenshot saved' "$LOG")" 1
-rm -f "$HOMEDIR/.local/bin/infynitae-shot"
+rm -f "$HOMEDIR/.local/bin/infyae-shot"
 
-# region-screenshot freeze overlay: runs infynitae-wallpaper with NoNewPrivs dropped via setpriv
+# region-screenshot freeze overlay: runs infyae-wallpaper with NoNewPrivs dropped via setpriv
 RS_HOME="$TMP/rs_home"
 RS_BIN="$TMP/rs_bin"
 RS_RUN="$TMP/rs_run"
 RS_LOG="$TMP/rs_nnp"
 RS_SETPRIV="$TMP/rs_setpriv"
-mkdir -p "$RS_HOME/.config/infynitae" "$RS_HOME/.local/bin" "$RS_HOME/infynitae" "$RS_BIN" "$RS_RUN"
-ln -s "$REPO_DIR/live" "$RS_HOME/infynitae/live"
+mkdir -p "$RS_HOME/.config/infyae" "$RS_HOME/.local/bin" "$RS_HOME/infyae" "$RS_BIN" "$RS_RUN"
+ln -s "$REPO_DIR/live" "$RS_HOME/infyae/live"
 chmod 700 "$RS_RUN"
 : > "$RS_LOG"
 : > "$RS_SETPRIV"
-printf '#!/bin/sh\necho '\''{"outputs":[{"name":"eDP-1"}]}'\''\n' > "$RS_BIN/infynitae"
+printf '#!/bin/sh\necho '\''{"outputs":[{"name":"eDP-1"}]}'\''\n' > "$RS_BIN/infyae"
 printf '#!/bin/sh\nout=""; while [ $# -gt 0 ]; do out="$1"; shift; done; : > "$out"\n' > "$RS_BIN/grim"
 cat > "$RS_BIN/slurp" <<EOF
 #!/bin/sh
@@ -435,7 +435,7 @@ cat > "$RS_BIN/setpriv" <<EOF
 echo "\$*" >> "$RS_SETPRIV"
 exec /usr/bin/setpriv "\$@"
 EOF
-cat > "$RS_HOME/.local/bin/infynitae-wallpaper" <<EOF
+cat > "$RS_HOME/.local/bin/infyae-wallpaper" <<EOF
 #!/bin/sh
 awk '/^NoNewPrivs:/ { print \$2 }' /proc/self/status > "$RS_LOG"
 exec sleep 5
@@ -445,24 +445,24 @@ cat > "$RS_BIN/systemctl" <<EOF
 printf '%s\n' "\$*" >> "$TMP/rs_systemctl.calls"
 exit 1
 EOF
-chmod +x "$RS_BIN/infynitae" "$RS_BIN/grim" "$RS_BIN/slurp" "$RS_BIN/setpriv" "$RS_BIN/systemctl" "$RS_HOME/.local/bin/infynitae-wallpaper"
+chmod +x "$RS_BIN/infyae" "$RS_BIN/grim" "$RS_BIN/slurp" "$RS_BIN/setpriv" "$RS_BIN/systemctl" "$RS_HOME/.local/bin/infyae-wallpaper"
 if [ "$(env -i PATH="$RS_BIN:/usr/bin:/bin" sh -c 'command -v systemctl')" != "$RS_BIN/systemctl" ]; then
     echo "FAIL: systemctl must resolve to temp stub in RS_BIN"
     exit 1
 fi
 env -i HOME="$RS_HOME" PATH="$RS_BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RS_RUN" \
-    FREEZE_SCREENSHOT=true INFYNITAE_SETTINGS_APPLIED=1 \
+    FREEZE_SCREENSHOT=true INFYAE_SETTINGS_APPLIED=1 \
     sh "$REPO_DIR/live/launch.sh" region-screenshot >/dev/null 2>&1 || true
 check "region-screenshot freeze overlay drops NoNewPrivs" "$(cat "$RS_LOG")" 1
 check "  via setpriv --no-new-privs --inh-caps=-all" \
-    "$(grep -c -- '--no-new-privs --inh-caps=-all .*infynitae-wallpaper --overlay' "$RS_SETPRIV" || true)" 1
+    "$(grep -c -- '--no-new-privs --inh-caps=-all .*infyae-wallpaper --overlay' "$RS_SETPRIV" || true)" 1
 check "  launch.sh/env.sh systemctl call stayed in temp stub" \
     "$(grep -q -- '--user import-environment' "$TMP/rs_systemctl.calls" 2>/dev/null && echo yes || echo no)" yes
 
 # Super+V (2026-11-25): the picker lists the compositor's clipboard history and the picked line's
 # entry is the clipboard again (`msg clipboard use`), a pinned one too; with a compositor from
 # before it, cliphist's history as before
-cat << 'EOF' > "$BIN/clip-infynitae"
+cat << 'EOF' > "$BIN/clip-infyae"
 #!/bin/sh
 case "$*" in
     "msg clipboard") [ -n "${OWN_CLIPBOARD:-}" ] && printf 'pinned:7\tkept note\n5\tgit push\n' ;;
@@ -481,36 +481,36 @@ cat << 'EOF' > "$BIN/wl-copy"
 #!/bin/sh
 echo "wl-copy: $(cat)" >> "$CALL_LOG"
 EOF
-chmod +x "$BIN/clip-infynitae" "$BIN/pick-line" "$BIN/cliphist" "$BIN/wl-copy"
+chmod +x "$BIN/clip-infyae" "$BIN/pick-line" "$BIN/cliphist" "$BIN/wl-copy"
 pick() {
     : > "$LOG"
-    run_action clipboard-history "" INFYNITAE_BIN="$BIN/clip-infynitae" MENU_PICKER=pick-line "$@"
+    run_action clipboard-history "" INFYAE_BIN="$BIN/clip-infyae" MENU_PICKER=pick-line "$@"
     cat "$LOG"
 }
 check "Super+V uses the picked entry of the compositor's history" "$(pick OWN_CLIPBOARD=1 PICK_LINE=2)" "clip: msg clipboard use 5"
 check "  a pinned one too" "$(pick OWN_CLIPBOARD=1 PICK_LINE=1)" "clip: msg clipboard use 7"
 check "  an older compositor: cliphist's entry, through wl-copy" "$(pick PICK_LINE=1)" "$(printf 'wl-copy: 3\told entry')"
-rm "$BIN/clip-infynitae" "$BIN/pick-line" "$BIN/cliphist" "$BIN/wl-copy"
+rm "$BIN/clip-infyae" "$BIN/pick-line" "$BIN/cliphist" "$BIN/wl-copy"
 
-# Super+Shift+Escape: Infynitae's task manager when installed, else the list as before
+# Super+Shift+Escape: Infyae's task manager when installed, else the list as before
 mkdir -p "$HOMEDIR/.local/bin"
-printf '#!/bin/sh\necho tasks >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infynitae-tasks"
+printf '#!/bin/sh\necho tasks >> "$CALL_LOG"\n' > "$HOMEDIR/.local/bin/infyae-tasks"
 printf '#!/bin/sh\necho missioncenter >> "$CALL_LOG"\n' > "$BIN/missioncenter"
-chmod +x "$HOMEDIR/.local/bin/infynitae-tasks" "$BIN/missioncenter"
+chmod +x "$HOMEDIR/.local/bin/infyae-tasks" "$BIN/missioncenter"
 monitor() {
     : > "$LOG"
     run_action system-monitor "" "$@"
     cat "$LOG"
 }
 check "system monitor: auto is the task manager when installed" "$(monitor SYSTEM_MONITOR=auto)" "tasks"
-check "  and so is infynitae" "$(monitor SYSTEM_MONITOR=infynitae)" "tasks"
-rm "$HOMEDIR/.local/bin/infynitae-tasks"
-check "  not installed: the first other one found" "$(monitor SYSTEM_MONITOR=infynitae)" "missioncenter"
+check "  and so is infyae" "$(monitor SYSTEM_MONITOR=infyae)" "tasks"
+rm "$HOMEDIR/.local/bin/infyae-tasks"
+check "  not installed: the first other one found" "$(monitor SYSTEM_MONITOR=infyae)" "missioncenter"
 rm "$BIN/missioncenter"
 
-# Recorder shortcuts: when ~/.local/bin/infynitae-recorder is absent, do not run the checkout script;
-# notify plainly instead. Also FILE_MANAGER pointing to a removed binary falls back to infynitae-files.
-rm -f "$HOMEDIR/.local/bin/infynitae-recorder"
+# Recorder shortcuts: when ~/.local/bin/infyae-recorder is absent, do not run the checkout script;
+# notify plainly instead. Also FILE_MANAGER pointing to a removed binary falls back to infyae-files.
+rm -f "$HOMEDIR/.local/bin/infyae-recorder"
 : > "$LOG"
 cat << 'EOF' > "$BIN/notify-send"
 #!/bin/sh
@@ -521,17 +521,17 @@ run_action save-replay "" || true
 check "save-replay without installed recorder notifies instead of running checkout" \
     "$(grep -c 'Screen recording is not installed' "$LOG" || true)" "1"
 : > "$LOG"
-printf '#!/bin/sh\necho infynitae-files >> "$CALL_LOG"\n' > "$BIN/infynitae-files"
-chmod +x "$BIN/infynitae-files"
+printf '#!/bin/sh\necho infyae-files >> "$CALL_LOG"\n' > "$BIN/infyae-files"
+chmod +x "$BIN/infyae-files"
 run_action file-manager "" FILE_MANAGER=removed-fm-xyz
-check "file-manager falls back to infynitae-files when configured manager is missing" \
-    "$(cat "$LOG")" "infynitae-files"
+check "file-manager falls back to infyae-files when configured manager is missing" \
+    "$(cat "$LOG")" "infyae-files"
 : > "$LOG"
 printf '#!/bin/sh\necho "my-own-fm $FM_MODE" >> "$CALL_LOG"\n' > "$BIN/my-own-fm"
 chmod +x "$BIN/my-own-fm"
 run_action file-manager "" FILE_MANAGER="FM_MODE=wide my-own-fm"
 check "FILE_MANAGER with a VAR=value in front runs that file manager" "$(cat "$LOG")" "my-own-fm wide"
-rm -f "$BIN/infynitae-files" "$BIN/notify-send" "$BIN/my-own-fm"
+rm -f "$BIN/infyae-files" "$BIN/notify-send" "$BIN/my-own-fm"
 
 # live/xdg-open must not block callers capturing stdout/stderr when gio spawns a long-lived GUI app
 XO_BIN="$TMP/xo-bin"

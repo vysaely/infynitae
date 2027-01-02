@@ -14,10 +14,8 @@ impl TempDir {
     fn new(tag: &str) -> Self {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let p = std::env::temp_dir().join(format!(
-            "infynitae-edge-apps-{tag}-{}-{n}",
-            std::process::id()
-        ));
+        let p =
+            std::env::temp_dir().join(format!("infyae-edge-apps-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         Self(p)
@@ -502,7 +500,7 @@ fn spawn_test_edge(tag: &str, config: &str, boxes_file: Option<&Path>) -> Option
     let dbus_dir = tmp.path().join("dbus");
     let rt_dir = tmp.path().join("runtime");
     let home_dir = tmp.path().join("home");
-    let cfg_dir = home_dir.join(".config/infynitae");
+    let cfg_dir = home_dir.join(".config/infyae");
     std::fs::create_dir_all(&dbus_dir).unwrap();
     std::fs::create_dir_all(&rt_dir).unwrap();
     std::fs::create_dir_all(&cfg_dir).unwrap();
@@ -535,7 +533,7 @@ fn spawn_test_edge(tag: &str, config: &str, boxes_file: Option<&Path>) -> Option
     let dbus_guard = ChildGuard::new(dbus);
 
     let wayland = WaylandServer::start(&rt_dir.join("wayland-test"));
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_infynitae-edge-apps"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_infyae-edge-apps"));
     cmd.env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("HOME", &home_dir)
@@ -546,7 +544,7 @@ fn spawn_test_edge(tag: &str, config: &str, boxes_file: Option<&Path>) -> Option
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     if let Some(p) = boxes_file {
-        cmd.env("INFYNITAE_EDGE_BOXES", p);
+        cmd.env("INFYAE_EDGE_BOXES", p);
     }
     let mut edge = ChildGuard::new(cmd.spawn().unwrap());
 
@@ -559,7 +557,7 @@ fn spawn_test_edge(tag: &str, config: &str, boxes_file: Option<&Path>) -> Option
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = edge.try_wait().unwrap() {
-            panic!("infynitae-edge-apps exited early with {status}");
+            panic!("infyae-edge-apps exited early with {status}");
         }
         let ready = wayland.commits.load(Ordering::Acquire) > 0
             && zbus::block_on(dbus_proxy.name_has_owner(notify_name.clone())).unwrap_or(false)

@@ -1,15 +1,15 @@
 # tools/bus-stub.sh, sourced by tools/test-sleep-lock and tools/test-automount: live/bus-watch on a
 # private bus, with tools/bus-stub as logind and UDisks2. DBUS_SYSTEM_BUS_ADDRESS is exported, so
 # nothing a test runs reaches the machine's own system bus.
-#   bus_build DIR    builds infynitae-bus-watch and bus-stub into DIR ($BUS_WATCH is the first)
+#   bus_build DIR    builds infyae-bus-watch and bus-stub into DIR ($BUS_WATCH is the first)
 #   bus_start        starts the bus and the stub; bus_stop ends them, bus_restart does both
 #   bus_send LINE    the stub sends a signal: "PrepareForSleep true|false" or a UDisks2 line
 #   inhibitors       how many logind inhibitors are open
 bus_build() {
     BUS_DIR="$1"
-    BUS_WATCH="$BUS_DIR/infynitae-bus-watch"
+    BUS_WATCH="$BUS_DIR/infyae-bus-watch"
     mods="gio-2.0 gio-unix-2.0"
-    cc -O1 -Wall -o "$BUS_WATCH" "$REPO_DIR/live/bus-watch/infynitae-bus-watch.c" \
+    cc -O1 -Wall -o "$BUS_WATCH" "$REPO_DIR/live/bus-watch/infyae-bus-watch.c" \
         $(pkg-config --cflags --libs $mods) || return 1
     cc -O1 -Wall -o "$BUS_DIR/bus-stub" "$REPO_DIR/tools/bus-stub.c" $(pkg-config --cflags --libs $mods) || return 1
     cat > "$BUS_DIR/bus.conf" <<CONF

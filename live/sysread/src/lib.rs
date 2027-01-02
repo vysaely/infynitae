@@ -453,7 +453,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "infynitae_sysread_{tag}_{}_{:?}",
+            "infyae_sysread_{tag}_{}_{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

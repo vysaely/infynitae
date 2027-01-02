@@ -1,17 +1,17 @@
 #!/bin/sh
-# tools/test-disk-fix: tests live/infynitae-disk-fix against a fake root (INFYNITAE_DISK_FIX_ROOT),
+# tools/test-disk-fix: tests live/infyae-disk-fix against a fake root (INFYAE_DISK_FIX_ROOT),
 # never root, never /etc or real /.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-HELPER="$REPO_DIR/live/infynitae-disk-fix"
+HELPER="$REPO_DIR/live/infyae-disk-fix"
 [ -x "$HELPER" ] || { echo "FAIL: $HELPER not found or not executable" >&2; exit 1; }
 if [ "$(id -u)" = 0 ]; then
     echo "FAIL: run this test as a user, not root" >&2
     exit 1
 fi
 
-TMP=$(mktemp -d "/tmp/infynitae-test-disk-fix.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-disk-fix.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 ROOT="$TMP/root"
 mkdir -p "$ROOT/bin" "$ROOT/run/lock"
@@ -66,21 +66,21 @@ check() {
 
 run_fix() {
     : > "$CALLS"
-    CALLS="$CALLS" STATE="$STATE" INFYNITAE_DISK_FIX_ROOT="$ROOT" "$@" "$HELPER"
+    CALLS="$CALLS" STATE="$STATE" INFYAE_DISK_FIX_ROOT="$ROOT" "$@" "$HELPER"
 }
 
-# 1. Refuses any arguments, refuses without INFYNITAE_DISK_FIX_ROOT, refuses /
+# 1. Refuses any arguments, refuses without INFYAE_DISK_FIX_ROOT, refuses /
 out=$("$HELPER" 2>&1 || true)
 case "$out" in *"as root"*) check "refuses unprivileged without test root" ok ok ;; *) check "refuses unprivileged without test root" "$out" "*as root*" ;; esac
 
-out=$(INFYNITAE_DISK_FIX_ROOT=/ "$HELPER" 2>&1 || true)
+out=$(INFYAE_DISK_FIX_ROOT=/ "$HELPER" 2>&1 || true)
 case "$out" in *"cannot be /"*) check "refuses / as test root" ok ok ;; *) check "refuses / as test root" "$out" "*cannot be /*" ;; esac
 
-out=$(INFYNITAE_DISK_FIX_ROOT="$ROOT" "$HELPER" extra 2>&1 || true)
+out=$(INFYAE_DISK_FIX_ROOT="$ROOT" "$HELPER" extra 2>&1 || true)
 case "$out" in *"no arguments"*) check "refuses arguments" ok ok ;; *) check "refuses arguments" "$out" "*no arguments*" ;; esac
 
 # 2. Refuses non-btrfs root
-out=$(FAKE_FSTYPE=ext4 INFYNITAE_DISK_FIX_ROOT="$ROOT" "$HELPER" 2>&1 || true)
+out=$(FAKE_FSTYPE=ext4 INFYAE_DISK_FIX_ROOT="$ROOT" "$HELPER" 2>&1 || true)
 case "$out" in *"not btrfs"*) check "refuses non-btrfs root" ok ok ;; *) check "refuses non-btrfs root" "$out" "*not btrfs*" ;; esac
 
 # 3. Full recovery: has 4 GiB slack, balance brings unallocated to 25 GiB -> releases, balances, shrinks back
@@ -166,10 +166,10 @@ fi
 has_4g=$(grep -c ':-4G' "$CALLS" || true)
 check "balance failure does not shrink" "$has_4g" "0"
 
-# 7. Polkit rule matches /usr/local/lib/infynitae-disk-fix for local active only
-has_local=$(grep -c 'subject.local' "$REPO_DIR/live/50-infynitae-disk-fix.rules" || true)
-has_prog=$(grep -c '/usr/local/lib/infynitae-disk-fix' "$REPO_DIR/live/50-infynitae-disk-fix.rules" || true)
+# 7. Polkit rule matches /usr/local/lib/infyae-disk-fix for local active only
+has_local=$(grep -c 'subject.local' "$REPO_DIR/live/50-infyae-disk-fix.rules" || true)
+has_prog=$(grep -c '/usr/local/lib/infyae-disk-fix' "$REPO_DIR/live/50-infyae-disk-fix.rules" || true)
 check "polkit rule checks subject.local" "$has_local" "1"
-check "polkit rule matches /usr/local/lib/infynitae-disk-fix" "$has_prog" "1"
+check "polkit rule matches /usr/local/lib/infyae-disk-fix" "$has_prog" "1"
 
 exit $fail

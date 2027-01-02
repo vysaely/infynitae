@@ -1,14 +1,14 @@
-# Infynitae health and event log (`infynitae-health`)
+# Infyae health and event log (`infyae-health`)
 
-`infynitae-health` collects a PC health snapshot, condenses recent system and Infynitae events into one timeline, and records a 60-second JSON Lines history. The JSON shapes below are a stable interface for the edge UI (`monitor/health` and Settings > This PC) and external tools.
+`infyae-health` collects a PC health snapshot, condenses recent system and Infyae events into one timeline, and records a 60-second JSON Lines history. The JSON shapes below are a stable interface for the edge UI (`monitor/health` and Settings > This PC) and external tools.
 
 ## Commands
 
 | Command | Output |
 |---|---|
-| `infynitae-health now [--json]` | One health snapshot (`ok`, `watch`, or `problem` per check, sorted worst first). |
-| `infynitae-health log [--since 1h] [--json]` | Condensed recent events, newest first, one line each with local time. `--since` accepts `Ns`, `Nm`, `Nh`, `Nd`, `YYYY-MM-DD`, or an ISO 8601 timestamp. Default is `1h`. |
-| `infynitae-health sample [--no-notify] [--json]` | Collects a snapshot, appends one compact line to the daily JSONL file, rotates files older than 7 days, and notifies once for any item that just entered `problem`. |
+| `infyae-health now [--json]` | One health snapshot (`ok`, `watch`, or `problem` per check, sorted worst first). |
+| `infyae-health log [--since 1h] [--json]` | Condensed recent events, newest first, one line each with local time. `--since` accepts `Ns`, `Nm`, `Nh`, `Nd`, `YYYY-MM-DD`, or an ISO 8601 timestamp. Default is `1h`. |
+| `infyae-health sample [--no-notify] [--json]` | Collects a snapshot, appends one compact line to the daily JSONL file, rotates files older than 7 days, and notifies once for any item that just entered `problem`. |
 
 ## States and thresholds
 
@@ -26,7 +26,7 @@ Every check has one of three lowercase states: `ok`, `watch`, or `problem`. The 
 | GPU (`gpu`) | Edge >= 80°C or hotspot >= 95°C | Edge >= 90°C or hotspot >= 105°C | `null` |
 | Systemd units (`systemd:system`, `systemd:user`) | — | Any failed unit (> 0) | `null` |
 | Compositor (`compositor`) | >= 5 stalls (>= 16 ms) or (>= 100 missed frames and >= 1% missed) in 1 hour | >= 20 stalls, (>= 500 missed frames and >= 5% missed), any GPU reset, or `shell.sock` unresponsive | `settings:advanced` |
-| Updates (`updates`) | Infynitae behind `origin/main` (> 0 commits) or >= 25 pacman packages waiting | — | `updates` |
+| Updates (`updates`) | Infyae behind `origin/main` (> 0 commits) or >= 25 pacman packages waiting | — | `updates` |
 
 When a btrfs volume still has enough unallocated raw space on disk to allocate new metadata chunks (`can_allocate_chunk: true`), a high usage percentage inside the currently allocated chunk stays `ok`.
 
@@ -34,7 +34,7 @@ When a btrfs volume still has enough unallocated raw space on disk to allocate n
 
 Additive fields may appear inside version 1. Breaking renames or unit changes increment `schema_version`. Optional fields are omitted when unavailable (`null` / absent).
 
-### `infynitae-health now --json`
+### `infyae-health now --json`
 
 Top-level object:
 
@@ -52,7 +52,7 @@ Top-level object:
 | `gpu` | object or omitted | First DRM GPU card with busy %, VRAM, temperatures, and power vs cap. |
 | `systemd` | object | Failed unit names for system and user managers. |
 | `compositor` | object | Missed frames, stalls (>= 16 ms), slow turns, GPU resets, and `shell.sock` status. |
-| `updates` | object | Infynitae commits behind `origin/main` and pacman update count. |
+| `updates` | object | Infyae commits behind `origin/main` and pacman update count. |
 
 #### `items[]`
 
@@ -138,9 +138,9 @@ Top-level object:
 - `gpu`: `card`, `name`, `busy_pct` (0–100), `vram_used_bytes`, `vram_total_bytes`, `temp_c` (°C edge), `junction_temp_c` (°C hotspot), `mem_temp_c` (°C memory), `power_watts` (W), `power_cap_watts` (W), `power_pct` (0–100+), `state`, `reason`.
 - `systemd`: `system_available`, `system_failed` (array of unit names), `user_available`, `user_failed` (array of unit names), `state`, `reason`.
 - `compositor`: `window` (`"1h"` or `"session"`), `latency_stats_enabled`, `missed_frames_1h`, `total_frames_1h`, `missed_pct_1h`, `stalls_1h` (turns >= 16 ms), `slow_turns_1h`, `worst_stall_ms` (ms), `gpu_resets_1h`, `shell_responsive` (boolean from `shell.sock` snapshot ping), `counters` (cumulative counters for delta tracking across restarts), `state`, `reason`.
-- `updates`: `infynitae_behind` (commits behind `origin/main`), `pacman_updates` (package count from `update-status` cache or `checkupdates`), `checkupdates_present`, `checked_at_unix`, `state`, `reason`.
+- `updates`: `infyae_behind` (commits behind `origin/main`), `pacman_updates` (package count from `update-status` cache or `checkupdates`), `checkupdates_present`, `checked_at_unix`, `state`, `reason`.
 
-### `infynitae-health log --since 1h --json`
+### `infyae-health log --since 1h --json`
 
 Top-level object:
 
@@ -162,12 +162,12 @@ Each `events[]` item:
 | `local_time` | string | Short local wall time (`HH:MM` when same local date, otherwise `YYYY-MM-DD HH:MM`). |
 | `kind` | string | One of `"crash"`, `"oom"`, `"unit_failed"`, `"disk_guard"`, `"gpu_reset"`, `"usb_drive"`, `"suspend"`, `"update"`. |
 | `severity` | string | `"problem"`, `"watch"`, or `"info"`. |
-| `source` | string | Origin such as `"coredumpctl"`, `"infynitae"`, `"kernel"`, `"systemd"`, `"disk-guard"`, `"automount"`, `"sleep-lock"`, `"pacman"`, `"infynitae-update"`, `"health"`. |
+| `source` | string | Origin such as `"coredumpctl"`, `"infyae"`, `"kernel"`, `"systemd"`, `"disk-guard"`, `"automount"`, `"sleep-lock"`, `"pacman"`, `"infyae-update"`, `"health"`. |
 | `summary` | string | One plain line describing the event. |
 
-### 60 s JSONL history (`~/.local/state/infynitae/health/YYYY-MM-DD.jsonl`)
+### 60 s JSONL history (`~/.local/state/infyae/health/YYYY-MM-DD.jsonl`)
 
-The user timer (`infynitae-health.timer`) runs `infynitae-health sample` every 60 seconds (`Nice=19`, `IOSchedulingClass=idle`). Each line is a compact JSON object (`0600` file mode) with:
+The user timer (`infyae-health.timer`) runs `infyae-health sample` every 60 seconds (`Nice=19`, `IOSchedulingClass=idle`). Each line is a compact JSON object (`0600` file mode) with:
 
 - `schema_version`, `timestamp_unix`, `time`, `state`
 - `alerts`: array of non-`ok` items (`{ id, label, state, summary, reason }`, omitted when empty)
@@ -178,17 +178,17 @@ The user timer (`infynitae-health.timer`) runs `infynitae-health sample` every 6
 - `gpu_busy_pct`, `gpu_temp_c`, `gpu_junction_temp_c`, `gpu_power_watts`, `gpu_power_cap_watts`
 - `failed_system_units`, `failed_user_units` (omitted when empty)
 - `missed_frames_1h`, `stalls_1h`, `gpu_resets_1h`, `compositor_counters`
-- `infynitae_behind`, `pacman_updates`
+- `infyae_behind`, `pacman_updates`
 
 Daily files older than 7 UTC days are deleted on each sample write.
 
 ## Notifications
 
-`infynitae-health sample` stores currently notified problem item IDs in `~/.local/state/infynitae/health/notified.json`. It sends one critical desktop notification (`notify-send -u critical -a infynitae-health`) when an item enters `problem`. It does not notify for `watch`, does not repeat while the item stays `problem`, and clears the ID once the item returns to `watch` or `ok`.
+`infyae-health sample` stores currently notified problem item IDs in `~/.local/state/infyae/health/notified.json`. It sends one critical desktop notification (`notify-send -u critical -a infyae-health`) when an item enters `problem`. It does not notify for `watch`, does not repeat while the item stays `problem`, and clears the ID once the item returns to `watch` or `ok`.
 
 ## Measured cost per sample
 
-Measured on this host (8 mounted drives, 2 NVMe controllers, AMD RX 9070 XT, 20 consecutive steady-state runs of `infynitae-health sample --no-notify` with release binary `975 KB`, `resource.getrusage(RUSAGE_CHILDREN)`):
+Measured on this host (8 mounted drives, 2 NVMe controllers, AMD RX 9070 XT, 20 consecutive steady-state runs of `infyae-health sample --no-notify` with release binary `975 KB`, `resource.getrusage(RUSAGE_CHILDREN)`):
 
 - CPU time per sample: **5.29 ms** (2.07 ms user + 3.23 ms sys), **0.0088%** of one CPU core over a 60 s interval
 - Wall time per sample: **11.15 ms**

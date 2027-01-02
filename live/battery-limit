@@ -2,14 +2,14 @@
 # The battery stops charging at a level (BATTERY_LIMIT): kept below full, a battery that is
 # mostly plugged in wears much more slowly. For batteries whose firmware supports it (ThinkPads
 # and many others: charge_control_end_threshold), writable by the user once the installer's
-# udev rule (99-infynitae-battery.rules) is in place.
+# udev rule (99-infyae-battery.rules) is in place.
 #   battery-limit 80     stop charging at 80% (start again below 75%)
 #   battery-limit off    charge to full
 #   battery-limit        print the limit now ("off" at 100%); exit 1 without support
 set -u
 
 threshold_files() {
-    for b in "${INFYNITAE_POWER_SUPPLY:-/sys/class/power_supply}"/BAT*; do
+    for b in "${INFYAE_POWER_SUPPLY:-/sys/class/power_supply}"/BAT*; do
         [ -e "$b/charge_control_end_threshold" ] && printf '%s\n' "$b"
     done
 }
@@ -44,5 +44,5 @@ for b in $batteries; do
         { echo $((end - 5)) > "$start"; } 2>/dev/null
     fi
 done
-[ $status -eq 0 ] || echo "battery-limit: not allowed (the udev rule is installed by infynitae-update)" >&2
+[ $status -eq 0 ] || echo "battery-limit: not allowed (the udev rule is installed by infyae-update)" >&2
 exit $status

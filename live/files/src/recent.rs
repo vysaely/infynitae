@@ -123,7 +123,7 @@ pub fn record_recent_files(
 
     let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let app = if app_name.is_empty() {
-        "infynitae-files"
+        "infyae-files"
     } else {
         app_name
     };
@@ -359,10 +359,8 @@ mod tests {
 
     #[test]
     fn parses_xbel_newest_first_and_atomic_write_roundtrips() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-files-recent-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-files-recent-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let f1 = dir.join("old note.txt");

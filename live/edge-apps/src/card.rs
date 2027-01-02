@@ -135,7 +135,7 @@ pub trait Card {
     fn tick(&mut self, _dt_ms: f64) -> bool {
         false
     }
-    /// For a still picture (`--render` with INFYNITAE_EDGE_RENDER_SUB): its list shown fully open.
+    /// For a still picture (`--render` with INFYAE_EDGE_RENDER_SUB): its list shown fully open.
     fn show_list(&mut self) {}
     /// Called when the panel containing this card closes.
     fn panel_closed(&mut self) {}
@@ -241,7 +241,7 @@ pub struct Hits {
     /// hits clickable with pointer/touch but skipped by keyboard arrow/Tab cycling (e.g. inline
     /// Close `×`, Pin, Clear, or duplicate switch hits)
     pub pointer_only: Vec<u32>,
-    /// optional `(hit_id, text)` annotations for `INFYNITAE_EDGE_BOXES` (`Some(id)` labels a
+    /// optional `(hit_id, text)` annotations for `INFYAE_EDGE_BOXES` (`Some(id)` labels a
     /// hit; `None` is unclickable status text drawn by the card)
     pub texts: Vec<(Option<u32>, String)>,
     /// where a private notification (`Note::private`) was drawn, in the device pixels of the
@@ -287,7 +287,7 @@ impl Hits {
         }
     }
 
-    /// Records `text` for hit `id` in `INFYNITAE_EDGE_BOXES`.
+    /// Records `text` for hit `id` in `INFYAE_EDGE_BOXES`.
     pub fn label(&mut self, id: u32, text: impl Into<String>) {
         self.texts.push((Some(id), text.into()));
     }
@@ -490,7 +490,7 @@ pub enum Action {
     ShowCards(Vec<String>),
     /// remove this card from the panel line and save
     RemoveCard,
-    /// a JSON request line sent to `$XDG_RUNTIME_DIR/infynitae/shell.sock`
+    /// a JSON request line sent to `$XDG_RUNTIME_DIR/infyae/shell.sock`
     ShellCommand(String),
     /// files by name with plocate, the search before cancelled ("": only cancel); the answer comes
     /// to the card's "located" source key (`crate::locate`)
@@ -502,12 +502,12 @@ pub enum Action {
     },
 }
 
-/// The fixture's values (`INFYNITAE_EDGE_RENDER_DATA`: `key=value` lines, `\n` and `\t` escaped),
+/// The fixture's values (`INFYAE_EDGE_RENDER_DATA`: `key=value` lines, `\n` and `\t` escaped),
 /// read once.
 fn render_data() -> Option<&'static HashMap<String, String>> {
     static DATA: std::sync::OnceLock<Option<HashMap<String, String>>> = std::sync::OnceLock::new();
     DATA.get_or_init(|| {
-        let path = std::env::var_os("INFYNITAE_EDGE_RENDER_DATA")?;
+        let path = std::env::var_os("INFYAE_EDGE_RENDER_DATA")?;
         let text = std::fs::read_to_string(path).ok()?;
         Some(parse_render_data(&text))
     })
@@ -541,7 +541,7 @@ pub fn parse_render_data(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// Whether a render fixture (`INFYNITAE_EDGE_RENDER_DATA`) is active.
+/// Whether a render fixture (`INFYAE_EDGE_RENDER_DATA`) is active.
 pub fn has_render_data() -> bool {
     render_data().is_some()
 }

@@ -2,10 +2,10 @@
 # The keyring against real clients (secret-tool and libsecret through Python) on a private session bus, so the
 # desktop's own keyring is never touched. A script stands in for the password card: it gives the answers queued in
 # $T/answers one per prompt and logs each title; with none left it fails, as a dismissed card does.
-#   tests/bus.sh [path to infynitae-keyring]   (default: target/release, or $CARGO_TARGET_DIR/release)
+#   tests/bus.sh [path to infyae-keyring]   (default: target/release, or $CARGO_TARGET_DIR/release)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${1:-${CARGO_TARGET_DIR:-$here/../target}/release/infynitae-keyring}
+bin=${1:-${CARGO_TARGET_DIR:-$here/../target}/release/infyae-keyring}
 [ -x "$bin" ] || { echo "no binary at $bin (cargo build --release)"; exit 2; }
 if [ -z "${IKR_INNER:-}" ]; then
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -14,10 +14,10 @@ if [ -z "${IKR_INNER:-}" ]; then
   export T IKR_INNER=1 BIN=$bin XDG_RUNTIME_DIR=$T/run
   exec timeout 300 dbus-run-session -- bash "$0" "$bin"
 fi
-export INFYNITAE_KEYRING_DIR=$T/data INFYNITAE_KEYRING_ASK=$T/ask
+export INFYAE_KEYRING_DIR=$T/data INFYAE_KEYRING_ASK=$T/ask
 cat > "$T/ask" <<'ASK'
 #!/usr/bin/env bash
-# called as infynitae-edge ask [--secret] --title-stdin: the title is the first line of standard input (never an
+# called as infyae-edge ask [--secret] --title-stdin: the title is the first line of standard input (never an
 # argument), the choices the lines after it.
 # a choice card (no --secret): the title to asked-access, the choices to last-choices, the answer from $T/choices;
 # none queued: dismissed
@@ -73,17 +73,17 @@ check "the second title says wrong" "$(grep -c '^Wrong password' "$T/asked")" 1
 "$BIN" lock >/dev/null
 answers
 check "a dismissed prompt gives nothing" "$(secret-tool lookup service mael user me || true)" ""
-check "the control folder is the owner's only" "$(stat -c %a "$T/run/infynitae-keyring")" 700
-check "the control socket is the owner's only" "$(stat -c %a "$T/run/infynitae-keyring/control")" 600
+check "the control folder is the owner's only" "$(stat -c %a "$T/run/infyae-keyring")" 700
+check "the control socket is the owner's only" "$(stat -c %a "$T/run/infyae-keyring/control")" 600
 "$BIN" lock >/dev/null
 answers
 printf '%s\0' "wrong one" | "$BIN" pam-unlock 2>/dev/null
 check "a wrong password through pam-unlock leaves it locked" "$(secret-tool lookup service mael user me || true)" ""
 printf '%s\0' "$pw" | "$BIN" pam-unlock
 check "the lock screen's password unlocks with no prompt" "$(secret-tool lookup service mael user me)" s3cret-marker
-# what infynitae-lock writes when the screen locks (live/lock/infynitae-lock.c, keyring_lock)
+# what infyae-lock writes when the screen locks (live/lock/infyae-lock.c, keyring_lock)
 python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b"lock\n"); s.shutdown(socket.SHUT_WR); print(s.recv(64).decode().strip())' \
-  "$T/run/infynitae-keyring/control" > "$T/lockreply"
+  "$T/run/infyae-keyring/control" > "$T/lockreply"
 check "the lock screen's lock message locks it" "$(cat "$T/lockreply")" locked
 answers
 check "locked after it" "$(secret-tool lookup service mael user me || true)" ""
@@ -145,7 +145,7 @@ s.close()
 subprocess.run([sys.argv[2], "pam-unlock"], input=(sys.argv[3] + "\0").encode(), check=True)
 c = Secret.password_lookup_sync(None, attrs, None)
 print(f"{a}|{b}|{c}")
-' "$T/run/infynitae-keyring/control" "$BIN" "$pw" 2>/dev/null)" "second|second|None"
+' "$T/run/infyae-keyring/control" "$BIN" "$pw" 2>/dev/null)" "second|second|None"
 check "lock cleared allow once so it asked again" "$(wc -l < "$T/asked-access")" 2
 choices "Always allow"
 check "allow once lasts only that run: a new run asks again" "$(other)" second

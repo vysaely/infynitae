@@ -1,4 +1,4 @@
-//! Shared Wayland SHM + Cairo + HiDPI fractional-scale surface presenter for Infynitae UI apps
+//! Shared Wayland SHM + Cairo + HiDPI fractional-scale surface presenter for Infyae UI apps
 //! (`files` picker, `files` manager, `tasks`, `shot-rs`).
 
 use smithay_client_toolkit::compositor::FrameCallbackData;

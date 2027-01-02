@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verify-architecture — production architecture enforcement for Infynitae Native (OB-19).
+"""verify-architecture — production architecture enforcement for Infyae Native (OB-19).
 
 Ported from experiments/c1-authority-spike/verify.sh (removed 2026-12-06, in git at cdfade1) to the production workspace. Headless,
 non-interactive and deterministic. Exit status 0 only when every mandatory check passes.
@@ -82,15 +82,15 @@ AUTHORIZED_P7_SHA256 = {
 }
 
 
-CORE = "infynitae-core"
-WAYLAND = "infynitae-wayland"
-HEADLESS = "infynitae-backend-headless"
-WINIT = "infynitae-backend-winit"
-DRM = "infynitae-backend-drm"  # console backend (owner decisions T1–T9, 2026-10-22)
-IPC = "infynitae-ipc"
-BIN = "infynitae"
-PROBES = "infynitae-architecture-probes"
-RULES = "infynitae-source-rules"
+CORE = "infyae-core"
+WAYLAND = "infyae-wayland"
+HEADLESS = "infyae-backend-headless"
+WINIT = "infyae-backend-winit"
+DRM = "infyae-backend-drm"  # console backend (owner decisions T1–T9, 2026-10-22)
+IPC = "infyae-ipc"
+BIN = "infyae"
+PROBES = "infyae-architecture-probes"
+RULES = "infyae-source-rules"
 PRODUCT = [CORE, WAYLAND, HEADLESS, WINIT, DRM, IPC, BIN]
 ENFORCEMENT = [PROBES, RULES]
 
@@ -148,7 +148,7 @@ FORBIDDEN_TRANSITIVE = {
 # located in the probe's own source file, matching its expectation.
 PROBES_INVENTORY = [
     ("probe_protocol_moves_camera", "A camera authority", CORE, "probe_protocol_moves_camera",
-     ("code", "E0624", "set_center"), "crates/infynitae-core/src/probes.rs"),
+     ("code", "E0624", "set_center"), "crates/infyae-core/src/probes.rs"),
     ("p1_mutate_through_read_accessor", "B protocol-side paths", PROBES, "p1_mutate_through_read_accessor",
      ("code", "E0624", "set_center"), "enforcement/probes/src/lib.rs"),
     ("p2_forge_input_port", "B protocol-side paths", PROBES, "p2_forge_input_port",
@@ -187,11 +187,11 @@ PROBES_INVENTORY = [
     ("p31_input_auth_token_reuse", "B protocol-side paths (INC-4 Round 4, C3)", PROBES, "p31_input_auth_token_reuse",
      ("code", "E0382", "token"), "enforcement/probes/src/lib.rs"),
     ("probe_store_port_in_state", "C protocol state", WAYLAND, "probe_store_port_in_state",
-     ("code", "E0277", "cannot be sent between threads safely"), "crates/infynitae-wayland/src/lib.rs"),
+     ("code", "E0277", "cannot be sent between threads safely"), "crates/infyae-wayland/src/lib.rs"),
     ("probe_protocol_refits_camera", "D 1R re-fit", CORE, "probe_protocol_refits_camera",
-     ("code", "E0624", "mint"), "crates/infynitae-core/src/probes.rs"),
+     ("code", "E0624", "mint"), "crates/infyae-core/src/probes.rs"),
     ("probe_sticky_fit", "E 1R retained proof", WAYLAND, "probe_sticky_fit",
-     ("code", "E0277", "cannot be sent between threads safely"), "crates/infynitae-wayland/src/lib.rs"),
+     ("code", "E0277", "cannot be sent between threads safely"), "crates/infyae-wayland/src/lib.rs"),
     ("p6_output_connected_without_token", "F 2R lifecycle", PROBES, "p6_output_connected_without_token",
      ("code", "E0061", "output_connected"), "enforcement/probes/src/lib.rs"),
     ("p7_forge_output_token", "F 2R lifecycle", PROBES, "p7_forge_output_token",
@@ -201,9 +201,9 @@ PROBES_INVENTORY = [
     ("p9_public_restore_api", "F 2R lifecycle", PROBES, "p9_public_restore_api",
      ("code", "E0599", "restore_persisted_state"), "enforcement/probes/src/lib.rs"),
     ("probe_protocol_creates_camera", "F 2R lifecycle", CORE, "probe_protocol_creates_camera",
-     ("code", "E0624", "mint"), "crates/infynitae-core/src/probes.rs"),
+     ("code", "E0624", "mint"), "crates/infyae-core/src/probes.rs"),
     ("probe_store_output_token_in_state", "F 2R lifecycle", WAYLAND, "probe_store_output_token_in_state",
-     ("code", "E0277", "cannot be sent between threads safely"), "crates/infynitae-wayland/src/lib.rs"),
+     ("code", "E0277", "cannot be sent between threads safely"), "crates/infyae-wayland/src/lib.rs"),
     ("p10_reconfigure_without_token", "H E1R reconfiguration", PROBES, "p10_reconfigure_without_token",
      ("code", "E0061", "output_reconfigured"), "enforcement/probes/src/lib.rs"),
     ("p11_reconfigure_with_input_port", "H E1R reconfiguration", PROBES, "p11_reconfigure_with_input_port",
@@ -221,13 +221,13 @@ PROBES_INVENTORY = [
     ("p17_clone_authorized", "authority not Clone", PROBES, "p17_clone_authorized",
      ("code", "E0277", "Authorized: Clone"), "enforcement/probes/src/lib.rs"),
     ("probe_unsafe_block (core)", "I unsafe policy", CORE, "probe_unsafe_block",
-     ("code", "unsafe_code", "usage of an `unsafe` block"), "crates/infynitae-core/src/probes.rs"),
+     ("code", "unsafe_code", "usage of an `unsafe` block"), "crates/infyae-core/src/probes.rs"),
     ("probe_unsafe_allow_override (core)", "I unsafe policy", CORE, "probe_unsafe_allow_override",
-     ("code", "E0453", "allow(unsafe_code) incompatible with previous forbid"), "crates/infynitae-core/src/probes.rs"),
+     ("code", "E0453", "allow(unsafe_code) incompatible with previous forbid"), "crates/infyae-core/src/probes.rs"),
     ("probe_unsafe_block (ipc)", "I unsafe policy", IPC, "probe_unsafe_block",
-     ("code", "unsafe_code", "usage of an `unsafe` block"), "crates/infynitae-ipc/src/lib.rs"),
+     ("code", "unsafe_code", "usage of an `unsafe` block"), "crates/infyae-ipc/src/lib.rs"),
     ("probe_unsafe_block (wayland)", "I unsafe policy", WAYLAND, "probe_unsafe_block",
-     ("code", "unsafe_code", "usage of an `unsafe` block"), "crates/infynitae-wayland/src/lib.rs"),
+     ("code", "unsafe_code", "usage of an `unsafe` block"), "crates/infyae-wayland/src/lib.rs"),
 ]
 
 # Runtime validation that cannot exist before its increment (owner ruling, INC-0).
@@ -798,16 +798,16 @@ def replace(old, new):
     return lambda t: t.replace(old, new, 1)
 
 
-CORE_LIB = "crates/infynitae-core/src/lib.rs"
-CORE_ENTRY = "crates/infynitae-core/src/entry.rs"
-CORE_ENTRY_OUTPUTS = "crates/infynitae-core/src/entry/outputs.rs"
-CORE_ENTRY_POINTER = "crates/infynitae-core/src/entry/pointer_input.rs"
+CORE_LIB = "crates/infyae-core/src/lib.rs"
+CORE_ENTRY = "crates/infyae-core/src/entry.rs"
+CORE_ENTRY_OUTPUTS = "crates/infyae-core/src/entry/outputs.rs"
+CORE_ENTRY_POINTER = "crates/infyae-core/src/entry/pointer_input.rs"
 # a line inside Core::output_reconfigured only (2h seeds inject before it)
 RECONF_ANCHOR = "        let mut fx = vec![Effect::OutputChanged(output)];\n"
 
-WAYLAND_LIB = "crates/infynitae-wayland/src/lib.rs"
-WAYLAND_OUTPUTS = "crates/infynitae-wayland/src/outputs.rs"
-HEADLESS_LIB = "crates/infynitae-backend-headless/src/lib.rs"
+WAYLAND_LIB = "crates/infyae-wayland/src/lib.rs"
+WAYLAND_OUTPUTS = "crates/infyae-wayland/src/outputs.rs"
+HEADLESS_LIB = "crates/infyae-backend-headless/src/lib.rs"
 # a line inside Core::button_press only (INC-3 mint-location seed)
 PRESS_ANCHOR = "            return; // a repeated press keeps its first owner\n"
 
@@ -815,25 +815,25 @@ SOURCE_SEEDS = [
     ("INC-1: adapter imports Smithay Space (W-SM-1)", "smithay-rejected-apis",
      WAYLAND_LIB, append("\n#[allow(unused_imports)]\nuse smithay::desktop::Space;\n")),
     ("INC-1: adapter hit-tests with Window::surface_under (W-SM-11/12)", "smithay-rejected-apis",
-     "crates/infynitae-wayland/src/handlers.rs",
+     "crates/infyae-wayland/src/handlers.rs",
      append("\nfn rogue_hit(w: &Window) -> bool {\n"
             "    w.surface_under((0.0, 0.0), smithay::desktop::WindowSurfaceType::ALL).is_some()\n}\n")),
     ("INC-1: i32-root render path (W-SM-5)", "smithay-rejected-apis",
-     "crates/infynitae-wayland/src/convert.rs",
+     "crates/infyae-wayland/src/convert.rs",
      append("\n#[allow(unused_imports)]\nuse smithay::backend::renderer::element::surface::render_elements_from_surface_tree;\n")),
     ("INC-1: adapter constructs a Smithay Point outside convert (INV-COORD-4)", "smithay-geometry-only-in-convert",
-     "crates/infynitae-wayland/src/snapshot.rs",
+     "crates/infyae-wayland/src/snapshot.rs",
      append("\nfn rogue_point() -> smithay::utils::Point<i32, smithay::utils::Logical> {\n    (0, 0).into()\n}\n")),
     ("INC-1: render module writes the Stage (ownership inversion, INV-STAGE-1/6)", "stage-single-writer",
-     "crates/infynitae-core/src/render.rs",
+     "crates/infyae-core/src/render.rs",
      append("\nimpl crate::Core {\n    pub fn rogue_place(&mut self, id: ElementId) {\n"
             "        let _ = self.stage.place(id, CanvasPoint { x: 0, y: 0 });\n    }\n}\n")),
     ("INC-1: protocol policy creates a camera with a minted proof", "mint-location",
-     "crates/infynitae-core/src/protocol.rs",
+     "crates/infyae-core/src/protocol.rs",
      append("\nimpl Core {\n    pub fn rogue_camera(&mut self, o: crate::output::OutputId) {\n"
             "        self.cameras.create_bound(crate::authority::Authorized::mint(), o);\n    }\n}\n")),
     ("INC-1: unsafe block in a T1 integration test", "unsafe-policy",
-     "crates/infynitae-backend-headless/tests/t1_slice.rs", append("\n#[test]\nfn rogue() {\n    unsafe {}\n}\n")),
+     "crates/infyae-backend-headless/tests/t1_slice.rs", append("\n#[test]\nfn rogue() {\n    unsafe {}\n}\n")),
     ("2g: reissue_token() on an existing Core", "authority-construction",
      CORE_LIB, append("\nimpl Core {\n    pub fn reissue_token(&self) -> OutputLifecycleToken {\n"
                       "        OutputLifecycleToken { core_id: self.id, _not_send: std::marker::PhantomData }\n    }\n}\n")),
@@ -873,11 +873,11 @@ SOURCE_SEEDS = [
      WAYLAND_OUTPUTS, append("\nimpl WaylandState {\n    pub fn rogue_frame(&mut self) {\n"
                              "        self.apply(&[Effect::PointerFrame]);\n    }\n}\n")),
     ("INC-3: pointer effect built through a renamed import", "effects-only-from-core",
-     WAYLAND_OUTPUTS, append("\nuse infynitae_core::protocol::Effect as E;\nimpl WaylandState {\n"
+     WAYLAND_OUTPUTS, append("\nuse infyae_core::protocol::Effect as E;\nimpl WaylandState {\n"
                              "    pub fn rogue_e(&mut self) {\n        self.apply(&[E::PointerZeroOutputEnd]);\n    }\n}\n")),
     ("INC-3: backend fabricates a pointer effect inside a macro", "effects-only-from-core",
      HEADLESS_LIB, append("\npub fn rogue(state: &mut WaylandState) {\n"
-                          "    state.apply(&vec![infynitae_core::protocol::Effect::PointerFrame]);\n}\n")),
+                          "    state.apply(&vec![infyae_core::protocol::Effect::PointerFrame]);\n}\n")),
     ("INC-3: adapter drives the Smithay pointer outside the pointer module", "smithay-pointer-only-in-adapter-pointer",
      WAYLAND_OUTPUTS, append("\nimpl WaylandState {\n    pub fn rogue_ptr(&mut self) {\n"
                              "        if let Some(p) = self.seat().get_pointer() {\n            p.frame(self);\n        }\n    }\n}\n")),
@@ -893,50 +893,50 @@ SOURCE_SEEDS = [
     ("INC-6: adapter sets the device limit outside the limits module, by a qualified path",
      "device-limit-only-through-renderer-limits",
      WAYLAND_OUTPUTS, append("\nimpl WaylandState {\n    pub fn rogue_limit(&mut self) {\n"
-                             "        let _ = infynitae_core::Core::set_renderer_device_max(self.core_mut(), 4096);\n    }\n}\n")),
+                             "        let _ = infyae_core::Core::set_renderer_device_max(self.core_mut(), 4096);\n    }\n}\n")),
     ("INC-3: mint in a physical_input helper (button_press)", "mint-location",
      CORE_ENTRY_POINTER, replace(PRESS_ANCHOR, PRESS_ANCHOR + "        }\n        {\n            let _p = authority::Authorized::mint();\n")),
     ("INC-3: input module pans a camera with its own proof", "mint-location",
-     "crates/infynitae-core/src/input/interaction.rs",
+     "crates/infyae-core/src/input/interaction.rs",
      append("\nimpl crate::Core {\n    pub fn rogue_pan(&mut self) {\n        self.cameras.pan(crate::authority::Authorized::mint(), 0,"
             " CanvasPos { x: 0, y: 0 }, (0.0, 0.0));\n    }\n}\n")),
     ("OB-42: backend calls Core's allocating physical_input_vec", "callers-use-caller-buffer-entries",
-     HEADLESS_LIB, append("\npub fn rogue_input(core: &mut infynitae_core::Core, ev: infynitae_core::PhysicalEvent,"
-                          " port: &mut infynitae_core::InputPort) {\n    let _ = core.physical_input_vec(port, ev);\n}\n")),
+     HEADLESS_LIB, append("\npub fn rogue_input(core: &mut infyae_core::Core, ev: infyae_core::PhysicalEvent,"
+                          " port: &mut infyae_core::InputPort) {\n    let _ = core.physical_input_vec(port, ev);\n}\n")),
     ("OB-42: adapter calls Core's allocating toplevel_committed_acked", "callers-use-caller-buffer-entries",
-     WAYLAND_OUTPUTS, append("\nimpl WaylandState {\n    pub fn rogue_commit(&mut self, id: infynitae_core::stage::ElementId,"
-                             " tree: infynitae_core::stage::SurfaceTree) {\n"
+     WAYLAND_OUTPUTS, append("\nimpl WaylandState {\n    pub fn rogue_commit(&mut self, id: infyae_core::stage::ElementId,"
+                             " tree: infyae_core::stage::SurfaceTree) {\n"
                              "        let _ = self.core_mut().toplevel_committed_acked(id, tree, None);\n    }\n}\n")),
     ("OB-42: winit backend calls Core's allocating frame_tick_vec by a qualified path", "callers-use-caller-buffer-entries",
-     "crates/infynitae-backend-winit/src/lib.rs", append("\npub fn rogue_tick(core: &infynitae_core::Core, o: infynitae_core::output::OutputId) {\n"
-                       "    let _ = infynitae_core::Core::frame_tick_vec(core, o);\n}\n")),
+     "crates/infyae-backend-winit/src/lib.rs", append("\npub fn rogue_tick(core: &infyae_core::Core, o: infyae_core::output::OutputId) {\n"
+                       "    let _ = infyae_core::Core::frame_tick_vec(core, o);\n}\n")),
     ("OB-42: binary names Core's allocating toplevel_committed in a macro", "callers-use-caller-buffer-entries",
-     "crates/infynitae/src/main.rs", append("\nconst _: &str = stringify!(toplevel_committed);\n")),
+     "crates/infyae/src/main.rs", append("\nconst _: &str = stringify!(toplevel_committed);\n")),
     ("wayland names InputPort", "wayland-names-no-authority",
-     "crates/infynitae-wayland/src/lib.rs", append("\n#[allow(unused_imports)]\nuse infynitae_core::InputPort;\n")),
+     "crates/infyae-wayland/src/lib.rs", append("\n#[allow(unused_imports)]\nuse infyae_core::InputPort;\n")),
     ("wayland names output_connected inside a macro", "wayland-names-no-authority",
-     "crates/infynitae-wayland/src/lib.rs", append("\nconst _: &str = stringify!(output_connected);\n")),
+     "crates/infyae-wayland/src/lib.rs", append("\nconst _: &str = stringify!(output_connected);\n")),
     ("forbid(unsafe_code) removed from core", "unsafe-policy",
      CORE_LIB, replace("#![forbid(unsafe_code)]", "")),
     ("forbid weakened to deny in ipc", "unsafe-policy",
-     "crates/infynitae-ipc/src/lib.rs", replace("#![forbid(unsafe_code)]", "#![deny(unsafe_code)]")),
+     "crates/infyae-ipc/src/lib.rs", replace("#![forbid(unsafe_code)]", "#![deny(unsafe_code)]")),
     ("unsafe block in a backend", "unsafe-policy",
-     "crates/infynitae-backend-headless/src/lib.rs", append("\npub fn f() {\n    unsafe {}\n}\n")),
+     "crates/infyae-backend-headless/src/lib.rs", append("\npub fn f() {\n    unsafe {}\n}\n")),
     ("probe-gated unsafe in a product crate", "unsafe-policy",
-     "crates/infynitae-backend-headless/src/lib.rs", append('\n#[cfg(feature = "probe_test_keyboard_grab")]\npub fn rogue() {\n    unsafe {}\n}\n')),
+     "crates/infyae-backend-headless/src/lib.rs", append('\n#[cfg(feature = "probe_test_keyboard_grab")]\npub fn rogue() {\n    unsafe {}\n}\n')),
     ("allow(unsafe_code) in wayland without an inventory", "unsafe-policy",
-     "crates/infynitae-wayland/src/lib.rs", append("\n#[allow(unsafe_code)]\npub fn g() {}\n")),
+     "crates/infyae-wayland/src/lib.rs", append("\n#[allow(unsafe_code)]\npub fn g() {}\n")),
 ]
 
 
 # ---- unsafe inventory (C9): every site matches exactly one entry of docs/foundation/UNSAFE_INVENTORY.md
 INVENTORY = "docs/foundation/UNSAFE_INVENTORY.md"
-T1_SLICE = "crates/infynitae-backend-headless/tests/t1_slice.rs"
-CORE_TEST = "crates/infynitae-core/tests/seeded_unsafe.rs"
-CORE_EXAMPLE = "crates/infynitae-core/examples/core_bench.rs"
-CORE_SRC_TESTS = "crates/infynitae-core/src/tests_seeded.rs"
-IPC_TEST = "crates/infynitae-ipc/tests/seeded_unsafe.rs"
-WINIT_LIB = "crates/infynitae-backend-winit/src/lib.rs"
+T1_SLICE = "crates/infyae-backend-headless/tests/t1_slice.rs"
+CORE_TEST = "crates/infyae-core/tests/seeded_unsafe.rs"
+CORE_EXAMPLE = "crates/infyae-core/examples/core_bench.rs"
+CORE_SRC_TESTS = "crates/infyae-core/src/tests_seeded.rs"
+IPC_TEST = "crates/infyae-ipc/tests/seeded_unsafe.rs"
+WINIT_LIB = "crates/infyae-backend-winit/src/lib.rs"
 
 
 def inventory_row(uid, rel, item, sites="1", cls="test"):
@@ -1025,36 +1025,36 @@ INVENTORY_SEEDS = [
 
 GRAPH_SEEDS = [
     ("INC-1: wayland-client as a normal dependency of the headless backend",
-     "crates/infynitae-backend-headless/Cargo.toml", 'wayland-client = "=0.31.15"', "dag"),
-    ("INC-1: wayland-client dev-dependency of the adapter", "crates/infynitae-wayland/Cargo.toml",
+     "crates/infyae-backend-headless/Cargo.toml", 'wayland-client = "=0.31.15"', "dag"),
+    ("INC-1: wayland-client dev-dependency of the adapter", "crates/infyae-wayland/Cargo.toml",
      '\n[dev-dependencies]\nwayland-client = "=0.31.15"\n', "append-dag"),
-    ("INC-1: wayland-client dev-dependency of ipc", "crates/infynitae-ipc/Cargo.toml",
+    ("INC-1: wayland-client dev-dependency of ipc", "crates/infyae-ipc/Cargo.toml",
      '\n[dev-dependencies]\nwayland-client = "=0.31.15"\n', "append-dag"),
-    ("core gains a dependency (smithay)", "crates/infynitae-core/Cargo.toml",
+    ("core gains a dependency (smithay)", "crates/infyae-core/Cargo.toml",
      'smithay = { version = "=0.7.0", default-features = false }', "dag"),
-    ("F02: core gains a dev-dependency (smithay)", "crates/infynitae-core/Cargo.toml",
+    ("F02: core gains a dev-dependency (smithay)", "crates/infyae-core/Cargo.toml",
      '\n[dev-dependencies]\nsmithay = { version = "=0.7.0", default-features = false }\n', "append-dag"),
-    ("F02: core gains a dev-dependency (wayland)", "crates/infynitae-core/Cargo.toml",
-     '\n[dev-dependencies]\ninfynitae-wayland = { path = "../infynitae-wayland" }\n', "append-dag"),
-    ("F02: core gains a build-dependency (smithay)", "crates/infynitae-core/Cargo.toml",
+    ("F02: core gains a dev-dependency (wayland)", "crates/infyae-core/Cargo.toml",
+     '\n[dev-dependencies]\ninfyae-wayland = { path = "../infyae-wayland" }\n', "append-dag"),
+    ("F02: core gains a build-dependency (smithay)", "crates/infyae-core/Cargo.toml",
      '\n[build-dependencies]\nsmithay = { version = "=0.7.0", default-features = false }\n', "append-dag"),
-    ("F02: core gains a target-specific dependency", "crates/infynitae-core/Cargo.toml",
+    ("F02: core gains a target-specific dependency", "crates/infyae-core/Cargo.toml",
      '\n[target.\'cfg(unix)\'.dependencies]\nsmithay = { version = "=0.7.0", default-features = false }\n', "append-dag"),
-    ("wayland -> backend edge", "crates/infynitae-wayland/Cargo.toml",
-     'infynitae-backend-headless = { path = "../infynitae-backend-headless" }', "dag-acyclic"),
-    ("ipc -> wayland edge", "crates/infynitae-ipc/Cargo.toml",
-     'infynitae-wayland = { path = "../infynitae-wayland" }', "dag"),
-    ("F02: ipc -> wayland dev-dependency edge", "crates/infynitae-ipc/Cargo.toml",
-     '\n[dev-dependencies]\ninfynitae-wayland = { path = "../infynitae-wayland" }\n', "append-dag"),
-    ("backend <-> backend edge", "crates/infynitae-backend-winit/Cargo.toml",
-     'infynitae-backend-headless = { path = "../infynitae-backend-headless" }', "dag"),
-    ("product -> enforcement edge", "crates/infynitae/Cargo.toml",
-     'infynitae-architecture-probes = { path = "../../enforcement/probes" }', "dag"),
-    ("F02: product crate gains dev-dependency on enforcement crate", "crates/infynitae/Cargo.toml",
-     '\n[dev-dependencies]\ninfynitae-architecture-probes = { path = "../../enforcement/probes" }\n', "append-dag"),
-    ("product -> binary-only enforcement crate (declared only)", "crates/infynitae/Cargo.toml",
-     'infynitae-source-rules = { path = "../../enforcement/source-rules" }', "dag"),
-    ("smithay requirement loosened", "crates/infynitae-wayland/Cargo.toml", None, "smithay"),
+    ("wayland -> backend edge", "crates/infyae-wayland/Cargo.toml",
+     'infyae-backend-headless = { path = "../infyae-backend-headless" }', "dag-acyclic"),
+    ("ipc -> wayland edge", "crates/infyae-ipc/Cargo.toml",
+     'infyae-wayland = { path = "../infyae-wayland" }', "dag"),
+    ("F02: ipc -> wayland dev-dependency edge", "crates/infyae-ipc/Cargo.toml",
+     '\n[dev-dependencies]\ninfyae-wayland = { path = "../infyae-wayland" }\n', "append-dag"),
+    ("backend <-> backend edge", "crates/infyae-backend-winit/Cargo.toml",
+     'infyae-backend-headless = { path = "../infyae-backend-headless" }', "dag"),
+    ("product -> enforcement edge", "crates/infyae/Cargo.toml",
+     'infyae-architecture-probes = { path = "../../enforcement/probes" }', "dag"),
+    ("F02: product crate gains dev-dependency on enforcement crate", "crates/infyae/Cargo.toml",
+     '\n[dev-dependencies]\ninfyae-architecture-probes = { path = "../../enforcement/probes" }\n', "append-dag"),
+    ("product -> binary-only enforcement crate (declared only)", "crates/infyae/Cargo.toml",
+     'infyae-source-rules = { path = "../../enforcement/source-rules" }', "dag"),
+    ("smithay requirement loosened", "crates/infyae-wayland/Cargo.toml", None, "smithay"),
     ("toolchain unpinned", "rust-toolchain.toml", None, "toolchain"),
     ("removal of the required patch while INC-5 depends on it", "Cargo.toml", None, "patch-remove"),
     ("arbitrary [patch.crates-io] additions", "Cargo.toml", None, "patch-arbitrary"),
@@ -1062,7 +1062,7 @@ GRAPH_SEEDS = [
     ("different Smithay revisions", "Cargo.toml", None, "patch-revision"),
     ("additional local Smithay modifications", f"{AUTHORIZED_SMITHAY_PATCH_REL}/src/wayland/seat/pointer.rs", None, "patch-modification"),
     ("unauthorized modification of another vendored Smithay file", f"{AUTHORIZED_SMITHAY_PATCH_REL}/Cargo.toml", None, "patch-modification"),
-    ("dependency upgrades", "crates/infynitae-wayland/Cargo.toml", None, "dep-upgrade"),
+    ("dependency upgrades", "crates/infyae-wayland/Cargo.toml", None, "dep-upgrade"),
 ]
 
 
@@ -1111,9 +1111,9 @@ def check_mutations(binary, r):
             if kind == "dag-acyclic":
                 # remove the backend's own adapter edge first so the seed is not a Cargo cycle
                 def strip_adapter_edge(text):
-                    t = text.replace('infynitae-wayland = { path = "../infynitae-wayland" }\n', '')
-                    return re.sub(r'probe_[a-z_]+ = \["infynitae-wayland/[a-z_]+"\]\n?', '', t)
-                edit(tmp, "crates/infynitae-backend-headless/Cargo.toml", strip_adapter_edge)
+                    t = text.replace('infyae-wayland = { path = "../infyae-wayland" }\n', '')
+                    return re.sub(r'probe_[a-z_]+ = \["infyae-wayland/[a-z_]+"\]\n?', '', t)
+                edit(tmp, "crates/infyae-backend-headless/Cargo.toml", strip_adapter_edge)
                 kind = "dag"
             if kind == "append-dag":
                 edit(tmp, rel, append(line))
@@ -1170,8 +1170,8 @@ def check_mutations(binary, r):
 
 # ------------------------------------------------------------------ main
 
-OB42_TEST = "crates/infynitae-backend-headless/tests/t0_hot_path_allocations.rs"
-OB42_ALLOWED_ROOTS = {"std", "core", "alloc", "infynitae_core", "crate", "self", "super"}
+OB42_TEST = "crates/infyae-backend-headless/tests/t0_hot_path_allocations.rs"
+OB42_ALLOWED_ROOTS = {"std", "core", "alloc", "infyae_core", "crate", "self", "super"}
 
 
 def ob42_foreign_paths(text, meta=None):
@@ -1202,24 +1202,24 @@ def ob42_foreign_paths(text, meta=None):
         forbidden.add((d.get("rename") or d["name"]).replace("-", "_"))
     forbidden |= {p.replace("-", "_") for p in PRODUCT}
     forbidden -= OB42_ALLOWED_ROOTS
-    return sorted(r for r in roots if r not in OB42_ALLOWED_ROOTS and (r in forbidden or r.startswith("infynitae")))
+    return sorted(r for r in roots if r not in OB42_ALLOWED_ROOTS and (r in forbidden or r.startswith("infyae")))
 
 
 def check_ob42_core_only(root, r, meta=None):
     """OB-42's evidence (INC-6 exit r2): the counted region of the allocator test exercises only
     Core. The test binary lives outside Core (INV-ARCH-2), so this is checked: the file names no
-    crate but std and infynitae_core. A seeded foreign import must be caught."""
+    crate but std and infyae_core. A seeded foreign import must be caught."""
     path = os.path.join(root, OB42_TEST)
     try:
         with open(path) as f:
             text = f.read()
     except OSError as e:
         return r.check(False, "", f"OB-42 allocator test unreadable: {e}")
-    ok = r.check(not ob42_foreign_paths(text, meta), f"OB-42: {OB42_TEST} names only std and infynitae_core",
+    ok = r.check(not ob42_foreign_paths(text, meta), f"OB-42: {OB42_TEST} names only std and infyae_core",
                  f"OB-42: {OB42_TEST} names other crates: {ob42_foreign_paths(text, meta)}")
     for seed in (
         "use smithay::utils::Serial;\n",
-        "fn x() { let _ = infynitae_wayland::session::FrameTimer::new(1); }\n",
+        "fn x() { let _ = infyae_wayland::session::FrameTimer::new(1); }\n",
         "use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1;\n",
     ):
         ok &= r.check(bool(ob42_foreign_paths(text + seed, meta)), f"OB-42 negative control caught: {seed.strip()}",
@@ -1233,7 +1233,7 @@ def main():
         print(__doc__)
         return 2
     print("=" * 72)
-    print("verify-architecture — Infynitae Native (OB-19)")
+    print("verify-architecture — Infyae Native (OB-19)")
     print(f"root: {ROOT}")
     print("=" * 72)
     r = Results()

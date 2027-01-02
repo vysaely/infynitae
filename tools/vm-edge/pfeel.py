@@ -3,9 +3,9 @@ exec(open("/home/tester/g/feat.py").read().split("which = sys.argv[1:]")[0])
 # Everyday use of the edge from apps, start to end, with real input: open it, use its cards,
 # and how long each click takes to show. A screenshot at every step for a person to look at
 # (results/u-*.png). Cards and their controls are read from the box dump's card and hit lines.
-CFG = "/home/tester/.config/infynitae/config"
+CFG = "/home/tester/.config/infyae/config"
 BOX = "/tmp/edge-boxes"
-BACKUP = "/home/tester/.config/infynitae/panels.backup"
+BACKUP = "/home/tester/.config/infyae/panels.backup"
 RT = "/run/user/1000"
 SLOW = []
 def line(name="CONTROL"):
@@ -43,7 +43,7 @@ def to_end():
     for _ in range(30): emit((2, 8, -1)); wait(0.02)
     wait(0.4)
 def restart_edge():
-    sh("pkill -x infynitae-edge; true"); wait(1.0); run_bg(f"INFYNITAE_EDGE_BOXES={BOX} infynitae-edge"); wait(2.0)
+    sh("pkill -x infyae-edge; true"); wait(1.0); run_bg(f"INFYAE_EDGE_BOXES={BOX} infyae-edge"); wait(2.0)
 def middle(r): return r[0] + r[2] / 2, r[1] + r[3] / 2
 
 sh(f"sed -i '/^PANEL_CONTROL=/d' {CFG}; rm -f {BACKUP}"); restart_edge()
@@ -58,7 +58,7 @@ vo = boxes()["hits"][("sound/volume", 1)]; before = sh("pactl get-sink-volume @D
 drag(vo[0] + 10, vo[1] + vo[3] / 2, vo[2] - 20, 0); after = sh("pactl get-sink-volume @DEFAULT_SINK@ | grep -o '[0-9]*%' | head -1"); shot("u-02-volume")
 check("dragging the volume slider changes the volume", before != after, f"{before} -> {after}")
 dn = boxes()["hits"][("settings/quick", 30)]; ms = click_at(*middle(dn), name="Do not disturb"); wait(0.5); shot("u-03-dnd")
-check(f"Do not disturb switches ({ms:.0f} ms)", os.path.exists(f"{RT}/infynitae/do-not-disturb"))
+check(f"Do not disturb switches ({ms:.0f} ms)", os.path.exists(f"{RT}/infyae/do-not-disturb"))
 click_at(*middle(boxes()["hits"][("settings/quick", 30)]), name="Do not disturb off")
 sh("notify-send -a Test 'A message' 'It arrived while the panel was open'"); wait(1.5); shot("u-04-notification")
 check("a notification shows in the panel while it is open", boxes()["cards"].get("notifications/list", [0, 0, 0, 0])[3] > 0)

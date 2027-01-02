@@ -7,7 +7,7 @@
 //! /org/freedesktop/secrets/collection/login      Collection (and /org/freedesktop/secrets/aliases/default)
 //! /org/freedesktop/secrets/collection/login/<n>  Item, one per stored secret
 //! /org/freedesktop/secrets/session/s<n>          Session: how secrets cross the bus (plain or dh, dh.rs)
-//! /org/freedesktop/secrets/prompt/p<n>           Prompt: asks the owner for the password (`infynitae-edge ask`)
+//! /org/freedesktop/secrets/prompt/p<n>           Prompt: asks the owner for the password (`infyae-edge ask`)
 //! ```
 //!
 //! Every method takes `&self` and the state sits behind one mutex, never held across an await: zbus holds an
@@ -844,7 +844,7 @@ impl ItemObject {
         let (sh, conn) = (self.sh.clone(), conn.clone());
         tokio::spawn(async move {
             if let Err(e) = sync_items(&sh, &conn).await {
-                eprintln!("infynitae-keyring: serving the items after a delete: {e}");
+                eprintln!("infyae-keyring: serving the items after a delete: {e}");
             }
         });
         Ok(root())
@@ -1172,7 +1172,7 @@ async fn run_prompt(
                         Some(Value::from(item_path(id)))
                     }
                     Err(e) => {
-                        eprintln!("infynitae-keyring: storing after the unlock: {e}");
+                        eprintln!("infyae-keyring: storing after the unlock: {e}");
                         None
                     }
                 }
@@ -1202,7 +1202,7 @@ async fn finish_prompt(
     });
     if let Ok(e) = SignalEmitter::new(&conn, p.as_str()) {
         if let Err(err) = PromptObject::completed(&e, dismissed, result).await {
-            eprintln!("infynitae-keyring: sending a prompt's result: {err}");
+            eprintln!("infyae-keyring: sending a prompt's result: {err}");
         }
     }
     let _ = conn
@@ -1254,11 +1254,11 @@ async fn unlock_by_asking(sh: &Arc<Shared>) -> bool {
                 continue;
             }
             Ok(Err(e)) => {
-                eprintln!("infynitae-keyring: {}: {e}", file.display());
+                eprintln!("infyae-keyring: {}: {e}", file.display());
                 return false;
             }
             Err(e) => {
-                eprintln!("infynitae-keyring: the unlock stopped: {e}");
+                eprintln!("infyae-keyring: the unlock stopped: {e}");
                 return false;
             }
         }
@@ -1296,11 +1296,11 @@ async fn create_by_asking(sh: &Arc<Shared>, file: PathBuf) -> bool {
                 true
             }
             Ok(Err(e)) => {
-                eprintln!("infynitae-keyring: making the keyring: {e}");
+                eprintln!("infyae-keyring: making the keyring: {e}");
                 false
             }
             Err(e) => {
-                eprintln!("infynitae-keyring: making the keyring stopped: {e}");
+                eprintln!("infyae-keyring: making the keyring stopped: {e}");
                 false
             }
         };
@@ -1349,7 +1349,7 @@ async fn run_ask(
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| eprintln!("infynitae-keyring: running {prog}: {e}"))
+        .map_err(|e| eprintln!("infyae-keyring: running {prog}: {e}"))
         .ok()?;
     if let Some(mut stdin) = child.stdin.take() {
         let title_line = title.replace(['\n', '\r'], " ");

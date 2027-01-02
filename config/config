@@ -1,4 +1,4 @@
-# Infynitae — ~/.config/infynitae/config
+# Infyae — ~/.config/infyae/config
 #
 # How to read it, like a settings menu:
 #
@@ -9,12 +9,12 @@
 #
 # When a change applies (in each section's title, or on the setting itself):
 #   [save]    the moment you save this file
-#   [reload]  on Super+Shift+Backspace (or `infynitae-reload`)
+#   [reload]  on Super+Shift+Backspace (or `infyae-reload`)
 #   [use]     the next time the thing is used
 #   [restart] on the next compositor start (Ctrl+Alt+Backspace; closes windows)
 #   [at login] when the session starts: at login (and after Ctrl+Alt+Backspace)
 #
-# A shell file: SETTING="value", '#' starts a comment. `infynitae-settings set KEY VALUE` edits
+# A shell file: SETTING="value", '#' starts a comment. `infyae-settings set KEY VALUE` edits
 # one setting and keeps the lines under it.
 #
 # Updates never change what you set here. A new setting is added at the end of this file at its
@@ -189,7 +189,7 @@ BORDER_IGNORE_CSD="true"
 
 WINDOW_CORNERS="8"
     # The corners of the whole desktop, this many px: windows (a gentle squircle; their border
-    # follows the curve), and everything Infynitae draws with the same corner: panels, widgets,
+    # follows the curve), and everything Infyae draws with the same corner: panels, widgets,
     # notifications, menus, the password dialog, the lock screen, GTK's widgets (three quarters
     # of it). A window's corner stays square where it touches the screen's edge, and a window
     # that fills the screen is not rounded [reload]
@@ -237,7 +237,7 @@ CARD_OPACITY="100"
     # options: 20 to 100
 
 SURFACE_OPACITY="1.00"
-    # How solid Infynitae apps and managed terminals are (0.50 translucent to 1.00 solid) [reload]
+    # How solid Infyae apps and managed terminals are (0.50 translucent to 1.00 solid) [reload]
     # default: 1.00
     # options: 0.50 to 1.00
 
@@ -255,7 +255,7 @@ LATENCY="direct"
     #    lowest     tighter still
 
 LATENCY_STATS="false"
-    # Input-to-screen times in ~/.local/state/infynitae/session.log every 10 s
+    # Input-to-screen times in ~/.local/state/infyae/session.log every 10 s
     # default: false
     # options: false  · true
 
@@ -299,7 +299,7 @@ BACKGROUND_PRIORITY="true"
 CURSOR_THEME="Adwaita"
     # Cursor theme
     # default: Adwaita
-    # options: Adwaita  · installed ones: infynitae-settings list cursors
+    # options: Adwaita  · installed ones: infyae-settings list cursors
 
 CURSOR_SIZE="24"
     # Cursor size
@@ -309,7 +309,7 @@ CURSOR_SIZE="24"
 FONT_NAME="sans-serif"
     # Apps' interface font (GTK and Qt menus, labels, buttons)
     # default: sans-serif
-    # options: sans-serif  · monospace  · any installed family: infynitae-settings list fonts
+    # options: sans-serif  · monospace  · any installed family: infyae-settings list fonts
 
 TERMINAL_FONT=""
     # Terminals' font (foot, kitty, alacritty) and apps' fixed-width text
@@ -350,7 +350,7 @@ THEME_FROM_WALLPAPER="accent"
     # Take the colours above from the wallpaper whenever it changes: the accent (ACCENT)
     # alone, the accent plus backgrounds and borders ("all"), or a random candidate accent from
     # the wallpaper on each wallpaper change ("shuffle", never at login). Once, by hand:
-    # infynitae-settings wallpaper-colors [accent|all|accents|shuffle]
+    # infyae-settings wallpaper-colors [accent|all|accents|shuffle]
     # default: accent (nothing happens until a wallpaper is set)
     # options: false  · accent  · all  · shuffle
 
@@ -390,7 +390,7 @@ SCALING_FILTER="sharp"
 
 NIGHT_LIGHT_TEMP="4000"
     # Night light's colour in kelvin (the nightlight switch in the control panel, or
-    # `infynitae msg night-light`): lower is warmer
+    # `infyae msg night-light`): lower is warmer
     # default: 4000   (6500 is daylight, 3000 very warm)
 
 VRR_ENABLED="auto"
@@ -430,7 +430,7 @@ OUTPUT_ORDER=""
     # Screens left to right
     # default: ""
     #   ""    as found  · e.g. "DP-1,HDMI-A-1" (comma or space separated; names: the "Screen …" lines in
-    #         ~/.local/state/infynitae/session.log)
+    #         ~/.local/state/infyae/session.log)
 
 OUTPUT_LAYOUT="left-to-right"
     # The order screens are placed in when OUTPUT_ORDER is empty
@@ -463,20 +463,20 @@ FILE_MANAGER="auto"
     # default: auto
     #   auto    yazi, lf, thunar, nemo, dolphin or pcmanfm-qt  · any command
 
-FILE_PICKER="infynitae"
+FILE_PICKER="infyae"
     # Open and Save file dialogs through xdg-desktop-portal, also in GTK, Qt and Firefox
     # (apps started after the change) [reload]
-    # default: infynitae
-    #   infynitae   Infynitae's own picker (falls back to gtk on error)
+    # default: infyae
+    #   infyae   Infyae's own picker (falls back to gtk on error)
     #   gtk         xdg-desktop-portal-gtk; GTK 3 and Qt apps keep their own dialogs
-    #   auto        Infynitae's picker when installed, else gtk
+    #   auto        Infyae's picker when installed, else gtk
 
 SYSTEM_MONITOR="auto"
     # Super+Shift+Escape
     # default: auto
-    #   auto    Infynitae's task manager, else missioncenter, gnome-system-monitor,
+    #   auto    Infyae's task manager, else missioncenter, gnome-system-monitor,
     #           plasma-systemmonitor, btop, htop or top (the last three in TERMINAL)
-    #   infynitae   the same as auto  · any command
+    #   infyae   the same as auto  · any command
 
 BROWSER="auto"
     # Programs open links with it
@@ -486,7 +486,7 @@ BROWSER="auto"
 POLKIT_AGENT="auto"
     # Password prompts [reload]
     # default: auto
-    #   auto    infynitae-polkit  · none / false  · a path
+    #   auto    infyae-polkit  · none / false  · a path
 
 SCREENSHOT_DIR="$HOME/Pictures/Screenshots"
     # Where screenshots are saved (Super+S, Super+Shift+S)
@@ -564,13 +564,13 @@ DRIVE_NAMES="roman"
     # options: roman  · label (mounted under /run/media by the drive's label)
 
 UPDATE_CHECK="true"
-    # Check for waiting Arch and Infynitae updates every 6 hours and show them in About and updates [use]
+    # Check for waiting Arch and Infyae updates every 6 hours and show them in About and updates [use]
     # default: true
     # options: true  · false
 
 WINDOWS_APPS_PREFIX="~/Games/Windows"
     # The one folder (Wine prefix) Windows programs opened from a file manager install and run in
-    # (infynitae-winapp, docs/WINDOWS_APPS.md); their Start menu shortcuts show in the launcher
+    # (infyae-winapp, docs/WINDOWS_APPS.md); their Start menu shortcuts show in the launcher
     # [reload]
     # default: ~/Games/Windows
 
@@ -626,7 +626,7 @@ FAVORITES=""
 #   dragged too. Each switch in Quick settings has its own x. The bar beside the panel: Undo,
 #   Reset (asks first), Add (each module with what it is for), - and + (the width), the edge the
 #   panel is on, Hover, Cancel (throws the changes away), Done. Done or Escape saves the line here
-#   (module@half for a half); the line from before is kept in ~/.config/infynitae/panels.backup.
+#   (module@half for a half); the line from before is kept in ~/.config/infyae/panels.backup.
 #   A line written with places (module@x,y,WxH, the older editor) is read in order, side by side
 #   modules as halves. An open list (networks, devices, sound, replay) opens beside the panel.
 # Four panels are built in (they follow EDGE_POSITION, bottom by default); a line for one of them
@@ -674,13 +674,13 @@ START_LOCKED="false"
 
 SCREENSHARE_ASK="app"
     # An app's Share button (the screen-sharing portal) [reload]
-    # infynitae-portal reads it on each share; [reload] is only needed with an older wlr portal
+    # infyae-portal reads it on each share; [reload] is only needed with an older wlr portal
     # default: app
     #   app      the first time an app shares, you are asked (this time, always, or deny);
     #            then the (first) screen is shared at once, a window tab gets a menu
     #    true    asked as with app, and always pick a screen or a window from a menu
     #   false    no question: the first screen is shared at once
-    # "Always" is remembered per app id in ~/.local/state/infynitae/screenshare-allowed (one
+    # "Always" is remembered per app id in ~/.local/state/infyae/screenshare-allowed (one
     # per line: delete a line to be asked again). Apps outside a sandbox have no id and are
     # asked each time. Direct capture (screenshots, recorders) is ALLOW_CAPTURE below.
 
@@ -715,7 +715,7 @@ PRIVACY_TITLES=""
 # app ids (a sandboxed app, e.g. Flatpak: "com.obsproject.Studio") and program names or paths
 # (a desktop app, known by its real file), separated by spaces. The word "native" lets every
 # desktop app in; take it out to allow only the ones named. A sandboxed app gets a power only
-# when its app id is listed. Infynitae's own helpers always have what they need. Applies to
+# when its app id is listed. Infyae's own helpers always have what they need. Applies to
 # apps that start after you save.
 
 ALLOW_CAPTURE="native grim wf-recorder obs xdg-desktop-portal-wlr"
@@ -747,7 +747,7 @@ ALLOW_LAYERS="native slurp mako swaync fuzzel"
     # default: "native slurp mako swaync fuzzel"
 
 ALLOW_LOCK=""
-    # Lock the session (infynitae-lock and the SCREEN_LOCKER command always may)
+    # Lock the session (infyae-lock and the SCREEN_LOCKER command always may)
     # default: ""
     # options: ""  · e.g. "swaylock"
 
@@ -760,10 +760,10 @@ REMOTE_DESKTOP="false"
 
 # ═══ Screen recorder & replay buffer ═══════════════════════════════════════════════ [use] ═══
 # With gpu-screen-recorder (default when installed), encoding stays on the GPU (see REPLAY_STORAGE);
-# the fallback infynitae backend keeps a rolling buffer at up to ~135 MB per minute (18 Mbit/s)
+# the fallback infyae backend keeps a rolling buffer at up to ~135 MB per minute (18 Mbit/s)
 # and copies frames through the CPU.
 # Super+Alt+C saves a clip, Super+Alt+P (or Super+Alt+R) records. Changes apply when the recorder restarts:
-# infynitae-reload recorder.
+# infyae-reload recorder.
 
 ENABLE_REPLAY_BUFFER="false"
     # Keep the last minutes of the screen, so Super+Alt+C can save them as a clip. Off by default:
@@ -777,17 +777,17 @@ REPLAY_BUFFER_MINUTES="20"
     # options: 20  · any number
 
 REPLAY_DIR="auto"
-    # Where the compositor's capture (REPLAY_BACKEND="infynitae") keeps the buffer's pieces
+    # Where the compositor's capture (REPLAY_BACKEND="infyae") keeps the buffer's pieces
     # default: "auto"
     #   "auto"                         (RAM; on a machine whose RAM it would fill a quarter of,
-    #                                   the disk cache ~/.cache/infynitae-replay)  · any folder
+    #                                   the disk cache ~/.cache/infyae-replay)  · any folder
 
 REPLAY_STORAGE="ram"
     # Where gpu-screen-recorder keeps the replay buffer.
     # "ram": in memory: about 0.3 GB for 20 minutes of a desktop, up to about 1.5 GB in fast games
     # (measured 2026-11-24). "disk": a file in CLIPS_DIR (or REPLAY_DISK_DIR), almost no memory;
     # the buffer is written to that drive all the time. The compositor's capture backend uses REPLAY_DIR instead. Applies when the replay
-    # restarts (the next login, or infynitae-reload recorder, which empties the buffer).
+    # restarts (the next login, or infyae-reload recorder, which empties the buffer).
     # default: "ram"
     # options: "ram"  · "disk"
 
@@ -815,7 +815,7 @@ REPLAY_BACKEND="auto"
     #                         compositor's capture (also after it fails to start 3 times in a session)
     #   gpu-screen-recorder   reads the screen from the display hardware and encodes it on the GPU (RECORD_CODEC
     #                         if the GPU has it, else another, else on the CPU): no work in the compositor
-    #   infynitae             the compositor captures each frame and ffmpeg encodes it (the copy out of
+    #   infyae             the compositor captures each frame and ffmpeg encodes it (the copy out of
     #                         the GPU costs the compositor time on every frame)
 
 RECORD_FPS="60"
@@ -870,7 +870,7 @@ RECORD_AUDIO="desktop"
 # Chord: SUPER CTRL ALT SHIFT (exactly those held) + one key: A-Z 0-9 F1-F12 RETURN SPACE TAB
 # ESC BACKSPACE DELETE INSERT HOME END PAGEUP PAGEDOWN LEFT RIGHT UP DOWN PRINT MINUS EQUAL
 # COMMA PERIOD SLASH SEMICOLON APOSTROPHE GRAVE BACKSLASH BRACKETLEFT BRACKETRIGHT.
-# A line that is not understood is skipped and noted in ~/.local/state/infynitae/session.log.
+# A line that is not understood is skipped and noted in ~/.local/state/infyae/session.log.
 # Built-in keys and mouse gestures: see the README.
 
 GLOBAL_SHORTCUTS=""
@@ -880,7 +880,7 @@ GLOBAL_SHORTCUTS=""
     #   "ID=KEY ID=KEY"         e.g. "discord-toggle-mute=Shift_R discord-toggle-deafen=Control_R"
     #   "APP/ID=KEY"            one app's shortcut only
     # KEY: a key name (Shift_R, Control_R, F9, Pause, XF86AudioMute) or a chord (CTRL+SHIFT+m).
-    # The IDs: `grep "Bound shortcut" ~/.local/state/infynitae/portal.log`
+    # The IDs: `grep "Bound shortcut" ~/.local/state/infyae/portal.log`
 
 XWAYLAND_KEYS="modifiers"
     # Keys X11 apps hear while another window has focus (push-to-talk in an X11 Discord or
@@ -893,8 +893,8 @@ XWAYLAND_KEYS="modifiers"
 
 
 # ═══ Your own scripts ═══
-# ~/.config/infynitae/autostart.sh   run at session start (bars, notifications…)
-# ~/.config/infynitae/launch.sh      handles every shortcut action instead of the built-in one
+# ~/.config/infyae/autostart.sh   run at session start (bars, notifications…)
+# ~/.config/infyae/launch.sh      handles every shortcut action instead of the built-in one
 
 
 # ═══ Advanced ═════════════════════════════════════════════════════════════════════ [save] ═══
@@ -959,15 +959,15 @@ ZOOM_SHARPEN="after"
 SCREENSHOT_CMD=""
     # Super+Shift+S or Print: the whole screen [use]
     # default: ""
-    #   ""    infynitae-shot, else grim  · a command (it gets the file path)
+    #   ""    infyae-shot, else grim  · a command (it gets the file path)
 
 SCREEN_LOCKER="auto"
     # Super+Shift+L [use]
     # default: auto
-    #   auto    infynitae-lock  · a command
+    #   auto    infyae-lock  · a command
 
 UPDATE_SIGNING_KEY=""
-    # infynitae-update takes a new version only when its commit is signed by this key [use]
+    # infyae-update takes a new version only when its commit is signed by this key [use]
     # default: ""   (any version from the repository, as before)
     # options: ""  · a GnuPG fingerprint · an SSH key as git shows it (SHA256:..., with
     #            gpg.ssh.allowedSignersFile set in git)
@@ -988,6 +988,6 @@ MONITOR_RETENTION_DAYS="30"
     # options: 7  · 30  · 90
 
 MONITOR_LOG_SYSTEM="false"
-    # Also save periodic CPU, memory, GPU and temperature snapshots to ~/.local/state/infynitae/monitor.log [save]
+    # Also save periodic CPU, memory, GPU and temperature snapshots to ~/.local/state/infyae/monitor.log [save]
     # default: false
     # options: true  · false

@@ -6,7 +6,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-install-lib.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-install-lib.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 GUARD_BIN="$TMP/guard-bin"
@@ -176,10 +176,10 @@ check "usermod called when realtime group exists and user not in it" "$has_userm
 has_login_msg=$(grep -c 'applies from the next login' "$TMP/out.log" || true)
 check "login message printed on usermod" "$has_login_msg" "1"
 
-has_sysctl_file=$(grep -c '^install -D -m 644 .*live/99-infynitae-memory\.conf /etc/sysctl\.d/99-infynitae-memory\.conf$' "$TMP/stub.log" || true)
+has_sysctl_file=$(grep -c '^install -D -m 644 .*live/99-infyae-memory\.conf /etc/sysctl\.d/99-infyae-memory\.conf$' "$TMP/stub.log" || true)
 check "memory sysctl conf installed" "$has_sysctl_file" "1"
 
-has_sysctl_p=$(grep -c '^sysctl -p /etc/sysctl\.d/99-infynitae-memory\.conf$' "$TMP/stub.log" || true)
+has_sysctl_p=$(grep -c '^sysctl -p /etc/sysctl\.d/99-infyae-memory\.conf$' "$TMP/stub.log" || true)
 check "sysctl -p applied for memory conf" "$has_sysctl_p" "1"
 
 # 2. Kernel without ntsync module (modinfo fails)
@@ -190,7 +190,7 @@ check "ntsync conf omitted when modinfo fails" "$has_ntsync_file" "0"
 has_modprobe=$(grep -c 'modprobe' "$TMP/stub.log" || true)
 check "ntsync modprobe omitted when modinfo fails" "$has_modprobe" "0"
 
-has_sysctl_file=$(grep -c '^install -D -m 644 .*live/99-infynitae-memory\.conf /etc/sysctl\.d/99-infynitae-memory\.conf$' "$TMP/stub.log" || true)
+has_sysctl_file=$(grep -c '^install -D -m 644 .*live/99-infyae-memory\.conf /etc/sysctl\.d/99-infyae-memory\.conf$' "$TMP/stub.log" || true)
 check "memory sysctl conf still installed when modinfo fails" "$has_sysctl_file" "1"
 
 # 3. User already in realtime group
@@ -207,11 +207,11 @@ check "usermod omitted when realtime group does not exist" "$has_usermod" "0"
 ntsync_content=$(cat "$REPO_DIR/live/ntsync.conf" 2>/dev/null || true)
 check "live/ntsync.conf content is exactly 'ntsync'" "$ntsync_content" "ntsync"
 
-has_compaction=$(grep -c '^vm\.compaction_proactiveness = 0' "$REPO_DIR/live/99-infynitae-memory.conf" 2>/dev/null || true)
-check "live/99-infynitae-memory.conf sets vm.compaction_proactiveness = 0" "$has_compaction" "1"
+has_compaction=$(grep -c '^vm\.compaction_proactiveness = 0' "$REPO_DIR/live/99-infyae-memory.conf" 2>/dev/null || true)
+check "live/99-infyae-memory.conf sets vm.compaction_proactiveness = 0" "$has_compaction" "1"
 
-has_comment=$(grep -c '^#' "$REPO_DIR/live/99-infynitae-memory.conf" 2>/dev/null || true)
-check "live/99-infynitae-memory.conf has a comment" "$has_comment" "1"
+has_comment=$(grep -c '^#' "$REPO_DIR/live/99-infyae-memory.conf" 2>/dev/null || true)
+check "live/99-infyae-memory.conf has a comment" "$has_comment" "1"
 
 # 6. Delegation from install_system_files
 has_call=$(grep -c 'install_speed_settings' "$REPO_DIR/live/install-lib.sh" || true)
@@ -220,11 +220,11 @@ check "install_system_files delegates to install_speed_settings" "$([ "$has_call
 # 7. Power-key suspend detection covers convertibles and touchscreen+battery handhelds, not desktops
 PS_DIR="$TMP/power_supply"
 mkdir -p "$PS_DIR/AC"
-got_no_bat=$(INFYNITAE_POWER_SUPPLY="$PS_DIR" bash -c ". '$REPO_DIR/live/install-lib.sh' && has_battery && echo yes || echo no" 2>/dev/null || echo missing)
+got_no_bat=$(INFYAE_POWER_SUPPLY="$PS_DIR" bash -c ". '$REPO_DIR/live/install-lib.sh' && has_battery && echo yes || echo no" 2>/dev/null || echo missing)
 check "has_battery is false when only AC exists" "$got_no_bat" "no"
 
 mkdir -p "$PS_DIR/BAT1"
-got_bat=$(INFYNITAE_POWER_SUPPLY="$PS_DIR" bash -c ". '$REPO_DIR/live/install-lib.sh' && has_battery && echo yes || echo no" 2>/dev/null || echo missing)
+got_bat=$(INFYAE_POWER_SUPPLY="$PS_DIR" bash -c ". '$REPO_DIR/live/install-lib.sh' && has_battery && echo yes || echo no" 2>/dev/null || echo missing)
 check "has_battery is true when BAT1 exists" "$got_bat" "yes"
 
 check_power_key() {
@@ -254,7 +254,7 @@ foreign() {
     mkdir -p "$home/sys/applications" "$home/home/.config" "$home/home/.local/bin" "$home/bin"
     # GLib lists an app only when its program is on PATH: the handlers' in ~/.local/bin, as
     # install_programs puts them, the others' on PATH
-    for p in home/.local/bin/infynitae-windows-run home/.local/bin/infynitae-android-run bin/other bin/archives; do
+    for p in home/.local/bin/infyae-windows-run home/.local/bin/infyae-android-run bin/other bin/archives; do
         printf '#!/bin/sh\n' > "$home/$p"
         chmod +x "$home/$p"
     done
@@ -286,12 +286,12 @@ if command -v gio >/dev/null 2>&1; then
     check "the menu is told which types another app opens" "$(foreign menu false | tr '\t\n' '= ')" \
         "application/vnd.android.package-archive=archives.desktop application/x-ms-dos-executable=other-launcher.desktop application/x-msdownload=other-launcher.desktop "
     check "not asked: the other apps keep their types, the rest go to the handlers" "$(foreign keep false)" \
-        "other-launcher.desktop other-launcher.desktop infynitae-windows-run.desktop infynitae-windows-run.desktop archives.desktop "
+        "other-launcher.desktop other-launcher.desktop infyae-windows-run.desktop infyae-windows-run.desktop archives.desktop "
     check "not asked: the handlers are installed" \
         "$(cd "$TMP/foreign-keep/home/.local/share/applications" && ls *.desktop | tr '\n' ' ')" \
-        "infynitae-android-run.desktop infynitae-windows-run.desktop "
+        "infyae-android-run.desktop infyae-windows-run.desktop "
     check "asked, yes: the handlers open every type" "$(foreign take true)" \
-        "infynitae-windows-run.desktop infynitae-windows-run.desktop infynitae-windows-run.desktop infynitae-windows-run.desktop infynitae-android-run.desktop "
+        "infyae-windows-run.desktop infyae-windows-run.desktop infyae-windows-run.desktop infyae-windows-run.desktop infyae-android-run.desktop "
     check "Flathub is added for the user, where Files installs Flatpak files" "$(cat "$TMP/foreign-keep/flatpak.calls")" \
         "remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
 else
@@ -300,7 +300,7 @@ else
 fi
 
 # 9. The part "Windows and Android programs": its packages only when chosen, and the choice kept
-# for infynitae-update. pacman is a stand-in that has nothing installed.
+# for infyae-update. pacman is a stand-in that has nothing installed.
 mkdir -p "$TMP/nopacman"
 printf '#!/bin/sh\nexit 1\n' > "$TMP/nopacman/pacman"
 chmod +x "$TMP/nopacman/pacman"
@@ -324,7 +324,7 @@ check "the choice is saved and read back" "$(XDG_STATE_HOME="$TMP/state" bash -c
     echo "$FOREIGN_APPS"')" true
 
 # 9b. Windows apps in one folder (install_winapp), with GLib's own gio in a fake home: nothing
-# without umu-run; with Faugus's umu-run, .exe and .msi open with infynitae-winapp, taken over from
+# without umu-run; with Faugus's umu-run, .exe and .msi open with infyae-winapp, taken over from
 # another launcher the first time only; nothing either without the extra "foreign-apps".
 winapp() {
     home="$TMP/winapp-$1"
@@ -333,7 +333,7 @@ winapp() {
     [ "${2:-}" = again ] || {
         rm -rf "$home"
         mkdir -p "$home/sys/applications" "$home/home/.config" "$home/home/.local/bin" "$home/bin"
-        for p in home/.local/bin/infynitae-winapp bin/other; do
+        for p in home/.local/bin/infyae-winapp bin/other; do
             printf '#!/bin/sh\n' > "$home/$p"
             chmod +x "$home/$p"
         done
@@ -363,21 +363,21 @@ winapp() {
         done
     ' 2>&1
 }
-check "infynitae_binary_names lists infynitae-winapp" \
-    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-winapp' || true)" "1"
+check "infyae_binary_names lists infyae-winapp" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infyae_binary_names' | grep -cx 'infyae-winapp' || true)" "1"
 if command -v gio >/dev/null 2>&1; then
     check "no umu-run: the other launcher keeps .exe and .msi" "$(winapp no-umu)" \
         "other-launcher.desktop other-launcher.desktop other-launcher.desktop "
     check "no umu-run: no handler installed" \
-        "$([ -e "$TMP/winapp-no-umu/home/.local/share/applications/infynitae-winapp.desktop" ] && echo yes || echo no)" no
+        "$([ -e "$TMP/winapp-no-umu/home/.local/share/applications/infyae-winapp.desktop" ] && echo yes || echo no)" no
     check "not chosen: the other launcher keeps .exe and .msi" "$(winapp not-chosen)" \
         "other-launcher.desktop other-launcher.desktop other-launcher.desktop "
     check "not chosen: no handler installed" \
-        "$([ -e "$TMP/winapp-not-chosen/home/.local/share/applications/infynitae-winapp.desktop" ] && echo yes || echo no)" no
-    check "Faugus's umu-run: .exe and .msi open with infynitae-winapp" "$(winapp faugus)" \
-        "infynitae-winapp.desktop infynitae-winapp.desktop infynitae-winapp.desktop "
+        "$([ -e "$TMP/winapp-not-chosen/home/.local/share/applications/infyae-winapp.desktop" ] && echo yes || echo no)" no
+    check "Faugus's umu-run: .exe and .msi open with infyae-winapp" "$(winapp faugus)" \
+        "infyae-winapp.desktop infyae-winapp.desktop infyae-winapp.desktop "
     check "a default chosen afterwards is kept at the next update" "$(winapp faugus again)" \
-        "other-launcher.desktop infynitae-winapp.desktop infynitae-winapp.desktop "
+        "other-launcher.desktop infyae-winapp.desktop infyae-winapp.desktop "
 else
     echo "FAIL gio (glib2) is needed for the Windows apps handler checks"
     fail=1
@@ -387,22 +387,22 @@ fi
 tasks_entry() {
     home="$TMP/tasks-entry-$1"
     mkdir -p "$home/.local/bin"
-    [ "$1" = built ] && install -m 755 /bin/true "$home/.local/bin/infynitae-tasks"
+    [ "$1" = built ] && install -m 755 /bin/true "$home/.local/bin/infyae-tasks"
     HOME="$home" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_tasks_entry "'"$REPO_DIR"'"' 2>&1
-    grep -x 'Exec=.*' "$home/.local/share/applications/infynitae-tasks.desktop" 2>/dev/null || echo none
+    grep -x 'Exec=.*' "$home/.local/share/applications/infyae-tasks.desktop" 2>/dev/null || echo none
 }
-check "Tasks built: the launcher has its entry" "$(tasks_entry built)" "Exec=$TMP/tasks-entry-built/.local/bin/infynitae-tasks"
+check "Tasks built: the launcher has its entry" "$(tasks_entry built)" "Exec=$TMP/tasks-entry-built/.local/bin/infyae-tasks"
 check "Tasks not built: no entry" "$(tasks_entry missing)" "none"
 
 # 9d. The file manager's entry (install_files_entry): in the launcher only with its program.
 files_entry() {
     home="$TMP/files-entry-$1"
     mkdir -p "$home/.local/bin"
-    [ "$1" = built ] && install -m 755 /bin/true "$home/.local/bin/infynitae-files"
+    [ "$1" = built ] && install -m 755 /bin/true "$home/.local/bin/infyae-files"
     HOME="$home" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_files_entry "'"$REPO_DIR"'"' 2>&1
-    grep -x 'Exec=.*' "$home/.local/share/applications/infynitae-files.desktop" 2>/dev/null || echo none
+    grep -x 'Exec=.*' "$home/.local/share/applications/infyae-files.desktop" 2>/dev/null || echo none
 }
-check "Files built: the launcher has its entry" "$(files_entry built)" "Exec=$TMP/files-entry-built/.local/bin/infynitae-files %U"
+check "Files built: the launcher has its entry" "$(files_entry built)" "Exec=$TMP/files-entry-built/.local/bin/infyae-files %U"
 check "Files not built: no entry" "$(files_entry missing)" "none"
 
 # 10. Disk guard install (install_disk_guard / install_btrfs_guard): non-btrfs no-op vs btrfs
@@ -503,14 +503,14 @@ DG_CALL='install_disk_guard "'"$REPO_DIR"'"' run_dg ext4 env DG_FSTYPE=ext4
 check "non-btrfs root: no oomd rule installed or oomd enabled" \
     "$(grep -c 'oomd' "$TMP/dg-ext4.log" || true)" "0"
 check "non-btrfs root: user timer enabled" \
-    "$(grep -c '^systemctl --user enable --now infynitae-disk-guard\.timer$' "$TMP/dg-ext4.log" || true)" "1"
+    "$(grep -c '^systemctl --user enable --now infyae-disk-guard\.timer$' "$TMP/dg-ext4.log" || true)" "1"
 check "non-btrfs root: no btrfs files or resize" \
-    "$(grep -cE 'btrfs|infynitae-disk-fix' "$TMP/dg-ext4.log" || true)" "0"
+    "$(grep -cE 'btrfs|infyae-disk-fix' "$TMP/dg-ext4.log" || true)" "0"
 
 # 10b. Btrfs root with >= 20 GiB unallocated (30 GiB) and no reserve: installs everything and shrinks 4G
 mkdir -p "$TMP/empty-sysfs"
 DG_CALL='install_disk_guard "'"$REPO_DIR"'"' run_dg btrfs-ok env \
-    DG_FSTYPE=btrfs DG_SLACK=3584 DG_UNALLOC=32212254720 INFYNITAE_DISK_GUARD_BTRFS="$TMP/empty-sysfs"
+    DG_FSTYPE=btrfs DG_SLACK=3584 DG_UNALLOC=32212254720 INFYAE_DISK_GUARD_BTRFS="$TMP/empty-sysfs"
 check "btrfs root: tmpfiles conf installed" \
     "$(grep -c '^install -D -m 644 .*/etc/tmpfiles\.d/btrfs-reclaim\.conf$' "$TMP/dg-btrfs-ok.log" || true)" "1"
 check "btrfs root: tmpfiles applied" \
@@ -519,16 +519,16 @@ check "btrfs root: balance service and timer installed" \
     "$(grep -c '^install -D -m 644 .*/etc/systemd/system/btrfs-balance-light\.' "$TMP/dg-btrfs-ok.log" || true)" "2"
 check "btrfs root: balance and scrub timers enabled" \
     "$(grep -cE '^systemctl enable --now (btrfs-balance-light|btrfs-scrub@-)\.timer$' "$TMP/dg-btrfs-ok.log" || true)" "2"
-check "btrfs root: infynitae-disk-fix installed with 755" \
-    "$(grep -c '^install -D -m 755 .*infynitae-disk-fix /usr/local/lib/infynitae-disk-fix$' "$TMP/dg-btrfs-ok.log" || true)" "1"
+check "btrfs root: infyae-disk-fix installed with 755" \
+    "$(grep -c '^install -D -m 755 .*infyae-disk-fix /usr/local/lib/infyae-disk-fix$' "$TMP/dg-btrfs-ok.log" || true)" "1"
 check "btrfs root: polkit rule installed with 644" \
-    "$(grep -c '^install -D -m 644 .*50-infynitae-disk-fix.rules /etc/polkit-1/rules.d/50-infynitae-disk-fix.rules$' "$TMP/dg-btrfs-ok.log" || true)" "1"
+    "$(grep -c '^install -D -m 644 .*50-infyae-disk-fix.rules /etc/polkit-1/rules.d/50-infyae-disk-fix.rules$' "$TMP/dg-btrfs-ok.log" || true)" "1"
 check "btrfs root: 4 GiB reserve created when unallocated >= 20 GiB" \
     "$(grep -c '^btrfs filesystem resize 1:-4G /$' "$TMP/dg-btrfs-ok.log" || true)" "1"
 
 # 10c. Btrfs root with < 20 GiB unallocated (12 GiB): skips reserve and says so
 DG_CALL='install_disk_guard "'"$REPO_DIR"'"' run_dg btrfs-small env \
-    DG_FSTYPE=btrfs DG_SLACK=0 DG_UNALLOC=12884901888 INFYNITAE_DISK_GUARD_BTRFS="$TMP/empty-sysfs"
+    DG_FSTYPE=btrfs DG_SLACK=0 DG_UNALLOC=12884901888 INFYAE_DISK_GUARD_BTRFS="$TMP/empty-sysfs"
 check "btrfs small root: skips 4 GiB resize" \
     "$(grep -c 'btrfs filesystem resize' "$TMP/dg-btrfs-small.log" || true)" "0"
 check "btrfs small root: explains why reserve skipped" \
@@ -536,7 +536,7 @@ check "btrfs small root: explains why reserve skipped" \
 
 # 10d. Btrfs root already having 4 GiB reserve (idempotent): does not shrink again
 DG_CALL='install_disk_guard "'"$REPO_DIR"'"' run_dg btrfs-idem env \
-    DG_FSTYPE=btrfs DG_SLACK=4294970880 DG_UNALLOC=159693934592 INFYNITAE_DISK_GUARD_BTRFS="$TMP/empty-sysfs"
+    DG_FSTYPE=btrfs DG_SLACK=4294970880 DG_UNALLOC=159693934592 INFYAE_DISK_GUARD_BTRFS="$TMP/empty-sysfs"
 check "btrfs existing reserve: does not resize again" \
     "$(grep -c 'btrfs filesystem resize' "$TMP/dg-btrfs-idem.log" || true)" "0"
 check "btrfs existing reserve: reports already set" \
@@ -547,7 +547,7 @@ DG_CALL='install_disk_guard "'"$REPO_DIR"'" --dry-run' run_dg dry-ext4 env DG_FS
 check "dry-run on ext4 calls no sudo" \
     "$(grep -c '^sudo ' "$TMP/dg-dry-ext4.log" || true)" "0"
 check "dry-run writes no user units" \
-    "$([ -e "$TMP/dg-home-dry-ext4/.config/systemd/user/infynitae-disk-guard.timer" ] && echo yes || echo no)" "no"
+    "$([ -e "$TMP/dg-home-dry-ext4/.config/systemd/user/infyae-disk-guard.timer" ] && echo yes || echo no)" "no"
 
 # 10f. DISK_GUARD=false skips install_disk_guard and persists across save/load; legacy defaults true
 DG_CALL='DISK_GUARD=false install_disk_guard "'"$REPO_DIR"'"' run_dg disabled env DG_FSTYPE=btrfs
@@ -560,8 +560,8 @@ check "DISK_GUARD=false saved and read back" "$(XDG_STATE_HOME="$TMP/dg-state" b
     load_install_choices
     echo "$DISK_GUARD"')" "false"
 
-mkdir -p "$TMP/dg-legacy-state/infynitae"
-printf 'SKIP=""\nFOREIGN_APPS=false\n' > "$TMP/dg-legacy-state/infynitae/install-choices"
+mkdir -p "$TMP/dg-legacy-state/infyae"
+printf 'SKIP=""\nFOREIGN_APPS=false\n' > "$TMP/dg-legacy-state/infyae/install-choices"
 check "legacy install-choices defaults DISK_GUARD to true" "$(XDG_STATE_HOME="$TMP/dg-legacy-state" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
@@ -578,11 +578,11 @@ mkdir -p "$DG_MATCHED/etc/tmpfiles.d" "$DG_MATCHED/etc/systemd/system" \
 cp "$REPO_DIR/live/disk-guard/btrfs-reclaim.conf" "$DG_MATCHED/etc/tmpfiles.d/btrfs-reclaim.conf"
 cp "$REPO_DIR/live/disk-guard/btrfs-balance-light.service" "$DG_MATCHED/etc/systemd/system/btrfs-balance-light.service"
 cp "$REPO_DIR/live/disk-guard/btrfs-balance-light.timer" "$DG_MATCHED/etc/systemd/system/btrfs-balance-light.timer"
-cp "$REPO_DIR/live/infynitae-disk-fix" "$DG_MATCHED/usr/local/lib/infynitae-disk-fix"
-cp "$REPO_DIR/live/50-infynitae-disk-fix.rules" "$DG_MATCHED/etc/polkit-1/rules.d/50-infynitae-disk-fix.rules"
+cp "$REPO_DIR/live/infyae-disk-fix" "$DG_MATCHED/usr/local/lib/infyae-disk-fix"
+cp "$REPO_DIR/live/50-infyae-disk-fix.rules" "$DG_MATCHED/etc/polkit-1/rules.d/50-infyae-disk-fix.rules"
 DG_CALL='install_disk_guard "'"$REPO_DIR"'"' run_dg btrfs-active env \
     DG_FSTYPE=btrfs DG_SLACK=4294970880 DG_UNALLOC=159693934592 DG_UNIT_ACTIVE_EXIT=0 \
-    DG_ROOT="$DG_MATCHED" INFYNITAE_DISK_GUARD_BTRFS="$TMP/sysfs-reclaim-on"
+    DG_ROOT="$DG_MATCHED" INFYAE_DISK_GUARD_BTRFS="$TMP/sysfs-reclaim-on"
 check "idempotent run does not re-enable active timers" \
     "$(grep -cE '^systemctl (--user )?enable ' "$TMP/dg-btrfs-active.log" || true)" "0"
 check "idempotent run skips matching system files and tmpfiles" \
@@ -597,17 +597,17 @@ check "install.sh --help lists --no-disk-guard" \
 DG_CALL='install_update_check "'"$REPO_DIR"'" --dry-run' run_dg uc-dry
 check "update-check dry-run: no systemd calls" "$(cat "$TMP/dg-uc-dry.log")" ""
 check "update-check dry-run: timer not written" \
-    "$([ -f "$TMP/dg-home-uc-dry/.config/systemd/user/infynitae-update-check.timer" ] && echo yes || echo no)" "no"
+    "$([ -f "$TMP/dg-home-uc-dry/.config/systemd/user/infyae-update-check.timer" ] && echo yes || echo no)" "no"
 
 DG_CALL='install_update_check "'"$REPO_DIR"'"' run_dg uc-on
 check "update-check: service installed" \
-    "$([ -f "$TMP/dg-home-uc-on/.config/systemd/user/infynitae-update-check.service" ] && echo yes || echo no)" "yes"
+    "$([ -f "$TMP/dg-home-uc-on/.config/systemd/user/infyae-update-check.service" ] && echo yes || echo no)" "yes"
 check "update-check: timer installed" \
-    "$([ -f "$TMP/dg-home-uc-on/.config/systemd/user/infynitae-update-check.timer" ] && echo yes || echo no)" "yes"
+    "$([ -f "$TMP/dg-home-uc-on/.config/systemd/user/infyae-update-check.timer" ] && echo yes || echo no)" "yes"
 check "update-check: user daemon-reload run" \
     "$(grep -c '^systemctl --user daemon-reload$' "$TMP/dg-uc-on.log" || true)" "1"
 check "update-check: user timer enabled" \
-    "$(grep -c '^systemctl --user enable --now infynitae-update-check\.timer$' "$TMP/dg-uc-on.log" || true)" "1"
+    "$(grep -c '^systemctl --user enable --now infyae-update-check\.timer$' "$TMP/dg-uc-on.log" || true)" "1"
 
 DG_CALL='install_update_check "'"$REPO_DIR"'"
 : > "'"$TMP"'/dg-uc-idem.log"
@@ -617,18 +617,18 @@ check "update-check idempotent: no reload when unchanged" \
 check "update-check idempotent: active timer not re-enabled" \
     "$(grep -c '^systemctl --user enable ' "$TMP/dg-uc-idem.log" || true)" "0"
 
-# 10j. install_programs installs infynitae-update-check into ~/.local/bin
+# 10j. install_programs installs infyae-update-check into ~/.local/bin
 mkdir -p "$TMP/prog-uc-src/target/release" "$TMP/prog-uc-src/live" "$TMP/prog-uc-home"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/prog-uc-src/live/build-satellite.sh"
 cp "$TMP/prog-uc-src/live/build-satellite.sh" "$TMP/prog-uc-src/live/build-helpers.sh"
-cp "$REPO_DIR/live/infynitae-update-check" "$TMP/prog-uc-src/live/infynitae-update-check"
+cp "$REPO_DIR/live/infyae-update-check" "$TMP/prog-uc-src/live/infyae-update-check"
 HOME="$TMP/prog-uc-home" CARGO_TARGET_DIR=target bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_programs "'"$TMP"'/prog-uc-src" >/dev/null 2>&1'
-check "install_programs installs infynitae-update-check" \
-    "$([ -x "$TMP/prog-uc-home/.local/bin/infynitae-update-check" ] && echo yes || echo no)" "yes"
+check "install_programs installs infyae-update-check" \
+    "$([ -x "$TMP/prog-uc-home/.local/bin/infyae-update-check" ] && echo yes || echo no)" "yes"
 
 # 11. install_programs replaces the compositor only when its content changed, and says so in
-# COMPOSITOR_CHANGED (infynitae-update tells from it whether a restart brings anything). A source
+# COMPOSITOR_CHANGED (infyae-update tells from it whether a restart brings anything). A source
 # with only the compositor and build scripts that do nothing; the other programs are missing.
 src="$TMP/programs-src"
 mkdir -p "$src/target/release" "$src/live" "$TMP/programs-home"
@@ -638,35 +638,35 @@ install_compositor() {
     env -i PATH="$PATH" HOME="$TMP/programs-home" CARGO_TARGET_DIR=target bash -c '
         . "'"$REPO_DIR"'/live/install-lib.sh"
         install_programs "'"$src"'" 2>/dev/null
-        echo "$COMPOSITOR_CHANGED $(stat -c %i "$HOME/.local/bin/infynitae")"'
+        echo "$COMPOSITOR_CHANGED $(stat -c %i "$HOME/.local/bin/infyae")"'
 }
-printf 'one' > "$src/target/release/infynitae"
+printf 'one' > "$src/target/release/infyae"
 first=$(install_compositor)
 check "first install: changed" "${first%% *}" true
 second=$(install_compositor)
 check "the same content again: not changed, the file left as it was" "$second" "false ${first#* }"
-printf 'two' > "$src/target/release/infynitae"
+printf 'two' > "$src/target/release/infyae"
 third=$(install_compositor)
 check "new content: changed" "${third%% *}" true
-check "new content: installed" "$(cat "$TMP/programs-home/.local/bin/infynitae")" two
-check "new content: previous generation kept" "$(cat "$TMP/programs-home/.local/bin/infynitae.previous")" one
+check "new content: installed" "$(cat "$TMP/programs-home/.local/bin/infyae")" two
+check "new content: previous generation kept" "$(cat "$TMP/programs-home/.local/bin/infyae.previous")" one
 
-# 12. Generation coherence across partial updates + infynitae-update --rollback (bins + scripts)
+# 12. Generation coherence across partial updates + infyae-update --rollback (bins + scripts)
 rb_home="$TMP/rb-home"
 rb_state="$TMP/rb-state"
 rb_repo="$TMP/rb-repo"
-mkdir -p "$rb_home/.local/bin" "$rb_state/infynitae" "$rb_repo/live/record" \
+mkdir -p "$rb_home/.local/bin" "$rb_state/infyae" "$rb_repo/live/record" \
     "$rb_repo/live/portal" "$rb_repo/target/release"
 : > "$rb_repo/Cargo.toml"
 cp "$REPO_DIR/update.sh" "$rb_repo/update.sh"
 cp "$REPO_DIR/live/install-lib.sh" "$rb_repo/live/install-lib.sh"
-for s in dev.sh settings.sh setup-drivers.sh infynitae-reload infynitae-restore \
-    infynitae-session xdg-open xdg-terminal-exec infynitae-open-with battery-limit \
-    infynitae-xkill infynitae-sleep-lock infynitae-automount infynitae-format-drive \
-    infynitae-disk-guard windows-run android-run; do
+for s in dev.sh settings.sh setup-drivers.sh infyae-reload infyae-restore \
+    infyae-session xdg-open xdg-terminal-exec infyae-open-with battery-limit \
+    infyae-xkill infyae-sleep-lock infyae-automount infyae-format-drive \
+    infyae-disk-guard windows-run android-run; do
     printf '#!/bin/sh\necho v1\n' > "$rb_repo/live/$s"
 done
-printf '#!/bin/sh\necho v1\n' > "$rb_repo/live/record/infynitae-recorder"
+printf '#!/bin/sh\necho v1\n' > "$rb_repo/live/record/infyae-recorder"
 printf '#!/bin/sh\necho v1-session\n' > "$rb_repo/live/session.sh"
 cat > "$rb_repo/live/build-satellite.sh" <<'EOF'
 #!/bin/sh
@@ -674,93 +674,93 @@ exit 0
 EOF
 cat > "$rb_repo/live/build-helpers.sh" <<'EOF'
 #!/bin/sh
-cat "$1/mock-portal" > "$2/infynitae-portal.new"
-chmod 755 "$2/infynitae-portal.new"
-if [ -e "$2/infynitae-portal" ] && ! cmp -s "$2/infynitae-portal.new" "$2/infynitae-portal"; then
-    cp -pf "$2/infynitae-portal" "$2/infynitae-portal.previous"
+cat "$1/mock-portal" > "$2/infyae-portal.new"
+chmod 755 "$2/infyae-portal.new"
+if [ -e "$2/infyae-portal" ] && ! cmp -s "$2/infyae-portal.new" "$2/infyae-portal"; then
+    cp -pf "$2/infyae-portal" "$2/infyae-portal.previous"
 fi
-mv -f "$2/infynitae-portal.new" "$2/infynitae-portal"
+mv -f "$2/infyae-portal.new" "$2/infyae-portal"
 EOF
 git -C "$rb_repo" init -q -b main
 git -C "$rb_repo" -c user.name=t -c user.email=t@t add -A
 git -C "$rb_repo" -c user.name=t -c user.email=t@t commit -qm "c1"
 C1=$(git -C "$rb_repo" rev-parse HEAD)
-printf 'comp-v1' > "$rb_repo/target/release/infynitae"
+printf 'comp-v1' > "$rb_repo/target/release/infyae"
 printf 'port-v1' > "$rb_repo/mock-portal"
 HOME="$rb_home" XDG_STATE_HOME="$rb_state" CARGO_TARGET_DIR="$rb_repo/target" \
     bash -c '. "'"$rb_repo"'/live/install-lib.sh"; install_programs "'"$rb_repo"'"; sync_live_dir "'"$rb_repo"'"' >/dev/null 2>&1
-check "first install: no .previous compositor yet" "$([ -e "$rb_home/.local/bin/infynitae.previous" ] && echo yes || echo no)" no
+check "first install: no .previous compositor yet" "$([ -e "$rb_home/.local/bin/infyae.previous" ] && echo yes || echo no)" no
 
 # Update 1: compositor v1->v2, portal unchanged (v1)
-printf 'comp-v2' > "$rb_repo/target/release/infynitae"
+printf 'comp-v2' > "$rb_repo/target/release/infyae"
 HOME="$rb_home" XDG_STATE_HOME="$rb_state" CARGO_TARGET_DIR="$rb_repo/target" \
     bash -c '. "'"$rb_repo"'/live/install-lib.sh"; install_programs "'"$rb_repo"'"' >/dev/null 2>&1
-check "update 1: compositor previous is v1" "$(cat "$rb_home/.local/bin/infynitae.previous")" comp-v1
-check "update 1: unchanged portal previous synced to v1" "$(cat "$rb_home/.local/bin/infynitae-portal.previous")" port-v1
+check "update 1: compositor previous is v1" "$(cat "$rb_home/.local/bin/infyae.previous")" comp-v1
+check "update 1: unchanged portal previous synced to v1" "$(cat "$rb_home/.local/bin/infyae-portal.previous")" port-v1
 
 # No-op run keeps v1 previous
 HOME="$rb_home" XDG_STATE_HOME="$rb_state" CARGO_TARGET_DIR="$rb_repo/target" \
     bash -c '. "'"$rb_repo"'/live/install-lib.sh"; install_programs "'"$rb_repo"'"' >/dev/null 2>&1
-check "no-op update: compositor previous still v1" "$(cat "$rb_home/.local/bin/infynitae.previous")" comp-v1
+check "no-op update: compositor previous still v1" "$(cat "$rb_home/.local/bin/infyae.previous")" comp-v1
 
 # Update 2: portal v1->v2 AND script commit c1->c2 (compositor stays comp-v2)
 printf 'port-v2' > "$rb_repo/mock-portal"
 printf '#!/bin/sh\necho v2-session\n' > "$rb_repo/live/session.sh"
-printf '#!/bin/sh\necho v2\n' > "$rb_repo/live/infynitae-session"
+printf '#!/bin/sh\necho v2\n' > "$rb_repo/live/infyae-session"
 git -C "$rb_repo" -c user.name=t -c user.email=t@t add -A
 git -C "$rb_repo" -c user.name=t -c user.email=t@t commit -qm "c2"
 C2=$(git -C "$rb_repo" rev-parse HEAD)
-printf 'PRE_HEAD=%s\nPOST_HEAD=%s\nSCRIPTS_CHANGED=true\n' "$C1" "$C2" > "$rb_state/infynitae/update-rollback"
+printf 'PRE_HEAD=%s\nPOST_HEAD=%s\nSCRIPTS_CHANGED=true\n' "$C1" "$C2" > "$rb_state/infyae/update-rollback"
 HOME="$rb_home" XDG_STATE_HOME="$rb_state" CARGO_TARGET_DIR="$rb_repo/target" UPDATE_SCRIPTS_CHANGED=true \
     bash -c '. "'"$rb_repo"'/live/install-lib.sh"; install_programs "'"$rb_repo"'"; sync_live_dir "'"$rb_repo"'"' >/dev/null 2>&1
 printf 'sat-v2' > "$rb_home/.local/bin/xwayland-satellite"
 printf 'sat-v1' > "$rb_home/.local/bin/xwayland-satellite.previous"
 printf '0.8.3\n' > "$rb_home/.local/bin/.xwayland-satellite.stamp"
-check "update 2: compositor previous synced to comp-v2" "$(cat "$rb_home/.local/bin/infynitae.previous")" comp-v2
+check "update 2: compositor previous synced to comp-v2" "$(cat "$rb_home/.local/bin/infyae.previous")" comp-v2
 check "update 2: portal updated to v2 with v1 in previous" \
-    "$(cat "$rb_home/.local/bin/infynitae-portal"):$(cat "$rb_home/.local/bin/infynitae-portal.previous")" "port-v2:port-v1"
+    "$(cat "$rb_home/.local/bin/infyae-portal"):$(cat "$rb_home/.local/bin/infyae-portal.previous")" "port-v2:port-v1"
 
 # Rollback swaps binaries cleanly and resets clean script checkout to c1
 rb_out=$(HOME="$rb_home" XDG_STATE_HOME="$rb_state" "$rb_repo/update.sh" --rollback 2>&1)
-check "rollback: portal reverted to port-v1" "$(cat "$rb_home/.local/bin/infynitae-portal")" port-v1
-check "rollback: compositor stayed comp-v2" "$(cat "$rb_home/.local/bin/infynitae")" comp-v2
+check "rollback: portal reverted to port-v1" "$(cat "$rb_home/.local/bin/infyae-portal")" port-v1
+check "rollback: compositor stayed comp-v2" "$(cat "$rb_home/.local/bin/infyae")" comp-v2
 check "rollback: xwayland-satellite reverted to sat-v1" "$(cat "$rb_home/.local/bin/xwayland-satellite")" sat-v1
 check "rollback: satellite stamp cleared" "$([ -e "$rb_home/.local/bin/.xwayland-satellite.stamp" ] && echo yes || echo no)" no
 check "rollback: checkout reset to c1" "$(git -C "$rb_repo" rev-parse HEAD)" "$C1"
-check "rollback: installed infynitae-session reverted to v1" "$(tail -n1 "$rb_home/.local/bin/infynitae-session")" "echo v1"
-# the scripts run from the recorded checkout itself (nothing is copied into ~/infynitae)
-check "rollback: the recorded checkout is the repository" "$(head -n1 "$rb_home/.config/infynitae/checkout" 2>/dev/null)" "$rb_repo"
+check "rollback: installed infyae-session reverted to v1" "$(tail -n1 "$rb_home/.local/bin/infyae-session")" "echo v1"
+# the scripts run from the recorded checkout itself (nothing is copied into ~/infyae)
+check "rollback: the recorded checkout is the repository" "$(head -n1 "$rb_home/.config/infyae/checkout" 2>/dev/null)" "$rb_repo"
 check "rollback: the checkout's live/session.sh reverted to v1" "$(tail -n1 "$rb_repo/live/session.sh")" "echo v1-session"
 
-# Rollback while running fallback compositor (infynitae.previous) triggers helper reload
-mkdir -p "$rb_home/.local/state/infynitae" "$TMP/rb-prev"
-cat > "$TMP/rb-prev/infynitae.previous" <<'EOF'
+# Rollback while running fallback compositor (infyae.previous) triggers helper reload
+mkdir -p "$rb_home/.local/state/infyae" "$TMP/rb-prev"
+cat > "$TMP/rb-prev/infyae.previous" <<'EOF'
 #!/bin/sh
 trap 'kill "$c" 2>/dev/null || true; exit 0' TERM
 sleep 30 &
 c=$!
 wait "$c"
 EOF
-cat > "$rb_home/.local/bin/infynitae-reload" <<EOF
+cat > "$rb_home/.local/bin/infyae-reload" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$TMP/rb-reload-calls"
 EOF
-chmod +x "$TMP/rb-prev/infynitae.previous" "$rb_home/.local/bin/infynitae-reload"
-"$TMP/rb-prev/infynitae.previous" &
+chmod +x "$TMP/rb-prev/infyae.previous" "$rb_home/.local/bin/infyae-reload"
+"$TMP/rb-prev/infyae.previous" &
 rb_comp_pid=$!
 i=0
 while [ ! -d "/proc/$rb_comp_pid" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
-printf '%s\n' "$rb_comp_pid" > "$rb_home/.local/state/infynitae/compositor.pid"
-printf 'PRE_HEAD=%s\nPOST_HEAD=%s\nSCRIPTS_CHANGED=false\n' "$C1" "$C2" > "$rb_state/infynitae/update-rollback"
+printf '%s\n' "$rb_comp_pid" > "$rb_home/.local/state/infyae/compositor.pid"
+printf 'PRE_HEAD=%s\nPOST_HEAD=%s\nSCRIPTS_CHANGED=false\n' "$C1" "$C2" > "$rb_state/infyae/update-rollback"
 HOME="$rb_home" XDG_STATE_HOME="$rb_state" "$rb_repo/update.sh" --rollback >/dev/null 2>&1 || true
 kill "$rb_comp_pid" 2>/dev/null || true
 wait "$rb_comp_pid" 2>/dev/null || true
-check "rollback while on infynitae.previous reloads helpers" \
+check "rollback while on infyae.previous reloads helpers" \
     "$(cat "$TMP/rb-reload-calls" 2>/dev/null || true)" "settings wallpaper edge portal polkit"
 
 # Dirty checkout stops git reset and prints manual instructions instead of clobbering changes
 printf '# dirty\n' >> "$rb_repo/live/session.sh"
-printf 'PRE_HEAD=%s\nPOST_HEAD=%s\nSCRIPTS_CHANGED=true\n' "$C1" "$C2" > "$rb_state/infynitae/update-rollback"
+printf 'PRE_HEAD=%s\nPOST_HEAD=%s\nSCRIPTS_CHANGED=true\n' "$C1" "$C2" > "$rb_state/infyae/update-rollback"
 rb_dirty_out=$(HOME="$rb_home" XDG_STATE_HOME="$rb_state" "$rb_repo/update.sh" --rollback 2>&1 || true)
 check "rollback with dirty checkout prints manual reset hint" \
     "$(printf '%s\n' "$rb_dirty_out" | grep -c 'reset --hard' || true)" "1"
@@ -796,8 +796,8 @@ check "install.sh --help lists --snap-pac" \
     "$("$REPO_DIR/install.sh" --help | grep -c -- '--snap-pac' || true)" "1"
 
 # 14. Health sampler binary registration and user timer installation (install_health_timer)
-check "infynitae_binary_names lists infynitae-health" \
-    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-health' || true)" "1"
+check "infyae_binary_names lists infyae-health" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infyae_binary_names' | grep -cx 'infyae-health' || true)" "1"
 ht_home="$TMP/health-timer-home"
 ht_bin="$TMP/health-timer-bin"
 ht_log="$TMP/health-timer.log"
@@ -819,15 +819,15 @@ fi
 HOME="$ht_home" PATH="$ht_bin:/usr/bin:/bin" bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_health_timer "'"$REPO_DIR"'" --dry-run'
 check "install_health_timer --dry-run does not create unit dir" \
-    "$([ -e "$ht_home/.config/systemd/user/infynitae-health.timer" ] && echo yes || echo no)" "no"
+    "$([ -e "$ht_home/.config/systemd/user/infyae-health.timer" ] && echo yes || echo no)" "no"
 HOME="$ht_home" PATH="$ht_bin:/usr/bin:/bin" HT_ACTIVE_EXIT=1 bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_health_timer "'"$REPO_DIR"'"'
 check "install_health_timer installs service unit" \
-    "$([ -f "$ht_home/.config/systemd/user/infynitae-health.service" ] && echo yes || echo no)" "yes"
+    "$([ -f "$ht_home/.config/systemd/user/infyae-health.service" ] && echo yes || echo no)" "yes"
 check "install_health_timer installs timer unit" \
-    "$([ -f "$ht_home/.config/systemd/user/infynitae-health.timer" ] && echo yes || echo no)" "yes"
+    "$([ -f "$ht_home/.config/systemd/user/infyae-health.timer" ] && echo yes || echo no)" "yes"
 check "install_health_timer reloads user daemon and enables timer" \
-    "$(grep -c 'enable --now infynitae-health.timer' "$ht_log" || true)" "1"
+    "$(grep -c 'enable --now infyae-health.timer' "$ht_log" || true)" "1"
 : > "$ht_log"
 HOME="$ht_home" PATH="$ht_bin:/usr/bin:/bin" HT_ACTIVE_EXIT=0 bash -c \
     '. "'"$REPO_DIR"'/live/install-lib.sh"; install_health_timer "'"$REPO_DIR"'"'
@@ -842,8 +842,8 @@ extra_pkgs_wanted() {
 }
 check "a new install: no extra's packages" "$(extra_pkgs_wanted "")" ""
 check "--with-recorder --with-viewers: their packages" "$(extra_pkgs_wanted "recorder viewers")" "ffmpeg celluloid "
-mkdir -p "$TMP/ex-legacy/infynitae"
-printf 'SKIP="fonts recorder"\nFOREIGN_APPS=false\n' > "$TMP/ex-legacy/infynitae/install-choices"
+mkdir -p "$TMP/ex-legacy/infyae"
+printf 'SKIP="fonts recorder"\nFOREIGN_APPS=false\n' > "$TMP/ex-legacy/infyae/install-choices"
 check "an install from before: every extra it did not leave out" "$(XDG_STATE_HOME="$TMP/ex-legacy" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
@@ -852,13 +852,13 @@ check "its first update records them" "$(XDG_STATE_HOME="$TMP/ex-legacy" bash -c
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
     save_install_choices'
-    grep '^WITH=' "$TMP/ex-legacy/infynitae/install-choices")" 'WITH="files viewers gamemode music foreign-apps"'
+    grep '^WITH=' "$TMP/ex-legacy/infyae/install-choices")" 'WITH="files viewers gamemode music foreign-apps"'
 check "an install with no choices file: every extra" "$(XDG_STATE_HOME="$TMP/ex-none" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
     echo "$WITH"')" "recorder files viewers gamemode music foreign-apps"
-mkdir -p "$TMP/ex-retired/infynitae"
-printf 'WITH="recorder games music chat"\n' > "$TMP/ex-retired/infynitae/install-choices"
+mkdir -p "$TMP/ex-retired/infyae"
+printf 'WITH="recorder games music chat"\n' > "$TMP/ex-retired/infyae/install-choices"
 check "retired extras in install-choices are dropped cleanly" "$(XDG_STATE_HOME="$TMP/ex-retired" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"
     load_install_choices
@@ -873,19 +873,19 @@ check "a new install with no extras stays without them" "$(XDG_STATE_HOME="$TMP/
 extra_scripts() {
     rm -rf "$TMP/ex-bin"
     WITH="$1" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_scripts "'"$REPO_DIR"'" "'"$TMP"'/ex-bin"' >/dev/null 2>&1
-    for s in infynitae-recorder infynitae-windows-run infynitae-android-run infynitae-settings; do
+    for s in infyae-recorder infyae-windows-run infyae-android-run infyae-settings; do
         [ -x "$TMP/ex-bin/$s" ] && printf '%s ' "$s"
     done
 }
-check "a new install: the system's scripts, no extra's" "$(extra_scripts "")" "infynitae-settings "
+check "a new install: the system's scripts, no extra's" "$(extra_scripts "")" "infyae-settings "
 check "--with-recorder --with-foreign-apps: their scripts" "$(extra_scripts "recorder foreign-apps")" \
-    "infynitae-recorder infynitae-windows-run infynitae-android-run infynitae-settings "
+    "infyae-recorder infyae-windows-run infyae-android-run infyae-settings "
 check "--with-all --with-music: every extra, each once" "$(WITH="music all" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras; echo "$WITH"')" \
     "music recorder files viewers gamemode foreign-apps"
 check "--with-musik: refused" "$(WITH="musik" bash -c '
     . "'"$REPO_DIR"'/live/install-lib.sh"; expand_extras 2>/dev/null || echo refused')" refused
-check "infynitae-update --help lists the extras" \
+check "infyae-update --help lists the extras" \
     "$(HOME="$TMP/ex-home" bash "$REPO_DIR/update.sh" --help | grep -c 'The extras: recorder files' || true)" "1"
 # the installer's menu, with a stand-in whiptail that ticks music and the replay buffer: the
 # extras are offered unticked, and the ticked ones (the recorder with the replay) go to WITH
@@ -924,7 +924,7 @@ pkgs=""
 feats=""
 while [ \$# -gt 0 ]; do
     case "\$1" in
-        -p) shift; pkgs="\$pkgs \${1#infynitae-}" ;;
+        -p) shift; pkgs="\$pkgs \${1#infyae-}" ;;
         --features) shift; feats=" [\$(echo \$1)]" ;;
     esac
     shift
@@ -943,21 +943,21 @@ build_helpers() {
 }
 check "build-helpers: no extra chosen" "$(build_helpers "")" "edge-apps []"
 check "build-helpers: the chosen extras" "$(build_helpers "music recorder foreign-apps")" \
-    "edge-apps [music],infynitae-record-stream,sandbox-socket,winapp"
+    "edge-apps [music],infyae-record-stream,sandbox-socket,winapp"
 check "build-helpers: every part without the argument" "$(build_helpers)" \
-    "edge-apps [music],infynitae-record-stream,sandbox-socket,winapp"
+    "edge-apps [music],infyae-record-stream,sandbox-socket,winapp"
 check "install.sh --help lists --with-all" \
     "$("$REPO_DIR/install.sh" --help | grep -c -- '--with-all' || true)" "1"
 
-# 15. install_default_apps registers infynitae-files.desktop for inode/directory on default builds
+# 15. install_default_apps registers infyae-files.desktop for inode/directory on default builds
 # without overwriting an existing user choice.
 DA_H="$TMP/da-home"
 mkdir -p "$DA_H/.local/share/applications" "$DA_H/.config"
-cp "$REPO_DIR/live/applications/infynitae-files.desktop" "$DA_H/.local/share/applications/infynitae-files.desktop"
+cp "$REPO_DIR/live/applications/infyae-files.desktop" "$DA_H/.local/share/applications/infyae-files.desktop"
 HOME="$DA_H" XDG_DATA_HOME="$DA_H/.local/share" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_default_apps' >/dev/null 2>&1
-check "install_default_apps sets inode/directory=infynitae-files.desktop on default build" \
+check "install_default_apps sets inode/directory=infyae-files.desktop on default build" \
     "$(grep '^inode/directory=' "$DA_H/.config/mimeapps.list" 2>/dev/null || echo missing)" \
-    "inode/directory=infynitae-files.desktop"
+    "inode/directory=infyae-files.desktop"
 printf '[Default Applications]\ninode/directory=dolphin.desktop\n' > "$DA_H/.config/mimeapps.list"
 HOME="$DA_H" XDG_DATA_HOME="$DA_H/.local/share" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; install_default_apps' >/dev/null 2>&1
 check "install_default_apps keeps existing user inode/directory default" \
@@ -992,29 +992,29 @@ check "install_default_apps sets mailto default to thunderbird.desktop" \
 check "no unstubbed systemctl call escaped to default PATH" \
     "$([ -s "$TMP/guard-systemctl.calls" ] && echo yes || echo no)" "no"
 
-# 18. infynitae-winapp.desktop handles application/vnd.microsoft.portable-executable too,
+# 18. infyae-winapp.desktop handles application/vnd.microsoft.portable-executable too,
 # and update.sh --with-foreign-apps runs setup-drivers.sh --gaming (enabling multilib + 32-bit
 # drivers before wanted_pkgs) and reloads winapps in a running session.
-check "infynitae-winapp.desktop lists application/vnd.microsoft.portable-executable" \
-    "$(grep -c 'application/vnd\.microsoft\.portable-executable' "$REPO_DIR/live/winapp/infynitae-winapp.desktop" || true)" "1"
+check "infyae-winapp.desktop lists application/vnd.microsoft.portable-executable" \
+    "$(grep -c 'application/vnd\.microsoft\.portable-executable' "$REPO_DIR/live/winapp/infyae-winapp.desktop" || true)" "1"
 
 fa_repo="$TMP/fa-repo"
 fa_home="$TMP/fa-home"
 fa_state="$TMP/fa-state"
 fa_bin="$TMP/fa-bin"
 mkdir -p "$fa_repo/live/applications" "$fa_repo/live/winapp" "$fa_repo/live/file-manager" "$fa_repo/config" "$fa_repo/target/release" \
-    "$fa_home/.local/bin" "$fa_state/infynitae" "$fa_bin"
+    "$fa_home/.local/bin" "$fa_state/infyae" "$fa_bin"
 : > "$fa_repo/Cargo.toml"
 cp "$REPO_DIR/update.sh" "$fa_repo/update.sh"
 cp "$REPO_DIR/live/install-lib.sh" "$fa_repo/live/install-lib.sh"
 cp "$REPO_DIR/live/packages.txt" "$REPO_DIR/live/packages-optional.txt" "$REPO_DIR/live/packages-extra.txt" "$fa_repo/live/"
-cp "$REPO_DIR/live/file-manager/infynitae-format-drive.desktop" "$fa_repo/live/file-manager/"
-cp "$REPO_DIR/live/99-infynitae-memory.conf" "$fa_repo/live/"
+cp "$REPO_DIR/live/file-manager/infyae-format-drive.desktop" "$fa_repo/live/file-manager/"
+cp "$REPO_DIR/live/99-infyae-memory.conf" "$fa_repo/live/"
 cp "$REPO_DIR/config/config" "$fa_repo/config/config"
-cp "$REPO_DIR/live/winapp/infynitae-winapp.desktop" "$fa_repo/live/winapp/"
+cp "$REPO_DIR/live/winapp/infyae-winapp.desktop" "$fa_repo/live/winapp/"
 cp "$REPO_DIR/live/applications/"*.desktop "$fa_repo/live/applications/"
-printf 'comp\n' > "$fa_repo/target/release/infynitae"
-printf 'WITH=""\nFOREIGN_APPS=false\nDISK_GUARD=false\n' > "$fa_state/infynitae/install-choices"
+printf 'comp\n' > "$fa_repo/target/release/infyae"
+printf 'WITH=""\nFOREIGN_APPS=false\nDISK_GUARD=false\n' > "$fa_state/infyae/install-choices"
 cat > "$fa_repo/live/setup-drivers.sh" <<EOF
 #!/bin/sh
 printf 'setup-drivers %s\n' "\$*" >> "$TMP/fa.calls"
@@ -1053,12 +1053,12 @@ cat > "$fa_bin/systemctl" <<'EOF'
 #!/bin/sh
 exit 1
 EOF
-cat > "$fa_home/.local/bin/infynitae-reload" <<EOF
+cat > "$fa_home/.local/bin/infyae-reload" <<EOF
 #!/bin/sh
 printf 'reload %s\n' "\$*" >> "$TMP/fa.calls"
 EOF
 chmod +x "$fa_repo/live/setup-drivers.sh" "$fa_repo/live/build-satellite.sh" "$fa_repo/live/build-helpers.sh" \
-    "$fa_bin/"* "$fa_home/.local/bin/infynitae-reload"
+    "$fa_bin/"* "$fa_home/.local/bin/infyae-reload"
 # Fake running compositor so update.sh triggers helper reload
 cat > "$TMP/fa-comp" <<'EOF'
 #!/bin/sh
@@ -1067,13 +1067,13 @@ sleep 30 &
 wait $!
 EOF
 chmod +x "$TMP/fa-comp"
-cp "$TMP/fa-comp" "$TMP/infynitae"
-"$TMP/infynitae" &
+cp "$TMP/fa-comp" "$TMP/infyae"
+"$TMP/infyae" &
 fa_cpid=$!
 i=0
 while [ ! -d "/proc/$fa_cpid" ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done
-mkdir -p "$fa_home/.local/state/infynitae"
-printf '%s\n' "$fa_cpid" > "$fa_home/.local/state/infynitae/compositor.pid"
+mkdir -p "$fa_home/.local/state/infyae"
+printf '%s\n' "$fa_cpid" > "$fa_home/.local/state/infyae/compositor.pid"
 : > "$TMP/fa.calls"
 HOME="$fa_home" XDG_STATE_HOME="$fa_state" CARGO_TARGET_DIR="$fa_repo/target" PATH="$fa_bin:$PATH" \
     bash "$fa_repo/update.sh" --with-foreign-apps >/dev/null 2>&1 || true
@@ -1086,7 +1086,7 @@ check "update.sh --with-foreign-apps reloads winapps in a running session" \
 
 # 19. Removing extras (--without-<extra>, --without-all): validates names, removes scripts/binaries/
 # desktop handlers/stale mimeapps, preserves shared pacman deps, and updates install-choices.
-check "infynitae-update --help lists --without-<extra>" \
+check "infyae-update --help lists --without-<extra>" \
     "$(HOME="$TMP/ex-home" bash "$REPO_DIR/update.sh" --help | grep -c -- '--without-' || true)" "1"
 check "--without-musik: refused" \
     "$(REMOVE="musik" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; expand_without_extras 2>/dev/null || echo refused')" "refused"
@@ -1102,22 +1102,22 @@ check "expand_without_extras all clears WITH and FOREIGN_APPS" "$(WITH="recorder
 # remove_extra_files deletes binaries/scripts/handlers and prunes stale mimeapps without harming user entries
 rm_home="$TMP/rm-home"
 rm_state="$TMP/rm-state"
-mkdir -p "$rm_home/.local/bin" "$rm_home/.local/share/applications" "$rm_home/.config" "$rm_state/infynitae"
-for b in infynitae-recorder infynitae-record-stream infynitae-record-stream.previous \
-    infynitae-windows-run infynitae-android-run infynitae-sandbox-socket infynitae-winapp infynitae-files; do
+mkdir -p "$rm_home/.local/bin" "$rm_home/.local/share/applications" "$rm_home/.config" "$rm_state/infyae"
+for b in infyae-recorder infyae-record-stream infyae-record-stream.previous \
+    infyae-windows-run infyae-android-run infyae-sandbox-socket infyae-winapp infyae-files; do
     printf '#!/bin/sh\n' > "$rm_home/.local/bin/$b"
     chmod +x "$rm_home/.local/bin/$b"
 done
-for d in infynitae-windows-run.desktop infynitae-android-run.desktop infynitae-winapp.desktop infynitae-files.desktop; do
+for d in infyae-windows-run.desktop infyae-android-run.desktop infyae-winapp.desktop infyae-files.desktop; do
     printf '[Desktop Entry]\nName=x\n' > "$rm_home/.local/share/applications/$d"
 done
-: > "$rm_state/infynitae/winapp-default"
+: > "$rm_state/infyae/winapp-default"
 cat > "$rm_home/.config/mimeapps.list" <<'EOF'
 [Default Applications]
 inode/directory=thunar.desktop
 application/zip=xarchiver.desktop
 text/plain=org.xfce.mousepad.desktop
-application/x-msi=infynitae-winapp.desktop
+application/x-msi=infyae-winapp.desktop
 x-scheme-handler/https=firefox.desktop
 EOF
 HOME="$rm_home" XDG_CONFIG_HOME="$rm_home/.config" XDG_STATE_HOME="$rm_state" REMOVE="recorder files viewers foreign-apps" bash -c '
@@ -1125,11 +1125,11 @@ HOME="$rm_home" XDG_CONFIG_HOME="$rm_home/.config" XDG_STATE_HOME="$rm_state" RE
     remove_extra_files
 ' >/dev/null 2>&1 || true
 check "remove_extra_files removes recorder and foreign-apps bins/scripts" \
-    "$(for b in infynitae-recorder infynitae-record-stream infynitae-record-stream.previous infynitae-windows-run infynitae-android-run infynitae-sandbox-socket infynitae-winapp; do [ -e "$rm_home/.local/bin/$b" ] && echo "$b"; done | tr '\n' ' ')" ""
-check "remove_extra_files keeps core infynitae-files binary and desktop" \
-    "$([ -x "$rm_home/.local/bin/infynitae-files" ] && [ -f "$rm_home/.local/share/applications/infynitae-files.desktop" ] && echo ok || echo gone)" "ok"
+    "$(for b in infyae-recorder infyae-record-stream infyae-record-stream.previous infyae-windows-run infyae-android-run infyae-sandbox-socket infyae-winapp; do [ -e "$rm_home/.local/bin/$b" ] && echo "$b"; done | tr '\n' ' ')" ""
+check "remove_extra_files keeps core infyae-files binary and desktop" \
+    "$([ -x "$rm_home/.local/bin/infyae-files" ] && [ -f "$rm_home/.local/share/applications/infyae-files.desktop" ] && echo ok || echo gone)" "ok"
 check "remove_extra_files removes foreign-apps desktop handlers and winapp-default" \
-    "$(for p in "$rm_home/.local/share/applications/infynitae-winapp.desktop" "$rm_home/.local/share/applications/infynitae-windows-run.desktop" "$rm_home/.local/share/applications/infynitae-android-run.desktop" "$rm_state/infynitae/winapp-default"; do [ -e "$p" ] && echo "$p"; done)" ""
+    "$(for p in "$rm_home/.local/share/applications/infyae-winapp.desktop" "$rm_home/.local/share/applications/infyae-windows-run.desktop" "$rm_home/.local/share/applications/infyae-android-run.desktop" "$rm_state/infyae/winapp-default"; do [ -e "$p" ] && echo "$p"; done)" ""
 check "remove_extra_files prunes removed extras from mimeapps and keeps firefox" \
     "$(grep -v '^\[Default Applications\]$' "$rm_home/.config/mimeapps.list" | grep . | tr '\n' ' ')" \
     "x-scheme-handler/https=firefox.desktop "
@@ -1164,8 +1164,8 @@ exit 1
 EOF
 chmod +x "$rp_bin/pacman"
 rp_state="$TMP/rp-state"
-mkdir -p "$rp_state/infynitae"
-printf '%s\n' ffmpeg gpu-screen-recorder thunar thunar-archive-plugin > "$rp_state/infynitae/installed-packages"
+mkdir -p "$rp_state/infyae"
+printf '%s\n' ffmpeg gpu-screen-recorder thunar thunar-archive-plugin > "$rp_state/infyae/installed-packages"
 check "removable_extra_pkgs keeps ffmpeg when required by mpv, removes gpu-screen-recorder" \
     "$(PATH="$rp_bin:$PATH" XDG_STATE_HOME="$rp_state" WITH="viewers" REMOVE="recorder" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | tr '\n' ' ')" \
     "gpu-screen-recorder "
@@ -1177,18 +1177,18 @@ check "removable_extra_pkgs removes thunar and thunar-archive-plugin together" \
 st_run="$TMP/st-run"
 mkdir -p "$st_run"
 cp "$(command -v sleep)" "$TMP/someone-elses-program"
-cp "$(command -v sleep)" "$TMP/infynitae-record-stream"
+cp "$(command -v sleep)" "$TMP/infyae-record-stream"
 "$TMP/someone-elses-program" 60 & st_other=$!
-"$TMP/infynitae-record-stream" 60 & st_stream=$!
-echo "$st_other" > "$st_run/infynitae-recorder-supervisor.pid"
-echo "$st_other" > "$st_run/infynitae-replay.pid"
-echo "$st_other" > "$st_run/infynitae-recording.pid"
+"$TMP/infyae-record-stream" 60 & st_stream=$!
+echo "$st_other" > "$st_run/infyae-recorder-supervisor.pid"
+echo "$st_other" > "$st_run/infyae-replay.pid"
+echo "$st_other" > "$st_run/infyae-recording.pid"
 XDG_RUNTIME_DIR="$st_run" REMOVE=recorder bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; stop_removed_extras' >/dev/null 2>&1
 check "stop_removed_extras leaves a program that took over a PID of the recorder" \
     "$(kill -0 "$st_other" 2>/dev/null && echo runs)" "runs"
 st_rc=0
 wait "$st_stream" 2>/dev/null || st_rc=$?
-check "stop_removed_extras stops infynitae-record-stream" "$st_rc" "143"
+check "stop_removed_extras stops infyae-record-stream" "$st_rc" "143"
 kill "$st_other" 2>/dev/null || true
 
 # one fake pacman where every package is installed and nothing needs it: only the keep list and the record decide
@@ -1205,53 +1205,53 @@ removable_all() { # with, remove, state home
         bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' '
 }
 rp_live="$TMP/rp-live"
-mkdir -p "$rp_live/live" "$TMP/rp-live-state/infynitae"
+mkdir -p "$rp_live/live" "$TMP/rp-live-state/infyae"
 cp "$REPO_DIR/live/install-lib.sh" "$rp_live/live/"
 printf '# a comment naming alone\nneeded\nalso-needed\n' > "$rp_live/live/packages.txt"
 printf 'opt shared-a shared-b\n' > "$rp_live/live/packages-optional.txt"
 printf 'one needed shared-a shared-b other alone\ntwo other\n' > "$rp_live/live/packages-extra.txt"
-printf '%s\n' needed shared-a shared-b other alone > "$TMP/rp-live-state/infynitae/installed-packages"
+printf '%s\n' needed shared-a shared-b other alone > "$TMP/rp-live-state/infyae/installed-packages"
 check "removable_extra_pkgs keeps what the system, an optional part or another extra lists" \
     "$(PATH="$rp_all:$PATH" XDG_STATE_HOME="$TMP/rp-live-state" WITH="two" REMOVE="one" \
         bash -c '. "'"$rp_live"'/live/install-lib.sh"; removable_extra_pkgs' 2>/dev/null | sort | tr '\n' ' ')" "alone "
-mkdir -p "$TMP/rp-none" "$TMP/rp-some/infynitae"
-echo waydroid > "$TMP/rp-some/infynitae/installed-packages"
+mkdir -p "$TMP/rp-none" "$TMP/rp-some/infyae"
+echo waydroid > "$TMP/rp-some/infyae/installed-packages"
 check "removable_extra_pkgs keeps every package when there is no record of who installed it" \
     "$(removable_all "" foreign-apps "$TMP/rp-none")" ""
-check "removable_extra_pkgs gives only the packages Infynitae installed" \
+check "removable_extra_pkgs gives only the packages Infyae installed" \
     "$(removable_all "" foreign-apps "$TMP/rp-some")" "waydroid "
 check "record_installed_pkgs keeps each package once, forget_installed_pkgs drops them" \
     "$(XDG_STATE_HOME="$TMP/rp-rec" bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"
         record_installed_pkgs a b; record_installed_pkgs b c; tr "\n" " " < "$INSTALLED_PKGS"
         forget_installed_pkgs a c; tr "\n" " " < "$INSTALLED_PKGS"' 2>/dev/null)" "a b c b "
 
-# 17. infynitae_binary_names completeness and retired binary pruning
-check "infynitae_binary_names lists infynitae-calc" \
-    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-calc' || true)" "1"
-check "infynitae_binary_names lists infynitae-ctl" \
-    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-ctl' || true)" "1"
-check "infynitae_binary_names lists infynitae-bus-watch" \
-    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-bus-watch' || true)" "1"
-check "infynitae_binary_names lists infynitae-xembed-tray" \
-    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infynitae_binary_names' | grep -cx 'infynitae-xembed-tray' || true)" "1"
+# 17. infyae_binary_names completeness and retired binary pruning
+check "infyae_binary_names lists infyae-calc" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infyae_binary_names' | grep -cx 'infyae-calc' || true)" "1"
+check "infyae_binary_names lists infyae-ctl" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infyae_binary_names' | grep -cx 'infyae-ctl' || true)" "1"
+check "infyae_binary_names lists infyae-bus-watch" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infyae_binary_names' | grep -cx 'infyae-bus-watch' || true)" "1"
+check "infyae_binary_names lists infyae-xembed-tray" \
+    "$(bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; infyae_binary_names' | grep -cx 'infyae-xembed-tray' || true)" "1"
 
 prune_bin="$TMP/prune-bin"
 mkdir -p "$prune_bin"
-for f in infynitae-edge-c infynitae-edge-c.previous infynitae-edge-rs infynitae-edge-rs.previous infynitae-island infynitae-island.previous infynitae-ctl; do
+for f in infyae-edge-c infyae-edge-c.previous infyae-edge-rs infyae-edge-rs.previous infyae-island infyae-island.previous infyae-ctl; do
     printf 'bin' > "$prune_bin/$f"
     chmod +x "$prune_bin/$f"
 done
-# Without infynitae-edge-apps installed, retired edge binaries are kept
+# Without infyae-edge-apps installed, retired edge binaries are kept
 bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; prune_retired_binaries "'"$prune_bin"'"' >/dev/null 2>&1 || true
-check "prune_retired_binaries keeps old edge binaries when infynitae-edge-apps is absent" \
-    "$([ -e "$prune_bin/infynitae-edge-c" ] && [ -e "$prune_bin/infynitae-edge-rs" ] && echo kept || echo gone)" "kept"
-# Once infynitae-edge-apps is present, retired edge binaries and their .previous backups are removed
-printf 'edge' > "$prune_bin/infynitae-edge-apps"
-chmod +x "$prune_bin/infynitae-edge-apps"
+check "prune_retired_binaries keeps old edge binaries when infyae-edge-apps is absent" \
+    "$([ -e "$prune_bin/infyae-edge-c" ] && [ -e "$prune_bin/infyae-edge-rs" ] && echo kept || echo gone)" "kept"
+# Once infyae-edge-apps is present, retired edge binaries and their .previous backups are removed
+printf 'edge' > "$prune_bin/infyae-edge-apps"
+chmod +x "$prune_bin/infyae-edge-apps"
 bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; prune_retired_binaries "'"$prune_bin"'"' >/dev/null 2>&1 || true
 prune_left=$(ls "$prune_bin" | sort | tr '\n' ' ')
-check "prune_retired_binaries removes retired edge binaries and .previous when infynitae-edge-apps exists" \
-    "$prune_left" "infynitae-ctl infynitae-edge-apps "
+check "prune_retired_binaries removes retired edge binaries and .previous when infyae-edge-apps exists" \
+    "$prune_left" "infyae-ctl infyae-edge-apps "
 
 # Optional gtk-portal and fuzzel groups: skipped in minimal defaults, included when not skipped.
 min_pkgs=$(PATH="$TMP/nopacman:$PATH" SKIP="automount fonts autorotate osk realtime thermal gtk-portal fuzzel" \
@@ -1270,5 +1270,27 @@ check "wanted_pkgs includes xdg-desktop-portal-gtk when gtk-portal is enabled" \
     "$(printf '%s\n' "$full_pkgs" | grep -cx 'xdg-desktop-portal-gtk' || true)" "1"
 check "wanted_pkgs includes fuzzel when fuzzel is enabled" \
     "$(printf '%s\n' "$full_pkgs" | grep -cx 'fuzzel' || true)" "1"
+
+# Legacy infynitae -> infyae migration: moves config/state/cache, leaves compat symlinks, updates
+# dconf-profile and mimeapps.list, and installs infynitae-update compat shim.
+mig_home="$TMP/mig_home"
+mkdir -p "$mig_home/.config/infynitae" "$mig_home/.local/state/infynitae" "$mig_home/.cache/infynitae" "$mig_home/.local/bin"
+printf 'FOCUS_FOLLOWS_MOUSE="strict"\n' > "$mig_home/.config/infynitae/config"
+printf 'user-db:infynitae\n' > "$mig_home/.config/infynitae/dconf-profile"
+printf 'inode/directory=infynitae-files.desktop\n' > "$mig_home/.config/mimeapps.list"
+printf '#!/bin/sh\necho ok\n' > "$mig_home/.local/bin/infyae-update"
+chmod +x "$mig_home/.local/bin/infyae-update"
+HOME="$mig_home" XDG_CONFIG_HOME="$mig_home/.config" XDG_STATE_HOME="$mig_home/.local/state" XDG_CACHE_HOME="$mig_home/.cache" \
+    bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; migrate_from_infynitae "'"$mig_home/.local/bin"'"' >/dev/null 2>&1 || true
+check "migrate_from_infynitae moves config to infyae" \
+    "$(grep -c 'FOCUS_FOLLOWS_MOUSE' "$mig_home/.config/infyae/config" 2>/dev/null || true)" "1"
+check "migrate_from_infynitae keeps compat symlink for running session" \
+    "$([ -L "$mig_home/.config/infynitae" ] && readlink "$mig_home/.config/infynitae" || echo missing)" "infyae"
+check "migrate_from_infynitae rewrites dconf-profile" \
+    "$(cat "$mig_home/.config/infyae/dconf-profile" 2>/dev/null)" "user-db:infyae"
+check "migrate_from_infynitae rewrites mimeapps.list" \
+    "$(cat "$mig_home/.config/mimeapps.list" 2>/dev/null)" "inode/directory=infyae-files.desktop"
+check "migrate_from_infynitae installs infynitae-update shim" \
+    "$([ -x "$mig_home/.local/bin/infynitae-update" ] && "$mig_home/.local/bin/infynitae-update" || echo fail)" "ok"
 
 exit $fail

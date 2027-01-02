@@ -465,18 +465,18 @@ struct MusicSource;
 
 impl Source for MusicSource {
     fn fetch(&mut self) -> Data {
-        let mut data =
-            if std::env::var_os("INFYNITAE_EDGE_RENDER_DATA").is_some_and(|p| !p.is_empty()) {
-                let raw = run_sh("music", "");
-                let raw = if raw.is_empty() {
-                    run_sh("media", "")
-                } else {
-                    raw
-                };
-                parse_music(&raw)
+        let mut data = if std::env::var_os("INFYAE_EDGE_RENDER_DATA").is_some_and(|p| !p.is_empty())
+        {
+            let raw = run_sh("music", "");
+            let raw = if raw.is_empty() {
+                run_sh("media", "")
             } else {
-                fetch_dbus()
+                raw
             };
+            parse_music(&raw)
+        } else {
+            fetch_dbus()
+        };
         populate_covers_scaled_with(
             cover_cache(),
             &mut data,

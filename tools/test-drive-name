@@ -1,17 +1,17 @@
 #!/bin/sh
-# tools/test-drive-name: tests live/infynitae-drive-name against a temporary folder standing for /
-# (INFYNITAE_DRIVE_NAME_ROOT), as the user running it: never /etc/fstab, never root.
+# tools/test-drive-name: tests live/infyae-drive-name against a temporary folder standing for /
+# (INFYAE_DRIVE_NAME_ROOT), as the user running it: never /etc/fstab, never root.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-HELPER="$REPO_DIR/live/infynitae-drive-name"
+HELPER="$REPO_DIR/live/infyae-drive-name"
 [ -x "$HELPER" ] || { echo "FAIL: $HELPER not found or not executable" >&2; exit 1; }
 if [ "$(id -u)" = 0 ]; then
     echo "FAIL: run this test as a user, not root (as root the helper writes /etc/fstab)" >&2
     exit 1
 fi
 
-TMP=$(mktemp -d "/tmp/infynitae-test-drive-name.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-drive-name.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 ROOT="$TMP/root"
 mkdir -p "$ROOT/etc" "$ROOT/mnt" "$ROOT/bin"
@@ -44,7 +44,7 @@ fail() {
     exit 1
 }
 name() {
-    INFYNITAE_DRIVE_NAME_ROOT="$ROOT" "$HELPER" "$@"
+    INFYAE_DRIVE_NAME_ROOT="$ROOT" "$HELPER" "$@"
 }
 # a refused call leaves the file as it was, and says why
 refused() {
@@ -66,10 +66,10 @@ grep -qxF "$want" "$FSTAB" || fail "the exFAT line is not: $want"
 grep -qxF "# removable: KINGSTON" "$FSTAB" || fail "no comment with the label"
 head -n "$(wc -l < "$TMP/fstab.start")" "$FSTAB" | cmp -s - "$TMP/fstab.start" \
     || fail "the lines outside the block changed"
-cmp -s "$FSTAB.infynitae-bak" "$TMP/fstab.start" || fail "the backup is not the file before"
+cmp -s "$FSTAB.infyae-bak" "$TMP/fstab.start" || fail "the backup is not the file before"
 [ -d "$ROOT/mnt/V" ] || fail "$ROOT/mnt/V was not made"
 grep -qx "daemon-reload" "$CALLS" || fail "systemctl daemon-reload was not run"
-[ "$(sed -n '/^# infynitae drives: begin$/,/^# infynitae drives: end$/p' "$FSTAB" | grep -c '^UUID=')" = 1 ] \
+[ "$(sed -n '/^# infyae drives: begin$/,/^# infyae drives: end$/p' "$FSTAB" | grep -c '^UUID=')" = 1 ] \
     || fail "the line is not inside the block"
 # the drives of this file are not plugged in here: findmnt counts each as an error, before and after
 echo "PASS: exFAT line, comment, block, backup, folder, daemon-reload (beside fstab errors already there)"
@@ -79,7 +79,7 @@ name 0123456789ABCDEF VI ntfs3 fixed "Windows" >/dev/null || fail "naming the NT
 want="UUID=0123456789ABCDEF /mnt/VI ntfs3 noauto,nofail,x-systemd.device-timeout=5s,x-udisks-auth,x-gvfs-show,x-gvfs-name=VI,nosuid,nodev,uid=$U,gid=$G,umask=022 0 0"
 grep -qxF "$want" "$FSTAB" || fail "the NTFS line is not: $want"
 grep -qxF "# fixed: Windows" "$FSTAB" || fail "no fixed comment"
-[ "$(grep -c '^# infynitae drives: begin$' "$FSTAB")" = 1 ] || fail "a second block was made"
+[ "$(grep -c '^# infyae drives: begin$' "$FSTAB")" = 1 ] || fail "a second block was made"
 echo "PASS: NTFS line in the same block"
 
 echo "Test 3: a new numeral rewrites the stick's line; the old folder goes when unused"
@@ -156,17 +156,17 @@ printf 'Success, no errors or warnings detected\n'
 EOF
 chmod +x "$TMP/findmnt-bin/findmnt"
 cp "$FSTAB" "$TMP/before8"
-if out=$(PATH="$TMP/findmnt-bin:$PATH" INFYNITAE_DRIVE_NAME_ROOT="$ROOT" "$HELPER" FFFF-0006 XII vfat removable 2>&1); then
+if out=$(PATH="$TMP/findmnt-bin:$PATH" INFYAE_DRIVE_NAME_ROOT="$ROOT" "$HELPER" FFFF-0006 XII vfat removable 2>&1); then
     fail "accepted a result with a new findmnt error"
 fi
 case "$out" in *"findmnt --verify"*) ;; *) fail "not refused for findmnt: $out" ;; esac
 cmp -s "$FSTAB" "$TMP/before8" || fail "the file changed"
-ls -A "$ROOT/etc" | grep -q '^\.fstab\.infynitae' && fail "a temporary file was left in etc"
+ls -A "$ROOT/etc" | grep -q '^\.fstab\.infyae' && fail "a temporary file was left in etc"
 echo "PASS: a new findmnt error keeps the file, no temporary file left"
 
 echo "Test 9: a broken block is refused"
 cp "$FSTAB" "$TMP/good"
-printf '# infynitae drives: begin\n' >> "$FSTAB"
+printf '# infyae drives: begin\n' >> "$FSTAB"
 refused FFFF-0006 XII vfat removable >/dev/null || exit 1
 cp "$TMP/good" "$FSTAB"
 echo "PASS: two begins refused"
@@ -183,9 +183,9 @@ echo "PASS: six writers at once, six lines"
 
 echo "Test 11: the test folder is only read when not root, and never /"
 if out=$("$HELPER" 9999-0009 XIV vfat removable 2>&1); then
-    fail "ran as a user without INFYNITAE_DRIVE_NAME_ROOT"
+    fail "ran as a user without INFYAE_DRIVE_NAME_ROOT"
 fi
-if out=$(INFYNITAE_DRIVE_NAME_ROOT=/ "$HELPER" 9999-0009 XIV vfat removable 2>&1); then
+if out=$(INFYAE_DRIVE_NAME_ROOT=/ "$HELPER" 9999-0009 XIV vfat removable 2>&1); then
     fail "accepted / as its test folder"
 fi
 case "$out" in *"cannot be /"*) ;; *) fail "/ refused for another reason: $out" ;; esac

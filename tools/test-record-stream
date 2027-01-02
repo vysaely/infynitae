@@ -1,10 +1,10 @@
 #!/bin/sh
-# Verifies infynitae-record-stream uses copy_with_damage after the first frame so an idle screen
+# Verifies infyae-record-stream uses copy_with_damage after the first frame so an idle screen
 # triggers zero compositor readbacks while raw frames keep flowing at the target FPS.
 set -eu
 
 REPO_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-test-record-stream.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/infyae-test-record-stream.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 fail=0
@@ -32,11 +32,11 @@ check_ge() {
     fi
 }
 
-# Build the real infynitae-record-stream binary
+# Build the real infyae-record-stream binary
 gcc -O2 -Wall -Wextra \
-    "$REPO_DIR/live/record/infynitae-record-stream.c" \
+    "$REPO_DIR/live/record/infyae-record-stream.c" \
     "$REPO_DIR/live/record/wlr-screencopy-protocol.c" \
-    -o "$TMP/infynitae-record-stream" \
+    -o "$TMP/infyae-record-stream" \
     $(pkg-config --cflags --libs wayland-client) -pthread -lrt
 
 # Generate server-side protocol header for the mock wlr-screencopy v3 server
@@ -254,7 +254,7 @@ while [ "$i" -lt 30 ] && [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     sleep 0.02
     i=$((i + 1))
 done
-info_out=$("$TMP/infynitae-record-stream" --info)
+info_out=$("$TMP/infyae-record-stream" --info)
 wait "$srv" || true
 check "--info reports output geometry" "$(printf '%s\n' "$info_out" | grep -E '^(WIDTH|HEIGHT|STRIDE)=' | tr '\n' ' ')" "WIDTH=16 HEIGHT=16 STRIDE=64 "
 
@@ -266,7 +266,7 @@ while [ "$i" -lt 30 ] && [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     sleep 0.02
     i=$((i + 1))
 done
-"$TMP/infynitae-record-stream" --fps 30 > "$TMP/frames.raw" 2>"$TMP/stream.err" || true
+"$TMP/infyae-record-stream" --fps 30 > "$TMP/frames.raw" 2>"$TMP/stream.err" || true
 wait "$srv" || true
 
 . "$TMP/stream.stats"

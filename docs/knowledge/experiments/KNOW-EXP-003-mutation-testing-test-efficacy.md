@@ -17,7 +17,7 @@
 ---
 
 ## Verified Facts
-1. In Infynitae Native, test efficacy is not judged by code coverage percentages. It is enforced by `tools/verify-test-efficacy`: a Python test driver containing over **700 seeded behavioral mutations**.
+1. In Infyae Native, test efficacy is not judged by code coverage percentages. It is enforced by `tools/verify-test-efficacy`: a Python test driver containing over **700 seeded behavioral mutations**.
 2. For every mutation (e.g. reverting P7 scale rule, ignoring fullscreen output limits, passing 0 timestamps, corrupting popup order), the tool injects the defect into a temporary worktree, runs the designated test target, and asserts that the test **fails with the expected failure diagnostic**.
 3. If any mutated test passes, the build gate fails immediately.
 

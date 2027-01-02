@@ -1,17 +1,17 @@
 import sys, os, time
 exec(open("/home/tester/vmlib.py").read())
-# `infynitae-edge ask` end to end with real keys and clicks: the asking program gets the answer and
+# `infyae-edge ask` end to end with real keys and clicks: the asking program gets the answer and
 # ends (a copy of the reply pipe held by the edge once kept it waiting after the answer until the
 # edge exited).
 BIN = "/home/tester/.local/bin"
-EDGE = f"{BIN}/infynitae-edge-apps"
+EDGE = f"{BIN}/infyae-edge-apps"
 RUN = "/run/user/1000"
 # patterns anchored at the binary's path: an unanchored one also matched the shell running this
 # script (its command line names the edge) and ended the session
-P = f"^{BIN}/infynitae-edge"
-def stop_edges(): sh(f"pkill -x infynitae-edge; pkill -f '{P}-rs'; pkill -f '{P}-apps'; true")
+P = f"^{BIN}/infyae-edge"
+def stop_edges(): sh(f"pkill -x infyae-edge; pkill -f '{P}-rs'; pkill -f '{P}-apps'; true")
 stop_edges(); wait(0.8)
-run_bg(f"INFYNITAE_EDGE_BOXES={BOX} {EDGE}"); wait(2.0)
+run_bg(f"INFYAE_EDGE_BOXES={BOX} {EDGE}"); wait(2.0)
 def ask_bg(n, script):
     # run_bg wraps its command in single quotes: the asking script goes in a file
     open(f"/tmp/pask{n}.sh", "w").write(f"XDG_RUNTIME_DIR={RUN}; export XDG_RUNTIME_DIR\n{script} > /tmp/pask{n} 2>&1; echo $? >> /tmp/pask{n}\n")

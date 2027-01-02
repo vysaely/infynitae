@@ -2,9 +2,9 @@ import sys, os, re, json
 exec(open("/home/tester/g/feat.py").read().split("which = sys.argv[1:]")[0])
 # Helpers the VM edge scripts share (exec'd by each): the config, the edge's box dump, pointer moves
 # and drags, restarting the edge, the buttons it drew.
-CFG = "/home/tester/.config/infynitae/config"
+CFG = "/home/tester/.config/infyae/config"
 BOX = "/tmp/edge-boxes"
-BACKUP = "/home/tester/.config/infynitae/panels.backup"
+BACKUP = "/home/tester/.config/infyae/panels.backup"
 def line(name="CONTROL"):
     for l in open(CFG):
         if l.startswith(f"PANEL_{name}="): return l.strip()
@@ -25,7 +25,7 @@ def drag(x, y, dx, dy):
     move(int(dx / 2), int(dy / 2), 30); wait(0.2); move(int(dx / 2), int(dy / 2), 30); wait(0.3)
     emit((1, BTN["left"], 0)); wait(0.8)
 def restart_edge():
-    sh("pkill -x infynitae-edge; true"); wait(1.0); run_bg(f"INFYNITAE_EDGE_BOXES={BOX} infynitae-edge"); wait(2.0)
+    sh("pkill -x infyae-edge; true"); wait(1.0); run_bg(f"INFYAE_EDGE_BOXES={BOX} infyae-edge"); wait(2.0)
 # where the edge drew each button (its box dump: barbutton NAME x y w h, cardbutton MODULE NAME x y w h)
 def buttons():
     wait(0.3)

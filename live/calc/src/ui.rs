@@ -1,12 +1,12 @@
-//! Cairo/Pango renderer and hit layout for `infynitae-calc`.
-//! All colours come strictly from `infynitae_ui::look::Look` (zero hardcoded colour literals).
+//! Cairo/Pango renderer and hit layout for `infyae-calc`.
+//! All colours come strictly from `infyae_ui::look::Look` (zero hardcoded colour literals).
 
 use crate::engine::{self, LineEval};
 use crate::state::{Hit, State};
 use cairo::Context;
-use infynitae_ui::controls;
-use infynitae_ui::draw::{self, Text};
-use infynitae_ui::look::Look;
+use infyae_ui::controls;
+use infyae_ui::draw::{self, Text};
+use infyae_ui::look::Look;
 
 pub const MIN_W: u32 = 420;
 pub const MIN_H: u32 = 300;

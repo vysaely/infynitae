@@ -11,7 +11,7 @@ esac
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 STUB_BIN="$dir/stub-bin"
-mkdir -p "$STUB_BIN" "$dir/.config/mako" "$dir/.config/infynitae"
+mkdir -p "$STUB_BIN" "$dir/.config/mako" "$dir/.config/infyae"
 for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
     printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/$cmd"
     chmod +x "$STUB_BIN/$cmd"
@@ -24,8 +24,8 @@ unset DBUS_SESSION_BUS_ADDRESS
     echo "FAIL: host dbus-update-activation-environment or systemctl is reachable" >&2
     exit 1
 }
-: > "$dir/.config/infynitae/config"
-HOME="$dir" CONFIG_FILE="$dir/.config/infynitae/config" sh live/settings.sh apply >/dev/null 2>&1 || true
+: > "$dir/.config/infyae/config"
+HOME="$dir" CONFIG_FILE="$dir/.config/infyae/config" sh live/settings.sh apply >/dev/null 2>&1 || true
 mako_cfg="$dir/.config/mako/config"
 [ -f "$mako_cfg" ] || { echo "FAIL: settings.sh did not write mako config" >&2; exit 1; }
 grep -qx 'font=sans-serif 13px' "$mako_cfg" || { echo "FAIL: mako font mismatch" >&2; exit 1; }

@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use infynitae_settings::config::{sq, RESOLVE_CHECKOUT_SH};
-use infynitae_settings::{pages, After};
+use infyae_settings::config::{sq, RESOLVE_CHECKOUT_SH};
+use infyae_settings::{pages, After};
 
 /// The page's facts; None where the file or command gave nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -22,17 +22,17 @@ pub struct About {
     pub saved: Option<String>,
 }
 
-/// What live/infynitae-update-check last wrote (every 6 hours while UPDATE_CHECK is on).
+/// What live/infyae-update-check last wrote (every 6 hours while UPDATE_CHECK is on).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Updates {
     pub system: Option<u32>,
-    pub infynitae: Option<u32>,
+    pub infyae: Option<u32>,
     /// whether pacman-contrib's checkupdates is there to count system updates
     pub checkupdates: Option<bool>,
 }
 
-pub const UPDATE_COMMAND: &str = r#"sh "$HOME/.local/bin/xdg-terminal-exec" infynitae-update"#;
-pub const SAVE_COMMAND: &str = r#"_d="${INFYNITAE_DIR:-}"; if [ -z "$_d" ] && [ -r "$HOME/.config/infynitae/checkout" ]; then read -r _d < "$HOME/.config/infynitae/checkout"; fi; _d="${_d:-$HOME/infynitae}"; sh "$_d/live/settings.sh" export"#;
+pub const UPDATE_COMMAND: &str = r#"sh "$HOME/.local/bin/xdg-terminal-exec" infyae-update"#;
+pub const SAVE_COMMAND: &str = r#"_d="${INFYAE_DIR:-}"; if [ -z "$_d" ] && [ -r "$HOME/.config/infyae/checkout" ]; then read -r _d < "$HOME/.config/infyae/checkout"; fi; _d="${_d:-$HOME/infyae}"; sh "$_d/live/settings.sh" export"#;
 
 fn state_dir(home: &Path) -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
@@ -42,7 +42,7 @@ fn state_dir(home: &Path) -> PathBuf {
 }
 
 fn changes_file(home: &Path) -> PathBuf {
-    state_dir(home).join("infynitae/settings-changes")
+    state_dir(home).join("infyae/settings-changes")
 }
 
 pub fn read(home: &Path, checkout: &Path) -> About {
@@ -64,9 +64,9 @@ pub fn read(home: &Path, checkout: &Path) -> About {
         .ok()
         .and_then(|p| zone_of(&p));
     let updates =
-        parse_updates(&text(&state_dir(home).join("infynitae/update-status")).unwrap_or_default());
+        parse_updates(&text(&state_dir(home).join("infyae/update-status")).unwrap_or_default());
     let last_change = text(&changes_file(home)).and_then(|t| last_change(&t));
-    let saved = std::fs::read_dir(home.join("Documents/Infynitae"))
+    let saved = std::fs::read_dir(home.join("Documents/Infyae"))
         .into_iter()
         .flatten()
         .flatten()
@@ -104,7 +104,7 @@ fn parse_updates(text: &str) -> Updates {
         let v = v.trim();
         match k.trim() {
             "system" => u.system = v.parse().ok(),
-            "infynitae" => u.infynitae = v.parse().ok(),
+            "infyae" => u.infyae = v.parse().ok(),
             "checkupdates" => u.checkupdates = Some(v == "present"),
             _ => {}
         }
@@ -118,12 +118,12 @@ fn counted(n: u32, one: &str, many: &str) -> String {
 
 /// The updates line: what waits, "Up to date", or empty when the check has not run.
 pub fn updates_words(u: &Updates) -> String {
-    let (sys, inf) = (u.system.unwrap_or(0), u.infynitae.unwrap_or(0));
+    let (sys, inf) = (u.system.unwrap_or(0), u.infyae.unwrap_or(0));
     let waiting = match (sys > 0 && u.checkupdates != Some(false), inf > 0) {
         (true, true) => format!(
             "{} and {} are waiting",
             counted(sys, "system update", "system updates"),
-            counted(inf, "Infynitae change", "Infynitae changes")
+            counted(inf, "Infyae change", "Infyae changes")
         ),
         (true, false) => format!(
             "{} {} waiting",
@@ -132,7 +132,7 @@ pub fn updates_words(u: &Updates) -> String {
         ),
         (false, true) => format!(
             "{} {} waiting",
-            counted(inf, "Infynitae change", "Infynitae changes"),
+            counted(inf, "Infyae change", "Infyae changes"),
             if inf == 1 { "is" } else { "are" }
         ),
         (false, false) => String::new(),
@@ -141,7 +141,7 @@ pub fn updates_words(u: &Updates) -> String {
         (Some(false), true) => "Install pacman-contrib to see system updates".into(),
         (Some(false), false) => format!("{waiting}; install pacman-contrib to see system updates"),
         (_, false) => waiting,
-        _ if u.system == Some(0) && u.infynitae == Some(0) => "Up to date".into(),
+        _ if u.system == Some(0) && u.infyae == Some(0) => "Up to date".into(),
         _ => String::new(),
     }
 }
@@ -190,14 +190,14 @@ pub fn undo_command(key: &str, old: &str) -> String {
         .find(|r| r.key == key)
         .and_then(|r| match r.after {
             After::Reload(part) => Some(format!(
-                r#" && sh "$_d/live/infynitae-reload" {part} >/dev/null 2>&1"#
+                r#" && sh "$_d/live/infyae-reload" {part} >/dev/null 2>&1"#
             )),
             _ => None,
         })
         .unwrap_or_default();
     let (k, o) = (sq(key), sq(old));
     format!(
-        r#"{RESOLVE_CHECKOUT_SH}; p="${{XDG_STATE_HOME:-$HOME/.local/state}}/infynitae/settings-changes"; if [ "$(tail -n 1 "$p" | cut -f 2-)" = "$(printf '%s\t%s' {k} {o})" ] && {restore}; then t="$p.tmp.$$"; (sed '$d' "$p" > "$t" && mv "$t" "$p" || rm -f "$t"){reload}; else exit 1; fi"#
+        r#"{RESOLVE_CHECKOUT_SH}; p="${{XDG_STATE_HOME:-$HOME/.local/state}}/infyae/settings-changes"; if [ "$(tail -n 1 "$p" | cut -f 2-)" = "$(printf '%s\t%s' {k} {o})" ] && {restore}; then t="$p.tmp.$$"; (sed '$d' "$p" > "$t" && mv "$t" "$p" || rm -f "$t"){reload}; else exit 1; fi"#
     )
 }
 
@@ -219,21 +219,21 @@ mod tests {
         let u = |t: &str| updates_words(&parse_updates(t));
         assert_eq!(u(""), "");
         assert_eq!(
-            u("system=0\ninfynitae=0\ncheckupdates=present\n"),
+            u("system=0\ninfyae=0\ncheckupdates=present\n"),
             "Up to date"
         );
         assert_eq!(
-            u("system=12\ninfynitae=1\ncheckupdates=present\n"),
-            "12 system updates and 1 Infynitae change are waiting"
+            u("system=12\ninfyae=1\ncheckupdates=present\n"),
+            "12 system updates and 1 Infyae change are waiting"
         );
-        assert_eq!(u("system=1\ninfynitae=0\n"), "1 system update is waiting");
+        assert_eq!(u("system=1\ninfyae=0\n"), "1 system update is waiting");
         assert_eq!(
-            u("system=\ninfynitae=0\ncheckupdates=missing\n"),
+            u("system=\ninfyae=0\ncheckupdates=missing\n"),
             "Install pacman-contrib to see system updates"
         );
         assert_eq!(
-            u("system=\ninfynitae=3\ncheckupdates=missing\n"),
-            "3 Infynitae changes are waiting; install pacman-contrib to see system updates"
+            u("system=\ninfyae=3\ncheckupdates=missing\n"),
+            "3 Infyae changes are waiting; install pacman-contrib to see system updates"
         );
     }
 
@@ -251,12 +251,12 @@ mod tests {
         assert!(cmd.contains("settings.sh\" set 'DARK' 'true'"), "{cmd}");
         assert!(undo_command("DARK", "-").contains("settings.sh\" unset 'DARK'"));
         assert!(
-            cmd.contains(".config/infynitae/checkout"),
+            cmd.contains(".config/infyae/checkout"),
             "undo must resolve the recorded checkout path: {cmd}"
         );
         let reload_cmd = undo_command("LOCK_WHEN_AWAY", "true");
         assert!(
-            reload_cmd.contains("infynitae-reload\" sleep-lock"),
+            reload_cmd.contains("infyae-reload\" sleep-lock"),
             "undoing a reload key must reload its part: {reload_cmd}"
         );
     }

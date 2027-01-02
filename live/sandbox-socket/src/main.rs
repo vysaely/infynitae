@@ -1,4 +1,4 @@
-//! infynitae-sandbox-socket SOCKET APP_ID ENGINE -- COMMAND [ARGS...]
+//! infyae-sandbox-socket SOCKET APP_ID ENGINE -- COMMAND [ARGS...]
 //!
 //! Opens the Wayland socket SOCKET for one sandboxed program through security-context-v1
 //! (docs/SECURITY.md): the compositor serves it, and every client that connects through it is
@@ -82,7 +82,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         _ => {
             return Err(
-                "usage: infynitae-sandbox-socket SOCKET APP_ID ENGINE -- COMMAND [ARGS...]".into(),
+                "usage: infyae-sandbox-socket SOCKET APP_ID ENGINE -- COMMAND [ARGS...]".into(),
             )
         }
     };
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("infynitae-sandbox-socket: {e}");
+            eprintln!("infyae-sandbox-socket: {e}");
             ExitCode::from(1)
         }
     }

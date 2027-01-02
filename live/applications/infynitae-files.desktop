@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Files
-Comment=Browse folders and manage files
-Exec=infynitae-files %U
-Icon=infynitae-files
-MimeType=inode/directory;
-Categories=System;FileManager;
-Terminal=false

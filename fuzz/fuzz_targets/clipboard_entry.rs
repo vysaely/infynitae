@@ -1,6 +1,6 @@
 #![no_main]
 
-use infynitae_edge_apps::clipboard_entry::{
+use infyae_edge_apps::clipboard_entry::{
     copy_command, delete_command, kind_of, parse_cliphist_with_home,
 };
 use libfuzzer_sys::fuzz_target;

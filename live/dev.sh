@@ -7,18 +7,18 @@ ACTION="${1:-help}"
 if [ $# -gt 0 ]; then
     shift
 fi
-STATE_DIR="$HOME/.local/state/infynitae"
+STATE_DIR="$HOME/.local/state/infyae"
 mkdir -p "$STATE_DIR"
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
-REPO_DIR="$INFYNITAE_DIR"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
+REPO_DIR="$INFYAE_DIR"
 
 case "$ACTION" in
     reload|r)
         # the helpers (edge, wallpaper, portal…) restart in place; windows stay open
-        exec "$REPO_DIR/live/infynitae-reload" all
+        exec "$REPO_DIR/live/infyae-reload" all
         ;;
     logs|log|l)
         TARGET="${1:-all}"
@@ -45,41 +45,41 @@ case "$ACTION" in
         ;;
     test|nested|t)
         if [ -z "$WAYLAND_DISPLAY" ] && [ -z "$DISPLAY" ]; then
-            echo "Error: 'infynitae-dev test' runs a nested window inside an existing desktop (e.g. KDE)." >&2
-            echo "On a TTY console, run:  infynitae-session" >&2
+            echo "Error: 'infyae-dev test' runs a nested window inside an existing desktop (e.g. KDE)." >&2
+            echo "On a TTY console, run:  infyae-session" >&2
             exit 1
         fi
-        echo "==> Opening Infynitae in a nested window (the running desktop stays untouched)"
-        CARGO_BIN="${CARGO_TARGET_DIR:-$REPO_DIR/target}/release/infynitae"
+        echo "==> Opening Infyae in a nested window (the running desktop stays untouched)"
+        CARGO_BIN="${CARGO_TARGET_DIR:-$REPO_DIR/target}/release/infyae"
         if [ ! -f "$CARGO_BIN" ]; then
-            CARGO_BIN="$HOME/.local/bin/infynitae"
+            CARGO_BIN="$HOME/.local/bin/infyae"
         fi
-        exec "$CARGO_BIN" --nested --title "Infynitae nested" --width 1280 --height 800 "$@"
+        exec "$CARGO_BIN" --nested --title "Infyae nested" --width 1280 --height 800 "$@"
         ;;
     build|b)
-        echo "==> Building infynitae (release)..."
+        echo "==> Building infyae (release)..."
         cd "$REPO_DIR"
-        cargo build --release -p infynitae
-        cp -f "${CARGO_TARGET_DIR:-target}/release/infynitae" "$HOME/.local/bin/infynitae"
-        echo "==> Installed ~/.local/bin/infynitae"
+        cargo build --release -p infyae
+        cp -f "${CARGO_TARGET_DIR:-target}/release/infyae" "$HOME/.local/bin/infyae"
+        echo "==> Installed ~/.local/bin/infyae"
         ;;
     check|test-all)
         echo "==> Checking architecture..."
         cd "$REPO_DIR"
         python3 tools/verify-architecture
         echo "==> Running slot tests..."
-        cargo test -p infynitae-backend-headless --test t1_window_slots
+        cargo test -p infyae-backend-headless --test t1_window_slots
         echo "==> Checks passed."
         ;;
     *)
-        echo "infynitae-dev"
-        echo "Usage: infynitae-dev <command>"
+        echo "infyae-dev"
+        echo "Usage: infyae-dev <command>"
         echo ""
         echo "Commands:"
         echo "  reload, r       Restart the helpers in place: edge, wallpaper, portal… (windows stay)"
         echo "  test, t         Open a nested window to test compositor changes"
         echo "  logs, l [type]  Stream logs (all, helpers, session, crash)"
-        echo "  build, b        Build release binary and install to ~/.local/bin/infynitae"
+        echo "  build, b        Build release binary and install to ~/.local/bin/infyae"
         echo "  check           Verify architecture and run slot tests"
         ;;
 esac

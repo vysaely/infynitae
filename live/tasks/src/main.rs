@@ -1,4 +1,4 @@
-//! `infynitae-tasks`: Infynitae's System window. Its Tasks pages are the processes grouped by
+//! `infyae-tasks`: Infyae's System window. Its Tasks pages are the processes grouped by
 //! app, the machine's use over the last minute, what starts at login, the services, and each
 //! app's use over 30 days; its Settings pages change the config. Started again, it focuses the
 //! open window.
@@ -6,11 +6,11 @@
 mod about;
 mod actions;
 mod apps;
-pub use infynitae_ui::draw;
+pub use infyae_ui::draw;
 mod history;
 mod instance;
 mod lists;
-pub use infynitae_ui::look;
+pub use infyae_ui::look;
 mod procs;
 mod screens;
 mod settings;
@@ -20,11 +20,11 @@ mod ui;
 mod window;
 
 use crate::instance::WindowMode;
-use infynitae_settings::pages::Page;
+use infyae_settings::pages::Page;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-infynitae-tasks: Infynitae's System Monitor and Settings windows
+infyae-tasks: Infyae's System Monitor and Settings windows
 
 Opens System Monitor (Processes, Performance, Startup, History), or Settings
 with --settings (or --page <settings_id>), focusing the open window if one exists.
@@ -56,13 +56,13 @@ fn main() -> ExitCode {
                 page = Some(p);
             }
             _ => {
-                eprintln!("infynitae-tasks: --page takes one page id\n\n{HELP}");
+                eprintln!("infyae-tasks: --page takes one page id\n\n{HELP}");
                 return ExitCode::FAILURE;
             }
         },
         Some("--sample") => {
             let Err(e) = history::run();
-            eprintln!("infynitae-tasks: {e}");
+            eprintln!("infyae-tasks: {e}");
             return ExitCode::FAILURE;
         }
         Some("-h" | "--help") => {
@@ -70,7 +70,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(other) => {
-            eprintln!("infynitae-tasks: unknown option {other}\n\n{HELP}");
+            eprintln!("infyae-tasks: unknown option {other}\n\n{HELP}");
             return ExitCode::FAILURE;
         }
     }
@@ -87,7 +87,7 @@ fn main() -> ExitCode {
     match window::run(mode, page) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("infynitae-tasks: {e}");
+            eprintln!("infyae-tasks: {e}");
             ExitCode::FAILURE
         }
     }

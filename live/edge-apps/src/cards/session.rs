@@ -62,17 +62,17 @@ impl SessionAction {
     pub fn command(self) -> &'static str {
         match self {
             Self::Lock => {
-                "infynitae msg lock >/dev/null 2>&1 || setsid -f ~/.local/bin/infynitae-lock >/dev/null 2>&1 || setsid -f \"${INFYNITAE_DIR:-$HOME/infynitae}/live/lock/infynitae-lock\" >/dev/null 2>&1"
+                "infyae msg lock >/dev/null 2>&1 || setsid -f ~/.local/bin/infyae-lock >/dev/null 2>&1 || setsid -f \"${INFYAE_DIR:-$HOME/infyae}/live/lock/infyae-lock\" >/dev/null 2>&1"
             }
             Self::Sleep => "systemctl suspend",
             Self::Logout => {
-                "pkill -f 'infynitae restore [w]atch' 2>/dev/null || true; (~/.local/bin/infynitae restore save 2>/dev/null || infynitae restore save 2>/dev/null || true); ~/.local/bin/infynitae-session stop"
+                "pkill -f 'infyae restore [w]atch' 2>/dev/null || true; (~/.local/bin/infyae restore save 2>/dev/null || infyae restore save 2>/dev/null || true); ~/.local/bin/infyae-session stop"
             }
             Self::Restart => {
-                "[ -f ~/.config/infynitae/config ] && . ~/.config/infynitae/config 2>/dev/null || true; : > ~/.local/state/infynitae/stop; pkill -f 'infynitae restore [w]atch' 2>/dev/null || true; (~/.local/bin/infynitae restore save 2>/dev/null || infynitae restore save 2>/dev/null || true); case \"${SHUTDOWN_SCREEN:-true}\" in 0|false|no|off|FALSE|False) ;; *) rm -f ~/.local/state/infynitae/lock.log; setsid -f ~/.local/bin/infynitae-lock --status 'Rebooting…' >/dev/null 2>&1; i=0; while [ $i -lt 15 ]; do   grep -q 'ready on' ~/.local/state/infynitae/lock.log 2>/dev/null && break;   sleep 0.05; i=$((i+1)); done ;; esac; systemctl reboot"
+                "[ -f ~/.config/infyae/config ] && . ~/.config/infyae/config 2>/dev/null || true; : > ~/.local/state/infyae/stop; pkill -f 'infyae restore [w]atch' 2>/dev/null || true; (~/.local/bin/infyae restore save 2>/dev/null || infyae restore save 2>/dev/null || true); case \"${SHUTDOWN_SCREEN:-true}\" in 0|false|no|off|FALSE|False) ;; *) rm -f ~/.local/state/infyae/lock.log; setsid -f ~/.local/bin/infyae-lock --status 'Rebooting…' >/dev/null 2>&1; i=0; while [ $i -lt 15 ]; do   grep -q 'ready on' ~/.local/state/infyae/lock.log 2>/dev/null && break;   sleep 0.05; i=$((i+1)); done ;; esac; systemctl reboot"
             }
             Self::Shutdown => {
-                "[ -f ~/.config/infynitae/config ] && . ~/.config/infynitae/config 2>/dev/null || true; : > ~/.local/state/infynitae/stop; pkill -f 'infynitae restore [w]atch' 2>/dev/null || true; (~/.local/bin/infynitae restore save 2>/dev/null || infynitae restore save 2>/dev/null || true); case \"${SHUTDOWN_SCREEN:-true}\" in 0|false|no|off|FALSE|False) ;; *) rm -f ~/.local/state/infynitae/lock.log; setsid -f ~/.local/bin/infynitae-lock --status 'Shutting down…' >/dev/null 2>&1; i=0; while [ $i -lt 15 ]; do   grep -q 'ready on' ~/.local/state/infynitae/lock.log 2>/dev/null && break;   sleep 0.05; i=$((i+1)); done ;; esac; systemctl poweroff"
+                "[ -f ~/.config/infyae/config ] && . ~/.config/infyae/config 2>/dev/null || true; : > ~/.local/state/infyae/stop; pkill -f 'infyae restore [w]atch' 2>/dev/null || true; (~/.local/bin/infyae restore save 2>/dev/null || infyae restore save 2>/dev/null || true); case \"${SHUTDOWN_SCREEN:-true}\" in 0|false|no|off|FALSE|False) ;; *) rm -f ~/.local/state/infyae/lock.log; setsid -f ~/.local/bin/infyae-lock --status 'Shutting down…' >/dev/null 2>&1; i=0; while [ $i -lt 15 ]; do   grep -q 'ready on' ~/.local/state/infyae/lock.log 2>/dev/null && break;   sleep 0.05; i=$((i+1)); done ;; esac; systemctl poweroff"
             }
         }
     }
@@ -475,11 +475,11 @@ mod tests {
         assert_eq!(SessionAction::Restart.label(), "Restart");
         assert_eq!(SessionAction::Shutdown.label(), "Shut down");
 
-        assert!(SessionAction::Lock.command().contains("infynitae-lock"));
+        assert!(SessionAction::Lock.command().contains("infyae-lock"));
         assert_eq!(SessionAction::Sleep.command(), "systemctl suspend");
         assert!(SessionAction::Logout
             .command()
-            .contains("infynitae-session stop"));
+            .contains("infyae-session stop"));
         assert!(SessionAction::Restart
             .command()
             .ends_with("systemctl reboot"));

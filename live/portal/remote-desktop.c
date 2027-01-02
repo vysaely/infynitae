@@ -1,5 +1,5 @@
 /*
- * Remote desktop for Infynitae's portal: org.freedesktop.impl.portal.RemoteDesktop, and
+ * Remote desktop for Infyae's portal: org.freedesktop.impl.portal.RemoteDesktop, and
  * org.freedesktop.impl.portal.ScreenCast for screen sharing and a remote desktop's screens.
  *
  * ScreenCast's sources and PipeWire streams are screencast.c's (xdg-desktop-portal-wlr's before
@@ -10,7 +10,7 @@
  * its keys a virtual keyboard that uploads the keymap the compositor gave this client, so the
  * compositor takes it as a real keyboard: the shortcuts work, and while locked it types nothing
  * (owner, 2026-10-25). "Always" is remembered only for an app with a sandbox app id
- * (~/.local/state/infynitae/screenshare-allowed, remote-desktop-allowed; one id per line, delete
+ * (~/.local/state/infyae/screenshare-allowed, remote-desktop-allowed; one id per line, delete
  * a line to be asked again). Only xdg-desktop-portal may call this backend. env.sh routes
  * ScreenCast here always, RemoteDesktop when REMOTE_DESKTOP is on.
  */
@@ -222,7 +222,7 @@ static void output_watch(Output *o) {
 static int keymap_memfd(void) {
     if (!keymap_text || keymap_size == 0)
         return -1;
-    int fd = memfd_create("infynitae-keymap", MFD_CLOEXEC);
+    int fd = memfd_create("infyae-keymap", MFD_CLOEXEC);
     if (fd < 0)
         return -1;
     size_t written = 0;
@@ -346,7 +346,7 @@ static const struct wl_registry_listener registry_listener = {
 static void wl_teardown(void);
 
 static void wl_disconnected(void) {
-    g_printerr("[infynitae-portal] remote desktop: the compositor went away; will reconnect on next session\n");
+    g_printerr("[infyae-portal] remote desktop: the compositor went away; will reconnect on next session\n");
     wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
     wl_teardown();
 }
@@ -360,20 +360,20 @@ static gboolean wl_ready(void) {
         return vp_manager && vk_manager && seat && keymap_text;
     wl = portal_wl_connect();
     if (!wl) {
-        g_printerr("[infynitae-portal] remote desktop: no Wayland display\n");
+        g_printerr("[infyae-portal] remote desktop: no Wayland display\n");
         return FALSE;
     }
     xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     wl_reg = wl_display_get_registry(wl);
     wl_registry_add_listener(wl_reg, &registry_listener, NULL);
     if (wl_display_roundtrip(wl) < 0 || wl_display_roundtrip(wl) < 0) {
-        g_printerr("[infynitae-portal] remote desktop: compositor disconnected during setup\n");
+        g_printerr("[infyae-portal] remote desktop: compositor disconnected during setup\n");
         wl_teardown();
         return FALSE;
     }
     wl_source = portal_wl_source_add(wl, wl_disconnected);
     if (!vp_manager || !vk_manager || !seat || !keymap_text)
-        g_printerr("[infynitae-portal] remote desktop: the compositor lacks virtual input\n");
+        g_printerr("[infyae-portal] remote desktop: the compositor lacks virtual input\n");
     return vp_manager && vk_manager && seat && keymap_text;
 }
 
@@ -804,7 +804,7 @@ static void rd_finish_start(Call *call, GVariant *streams) {
     }
     s->started = TRUE;
     g_variant_builder_add(&results, "{sv}", "devices", g_variant_new_uint32(s->devices));
-    printf("[infynitae-portal] Remote desktop started: app='%s', devices %u, streams %u\n",
+    printf("[infyae-portal] Remote desktop started: app='%s', devices %u, streams %u\n",
            s->app_id, s->devices, s->streams->len);
     fflush(stdout);
     call_complete(call, 0, &results);
@@ -813,7 +813,7 @@ static void rd_finish_start(Call *call, GVariant *streams) {
 /* ---- asking you ------------------------------------------------------------------------- */
 
 static char *allowed_file(Consent kind) {
-    return g_build_filename(g_get_user_state_dir(), "infynitae",
+    return g_build_filename(g_get_user_state_dir(), "infyae",
                             kind == CONSENT_SCREEN ? "screenshare-allowed" : "remote-desktop-allowed",
                             NULL);
 }
@@ -879,7 +879,7 @@ static void cast_started(GVariant *streams, gpointer data) {
         GVariantBuilder results;
         g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
         g_variant_builder_add(&results, "{sv}", "streams", streams);
-        printf("[infynitae-portal] Screen sharing started: app='%s'\n", s->app_id);
+        printf("[infyae-portal] Screen sharing started: app='%s'\n", s->app_id);
         fflush(stdout);
         call_complete(call, 0, &results);
     }
@@ -924,7 +924,7 @@ static void asked(GObject *source, GAsyncResult *res, gpointer data) {
     if (g_strcmp0(answer, "always") == 0 || g_strcmp0(answer, "once") == 0) {
         start_after_consent(call);
     } else {
-        printf("[infynitae-portal] %s denied: app='%s'\n",
+        printf("[infyae-portal] %s denied: app='%s'\n",
                call->consent == CONSENT_SCREEN ? "Screen sharing" : "Remote desktop", call->app_id);
         fflush(stdout);
         call_complete(call, 1, NULL);
@@ -934,9 +934,9 @@ static void asked(GObject *source, GAsyncResult *res, gpointer data) {
 }
 
 /* The checkout the session scripts run from, as they resolve it: the one install.sh recorded in
- * ~/.config/infynitae/checkout (its first line), else ~/infynitae. */
+ * ~/.config/infyae/checkout (its first line), else ~/infyae. */
 char *checkout_dir(void) {
-    char *record = g_build_filename(g_get_home_dir(), ".config", "infynitae", "checkout", NULL);
+    char *record = g_build_filename(g_get_home_dir(), ".config", "infyae", "checkout", NULL);
     char *dir = NULL;
     if (g_file_get_contents(record, &dir, NULL, NULL)) {
         dir[strcspn(dir, "\r\n")] = '\0';
@@ -944,7 +944,7 @@ char *checkout_dir(void) {
             g_clear_pointer(&dir, g_free);
     }
     g_free(record);
-    return dir ? dir : g_build_filename(g_get_home_dir(), "infynitae", NULL);
+    return dir ? dir : g_build_filename(g_get_home_dir(), "infyae", NULL);
 }
 
 static void ask(Call *call) {
@@ -961,7 +961,7 @@ static void ask(Call *call) {
                                       call->app_id, NULL);
     g_free(script);
     if (!p) {
-        g_printerr("[infynitae-portal] remote desktop: cannot ask: %s\n", error->message);
+        g_printerr("[infyae-portal] remote desktop: cannot ask: %s\n", error->message);
         g_clear_error(&error);
         call_complete(call, 2, NULL);
         return;
@@ -1413,7 +1413,7 @@ static Call *call_new(GDBusMethodInvocation *inv, const char *handle, Consent co
         conn, handle, g_dbus_node_info_lookup_interface(node, REQUEST_IFACE),
         &vtable, NULL, NULL, &err);
     if (!call->req_reg_id && err) {
-        g_printerr("[infynitae-portal] remote desktop: Request %s not registered: %s\n",
+        g_printerr("[infyae-portal] remote desktop: Request %s not registered: %s\n",
                    handle, err->message);
         g_clear_error(&err);
     }
@@ -1613,7 +1613,7 @@ void remote_desktop_init(GDBusConnection *connection, const char *object_path) {
     GError *error = NULL;
     node = g_dbus_node_info_new_for_xml(rd_xml, &error);
     if (!node) {
-        g_printerr("[infynitae-portal] remote desktop: %s\n", error->message);
+        g_printerr("[infyae-portal] remote desktop: %s\n", error->message);
         g_clear_error(&error);
         return;
     }
@@ -1622,7 +1622,7 @@ void remote_desktop_init(GDBusConnection *connection, const char *object_path) {
         if (!g_dbus_connection_register_object(conn, object_path,
                                                g_dbus_node_info_lookup_interface(node, ifaces[i]),
                                                &vtable, NULL, NULL, &error)) {
-            g_printerr("[infynitae-portal] %s not registered: %s\n", ifaces[i], error->message);
+            g_printerr("[infyae-portal] %s not registered: %s\n", ifaces[i], error->message);
             g_clear_error(&error);
         }
     }

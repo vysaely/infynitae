@@ -1,4 +1,4 @@
-//! Shared UI foundation for Infynitae's native Wayland apps (`edge-apps`, `files`, `tasks`,
+//! Shared UI foundation for Infyae's native Wayland apps (`edge-apps`, `files`, `tasks`,
 //! `shot-rs`): one theme/look loader, one Cairo/Pango drawing layer, shared controls, and
 //! keyboard-layout-aware search.
 

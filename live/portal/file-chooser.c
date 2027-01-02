@@ -1,12 +1,12 @@
 /*
- * org.freedesktop.impl.portal.FileChooser for Infynitae's portal (docs/FILE_PICKER.md).
+ * org.freedesktop.impl.portal.FileChooser for Infyae's portal (docs/FILE_PICKER.md).
  *
  * Answers OpenFile, SaveFile, and SaveFiles for xdg-desktop-portal by spawning
- * ~/.local/bin/infynitae-files --portal with one JSON request on stdin and reading
+ * ~/.local/bin/infyae-files --portal with one JSON request on stdin and reading
  * one JSON reply from stdout. Everything runs asynchronously on GLib's main loop so
  * global shortcuts, settings, and screen sharing never block while a dialog is open.
  *
- * If infynitae-files cannot be started, exits abnormally, or returns invalid JSON,
+ * If infyae-files cannot be started, exits abnormally, or returns invalid JSON,
  * the exact call is forwarded to org.freedesktop.impl.portal.desktop.gtk so the user
  * can still open or save their work.
  */
@@ -727,7 +727,7 @@ static void fc_fallback_done(GObject *source, GAsyncResult *res, gpointer data) 
         if (reply) {
             fc_req_complete_variant(req, reply);
         } else {
-            g_printerr("[infynitae-portal] FileChooser GTK fallback failed: %s\n",
+            g_printerr("[infyae-portal] FileChooser GTK fallback failed: %s\n",
                        error ? error->message : "unknown error");
             fc_req_complete(req, 2, NULL);
         }
@@ -740,7 +740,7 @@ static void fc_fallback_done(GObject *source, GAsyncResult *res, gpointer data) 
 
 static void fc_start_fallback(FcRequest *req, const char *reason) {
     if (req->closed || !req->inv) return;
-    g_printerr("[infynitae-portal] FileChooser %s: %s; falling back to %s\n",
+    g_printerr("[infyae-portal] FileChooser %s: %s; falling back to %s\n",
                req->method, reason, GTK_PORTAL_NAME);
     req->in_fallback = TRUE;
     if (req->cancellable) g_object_unref(req->cancellable);
@@ -751,7 +751,7 @@ static void fc_start_fallback(FcRequest *req, const char *reason) {
                            fc_fallback_done, fc_req_ref(req));
 }
 
-/* ---- Async completion of infynitae-files --portal ---- */
+/* ---- Async completion of infyae-files --portal ---- */
 
 static void fc_child_done(GObject *source, GAsyncResult *res, gpointer data) {
     FcRequest *req = data;
@@ -784,8 +784,8 @@ static void fc_child_done(GObject *source, GAsyncResult *res, gpointer data) {
 
     if (!g_subprocess_get_successful(proc)) {
         char *msg = g_subprocess_get_if_signaled(proc)
-            ? g_strdup_printf("infynitae-files killed by signal %d", g_subprocess_get_term_sig(proc))
-            : g_strdup_printf("infynitae-files exited with code %d", g_subprocess_get_exit_status(proc));
+            ? g_strdup_printf("infyae-files killed by signal %d", g_subprocess_get_term_sig(proc))
+            : g_strdup_printf("infyae-files exited with code %d", g_subprocess_get_exit_status(proc));
         if (stdout_bytes) g_bytes_unref(stdout_bytes);
         fc_start_fallback(req, msg);
         g_free(msg);
@@ -798,7 +798,7 @@ static void fc_child_done(GObject *source, GAsyncResult *res, gpointer data) {
     PickerReply reply;
     if (!parse_picker_reply(out_data, out_len, &reply)) {
         if (stdout_bytes) g_bytes_unref(stdout_bytes);
-        fc_start_fallback(req, "infynitae-files returned invalid JSON");
+        fc_start_fallback(req, "infyae-files returned invalid JSON");
         fc_req_unref(req);
         return;
     }
@@ -904,7 +904,7 @@ static void fc_method_call(GDBusConnection *c, const gchar *sender, const gchar 
         req->req_reg_id = g_dbus_connection_register_object(
             c, handle, req_node_info->interfaces[0], &req_vtable, NULL, NULL, &reg_err);
         if (!req->req_reg_id && reg_err) {
-            g_printerr("[infynitae-portal] FileChooser: Request %s not registered: %s\n",
+            g_printerr("[infyae-portal] FileChooser: Request %s not registered: %s\n",
                        handle, reg_err->message);
             g_clear_error(&reg_err);
         }
@@ -916,7 +916,7 @@ static void fc_method_call(GDBusConnection *c, const gchar *sender, const gchar 
     g_variant_unref(options);
 
     ensure_wayland_display();
-    char *bin = g_build_filename(g_get_home_dir(), ".local", "bin", "infynitae-files", NULL);
+    char *bin = g_build_filename(g_get_home_dir(), ".local", "bin", "infyae-files", NULL);
     GError *spawn_err = NULL;
     GSubprocess *proc = g_subprocess_new(
         G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE,
@@ -925,7 +925,7 @@ static void fc_method_call(GDBusConnection *c, const gchar *sender, const gchar 
 
     if (!proc) {
         g_bytes_unref(stdin_bytes);
-        char *msg = g_strdup_printf("could not start infynitae-files (%s)",
+        char *msg = g_strdup_printf("could not start infyae-files (%s)",
                                     spawn_err ? spawn_err->message : "unknown");
         g_clear_error(&spawn_err);
         fc_start_fallback(req, msg);
@@ -963,18 +963,18 @@ void file_chooser_init(GDBusConnection *conn, const char *object_path) {
     if (!fc_node_info)
         fc_node_info = g_dbus_node_info_new_for_xml(fc_xml, &error);
     if (!fc_node_info) {
-        g_printerr("[infynitae-portal] %s introspection failed: %s\n", FC_IFACE,
+        g_printerr("[infyae-portal] %s introspection failed: %s\n", FC_IFACE,
                    error ? error->message : "unknown");
         g_clear_error(&error);
         return;
     }
     if (!g_dbus_connection_register_object(conn, object_path, fc_node_info->interfaces[0],
                                            &fc_vtable, NULL, NULL, &error)) {
-        g_printerr("[infynitae-portal] %s not registered: %s\n", FC_IFACE,
+        g_printerr("[infyae-portal] %s not registered: %s\n", FC_IFACE,
                    error ? error->message : "unknown");
         g_clear_error(&error);
         return;
     }
-    printf("[infynitae-portal] Registered %s on %s\n", FC_IFACE, object_path);
+    printf("[infyae-portal] Registered %s on %s\n", FC_IFACE, object_path);
     fflush(stdout);
 }

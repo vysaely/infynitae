@@ -21,8 +21,8 @@ echo "powerprofilesctl $*" >> /tmp/stand-in.log
 os.chmod(f"{BIN}/nmcli", 0o755); os.chmod(f"{BIN}/powerprofilesctl", 0o755)
 sh(f"rm -f {LOG}; touch {LOG}; chmod 666 {LOG}")
 def apps_edge():
-    sh("pkill -x infynitae-edge; pkill -f '[i]nfynitae-edge-apps'; true"); wait(0.8)
-    run_bg(f"PATH={BIN}:$PATH INFYNITAE_EDGE_BOXES={BOX} {BIN}/infynitae-edge-apps"); wait(1.5)
+    sh("pkill -x infyae-edge; pkill -f '[i]nfyae-edge-apps'; true"); wait(0.8)
+    run_bg(f"PATH={BIN}:$PATH INFYAE_EDGE_BOXES={BOX} {BIN}/infyae-edge-apps"); wait(1.5)
 def hits():
     out = {}
     for l in open(BOX):
@@ -38,12 +38,12 @@ open(CFG, "a").write('PANEL_CONTROL="SUPER+A bottom right 380 hover settings/net
 apps_edge(); at(300, 300); wait(0.5); shot("z-base")
 
 # 1. by its key's command, then Escape
-run_bg(f"{BIN}/infynitae-edge-apps control"); wait(1.5); d = boxes(); shot("e-1-open")
+run_bg(f"{BIN}/infyae-edge-apps control"); wait(1.5); d = boxes(); shot("e-1-open")
 check("the panel opens by its command", d.get("state") == "locked" and "panel" in d, str(d.get("panel")))
 chord("esc"); check("Escape closes it", closed()); at(300, 300); wait(0.4); shot("z-after-esc")
 
 # 2. open, the Network list by More, a network, the Wi-Fi switch, a power mode
-run_bg(f"{BIN}/infynitae-edge-apps control"); wait(2.5)
+run_bg(f"{BIN}/infyae-edge-apps control"); wait(2.5)
 h = hits()
 check("the cards' controls are on the screen", ("settings/network", 2) in h and ("settings/power", 2) in h, str(sorted(h))[:200])
 at(*mid(h[("settings/network", 0)])); wait(0.4); shot("e-2-hover-network")
@@ -62,7 +62,7 @@ shot("e-4-after-clicks")
 # since PR 134 a panel opened by its key stays open while the desktop around it is used; its key's
 # command closes it
 click_at(200, 200); check("a click outside leaves it open", not closed())
-run_bg(f"{BIN}/infynitae-edge-apps control"); wait(1.0); check("its key's command closes it", closed()); at(300, 300); wait(0.4); shot("z-after-outside")
+run_bg(f"{BIN}/infyae-edge-apps control"); wait(1.0); check("its key's command closes it", closed()); at(300, 300); wait(0.4); shot("z-after-outside")
 
 # 3. by hover: from the bottom edge up into it, then away
 move(3000, 3000, 30); move(-150, 0, 10); wait(1.2)
@@ -72,14 +72,14 @@ at(300, 300); wait(0.8); check("leaving closes it", closed()); shot("z-after-hov
 
 # 4. quick cycles, and it is still running
 for i in range(10):
-    run_bg(f"{BIN}/infynitae-edge-apps control"); wait(0.12 + 0.03 * i)
-    run_bg(f"{BIN}/infynitae-edge-apps control"); wait(0.12)
+    run_bg(f"{BIN}/infyae-edge-apps control"); wait(0.12 + 0.03 * i)
+    run_bg(f"{BIN}/infyae-edge-apps control"); wait(0.12)
 wait(1.0); at(300, 300); wait(0.4); shot("z-after-cycles")
 check("ten quick cycles end closed", closed())
-check("the edge is still running", sh("pgrep -f '[i]nfynitae-edge-apps$' | head -1") != "")
+check("the edge is still running", sh("pgrep -f '[i]nfyae-edge-apps$' | head -1") != "")
 
 sh(f"rm -f {BIN}/nmcli {BIN}/powerprofilesctl; sed -i '/^PANEL_CONTROL=/d' {CFG}")
-sh("pkill -f '[i]nfynitae-edge-apps'; true"); restart_edge()
+sh("pkill -f '[i]nfyae-edge-apps'; true"); restart_edge()
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
 for n, ok in RES:
     if not ok: print("  failed:", n)

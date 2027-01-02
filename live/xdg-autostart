@@ -1,7 +1,7 @@
 #!/bin/sh
 # xdg-autostart: starts the apps that asked to start with the session (an app's "start on login"
 # writes ~/.config/autostart/NAME.desktop), as every desktop does (the XDG Autostart spec). Owner,
-# 2026-11-06: only ~/.config/infynitae/autostart.sh ran, so these were ignored.
+# 2026-11-06: only ~/.config/infyae/autostart.sh ran, so these were ignored.
 #
 # Read: $XDG_CONFIG_HOME/autostart (else ~/.config/autostart), then each $XDG_CONFIG_DIRS/autostart
 # (else /etc/xdg/autostart); a user file hides the system file of the same name. Skipped: Hidden
@@ -11,17 +11,17 @@
 #
 # The desktop journal (live/journal.sh) gets each entry that starts and was not there at the last
 # session start (autostart-added), and each that is gone (autostart-removed); the user's
-# ~/.config/infynitae/autostart.sh counts by its checksum. The list is kept in
-# $XDG_STATE_HOME/infynitae/journal/autostart.last. A dry run changes neither.
+# ~/.config/infyae/autostart.sh counts by its checksum. The list is kept in
+# $XDG_STATE_HOME/infyae/journal/autostart.last. A dry run changes neither.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 set -u
 dry=false
 [ "${1:-}" = "--dry-run" ] && dry=true
 
-desktops=":${XDG_CURRENT_DESKTOP:-infynitae}:"
+desktops=":${XDG_CURRENT_DESKTOP:-infyae}:"
 dirs="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 old_ifs=$IFS
 IFS=:
@@ -113,13 +113,13 @@ if [ "$#" -gt 0 ]; then
 fi
 
 $dry && exit 0
-for _r in "$(dirname "$0")/journal.sh" "$INFYNITAE_DIR/live/journal.sh"; do
+for _r in "$(dirname "$0")/journal.sh" "$INFYAE_DIR/live/journal.sh"; do
     [ -f "$_r" ] && { . "$_r"; break; }
 done
-script="$HOME/.config/infynitae/autostart.sh"
+script="$HOME/.config/infyae/autostart.sh"
 [ -x "$script" ] && listed="$listed$script: cksum $(cksum < "$script" | cut -d ' ' -f 1)
 "
-last="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/journal/autostart.last"
+last="${XDG_STATE_HOME:-$HOME/.local/state}/infyae/journal/autostart.last"
 before=$(cat "$last" 2>/dev/null || true)
 printf '%s' "$listed" | while IFS= read -r line; do
     printf '%s\n' "$before" | grep -Fxq -- "$line" || journal_write autostart-added "" "$line" new

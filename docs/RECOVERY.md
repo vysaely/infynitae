@@ -1,13 +1,13 @@
 # Recovery and Rollback
 
-Updates on this machine split into Infynitae itself (`infynitae-update`) and Arch packages (`pacman` + `snapper`).
+Updates on this machine split into Infyae itself (`infyae-update`) and Arch packages (`pacman` + `snapper`).
 
-## 1. Rolling back Infynitae
+## 1. Rolling back Infyae
 
-Before replacing any compiled binary in `~/.local/bin`, `infynitae-update` (along with `live/build-helpers.sh` and `live/build-satellite.sh`) copies the old binary to `~/.local/bin/<name>.previous`. Whenever an update changes at least one binary or script commit, unchanged binaries keep matching `.previous` copies so the whole `.previous` set stays on one generation.
+Before replacing any compiled binary in `~/.local/bin`, `infyae-update` (along with `live/build-helpers.sh` and `live/build-satellite.sh`) copies the old binary to `~/.local/bin/<name>.previous`. Whenever an update changes at least one binary or script commit, unchanged binaries keep matching `.previous` copies so the whole `.previous` set stays on one generation.
 
-- **Manual rollback:** run `infynitae-update --rollback` (needs no `sudo`). It swaps `~/.local/bin/<name>` and `<name>.previous` back, resets a clean checkout back to the previous commit in `~/.local/state/infynitae/update-rollback` when scripts changed (or prints the `git reset --hard` command if local edits exist), and reloads running helpers. If `infynitae` itself changed, log out (`Ctrl+Alt+Backspace`) or reboot to start the swapped compositor.
-- **Automatic fallback at startup:** if a new `~/.local/bin/infynitae` fails twice within 5 s at start, `infynitae-session` starts `~/.local/bin/infynitae.previous` instead and `live/session.sh` posts a critical notification pointing to `infynitae-update --rollback`.
+- **Manual rollback:** run `infyae-update --rollback` (needs no `sudo`). It swaps `~/.local/bin/<name>` and `<name>.previous` back, resets a clean checkout back to the previous commit in `~/.local/state/infyae/update-rollback` when scripts changed (or prints the `git reset --hard` command if local edits exist), and reloads running helpers. If `infyae` itself changed, log out (`Ctrl+Alt+Backspace`) or reboot to start the swapped compositor.
+- **Automatic fallback at startup:** if a new `~/.local/bin/infyae` fails twice within 5 s at start, `infyae-session` starts `~/.local/bin/infyae.previous` instead and `live/session.sh` posts a critical notification pointing to `infyae-update --rollback`.
 
 ## 2. Rolling back Arch updates (`snap-pac`, `snapper`, Limine)
 
@@ -22,12 +22,12 @@ Observed settings on this PC:
   - `QGROUP=""`, `SPACE_LIMIT="0.2"`, `FREE_LIMIT="0.2"`
   - `NUMBER_CLEANUP="yes"`, `NUMBER_MIN_AGE="3600"`, `NUMBER_LIMIT="50"`, `NUMBER_LIMIT_IMPORTANT="10"`, `EMPTY_PRE_POST_CLEANUP="yes"`
   - `TIMELINE_CREATE="yes"`, `TIMELINE_CLEANUP="yes"`, `TIMELINE_LIMIT_HOURLY="3"`, `TIMELINE_LIMIT_DAILY="2"` (weekly/monthly/quarterly/yearly `0`)
-  - Enabled timers: `snapper-cleanup.timer`, `snapper-timeline.timer`, `btrfs-balance-light.timer`, `infynitae-disk-guard.timer`.
+  - Enabled timers: `snapper-cleanup.timer`, `snapper-timeline.timer`, `btrfs-balance-light.timer`, `infyae-disk-guard.timer`.
 
-Compatibility with `live/infynitae-disk-guard`:
+Compatibility with `live/infyae-disk-guard`:
 
 - `snap-pac` takes one `pre` and one `post` snapshot per `pacman` transaction (~25 updates under `NUMBER_LIMIT="50"`, after dropping unchanged pairs via `EMPTY_PRE_POST_CLEANUP="yes"`).
-- Because `QGROUP=""` is empty, `SPACE_LIMIT="0.2"` has no btrfs quota group accounting; space-based pruning relies on `FREE_LIMIT="0.2"` (20% free on `/`, ~79.4 GiB on this drive). That acts far earlier than `live/infynitae-disk-guard`, which triggers its 4 GiB reserve release and `btrfs balance start -dusage=30 -dlimit=10 /` only below 2 × chunk unallocated and 256 MiB metadata free.
+- Because `QGROUP=""` is empty, `SPACE_LIMIT="0.2"` has no btrfs quota group accounting; space-based pruning relies on `FREE_LIMIT="0.2"` (20% free on `/`, ~79.4 GiB on this drive). That acts far earlier than `live/infyae-disk-guard`, which triggers its 4 GiB reserve release and `btrfs balance start -dusage=30 -dlimit=10 /` only below 2 × chunk unallocated and 256 MiB metadata free.
 - Because snapshots pin old extents on btrfs, deleting unneeded snapshot pairs (`sudo snapper -c root delete <N>`) frees extents if unallocated space stays tight.
 
 ### Which snapshot to choose

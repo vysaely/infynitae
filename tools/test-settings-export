@@ -3,7 +3,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-settings-export.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-settings-export.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail=0
@@ -37,25 +37,25 @@ unset DBUS_SESSION_BUS_ADDRESS
 }
 
 H="$TMP/home"
-CFG_DIR="$H/.config/infynitae"
+CFG_DIR="$H/.config/infyae"
 CFG="$CFG_DIR/config"
-mkdir -p "$CFG_DIR" "$H/.local/share/keyrings" "$H/.mozilla/firefox" "$H/.local/state/infynitae"
+mkdir -p "$CFG_DIR" "$H/.local/share/keyrings" "$H/.mozilla/firefox" "$H/.local/state/infyae"
 printf 'ACCENT="#7aa2f7"\nFONT_SIZE="11"\n' > "$CFG"
 printf 'SECRET=do-not-export\n' > "$H/.local/share/keyrings/login.keyring"
 printf 'user_pref("a", 1);\n' > "$H/.mozilla/firefox/prefs.js"
-printf '100\tACCENT\t#111111\n' > "$H/.local/state/infynitae/settings-changes"
+printf '100\tACCENT\t#111111\n' > "$H/.local/state/infyae/settings-changes"
 
 # 1. export without panels.backup or .face + notification check
 arch1=$(HOME="$H" CONFIG_FILE="$CFG" PATH="$PATH" sh "$REPO_DIR/live/settings.sh" export)
-check "export creates archive in Documents/Infynitae" \
-    "$(case "$arch1" in "$H"/Documents/Infynitae/settings-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9].tar.gz) [ -f "$arch1" ] && echo yes || echo no ;; *) echo no ;; esac)" \
+check "export creates archive in Documents/Infyae" \
+    "$(case "$arch1" in "$H"/Documents/Infyae/settings-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9].tar.gz) [ -f "$arch1" ] && echo yes || echo no ;; *) echo no ;; esac)" \
     "yes"
 check "export sends notification naming archive" \
     "$(grep -F -c "$arch1" "$TMP/notify.log" 2>/dev/null || true)" \
     1
 check "export contains only config when optional files are absent" \
     "$(tar -tzf "$arch1" | tr '\n' '|')" \
-    ".config/infynitae/config|"
+    ".config/infyae/config|"
 
 # 2. export with panels.backup, .face, and secrets present
 printf '2026-11-14 PANEL_CONTROL="clock"\n' > "$CFG_DIR/panels.backup"
@@ -64,7 +64,7 @@ arch2="$TMP/full.tar.gz"
 HOME="$H" CONFIG_FILE="$CFG" PATH="$PATH" sh "$REPO_DIR/live/settings.sh" export "$arch2" >/dev/null
 check "full export holds only config, panels.backup, and .face" \
     "$(tar -tzf "$arch2" | LC_ALL=C sort | tr '\n' '|')" \
-    ".config/infynitae/config|.config/infynitae/panels.backup|.face|"
+    ".config/infyae/config|.config/infyae/panels.backup|.face|"
 check "full export excludes keyring, browser data, and state" \
     "$(tar -tzf "$arch2" | grep -E -c 'keyring|mozilla|settings-changes' || true)" \
     0
@@ -95,7 +95,7 @@ check "import restores panels.backup and .face" \
     "$([ -f "$CFG_DIR/panels.backup" ] && [ "$(cat "$H/.face")" = "PNGFACE1" ] && echo yes || echo no)" \
     "yes"
 check "import applies look cache via apply" \
-    "$(grep -F -c 'LOOK_ACCENT="#7aa2f7"' "$H/.cache/infynitae/look" 2>/dev/null || true)" \
+    "$(grep -F -c 'LOOK_ACCENT="#7aa2f7"' "$H/.cache/infyae/look" 2>/dev/null || true)" \
     1
 
 # 5. invalid and malicious archives are refused cleanly without touching config
@@ -113,13 +113,13 @@ printf 'not a tar\n' > "$TMP/plain.txt"
 refuse_case "plain text file" "$TMP/plain.txt"
 
 STAGE_BAD="$TMP/bad_stage"
-mkdir -p "$STAGE_BAD/.config/infynitae"
-printf 'ACCENT="#000000"\n' > "$STAGE_BAD/.config/infynitae/config"
+mkdir -p "$STAGE_BAD/.config/infyae"
+printf 'ACCENT="#000000"\n' > "$STAGE_BAD/.config/infyae/config"
 printf 'extra\n' > "$STAGE_BAD/evil.txt"
-tar -cf "$TMP/uncompressed.tar" -C "$STAGE_BAD" .config/infynitae/config
+tar -cf "$TMP/uncompressed.tar" -C "$STAGE_BAD" .config/infyae/config
 refuse_case "uncompressed tar" "$TMP/uncompressed.tar"
 
-tar -czf "$TMP/extra.tar.gz" -C "$STAGE_BAD" .config/infynitae/config evil.txt
+tar -czf "$TMP/extra.tar.gz" -C "$STAGE_BAD" .config/infyae/config evil.txt
 refuse_case "archive with extra file" "$TMP/extra.tar.gz"
 
 printf 'FACE\n' > "$STAGE_BAD/.face"
@@ -127,32 +127,32 @@ tar -czf "$TMP/nocfg.tar.gz" -C "$STAGE_BAD" .face
 refuse_case "archive missing config" "$TMP/nocfg.tar.gz"
 
 STAGE_SYM="$TMP/sym_stage"
-mkdir -p "$STAGE_SYM/.config/infynitae"
-printf 'ACCENT="#000000"\n' > "$STAGE_SYM/.config/infynitae/config"
+mkdir -p "$STAGE_SYM/.config/infyae"
+printf 'ACCENT="#000000"\n' > "$STAGE_SYM/.config/infyae/config"
 ln -s /etc/passwd "$STAGE_SYM/.face"
-tar -czf "$TMP/symlink.tar.gz" -C "$STAGE_SYM" .config/infynitae/config .face
+tar -czf "$TMP/symlink.tar.gz" -C "$STAGE_SYM" .config/infyae/config .face
 refuse_case "archive with symlink" "$TMP/symlink.tar.gz"
 
 STAGE_DIR="$TMP/dir_stage"
-mkdir -p "$STAGE_DIR/.config/infynitae"
-printf 'ACCENT="#000000"\n' > "$STAGE_DIR/.config/infynitae/config"
+mkdir -p "$STAGE_DIR/.config/infyae"
+printf 'ACCENT="#000000"\n' > "$STAGE_DIR/.config/infyae/config"
 tar -czf "$TMP/dir.tar.gz" -C "$STAGE_DIR" .config
 refuse_case "archive with directory entry" "$TMP/dir.tar.gz"
 
-tar -czf "$TMP/abs.tar.gz" -C "$STAGE_DIR" --transform='s|^|/|' .config/infynitae/config
+tar -czf "$TMP/abs.tar.gz" -C "$STAGE_DIR" --transform='s|^|/|' .config/infyae/config
 refuse_case "archive with absolute path" "$TMP/abs.tar.gz"
 
-tar -czf "$TMP/dotdot.tar.gz" -C "$STAGE_DIR" --transform='s|^|../|' .config/infynitae/config
+tar -czf "$TMP/dotdot.tar.gz" -C "$STAGE_DIR" --transform='s|^|../|' .config/infyae/config
 refuse_case "archive with parent traversal" "$TMP/dotdot.tar.gz"
 
 # 6. unsafe config lines inside an otherwise valid archive are refused with the bad line number
 PWN_FILE="$TMP/pwned"
 STAGE_CFG="$TMP/cfg_stage"
-mkdir -p "$STAGE_CFG/.config/infynitae"
+mkdir -p "$STAGE_CFG/.config/infyae"
 refuse_cfg_line() {
     rc_label="$1" rc_line_no="$2" rc_body="$3"
-    printf '%s' "$rc_body" > "$STAGE_CFG/.config/infynitae/config"
-    tar -czf "$TMP/cfg.tar.gz" -C "$STAGE_CFG" .config/infynitae/config
+    printf '%s' "$rc_body" > "$STAGE_CFG/.config/infyae/config"
+    tar -czf "$TMP/cfg.tar.gz" -C "$STAGE_CFG" .config/infyae/config
     refuse_case "$rc_label" "$TMP/cfg.tar.gz"
     rc=0
     err=$(HOME="$H" CONFIG_FILE="$CFG" sh "$REPO_DIR/live/settings.sh" import-preview "$TMP/cfg.tar.gz" 2>&1) || rc=$?
@@ -175,8 +175,8 @@ refuse_cfg_line "export with a command" 1 'export A=$(id)'
 
 # valid blank, comment, single-quoted (with escaped apostrophe), double-quoted ($HOME as configs use it), and
 # plain words pass
-printf '\n  # indented comment\nBORDER_WIDTH=2\nACCENT="#7aa2f7"\nFONT_NAME=\047Foo\047\\\047\047s Sans\047\nWALLPAPER=\047$(literal-dollar)\047\nSCREENSHOT_DIR="$HOME/Pictures/Screenshots"\nREPLAY_DIR="${HOME}/Videos"\nexport INFYNITAE_OSK_DEBUG=1\n' > "$STAGE_CFG/.config/infynitae/config"
-tar -czf "$TMP/cfg-ok.tar.gz" -C "$STAGE_CFG" .config/infynitae/config
+printf '\n  # indented comment\nBORDER_WIDTH=2\nACCENT="#7aa2f7"\nFONT_NAME=\047Foo\047\\\047\047s Sans\047\nWALLPAPER=\047$(literal-dollar)\047\nSCREENSHOT_DIR="$HOME/Pictures/Screenshots"\nREPLAY_DIR="${HOME}/Videos"\nexport INFYAE_OSK_DEBUG=1\n' > "$STAGE_CFG/.config/infyae/config"
+tar -czf "$TMP/cfg-ok.tar.gz" -C "$STAGE_CFG" .config/infyae/config
 rc=0
 HOME="$H" CONFIG_FILE="$CFG" sh "$REPO_DIR/live/settings.sh" import-preview "$TMP/cfg-ok.tar.gz" >/dev/null 2>&1 || rc=$?
 check "valid mixed safe config passes import-preview" "$rc" 0

@@ -1,14 +1,14 @@
 # The edge from apps (docs/EDGE_APPS.md): every card in a panel comes from an app. Its own crate and
 # lockfile, outside the compositor workspace.
 [package]
-name = "infynitae-edge-apps"
+name = "infyae-edge-apps"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Infynitae's panels, every card from an app (docs/EDGE_APPS.md)"
+description = "Infyae's panels, every card from an app (docs/EDGE_APPS.md)"
 
 [[bin]]
-name = "infynitae-edge-apps"
+name = "infyae-edge-apps"
 path = "src/main.rs"
 
 # Optional extra cards (docs/DEFAULT_BUILD.md): off by default so the edge stays lean;
@@ -29,6 +29,6 @@ libc = "0.2"
 futures-core = { version = "0.3", default-features = false }
 zbus = "6"
 # the settings' row tables shared with the System window (live/tasks)
-infynitae-settings = { path = "../settings" }
+infyae-settings = { path = "../settings" }
 # shared theme tokens, Cairo/Pango primitives, controls, and layout-aware search
-infynitae-ui = { path = "../ui" }
+infyae-ui = { path = "../ui" }

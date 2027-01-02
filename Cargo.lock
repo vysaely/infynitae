@@ -564,42 +564,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "infynitae"
+name = "infyae"
 version = "0.0.0"
 dependencies = [
- "infynitae-backend-drm",
- "infynitae-backend-headless",
- "infynitae-backend-winit",
- "infynitae-core",
- "infynitae-ipc",
- "infynitae-wayland",
+ "infyae-backend-drm",
+ "infyae-backend-headless",
+ "infyae-backend-winit",
+ "infyae-core",
+ "infyae-ipc",
+ "infyae-wayland",
  "rustix 1.1.7",
 ]
 
 [[package]]
-name = "infynitae-architecture-probes"
+name = "infyae-architecture-probes"
 version = "0.0.0"
 dependencies = [
- "infynitae-core",
- "infynitae-wayland",
+ "infyae-core",
+ "infyae-wayland",
 ]
 
 [[package]]
-name = "infynitae-backend-drm"
+name = "infyae-backend-drm"
 version = "0.0.0"
 dependencies = [
- "infynitae-core",
- "infynitae-wayland",
+ "infyae-core",
+ "infyae-wayland",
  "smithay",
  "tracing",
 ]
 
 [[package]]
-name = "infynitae-backend-headless"
+name = "infyae-backend-headless"
 version = "0.0.0"
 dependencies = [
- "infynitae-core",
- "infynitae-wayland",
+ "infyae-core",
+ "infyae-wayland",
  "smithay",
  "wayland-client",
  "wayland-protocols",
@@ -608,27 +608,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "infynitae-backend-winit"
+name = "infyae-backend-winit"
 version = "0.0.0"
 dependencies = [
- "infynitae-core",
- "infynitae-wayland",
+ "infyae-core",
+ "infyae-wayland",
  "smithay",
 ]
 
 [[package]]
-name = "infynitae-core"
+name = "infyae-core"
 version = "0.0.0"
 
 [[package]]
-name = "infynitae-ipc"
+name = "infyae-ipc"
 version = "0.0.0"
 dependencies = [
- "infynitae-core",
+ "infyae-core",
 ]
 
 [[package]]
-name = "infynitae-source-rules"
+name = "infyae-source-rules"
 version = "0.0.0"
 dependencies = [
  "proc-macro2",
@@ -637,10 +637,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "infynitae-wayland"
+name = "infyae-wayland"
 version = "0.0.0"
 dependencies = [
- "infynitae-core",
+ "infyae-core",
  "libc",
  "smithay",
  "wayland-protocols-wlr",

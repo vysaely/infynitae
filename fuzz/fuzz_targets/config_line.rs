@@ -1,6 +1,6 @@
 #![no_main]
 
-use infynitae_wayland::{
+use infyae_wayland::{
     config_line, panel_key, parse_bool, parse_color_hex, parse_list, parse_titles, place_key,
 };
 use libfuzzer_sys::fuzz_target;

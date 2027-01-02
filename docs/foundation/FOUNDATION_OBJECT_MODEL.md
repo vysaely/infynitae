@@ -318,7 +318,7 @@ Classes: **A** authoritative · **P** protocol (Smithay-owned) · **D** derived 
 
 ### OBJ-31 — Shell connection and subscription generation
 - **Class:** PO
-- **Owner:** `infynitae-ipc`
+- **Owner:** `infyae-ipc`
 - **Writers (authority per cited invariants):** IPC
 - **Readers:** shell
 - **Lifetime / invalidation:** connection

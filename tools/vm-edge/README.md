@@ -3,7 +3,7 @@
 Run inside the VM (as root, they drive a virtual mouse and keyboard through /dev/uinput), with the
 VM's helper scripts in ~/g (feat.py, fakempris.py, and everyday.py copied from this folder), vmlib.py
 (the helpers the scripts share) and the scripts that others start from (papps.py, pcards.py) in ~, and the edge installed as
-~/.local/bin/infynitae-edge:
+~/.local/bin/infyae-edge:
 
     sudo -E python3 everyday.py   how people use the desktop, many tests; a throwaway VM only (it
                                   clicks Log Out, Reboot and Power Off)
@@ -15,7 +15,7 @@ VM's helper scripts in ~/g (feat.py, fakempris.py, and everyday.py copied from t
     sudo -E python3 papps.py      the panel by its command, Network, Wi-Fi and power mode by click,
                                   hover, quick cycles (14 checks)
     sudo -E python3 ptime.py      key to first frame and Escape to closed, in ms
-    sudo -E python3 pask.py       `infynitae-edge ask` end to end: a choice by keys and by click, a
+    sudo -E python3 pask.py       `infyae-edge ask` end to end: a choice by keys and by click, a
                                   text, a secret, a cancel; the asker gets the answer and ends (7)
     sudo -E python3 pkbd.py [EDGE] typing into a terminal clicked while a panel is open, by hover and
                                   by key; NOIN=1 skips the click inside the panel (4)
@@ -28,6 +28,6 @@ VM's helper scripts in ~/g (feat.py, fakempris.py, and everyday.py copied from t
                                   screenshot, another app's are in it (4; look at the VM window
                                   when it says so: the screen shows both)
 
-Each prints PASS or FAIL per check and a SUMMARY line. They read the edge's INFYNITAE_EDGE_BOXES
+Each prints PASS or FAIL per check and a SUMMARY line. They read the edge's INFYAE_EDGE_BOXES
 dump: `panel`, one `card OWNER/KIND` per card, `hit OWNER/KIND ID` per control (the ids are constants
 in the card's file under live/edge-apps/src/cards/).

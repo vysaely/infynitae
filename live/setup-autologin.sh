@@ -1,9 +1,9 @@
 #!/bin/sh
-# How Infynitae starts after a reboot, for a machine without a display manager.
+# How Infyae starts after a reboot, for a machine without a display manager.
 #
-#   setup-autologin.sh --autostart   (as you) logging in on tty1 starts Infynitae; you still
+#   setup-autologin.sh --autostart   (as you) logging in on tty1 starts Infyae; you still
 #                                    type your password at the text login. The installer runs this.
-#   sudo setup-autologin.sh          tty1 logs you in by itself and Infynitae starts at its lock
+#   sudo setup-autologin.sh          tty1 logs you in by itself and Infyae starts at its lock
 #                                    screen (START_LOCKED): the machine boots to the lock screen,
 #                                    also reachable remotely (RustDesk) after a reboot.
 #   sudo setup-autologin.sh --off    back to the text login with a password (auto-start stays).
@@ -14,7 +14,7 @@
 
 set -e
 # files it creates are readable by everyone, like any installed file: the session's private
-# umask (077) would make /etc/pam.d/infynitae unreadable to the lock screen, and the session
+# umask (077) would make /etc/pam.d/infyae unreadable to the lock screen, and the session
 # entry unreadable to a display manager
 umask 022
 
@@ -43,20 +43,20 @@ GETTY_CONF=/etc/systemd/system/getty@tty1.service.d/autologin.conf
 # autologin only onto a working lock screen: without one the session ends at once (it never
 # starts unlocked), tty1 logs in again, and the machine loops
 if [ "$MODE" = autologin ] \
-    && { [ ! -x "$USER_HOME/.local/bin/infynitae-lock" ] || [ ! -f /etc/pam.d/infynitae ]; }; then
-    echo "The lock screen is not installed (~/.local/bin/infynitae-lock, /etc/pam.d/infynitae):" >&2
-    echo "autologin not enabled. Run the installer (or infynitae-update) first." >&2
+    && { [ ! -x "$USER_HOME/.local/bin/infyae-lock" ] || [ ! -f /etc/pam.d/infyae ]; }; then
+    echo "The lock screen is not installed (~/.local/bin/infyae-lock, /etc/pam.d/infyae):" >&2
+    echo "autologin not enabled. Run the installer (or infyae-update) first." >&2
     exit 1
 fi
 
 if [ "$MODE" = off ]; then
     rm -f "$GETTY_CONF"
     systemctl daemon-reload
-    echo "  -> tty1 asks for your password again (Infynitae still starts after you log in)"
+    echo "  -> tty1 asks for your password again (Infyae still starts after you log in)"
     exit 0
 fi
 
-# 1. Logging in on tty1 starts Infynitae: the login shell's profile (zsh reads .zprofile, bash
+# 1. Logging in on tty1 starts Infyae: the login shell's profile (zsh reads .zprofile, bash
 #    .bash_profile, other shells .profile)
 case "$USER_SHELL" in
     */zsh) PROFILE_TARGET="$USER_HOME/.zprofile" ;;
@@ -77,10 +77,15 @@ if [ ! -f "$PROFILE_TARGET" ]; then
     esac
     chown "$USER_NAME:" "$PROFILE_TARGET"
 fi
-AUTORUN_MARKER="# Infynitae tty1 autostart v4"
+AUTORUN_MARKER="# Infyae tty1 autostart v4"
 if ! grep -q "$AUTORUN_MARKER" "$PROFILE_TARGET"; then
     # an older block is replaced; the block goes first in the file, so nothing before it runs
     # in a shell that a key could stop
+    if grep -q '^# end Infyae tty1 autostart$' "$PROFILE_TARGET"; then
+        sed -i '/^# Infyae tty1 autostart/,/^# end Infyae tty1 autostart$/d' "$PROFILE_TARGET"
+    elif grep -q '^# Infyae tty1 autostart' "$PROFILE_TARGET" && grep -q '^fi$' "$PROFILE_TARGET"; then
+        sed -i '/^# Infyae tty1 autostart/,/^fi$/d' "$PROFILE_TARGET"
+    fi
     if grep -q '^# end Infynitae tty1 autostart$' "$PROFILE_TARGET"; then
         sed -i '/^# Infynitae tty1 autostart/,/^# end Infynitae tty1 autostart$/d' "$PROFILE_TARGET"
     elif grep -q '^# Infynitae tty1 autostart' "$PROFILE_TARGET" && grep -q '^fi$' "$PROFILE_TARGET"; then
@@ -88,18 +93,18 @@ if ! grep -q "$AUTORUN_MARKER" "$PROFILE_TARGET"; then
     fi
     BLOCK=$(mktemp)
     cat <<'EOF' > "$BLOCK"
-# Infynitae tty1 autostart v4
+# Infyae tty1 autostart v4
 # Ctrl+C, Ctrl+\ and Ctrl+Z on this console must never leave a shell nobody logged in to: this
 # login shell ignores them and becomes a plain sh at once, which runs the session (with the
 # keys back to normal for it and the apps) and then, whatever happened, asks for the password.
-if [ -z "$WAYLAND_DISPLAY" ] && [ "$XDG_VTNR" = 1 ] && [ -x "$HOME/.local/bin/infynitae-session" ]; then
+if [ -z "$WAYLAND_DISPLAY" ] && [ "$XDG_VTNR" = 1 ] && [ -x "$HOME/.local/bin/infyae-session" ]; then
     trap '' INT QUIT TSTP
     exec /bin/sh -c '
         trap "" INT QUIT TSTP
         if env --default-signal=INT true 2>/dev/null; then
-            env --default-signal=INT,QUIT,TSTP "$HOME/.local/bin/infynitae-session"
+            env --default-signal=INT,QUIT,TSTP "$HOME/.local/bin/infyae-session"
         else
-            "$HOME/.local/bin/infynitae-session"
+            "$HOME/.local/bin/infyae-session"
         fi
         if [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] ||
             systemctl list-jobs 2>/dev/null | grep -qE "shutdown\.target|reboot\.target|poweroff\.target|halt\.target"; then
@@ -111,22 +116,22 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$XDG_VTNR" = 1 ] && [ -x "$HOME/.local/bin/in
         exec su -l "$(id -un)"
     '
 fi
-# end Infynitae tty1 autostart
+# end Infyae tty1 autostart
 
 EOF
     cat "$PROFILE_TARGET" >> "$BLOCK"
     cat "$BLOCK" > "$PROFILE_TARGET"
     rm -f "$BLOCK"
     chown "$USER_NAME:" "$PROFILE_TARGET"
-    echo "  -> Logging in on tty1 starts Infynitae ($PROFILE_TARGET)"
+    echo "  -> Logging in on tty1 starts Infyae ($PROFILE_TARGET)"
 else
-    echo "  -> tty1 already starts Infynitae ($PROFILE_TARGET)"
+    echo "  -> tty1 already starts Infyae ($PROFILE_TARGET)"
 fi
 
 [ "$MODE" = autostart ] && exit 0
 
 # 2. The session starts at the lock screen (START_LOCKED="true" in the config)
-CONFIG_DIR="$USER_HOME/.config/infynitae"
+CONFIG_DIR="$USER_HOME/.config/infyae"
 CONFIG_FILE="$CONFIG_DIR/config"
 if [ ! -f "$CONFIG_FILE" ]; then
     mkdir -p "$CONFIG_DIR"
@@ -156,5 +161,5 @@ chmod 644 "$GETTY_CONF"
 systemctl daemon-reload
 echo "  -> tty1 logs $USER_NAME in by itself"
 echo ""
-echo "Done: after a reboot the machine starts at the Infynitae lock screen."
+echo "Done: after a reboot the machine starts at the Infyae lock screen."
 echo "Undo: sudo $0 --off"

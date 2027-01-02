@@ -577,7 +577,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         let root =
-            std::env::temp_dir().join(format!("infynitae-dnd-test-{}-{stamp}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-dnd-test-{}-{stamp}", std::process::id()));
         let src_dir = root.join("src");
         let dst_dir = root.join("dst");
         std::fs::create_dir_all(&src_dir).unwrap();

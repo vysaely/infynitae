@@ -1,4 +1,4 @@
-//! Infynitae's panels, where each card comes from an app (`docs/EDGE_APPS.md`). Runs the Wayland
+//! Infyae's panels, where each card comes from an app (`docs/EDGE_APPS.md`). Runs the Wayland
 //! edge or one-shot subcommands (`ask`, `stop`, `--print-panels`, `--print-theme`, `--render`).
 
 mod app;
@@ -30,16 +30,16 @@ use config::Config;
 use std::process::ExitCode;
 
 /// A still picture of panel `name` on a `WxH` screen, drawn by the same shell as the live edge,
-/// from fixed data: `INFYNITAE_EDGE_RENDER_DATA` (the sources' fixture, `windows`, `notes`),
+/// from fixed data: `INFYAE_EDGE_RENDER_DATA` (the sources' fixture, `windows`, `notes`),
 /// `_TIME`, `_POINTER`, `_SEARCH` (what was typed), `_SUB` (a card kind's list shown open). The
 /// desktop's widgets are drawn under it, as on the screen; `widgets` draws them alone.
 fn render(name: &str, size: &str, out: &str) -> Result<(), String> {
     render_with(Config::load(), name, size, out)
 }
 
-/// `INFYNITAE_EDGE_RENDER_POINTER` ("x,y" in screen pixels): the pointer's place for the hover light.
+/// `INFYAE_EDGE_RENDER_POINTER` ("x,y" in screen pixels): the pointer's place for the hover light.
 fn render_pointer() -> Option<(f64, f64)> {
-    std::env::var("INFYNITAE_EDGE_RENDER_POINTER")
+    std::env::var("INFYAE_EDGE_RENDER_POINTER")
         .ok()
         .and_then(|v| {
             let (a, b) = v.split_once(',')?;
@@ -55,13 +55,13 @@ fn render_with(cfg: Config, name: &str, size: &str, out: &str) -> Result<(), Str
         .ok_or("--render needs WxH, e.g. 1920x1080")?;
     let mut sh = shell::Shell::new(cfg, app::load(&app::dirs()));
     if name == "ask" {
-        // the question card (INFYNITAE_EDGE_RENDER_ASK: "title|choice|choice...")
+        // the question card (INFYAE_EDGE_RENDER_ASK: "title|choice|choice...")
         sh.ask.ask.load_render_env();
         return paint(&sh, w, h, out);
     }
     sh.windows = card::render_windows();
     sh.notes = card::render_notes();
-    if let Some(t) = std::env::var("INFYNITAE_EDGE_RENDER_TIME")
+    if let Some(t) = std::env::var("INFYAE_EDGE_RENDER_TIME")
         .ok()
         .and_then(|t| chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%d %H:%M").ok())
     {
@@ -82,9 +82,9 @@ fn render_with(cfg: Config, name: &str, size: &str, out: &str) -> Result<(), Str
     }
     if name == "window-menu"
         || name == "window_menu"
-        || std::env::var_os("INFYNITAE_EDGE_RENDER_WINDOW_MENU").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("INFYAE_EDGE_RENDER_WINDOW_MENU").is_some_and(|v| !v.is_empty())
     {
-        let raw = std::env::var("INFYNITAE_EDGE_RENDER_WINDOW_MENU").unwrap_or_default();
+        let raw = std::env::var("INFYAE_EDGE_RENDER_WINDOW_MENU").unwrap_or_default();
         sh.open_window_menu(shell::WindowMenu::from_render_env(&raw));
         sh.pointer = render_pointer();
         return paint(&sh, w, h, out);
@@ -110,9 +110,9 @@ fn render_with(cfg: Config, name: &str, size: &str, out: &str) -> Result<(), Str
             sh.apply(prov, key, data.as_ref());
         }
     }
-    // a tray app's menu and card in the panel's place (INFYNITAE_EDGE_RENDER_TRAY: their words,
+    // a tray app's menu and card in the panel's place (INFYAE_EDGE_RENDER_TRAY: their words,
     // space separated, menu first), then their data
-    if let Ok(words) = std::env::var("INFYNITAE_EDGE_RENDER_TRAY") {
+    if let Ok(words) = std::env::var("INFYAE_EDGE_RENDER_TRAY") {
         sh.show_cards(idx, words.split_whitespace().map(String::from).collect());
         sh.open_ms = f64::INFINITY;
         sh.opened_at = None;
@@ -123,10 +123,10 @@ fn render_with(cfg: Config, name: &str, size: &str, out: &str) -> Result<(), Str
             }
         }
     }
-    if let Ok(q) = std::env::var("INFYNITAE_EDGE_RENDER_SEARCH") {
+    if let Ok(q) = std::env::var("INFYAE_EDGE_RENDER_SEARCH") {
         sh.type_text(&q);
     }
-    if let Ok(sub) = std::env::var("INFYNITAE_EDGE_RENDER_SUB") {
+    if let Ok(sub) = std::env::var("INFYAE_EDGE_RENDER_SUB") {
         for pc in sh.panels[idx]
             .cards
             .iter_mut()
@@ -139,7 +139,7 @@ fn render_with(cfg: Config, name: &str, size: &str, out: &str) -> Result<(), Str
     paint(&sh, w, h, out)
 }
 
-/// Backdrop colour for `--render`: `INFYNITAE_EDGE_RENDER_BG` (`#rrggbb`) if set, otherwise the
+/// Backdrop colour for `--render`: `INFYAE_EDGE_RENDER_BG` (`#rrggbb`) if set, otherwise the
 /// theme's card colour adjusted by polarity so light themes are not pictured on a dark desktop.
 fn render_backdrop(th: &theme::Theme, light: bool, env_bg: Option<&str>) -> theme::Rgba {
     if let Some(rgb) = env_bg.and_then(config::parse_hex) {
@@ -166,7 +166,7 @@ fn paint(sh: &shell::Shell, w: i32, h: i32, out: &str) -> Result<(), String> {
     let bg = render_backdrop(
         &sh.theme,
         sh.cfg.light,
-        std::env::var("INFYNITAE_EDGE_RENDER_BG").ok().as_deref(),
+        std::env::var("INFYAE_EDGE_RENDER_BG").ok().as_deref(),
     );
     cr.set_source_rgb(bg.0, bg.1, bg.2);
     let _ = cr.paint();
@@ -183,7 +183,7 @@ fn run(panel: Option<&str>) -> ExitCode {
     match wayland::run(panel) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("infynitae-edge-apps: {e}");
+            eprintln!("infyae-edge-apps: {e}");
             ExitCode::from(1)
         }
     }
@@ -191,9 +191,9 @@ fn run(panel: Option<&str>) -> ExitCode {
 
 fn main() -> ExitCode {
     // the shell commands the cards run name the session scripts as
-    // `${INFYNITAE_DIR:-$HOME/infynitae}/live/…`; set here, before any thread starts
+    // `${INFYAE_DIR:-$HOME/infyae}/live/…`; set here, before any thread starts
     if let Some(home) = paths::home() {
-        std::env::set_var("INFYNITAE_DIR", paths::checkout_dir(&home));
+        std::env::set_var("INFYAE_DIR", paths::checkout_dir(&home));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -212,7 +212,7 @@ fn main() -> ExitCode {
         ["--render", name, size, out] => match render(name, size, out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("infynitae-edge-apps: {e}");
+                eprintln!("infyae-edge-apps: {e}");
                 ExitCode::from(1)
             }
         },
@@ -220,7 +220,7 @@ fn main() -> ExitCode {
             match icons::write_face_png(std::path::Path::new(src), std::path::Path::new(dst)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("infynitae-edge-apps: {e}");
+                    eprintln!("infyae-edge-apps: {e}");
                     ExitCode::from(1)
                 }
             }
@@ -246,7 +246,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: infynitae-edge-apps [PANEL | ask ... | stop | --print-panels | --print-theme | --render PANEL|widgets WxH FILE.png]");
+            eprintln!("usage: infyae-edge-apps [PANEL | ask ... | stop | --print-panels | --print-theme | --render PANEL|widgets WxH FILE.png]");
             ExitCode::from(2)
         }
     }
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn render_widgets_draws_the_widgets_line_or_says_there_is_none() {
         let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-apps-render-widgets-{}",
+            "infyae-edge-apps-render-widgets-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -323,20 +323,15 @@ mod tests {
 
     #[test]
     fn render_window_menu_writes_png() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-apps-render-wm-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-edge-apps-render-wm-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("window-menu.png");
 
-        std::env::set_var(
-            "INFYNITAE_EDGE_RENDER_WINDOW_MENU",
-            "240,160,on_top,maximized",
-        );
+        std::env::set_var("INFYAE_EDGE_RENDER_WINDOW_MENU", "240,160,on_top,maximized");
         render("window-menu", "1280x800", png.to_str().unwrap()).unwrap();
-        std::env::remove_var("INFYNITAE_EDGE_RENDER_WINDOW_MENU");
+        std::env::remove_var("INFYAE_EDGE_RENDER_WINDOW_MENU");
 
         let meta = std::fs::metadata(&png).unwrap();
         assert!(meta.len() > 200);
@@ -347,7 +342,7 @@ mod tests {
     #[test]
     fn render_shortcuts_writes_png_with_override() {
         let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-apps-render-shortcuts-{}",
+            "infyae-edge-apps-render-shortcuts-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

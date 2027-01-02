@@ -1,4 +1,4 @@
-# Unified Rust workspace for all Infynitae live desktop helpers and apps
+# Unified Rust workspace for all Infyae live desktop helpers and apps
 # (kept outside the compositor workspace in the repo root so Smithay pins stay isolated).
 [workspace]
 resolver = "2"

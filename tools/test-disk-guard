@@ -1,13 +1,13 @@
 #!/bin/sh
-# tools/test-disk-guard: unit tests for live/infynitae-disk-guard against sample sysfs trees,
+# tools/test-disk-guard: unit tests for live/infyae-disk-guard against sample sysfs trees,
 # mountinfo fixtures, fake fix helper, fake journalctl, and fake notify-send.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-GUARD="$REPO_DIR/live/infynitae-disk-guard"
+GUARD="$REPO_DIR/live/infyae-disk-guard"
 [ -x "$GUARD" ] || { echo "FAIL: $GUARD not found or not executable" >&2; exit 1; }
 
-TMP=$(mktemp -d "/tmp/infynitae-test-disk-guard.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-disk-guard.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 BIN="$TMP/bin"
@@ -81,7 +81,7 @@ run_guard() {
     NOTIFY_LOG="$NOTIFY_LOG" \
     FIX_LOG="$FIX_LOG" \
     JRN_LOG="$JRN_LOG" \
-    INFYNITAE_DISK_GUARD_OOMD_SOCKET="$TMP/no-sock" \
+    INFYAE_DISK_GUARD_OOMD_SOCKET="$TMP/no-sock" \
     "$@" "$GUARD"
 }
 
@@ -91,7 +91,7 @@ run_guard() {
 # metadata free = -10611589 (< 256 MiB)
 # unallocated = 1 MiB (1048576): 10 GiB device (20971520 sectors = 10737418240 B), allocated 10736369664 B
 make_sysfs "$TMP/sysfs-crit" 20971520 1073741824 8588886016 2147483648 0 2147483648 1750199173 407896064
-run_guard "$TMP/run1" env INFYNITAE_DISK_GUARD_SYSFS="$TMP/sysfs-crit" INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix"
+run_guard "$TMP/run1" env INFYAE_DISK_GUARD_SYSFS="$TMP/sysfs-crit" INFYAE_DISK_GUARD_FIX="$TMP/fake-fix"
 check "low unalloc (1 MiB) + low metadata free (1.63 GiB + 389 MiB / 2 GiB) triggers fix" \
     "$(wc -l < "$FIX_LOG" | tr -d ' ')" "1"
 check "trigger shows exactly one notification" \
@@ -104,19 +104,19 @@ check "restored reserve notifies plain message" "$has_kept" "1"
 # metadata disk_total = 4294967296, system disk_total = 67108864 (unalloc ~152.73 GiB),
 # metadata total = 2147483648, used = 1383432192, global_rsv = 323026944 (free ~420.59 MiB)
 make_sysfs "$TMP/sysfs-healthy" 840456207 10737418240 261962596352 4294967296 67108864 2147483648 1383432192 323026944
-run_guard "$TMP/run2" env INFYNITAE_DISK_GUARD_SYSFS="$TMP/sysfs-healthy" INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix"
+run_guard "$TMP/run2" env INFYAE_DISK_GUARD_SYSFS="$TMP/sysfs-healthy" INFYAE_DISK_GUARD_FIX="$TMP/fake-fix"
 check "today's healthy state does not trigger fix" "$(wc -l < "$FIX_LOG" | tr -d ' ')" "0"
 check "today's healthy state sends no notification" "$(wc -l < "$NOTIFY_LOG" | tr -d ' ')" "0"
 
 # 3. Single-condition negative checks (AND semantics):
 # 3a: unallocated = 1 MiB (< 2 GiB), metadata free = 300 MiB (>= 256 MiB)
 make_sysfs "$TMP/sysfs-meta-ok" 20971520 1073741824 8588886016 2147483648 0 2147483648 1425014784 407896064
-run_guard "$TMP/run3a" env INFYNITAE_DISK_GUARD_SYSFS="$TMP/sysfs-meta-ok" INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix"
+run_guard "$TMP/run3a" env INFYAE_DISK_GUARD_SYSFS="$TMP/sysfs-meta-ok" INFYAE_DISK_GUARD_FIX="$TMP/fake-fix"
 check "low unalloc with >= 256 MiB metadata free does not trigger" "$(wc -l < "$FIX_LOG" | tr -d ' ')" "0"
 
 # 3b: unallocated = 3 GiB (>= 2 GiB), metadata free < 256 MiB
 make_sysfs "$TMP/sysfs-unalloc-ok" 27262976 1073741824 8588886016 2147483648 0 2147483648 1750199173 407896064
-run_guard "$TMP/run3b" env INFYNITAE_DISK_GUARD_SYSFS="$TMP/sysfs-unalloc-ok" INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix"
+run_guard "$TMP/run3b" env INFYAE_DISK_GUARD_SYSFS="$TMP/sysfs-unalloc-ok" INFYAE_DISK_GUARD_FIX="$TMP/fake-fix"
 check "low metadata free with >= 2x chunk_size unallocated does not trigger" "$(wc -l < "$FIX_LOG" | tr -d ' ')" "0"
 
 # 4. Full mountinfo discovery + non-btrfs root:
@@ -127,41 +127,41 @@ cat > "$TMP/mountinfo-btrfs" <<'EOF'
 32 2 0:29 /@ / rw,noatime shared:1 - btrfs /dev/nvme0n1p1 rw,ssd
 EOF
 run_guard "$TMP/run4" env \
-    INFYNITAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-btrfs" \
-    INFYNITAE_DISK_GUARD_BTRFS="$TMP/btrfs-root" \
-    INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix"
+    INFYAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-btrfs" \
+    INFYAE_DISK_GUARD_BTRFS="$TMP/btrfs-root" \
+    INFYAE_DISK_GUARD_FIX="$TMP/fake-fix"
 check "mountinfo resolves btrfs UUID and triggers fix" "$(wc -l < "$FIX_LOG" | tr -d ' ')" "1"
 
 # Second tick right away respects cooldown and does not re-run fix
 : > "$FIX_LOG"
 : > "$NOTIFY_LOG"
 PATH="$BIN:$PATH" XDG_RUNTIME_DIR="$TMP/run4" NOTIFY_LOG="$NOTIFY_LOG" FIX_LOG="$FIX_LOG" \
-    INFYNITAE_DISK_GUARD_OOMD_SOCKET="$TMP/no-sock" \
-    INFYNITAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-btrfs" \
-    INFYNITAE_DISK_GUARD_BTRFS="$TMP/btrfs-root" \
-    INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix" "$GUARD"
+    INFYAE_DISK_GUARD_OOMD_SOCKET="$TMP/no-sock" \
+    INFYAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-btrfs" \
+    INFYAE_DISK_GUARD_BTRFS="$TMP/btrfs-root" \
+    INFYAE_DISK_GUARD_FIX="$TMP/fake-fix" "$GUARD"
 check "cooldown suppresses repeated fix within 30 minutes" "$(wc -l < "$FIX_LOG" | tr -d ' ')" "0"
 
 cat > "$TMP/mountinfo-ext4" <<'EOF'
 32 2 8:2 / / rw,noatime shared:1 - ext4 /dev/sda2 rw
 EOF
 run_guard "$TMP/run5" env \
-    INFYNITAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
-    INFYNITAE_DISK_GUARD_BTRFS="$TMP/btrfs-root" \
-    INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix"
+    INFYAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
+    INFYAE_DISK_GUARD_BTRFS="$TMP/btrfs-root" \
+    INFYAE_DISK_GUARD_FIX="$TMP/fake-fix"
 check "ext4 root skips btrfs check cleanly" "$(wc -l < "$FIX_LOG" | tr -d ' ')" "0"
 
 # 5. Notification for reserve=released and failed fix:
 run_guard "$TMP/run6" env \
-    INFYNITAE_DISK_GUARD_SYSFS="$TMP/sysfs-crit" \
-    INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix" \
+    INFYAE_DISK_GUARD_SYSFS="$TMP/sysfs-crit" \
+    INFYAE_DISK_GUARD_FIX="$TMP/fake-fix" \
     FAKE_FIX_OUT="reserve=released"
 has_low=$(grep -c 'Root drive is low on space' "$NOTIFY_LOG" || true)
 check "released reserve warns low space" "$has_low" "1"
 
 run_guard "$TMP/run7" env \
-    INFYNITAE_DISK_GUARD_SYSFS="$TMP/sysfs-crit" \
-    INFYNITAE_DISK_GUARD_FIX="$TMP/fake-fix" \
+    INFYAE_DISK_GUARD_SYSFS="$TMP/sysfs-crit" \
+    INFYAE_DISK_GUARD_FIX="$TMP/fake-fix" \
     FAKE_FIX_RC=1
 has_fail=$(grep -c 'Root drive metadata is nearly full' "$NOTIFY_LOG" || true)
 check "failed fix warns cleanup failure" "$has_fail" "1"
@@ -175,8 +175,8 @@ Marked /user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.moz
 Marked /user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome\x2dterminal-555.scope for killing due to memory pressure
 EOF
 run_guard "$TMP/run8" env \
-    INFYNITAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
-    INFYNITAE_DISK_GUARD_JOURNALCTL="$TMP/fake-journalctl" \
+    INFYAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
+    INFYAE_DISK_GUARD_JOURNALCTL="$TMP/fake-journalctl" \
     FAKE_JRN_FILE="$TMP/oom.log"
 check "oomd dedups and notifies 4 killed apps" "$(wc -l < "$NOTIFY_LOG" | tr -d ' ')" "4"
 check "oomd formats discord" "$(grep -c 'Closed discord - RAM was full' "$NOTIFY_LOG" || true)" "1"
@@ -189,9 +189,9 @@ check "first tick passes --since -65s" "$(grep -c -- '--since -65s' "$JRN_LOG" |
 : > "$JRN_LOG"
 : > "$NOTIFY_LOG"
 PATH="$BIN:$PATH" XDG_RUNTIME_DIR="$TMP/run8" NOTIFY_LOG="$NOTIFY_LOG" FIX_LOG="$FIX_LOG" \
-    JRN_LOG="$JRN_LOG" INFYNITAE_DISK_GUARD_OOMD_SOCKET="$TMP/no-sock" \
-    INFYNITAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
-    INFYNITAE_DISK_GUARD_JOURNALCTL="$TMP/fake-journalctl" "$GUARD"
+    JRN_LOG="$JRN_LOG" INFYAE_DISK_GUARD_OOMD_SOCKET="$TMP/no-sock" \
+    INFYAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
+    INFYAE_DISK_GUARD_JOURNALCTL="$TMP/fake-journalctl" "$GUARD"
 has_at_since=$(grep -c -- '--since @[0-9]' "$JRN_LOG" || true)
 check "second tick passes saved @timestamp to --since" "$has_at_since" "1"
 
@@ -200,8 +200,8 @@ cat > "$TMP/oom-user.log" <<'EOF'
 app-flatpak-com.valvesoftware.Steam-999.scope: systemd-oomd killed 3 process(es) in this unit.
 EOF
 run_guard "$TMP/run9" env \
-    INFYNITAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
-    INFYNITAE_DISK_GUARD_JOURNALCTL="$TMP/fake-journalctl" \
+    INFYAE_DISK_GUARD_MOUNTINFO="$TMP/mountinfo-ext4" \
+    INFYAE_DISK_GUARD_JOURNALCTL="$TMP/fake-journalctl" \
     FAKE_JRN_FAIL_SYSTEM=1 \
     FAKE_JRN_FILE="$TMP/oom-user.log"
 check "user journal fallback formats Steam" "$(grep -c 'Closed Steam - RAM was full' "$NOTIFY_LOG" || true)" "1"
