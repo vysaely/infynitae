@@ -1,0 +1,741 @@
+#!/bin/sh
+# infyae-recorder: screen recording and rolling replay buffer (the last 20 minutes).
+# Uses gpu-screen-recorder when available and working (auto), else the compositor's capture
+# with a GPU video encoder or libx264 on CPU.
+
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
+
+set -e
+
+# 1. Load user configuration
+if [ -f "$INFYAE_DIR/live/env.sh" ]; then
+    . "$INFYAE_DIR/live/env.sh"
+fi
+if [ -f "$INFYAE_DIR/live/config.sh" ]; then
+    . "$INFYAE_DIR/live/config.sh"
+fi
+
+# the installed build (infyae-update builds it)
+STREAM_BIN="$HOME/.local/bin/infyae-record-stream"
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/infyae-runtime-$(id -u)}"
+if [ ! -d "$RUNTIME_DIR" ]; then
+    mkdir -m 700 -p "$RUNTIME_DIR"
+fi
+# a fallback dir in /tmp someone else made first would let them steer our PID files
+if [ ! -O "$RUNTIME_DIR" ]; then
+    echo "[infyae-recorder] Error: $RUNTIME_DIR is not owned by $(id -un)" >&2
+    exit 1
+fi
+
+CLIPS_DIR="${CLIPS_DIR:-$HOME/Videos/Clips}"
+RECORDINGS_DIR="${RECORDINGS_DIR:-$HOME/Videos/Recordings}"
+REPLAY_MINUTES="${REPLAY_BUFFER_MINUTES:-20}"
+if [ -z "$REPLAY_DIR" ] || [ "$REPLAY_DIR" = "auto" ] || [ "$REPLAY_DIR" = "/dev/shm/infyae-replay" ]; then
+    # the replay in memory (tmpfs) where it fits: at most about 135 MB a minute (18 Mbit/s), kept
+    # under a quarter of the RAM; on a smaller machine it goes to the disk cache instead
+    mem_mb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+    if [ -n "$mem_mb" ] && [ $((REPLAY_MINUTES * 135 * 4)) -gt "$mem_mb" ]; then
+        REPLAY_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/infyae-replay"
+    else
+        REPLAY_DIR="$RUNTIME_DIR/infyae-replay"
+    fi
+fi
+RECORD_FPS="${RECORD_FPS:-60}"
+RECORD_CODEC="${RECORD_CODEC:-hevc}" # hevc, auto, av1, h264
+RECORD_AUDIO="${RECORD_AUDIO:-desktop}"
+RECORD_NOTIFY="${RECORD_NOTIFY:-true}"
+# auto: gpu-screen-recorder when it is installed and can read the screen, else the compositor's capture;
+# gpu-screen-recorder: the screen read from the display hardware (KMS) and encoded on the GPU, with no work
+# in the compositor; infyae: the compositor's capture -> ffmpeg
+REPLAY_BACKEND="${REPLAY_BACKEND:-auto}"
+# gpu-screen-recorder failed to start this many times in a row: this session uses the compositor's capture
+GSR_FAILED_FILE="$RUNTIME_DIR/infyae-gsr-failed"
+
+PID_FILE="$RUNTIME_DIR/infyae-recording.pid"
+REPLAY_PID_FILE="$RUNTIME_DIR/infyae-replay.pid"
+SUPERVISOR_PID_FILE="$RUNTIME_DIR/infyae-recorder-supervisor.pid"
+
+# Calculate segment counts for circular buffer
+SEGMENT_SECS=10
+TOTAL_SECS=$((REPLAY_MINUTES * 60))
+SEGMENT_WRAP=$((TOTAL_SECS / SEGMENT_SECS))
+if [ "$SEGMENT_WRAP" -lt 6 ]; then
+    SEGMENT_WRAP=6
+fi
+
+# Ensure Wayland display is resolved (and re-resolved if a compositor restart left a stale name)
+resolve_wayland_display() {
+    if [ -n "$XDG_RUNTIME_DIR" ] && { [ -z "$WAYLAND_DISPLAY" ] || [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; }; then
+        for wsock in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+            if [ -S "$wsock" ]; then
+                export WAYLAND_DISPLAY="${wsock##*/}"
+                break
+            fi
+        done
+    fi
+}
+
+notify_toast() {
+    infy_on "$RECORD_NOTIFY" || return 0
+    title="$1"
+    msg="$2"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Infyae" -u low -h int:transient:1 -h string:x-canonical-private-synchronous:recorder -t 2000 "$title" "$msg" 2>/dev/null || true
+    fi
+}
+
+notify_err() {
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Infyae" "$1" "${2:-}" 2>/dev/null || true
+    fi
+}
+
+# ---- The display size (queried from the Wayland compositor) ----
+detect_screen_geometry() {
+    resolve_wayland_display
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -x "$STREAM_BIN" ] && [ -n "$WAYLAND_DISPLAY" ]; then
+            GEOM_INFO=$("$STREAM_BIN" --info 2>/dev/null || true)
+            W=$(echo "$GEOM_INFO" | awk -F= '/WIDTH=/ {print $2}' | head -1)
+            H=$(echo "$GEOM_INFO" | awk -F= '/HEIGHT=/ {print $2}' | head -1)
+            if [ -n "$W" ] && [ -n "$H" ] && [ "$W" -gt 0 ] && [ "$H" -gt 0 ]; then
+                echo "${W}x${H}"
+                return 0
+            fi
+        fi
+        sleep 0.3
+    done
+    # no guess: ffmpeg reads raw frames of exactly this size, a wrong one records garbage
+    return 1
+}
+
+# ---- The video encoder (GPU when available, else software fallback) ----
+# The ffmpeg arguments for a VAAPI encoder ($1, with its rate arguments $2), printed when the GPU
+# encodes a test frame. The frames come as BGRX: the GPU converts them to NV12 (scale_vaapi, tagged
+# BT.709), about a fifth of the CPU of converting them before the upload; a driver that cannot
+# gets the conversion on the CPU.
+vaapi_args() {
+    dev="-init_hw_device vaapi=va:$TARGET_DRI"
+    for vf in "hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv" "format=nv12,hwupload"; do
+        # shellcheck disable=SC2086
+        if ffmpeg -loglevel error $dev -f lavfi -i testsrc=duration=0.05:size=640x360,format=bgr0 -vf "$vf" -c:v "$1" -f null - >/dev/null 2>&1; then
+            echo "$dev -vf $vf -c:v $1 $2"
+            return 0
+        fi
+    done
+    return 1
+}
+
+detect_encoder_pipeline() {
+    # 1. Try VA-API (AMD Radeon, Intel Graphics, or Nouveau)
+    TARGET_DRI="${DRI_DEVICE:-}"
+    if [ -z "$TARGET_DRI" ]; then
+        for dev in /dev/dri/renderD* /dev/dri/card*; do
+            if [ -c "$dev" ]; then
+                TARGET_DRI="$dev"
+                break
+            fi
+        done
+    fi
+
+    if [ -n "$TARGET_DRI" ] && [ -c "$TARGET_DRI" ]; then
+        if [ "$RECORD_CODEC" = "av1" ] && vaapi_args av1_vaapi "-b:v 14M -maxrate 18M"; then
+            return
+        elif [ "$RECORD_CODEC" != "h264" ] && vaapi_args hevc_vaapi "-b:v 14M -maxrate 18M"; then
+            return
+        elif vaapi_args h264_vaapi "-b:v 16M -maxrate 20M"; then
+            return
+        fi
+    fi
+
+    # 2. Try NVIDIA NVENC (NVIDIA GPUs with proprietary driver)
+    if [ "$RECORD_CODEC" != "h264" ] && ffmpeg -loglevel error -f lavfi -i testsrc=duration=0.05:size=640x360 -c:v hevc_nvenc -f null - >/dev/null 2>&1; then
+        echo "-c:v hevc_nvenc -preset p1 -tune ll -b:v 14M -maxrate 18M"
+        return
+    elif ffmpeg -loglevel error -f lavfi -i testsrc=duration=0.05:size=640x360 -c:v h264_nvenc -f null - >/dev/null 2>&1; then
+        echo "-c:v h264_nvenc -preset p1 -tune ll -b:v 16M -maxrate 20M"
+        return
+    fi
+
+    # 3. Try Intel QuickSync (QSV)
+    if [ "$RECORD_CODEC" != "h264" ] && ffmpeg -loglevel error -f lavfi -i testsrc=duration=0.05:size=640x360 -c:v hevc_qsv -f null - >/dev/null 2>&1; then
+        echo "-c:v hevc_qsv -b:v 14M -maxrate 18M"
+        return
+    elif ffmpeg -loglevel error -f lavfi -i testsrc=duration=0.05:size=640x360 -c:v h264_qsv -f null - >/dev/null 2>&1; then
+        echo "-c:v h264_qsv -b:v 16M -maxrate 20M"
+        return
+    fi
+
+    # 4. The CPU encoder otherwise (VMs, old GPUs, software rendering)
+    echo "-c:v libx264 -preset ultrafast -tune zerolatency -crf 22"
+}
+
+# ---- The audio input ----
+# RECORD_AUDIO:
+#   desktop (one track: default output) | mic (one track: default input) | both (one mixed track) |
+#   separate (two tracks: desktop + mic) | tracks / all / apps (separate tracks: desktop + mic +
+#   every running app from `gpu-screen-recorder --list-application-audio`) |
+#   comma-separated track list (e.g. "desktop,mic,apps" or "desktop,mic,app:Firefox", where ','
+#   starts a new audio track and '|' mixes sources onto one track) | none.
+# "true"/"false" are the old spellings of desktop/none. The microphone is only ever recorded when asked for.
+gsr_audio_tracks() {
+    raw="${RECORD_AUDIO:-desktop}"
+    raw_lc=$(printf '%s' "$raw" | tr 'A-Z' 'a-z')
+    case "$raw_lc" in
+        ''|none|false|0|no|off) return 0 ;;
+        desktop|true|1|yes|on) printf '%s\n' "default_output"; return 0 ;;
+        mic|microphone) printf '%s\n' "default_input"; return 0 ;;
+        both) printf '%s\n' "default_output|default_input"; return 0 ;;
+        separate) printf '%s\n%s\n' "default_output" "default_input"; return 0 ;;
+        tracks|all|apps) spec="desktop,mic,apps" ;;
+        *) spec="$raw" ;;
+    esac
+
+    seen=""
+    emit_track() {
+        t="$1"
+        [ -n "$t" ] || return 0
+        case "$seen" in
+            *"
+$t
+"*) return 0 ;;
+        esac
+        seen="${seen}
+${t}
+"
+        printf '%s\n' "$t"
+    }
+
+    map_audio_item() {
+        item=$(printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        item_lc=$(printf '%s' "$item" | tr 'A-Z' 'a-z')
+        case "$item_lc" in
+            '') printf '%s' "" ;;
+            desktop|output|default_output) printf '%s' "default_output" ;;
+            mic|microphone|input|default_input) printf '%s' "default_input" ;;
+            *) printf '%s' "$item" ;;
+        esac
+    }
+
+    old_ifs=$IFS
+    IFS=','
+    set -f
+    # shellcheck disable=SC2086
+    for entry in $spec; do
+        set +f
+        IFS=$old_ifs
+        trimmed=$(printf '%s' "$entry" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        trimmed_lc=$(printf '%s' "$trimmed" | tr 'A-Z' 'a-z')
+        case "$trimmed_lc" in
+            '') ;;
+            apps)
+                if command -v gpu-screen-recorder >/dev/null 2>&1; then
+                    app_list=$(gpu-screen-recorder --list-application-audio 2>/dev/null || true)
+                    if [ -n "$app_list" ]; then
+                        IFS='
+'
+                        for app in $app_list; do
+                            app_trim=$(printf '%s' "$app" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+                            [ -n "$app_trim" ] && emit_track "app:$app_trim"
+                        done
+                        IFS=$old_ifs
+                    fi
+                fi
+                ;;
+            *)
+                mapped=""
+                IFS='|'
+                set -f
+                # shellcheck disable=SC2086
+                for part in $trimmed; do
+                    set +f
+                    IFS=$old_ifs
+                    m=$(map_audio_item "$part")
+                    if [ -n "$m" ]; then
+                        if [ -n "$mapped" ]; then
+                            mapped="${mapped}|${m}"
+                        else
+                            mapped="$m"
+                        fi
+                    fi
+                done
+                set +f
+                IFS=$old_ifs
+                emit_track "$mapped"
+                ;;
+        esac
+        IFS=','
+        set -f
+    done
+    set +f
+    IFS=$old_ifs
+}
+
+detect_audio_args() {
+    raw_lc=$(printf '%s' "${RECORD_AUDIO:-desktop}" | tr 'A-Z' 'a-z')
+    want_desktop=0; want_mic=0; separate_tracks=0
+    case "$raw_lc" in
+        ''|none|false|0|no|off) echo ""; return ;;
+        desktop|true|1|yes|on) want_desktop=1 ;;
+        mic|microphone) want_mic=1 ;;
+        both) want_desktop=1; want_mic=1 ;;
+        separate|tracks|all|apps) want_desktop=1; want_mic=1; separate_tracks=1 ;;
+        *,*)
+            separate_tracks=1
+            case ",$raw_lc," in
+                *,desktop,*|*,desktop\|*|*\|desktop,*|*,default_output,*) want_desktop=1 ;;
+            esac
+            case ",$raw_lc," in
+                *,mic,*|*,microphone,*|*,mic\|*|*\|mic,*|*,default_input,*) want_mic=1 ;;
+            esac
+            ;;
+        *) echo ""; return ;;
+    esac
+    command -v pactl >/dev/null 2>&1 || { echo ""; return; }
+    works() { ffmpeg -loglevel error -f pulse -i "$1" -t 0.05 -f null - >/dev/null 2>&1; }
+    desk=""; mic=""
+    if [ "$want_desktop" = 1 ]; then
+        SINK=$(pactl get-default-sink 2>/dev/null)
+        [ -n "$SINK" ] && works "$SINK.monitor" && desk="$SINK.monitor"
+    fi
+    if [ "$want_mic" = 1 ]; then
+        SOURCE=$(pactl get-default-source 2>/dev/null)
+        [ -n "$SOURCE" ] && works "$SOURCE" && mic="$SOURCE"
+    fi
+    if [ -n "$desk" ] && [ -n "$mic" ]; then
+        if [ "$separate_tracks" = 1 ]; then
+            # input 0 is the video; 1 and 2 are kept as separate audio tracks
+            echo "-f pulse -i $desk -f pulse -i $mic -map 0:v -map 1:a -map 2:a -c:a aac -b:a 192k"
+        else
+            # input 0 is the video; 1 and 2 are mixed into one track
+            echo "-f pulse -i $desk -f pulse -i $mic -filter_complex [1:a][2:a]amix=inputs=2:duration=longest[a] -map 0:v -map [a] -c:a aac -b:a 192k"
+        fi
+    elif [ -n "$desk$mic" ]; then
+        echo "-f pulse -i $desk$mic -c:a aac -b:a 192k"
+    else
+        echo ""
+    fi
+}
+
+# The replay buffer with gpu-screen-recorder: it keeps the last REPLAY_MINUTES in memory itself and writes a clip
+# into CLIPS_DIR on SIGUSR1 (save_replay_clip). The screen comes from the display hardware through its
+# gsr-kms-server (installed with cap_sys_admin), so the compositor draws and copies nothing for it.
+# RECORD_CODEC when this GPU encodes it, else another the GPU encodes (hevc, h264, av1), else h264 on the
+# CPU (gpu-screen-recorder's own encoder: the screen still comes from the display hardware)
+gsr_codec() {
+    local want codecs c
+    case "$(echo "$RECORD_CODEC" | tr 'A-Z' 'a-z')" in
+        av1) want=av1 ;;
+        h264) want=h264 ;;
+        *) want=hevc ;;
+    esac
+    codecs=$(gpu-screen-recorder --info 2>/dev/null | sed -n '/^section=video_codecs/,/^section=/p')
+    for c in "$want" hevc h264 av1; do
+        if printf '%s\n' "$codecs" | grep -qx "$c"; then
+            echo "$c"
+            return
+        fi
+    done
+    echo h264_software
+}
+
+# gpu-screen-recorder is installed, can read a screen (its gsr-kms-server needs cap_sys_admin, set by the
+# package) and has not kept failing this session
+gsr_usable() {
+    command -v gpu-screen-recorder >/dev/null 2>&1 || return 1
+    [ ! -e "$GSR_FAILED_FILE" ] || return 1
+    gpu-screen-recorder --list-capture-options 2>/dev/null | grep -q '|'
+}
+
+start_gsr_replay() {
+    mkdir -p "$CLIPS_DIR"
+    # REPLAY_STORAGE=disk: the buffer is a file (a gsr-replay-*.gsr folder) instead of memory, in
+    # CLIPS_DIR, or in REPLAY_DISK_DIR when set (a hard drive takes the constant writing better
+    # than an SSD; owner 2026-11-24): gpu-screen-recorder then saves clips there and runs this
+    # script on each, which moves it into CLIPS_DIR. A REPLAY_DISK_DIR that cannot be written
+    # keeps the replay in memory, never on another drive.
+    out="$CLIPS_DIR" storage=ram
+    case "$(echo "${REPLAY_STORAGE:-ram}" | tr 'A-Z' 'a-z')" in
+        disk)
+            storage=disk
+            if [ -n "${REPLAY_DISK_DIR:-}" ] && [ "$REPLAY_DISK_DIR" != "$CLIPS_DIR" ]; then
+                if mkdir -p "$REPLAY_DISK_DIR" 2>/dev/null && [ -w "$REPLAY_DISK_DIR" ]; then
+                    out="$REPLAY_DISK_DIR"
+                else
+                    echo "[infyae-recorder] REPLAY_DISK_DIR $REPLAY_DISK_DIR cannot be written: the replay stays in memory"
+                    storage=ram
+                fi
+            fi
+            ;;
+    esac
+    set -- -w screen -f "$RECORD_FPS" -r "$TOTAL_SECS" -c mp4 -k "$(gsr_codec)" -o "$out"
+    [ "$storage" = disk ] && set -- "$@" -replay-storage disk
+    [ "$out" != "$CLIPS_DIR" ] && set -- "$@" -sc "$(readlink -f "$0")"
+    AUDIO_TRACKS=$(gsr_audio_tracks)
+    if [ -n "$AUDIO_TRACKS" ]; then
+        old_ifs=$IFS
+        IFS='
+'
+        set -f
+        for track in $AUDIO_TRACKS; do
+            [ -n "$track" ] && set -- "$@" -a "$track"
+        done
+        set +f
+        IFS=$old_ifs
+    fi
+    echo "[infyae-recorder] Replay buffer: gpu-screen-recorder ($*)"
+    exec nice -n 10 gpu-screen-recorder "$@"
+}
+
+start_replay_engine() {
+    case "$REPLAY_BACKEND" in
+        auto|gpu-screen-recorder)
+            if gsr_usable; then
+                echo gsr > "$RUNTIME_DIR/infyae-replay-engine"
+                start_gsr_replay
+            fi
+            [ "$REPLAY_BACKEND" = auto ] \
+                || echo "[infyae-recorder] REPLAY_BACKEND is gpu-screen-recorder, which is not installed, cannot read the screen or kept failing: using the compositor's capture" >&2
+            ;;
+    esac
+    echo capture > "$RUNTIME_DIR/infyae-replay-engine"
+    resolve_wayland_display
+    mkdir -p "$REPLAY_DIR"
+    chmod 700 "$REPLAY_DIR" 2>/dev/null || true
+    rm -f "$REPLAY_DIR"/chunk*.mkv "$REPLAY_DIR"/concat*.txt 2>/dev/null || true
+
+    if ! GEOM=$(detect_screen_geometry); then
+        echo "[infyae-recorder] Could not read the screen size from the compositor; not recording" >&2
+        notify_err "Recording could not start" "Could not read the screen size from the compositor."
+        return 1
+    fi
+    V_PIPELINE=$(detect_encoder_pipeline)
+    A_ARGS=$(detect_audio_args)
+
+    echo "[infyae-recorder] Replay buffer: geometry ${GEOM}, ${RECORD_FPS}fps, encoder [${V_PIPELINE}]"
+
+    # The compositor's own socket for the replay buffer, so that it alone is left out of the
+    # capture mark (a compositor from before it has none: then the mark shows)
+    REC_SOCK="${XDG_RUNTIME_DIR}/infyae/${WAYLAND_DISPLAY##*/}.recorder"
+    [ -n "$XDG_RUNTIME_DIR" ] && [ -S "$REC_SOCK" ] && export WAYLAND_DISPLAY="$REC_SOCK"
+
+    # Screen streamer -> FFmpeg hardware encoder -> circular segment ring buffer
+    # Uses nice -n 10 so foreground games/apps always get 100% priority
+    set -f  # $A_ARGS holds ffmpeg filter text with brackets: no filename expansion
+    exec nice -n 10 "$STREAM_BIN" --fps "$RECORD_FPS" | nice -n 10 ffmpeg -loglevel error -y \
+        -f rawvideo -pix_fmt bgr0 -s:v "$GEOM" -r "$RECORD_FPS" -i - \
+        $A_ARGS \
+        $V_PIPELINE \
+        -f segment \
+        -segment_time "$SEGMENT_SECS" \
+        -segment_wrap "$SEGMENT_WRAP" \
+        -reset_timestamps 1 \
+        "$REPLAY_DIR/chunk%03d.mkv"
+}
+
+stop_replay_pgid() {
+    rpid="$1"
+    case "$rpid" in
+        ''|0|1|*[!0-9]*) return 0 ;;
+    esac
+    if [ "$rpid" != "$$" ]; then
+        kill -TERM -"$rpid" "$rpid" 2>/dev/null || true
+        _i=0
+        while [ "$_i" -lt 20 ] && { kill -0 -"$rpid" 2>/dev/null || kill -0 "$rpid" 2>/dev/null; }; do
+            sleep 0.1
+            _i=$((_i + 1))
+        done
+        kill -KILL -"$rpid" "$rpid" 2>/dev/null || true
+    fi
+}
+
+# a supervisor's PID file can outlive it: the PID counts only while it is still a recorder
+is_recorder_pid() {
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q infyae-recorder
+}
+
+supervisor_loop() {
+    # Replace any previous supervisor (e.g. after a compositor restart) so only one runs
+    if [ -f "$SUPERVISOR_PID_FILE" ]; then
+        old_sup=$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null || true)
+        case "$old_sup" in
+            ''|0|1|*[!0-9]*) ;;
+            *)
+                if [ "$old_sup" != "$$" ] && is_recorder_pid "$old_sup"; then
+                    kill -TERM "$old_sup" 2>/dev/null || true
+                    _w=0
+                    while [ "$_w" -lt 30 ] && is_recorder_pid "$old_sup"; do
+                        sleep 0.1
+                        _w=$((_w + 1))
+                    done
+                    ! is_recorder_pid "$old_sup" || kill -KILL "$old_sup" 2>/dev/null || true
+                fi
+                ;;
+        esac
+    fi
+    echo $$ > "$SUPERVISOR_PID_FILE"
+    echo "[infyae-recorder] Replay supervisor started (PID $$)"
+    ENGINE_PID=""
+
+    # Trap clean session termination: stop only this supervisor's replay process group so an
+    # active continuous recording is never interrupted.
+    trap 'stop_replay_pgid "$ENGINE_PID"; [ "$(cat "$REPLAY_PID_FILE" 2>/dev/null || true)" = "$ENGINE_PID" ] && rm -f "$REPLAY_PID_FILE"; [ "$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null || true)" = "$$" ] && rm -f "$SUPERVISOR_PID_FILE"; exit 0' TERM INT HUP
+
+    while true; do
+        # Start replay engine in its own session/process group so stopping it cleanly stops
+        # gpu-screen-recorder, infyae-record-stream and ffmpeg regardless of REPLAY_DIR.
+        started=$(date +%s)
+        if [ -z "${INFYAE_RECORDER_FUNCTIONS:-}" ] && [ -x "$0" ] && command -v setsid >/dev/null 2>&1; then
+            setsid "$0" replay-start >/dev/null &
+        else
+            start_replay_engine >/dev/null &
+        fi
+        ENGINE_PID=$!
+        echo $ENGINE_PID > "$REPLAY_PID_FILE"
+
+        wait $ENGINE_PID || true
+        stop_replay_pgid "$ENGINE_PID"
+        # gpu-screen-recorder that dies within 10 s three times running (a driver it cannot use):
+        # the compositor's capture for the rest of the session
+        if [ "$(cat "$RUNTIME_DIR/infyae-replay-engine" 2>/dev/null)" = gsr ] \
+            && [ $(($(date +%s) - started)) -lt 10 ]; then
+            gsr_fails=$((${gsr_fails:-0} + 1))
+            if [ "$gsr_fails" -ge 3 ]; then
+                : > "$GSR_FAILED_FILE"
+                echo "[infyae-recorder] gpu-screen-recorder failed to start 3 times: using the compositor's capture this session" >&2
+            fi
+        else
+            gsr_fails=0
+        fi
+
+        echo "[infyae-recorder] Replay buffer exited unexpectedly. Restarting in 1s..."
+        sleep 1
+    done
+}
+
+save_replay_clip() {
+    # gpu-screen-recorder saves its own buffer on SIGUSR1 (into CLIPS_DIR)
+    engine=$(cat "$REPLAY_PID_FILE" 2>/dev/null || true)
+    if [ -n "$engine" ] && [ "$(cat "/proc/$engine/comm" 2>/dev/null)" = "gpu-screen-reco" ]; then
+        kill -USR1 "$engine"
+        notify_toast "Clip saved" "Saved to ${CLIPS_DIR##*/}"
+        echo "[infyae-recorder] Asked gpu-screen-recorder (PID $engine) to save its buffer into $CLIPS_DIR"
+        return 0
+    fi
+    if [ ! -d "$REPLAY_DIR" ]; then
+        notify_toast "The replay is off" "Turn it on in Settings, Screenshots and recording"
+        echo "Error: Replay directory $REPLAY_DIR does not exist" >&2
+        return 1
+    fi
+
+    mkdir -p "$CLIPS_DIR"
+    TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+    OUT_FILE="$CLIPS_DIR/clip-${TIMESTAMP}.mp4"
+    CONCAT_LIST="$REPLAY_DIR/concat-${TIMESTAMP}.txt"
+
+    # Find chunks sorted chronologically by modification time
+    CHUNKS=$(command ls -tr "$REPLAY_DIR"/chunk*.mkv 2>/dev/null || true)
+    if [ -z "$CHUNKS" ]; then
+        notify_toast "Nothing to save yet" "The replay started a moment ago. Try again in a few seconds."
+        echo "Error: No chunks found in $REPLAY_DIR" >&2
+        return 1
+    fi
+
+    # Build concat playlist
+    rm -f "$CONCAT_LIST"
+    for c in $CHUNKS; do
+        if [ -s "$c" ]; then
+            echo "file '$c'" >> "$CONCAT_LIST"
+        fi
+    done
+
+    COUNT=$(wc -l < "$CONCAT_LIST" 2>/dev/null || echo 0)
+    if [ "$COUNT" -eq 0 ]; then
+        notify_toast "Nothing to save yet" "The replay started a moment ago. Try again in a few seconds."
+        return 1
+    fi
+
+    DURATION_MIN=$((COUNT * SEGMENT_SECS / 60))
+    if [ "$DURATION_MIN" -eq 0 ]; then
+        DURATION_STR="$((COUNT * SEGMENT_SECS))s"
+    else
+        DURATION_STR="${DURATION_MIN}m"
+    fi
+
+    # stream-copy concat (no re-encoding; -map 0 keeps all audio tracks)
+    if ! ffmpeg -loglevel error -y -f concat -safe 0 -i "$CONCAT_LIST" -map 0 -c copy "$OUT_FILE"; then
+        rm -f "$CONCAT_LIST"
+        notify_err "Clip failed" "Could not save the replay clip."
+        return 1
+    fi
+    rm -f "$CONCAT_LIST"
+
+    notify_toast "Clip saved (${DURATION_STR})" "Saved to ${OUT_FILE##*/}"
+    echo "[infyae-recorder] Saved $DURATION_STR clip to $OUT_FILE"
+}
+
+recording_pgid() {
+    [ -f "$PID_FILE" ] || return 1
+    rec_pid=$(cat "$PID_FILE" 2>/dev/null || true)
+    case "$rec_pid" in
+        ''|0|1|*[!0-9]*) return 1 ;;
+    esac
+    kill -0 -"$rec_pid" 2>/dev/null || return 1
+    printf '%s\n' "$rec_pid"
+}
+
+start_recording() {
+    if REC_PID=$(recording_pgid); then
+        echo "Recording already running (PID $REC_PID)"
+        return 0
+    fi
+
+    resolve_wayland_display
+    mkdir -p "$RECORDINGS_DIR"
+    TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+    OUT_FILE="$RECORDINGS_DIR/recording-${TIMESTAMP}.mp4"
+
+    if ! GEOM=$(detect_screen_geometry); then
+        echo "[infyae-recorder] Could not read the screen size from the compositor; not recording" >&2
+        notify_err "Recording could not start" "Could not read the screen size from the compositor."
+        return 1
+    fi
+    V_PIPELINE=$(detect_encoder_pipeline)
+    A_ARGS=$(detect_audio_args)
+
+    echo "[infyae-recorder] Starting continuous recording: geometry ${GEOM}, ${RECORD_FPS}fps..."
+
+    # Own session and process group so stop_recording signals only this recording; children reset
+    # INT/QUIT (set to SIG_IGN by &) while the wrapper keeps SIG_IGN so it waits for ffmpeg.
+    (
+        # shellcheck disable=SC2016
+        setsid sh -c '
+            set -f
+            # shellcheck disable=SC2086
+            env --default-signal=INT,QUIT nice -n 10 "$1" --fps "$2" | env --default-signal=INT,QUIT nice -n 10 ffmpeg -loglevel error -y \
+                -f rawvideo -pix_fmt bgr0 -s:v "$3" -r "$2" -i - \
+                $4 \
+                $5 \
+                "$6"
+        ' infyae-recording "$STREAM_BIN" "$RECORD_FPS" "$GEOM" "$A_ARGS" "$V_PIPELINE" "$OUT_FILE" >/dev/null 2>&1 &
+        echo "$!" > "$PID_FILE"
+    )
+
+    REC_PID=$(cat "$PID_FILE")
+    sleep 0.2
+    if ! kill -0 -"$REC_PID" 2>/dev/null; then
+        rm -f "$PID_FILE"
+        notify_err "Recording failed" "The recording pipeline exited immediately."
+        return 1
+    fi
+    notify_toast "Recording" "Writing to ${OUT_FILE##*/}"
+    echo "[infyae-recorder] Started recording to $OUT_FILE (PID $REC_PID)"
+}
+
+stop_recording() {
+    if [ -f "$PID_FILE" ]; then
+        if REC_PID=$(recording_pgid); then
+            # Send SIGINT to the recording group for clean MP4 header finalization
+            kill -INT -"$REC_PID" 2>/dev/null || true
+            wait_steps=0
+            while [ "$wait_steps" -lt 30 ] && kill -0 -"$REC_PID" 2>/dev/null; do
+                sleep 0.1
+                wait_steps=$((wait_steps + 1))
+            done
+            if kill -0 -"$REC_PID" 2>/dev/null; then
+                kill -TERM -"$REC_PID" 2>/dev/null || true
+                wait_steps=0
+                while [ "$wait_steps" -lt 10 ] && kill -0 -"$REC_PID" 2>/dev/null; do
+                    sleep 0.1
+                    wait_steps=$((wait_steps + 1))
+                done
+            fi
+            notify_toast "Recording saved" "Saved to $RECORDINGS_DIR"
+            echo "[infyae-recorder] Recording stopped (PID $REC_PID)"
+        fi
+        rm -f "$PID_FILE"
+    else
+        echo "No recording active"
+    fi
+}
+
+toggle_recording() {
+    if recording_pgid >/dev/null; then
+        stop_recording
+    else
+        start_recording
+    fi
+}
+
+# gpu-screen-recorder's -sc: a saved clip (its path, then "replay" or "regular") moves from
+# REPLAY_DISK_DIR into CLIPS_DIR
+move_saved_clip() {
+    [ -f "$1" ] || return 0
+    mkdir -p "$CLIPS_DIR"
+    if mv -f "$1" "$CLIPS_DIR/"; then
+        echo "[infyae-recorder] Moved the saved clip into $CLIPS_DIR: ${1##*/}"
+    else
+        echo "[infyae-recorder] Could not move $1 into $CLIPS_DIR"
+    fi
+}
+
+# sourced by tools/test-recorder-backend for its functions only
+[ -z "${INFYAE_RECORDER_FUNCTIONS:-}" ] || return 0
+
+case "$1" in
+    /*)
+        move_saved_clip "$1"
+        ;;
+    supervisor|daemon|autostart)
+        supervisor_loop
+        ;;
+    replay-start)
+        start_replay_engine
+        ;;
+    replay-save|save-replay|clip|clip-save)
+        save_replay_clip
+        ;;
+    record-start)
+        start_recording
+        ;;
+    record-stop)
+        stop_recording
+        ;;
+    record-toggle|toggle-record)
+        toggle_recording
+        ;;
+    status)
+        echo "Recorder status:"
+        echo "Screen: $(detect_screen_geometry)"
+        echo "Video encoder: $(detect_encoder_pipeline)"
+        echo "Audio: $(detect_audio_args)"
+        if [ -f "$SUPERVISOR_PID_FILE" ] && kill -0 $(cat "$SUPERVISOR_PID_FILE") 2>/dev/null; then
+            echo "Supervisor: running (PID $(cat "$SUPERVISOR_PID_FILE"))"
+        else
+            echo "Supervisor: stopped"
+        fi
+        if [ -f "$REPLAY_PID_FILE" ] && kill -0 "$(cat "$REPLAY_PID_FILE" 2>/dev/null)" 2>/dev/null; then
+            if [ "$(cat "$RUNTIME_DIR/infyae-replay-engine" 2>/dev/null)" = "gsr" ]; then
+                echo "Replay buffer: running (gpu-screen-recorder, ${REPLAY_MINUTES} min)"
+            else
+                COUNT=$(command ls "$REPLAY_DIR"/chunk*.mkv 2>/dev/null | wc -l)
+                BUFFERED_MIN=$((COUNT * SEGMENT_SECS / 60))
+                echo "Replay buffer: running (~${BUFFERED_MIN} min buffered, $COUNT chunks in $REPLAY_DIR)"
+            fi
+        else
+            echo "Replay buffer: stopped"
+        fi
+        if REC_PID=$(recording_pgid); then
+            echo "Recording: running (PID $REC_PID)"
+        else
+            echo "Recording: stopped"
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {supervisor|replay-start|replay-save|record-start|record-stop|record-toggle|status}"
+        exit 1
+        ;;
+esac

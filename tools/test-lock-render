@@ -1,19 +1,19 @@
 #!/bin/sh
 # tools/test-lock-render: the lock screen's and password prompt's look, without a compositor.
-# Builds infynitae-lock, the lock cache (live/wallpaper/lock-cache.h), and infynitae-polkit;
+# Builds infyae-lock, the lock cache (live/wallpaper/lock-cache.h), and infyae-polkit;
 # checks look-file resolution and fallbacks, renders every state including the on-screen keyboard,
 # checks flat canvas background, field corner radius, accent/muted colours and font changes, and
 # validates the prompt's GTK CSS. RENDER_OUT=dir keeps the PNGs. Run from the repository root.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-lock-render.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-lock-render.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 OUT="${RENDER_OUT:-$TMP/out}"
-mkdir -p "$OUT" "$TMP/home/.config/infynitae"
+mkdir -p "$OUT" "$TMP/home/.config/infyae"
 LIVE="$REPO_DIR/live"
 
-cc -O1 -Wall -Wextra -Werror -o "$TMP/infynitae-lock" "$LIVE/lock/infynitae-lock.c" "$LIVE/lock/greetd.c" "$LIVE/lock/ext-session-lock-v1-protocol.c" \
+cc -O1 -Wall -Wextra -Werror -o "$TMP/infyae-lock" "$LIVE/lock/infyae-lock.c" "$LIVE/lock/greetd.c" "$LIVE/lock/ext-session-lock-v1-protocol.c" \
     $(pkg-config --cflags --libs wayland-client cairo pangocairo xkbcommon) -lpam -lm -lpthread
 cat > "$TMP/cache.c" <<'C'
 #include "lock-cache.h"
@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
 }
 C
 cc -O1 -I "$LIVE/wallpaper" -o "$TMP/cache" "$TMP/cache.c" $(pkg-config --cflags --libs gdk-pixbuf-2.0)
-printf 'SQUARE_CORNERS="true"\nACCENT="#7aa2f7"\n' > "$TMP/home/.config/infynitae/config"
+printf 'SQUARE_CORNERS="true"\nACCENT="#7aa2f7"\n' > "$TMP/home/.config/infyae/config"
 
 fail=0
 check() {
@@ -62,11 +62,11 @@ first = px[1:5]
 print(w, h, 1 if any(px[k:k+4] != first for k in range(1, len(px) - 4, 4097)) else 0)
 PY
 }
-render() { HOME="$TMP/home" XDG_CACHE_HOME= INFYNITAE_LOCK_RENDER_STATE="$2" "$TMP/infynitae-lock" --render "$1" "$3"; }
+render() { HOME="$TMP/home" XDG_CACHE_HOME= INFYAE_LOCK_RENDER_STATE="$2" "$TMP/infyae-lock" --render "$1" "$3"; }
 
 check "the cache writes the background and the avatar" "$(HOME="$TMP/home" XDG_CACHE_HOME= "$TMP/cache" "$TMP/home")" "0 0"
-check "the avatar is 192 x 192" "$(png_info "$TMP/home/.cache/infynitae/avatar.png" | cut -d' ' -f1,2)" "192 192"
-check "the background is 640 wide" "$(png_info "$TMP/home/.cache/infynitae/lock-background.png" | cut -d' ' -f1)" "640"
+check "the avatar is 192 x 192" "$(png_info "$TMP/home/.cache/infyae/avatar.png" | cut -d' ' -f1,2)" "192 192"
+check "the background is 640 wide" "$(png_info "$TMP/home/.cache/infyae/lock-background.png" | cut -d' ' -f1)" "640"
 
 for size in 1920x1080 1280x800; do
     for state in idle typing failed caps verifying osk; do
@@ -76,11 +76,11 @@ for size in 1920x1080 1280x800; do
     done
 done
 
-rm "$TMP/home/.cache/infynitae/avatar.png"
+rm "$TMP/home/.cache/infyae/avatar.png"
 render 1920x1080 idle "$OUT/lock-initials.png"
 check "no picture: still renders (initials)" "$(png_info "$OUT/lock-initials.png" | cut -d' ' -f3)" "1"
 
-bg="$TMP/home/.cache/infynitae/lock-background.png"
+bg="$TMP/home/.cache/infyae/lock-background.png"
 printf 'not a png' > "$bg"
 check "a broken background is ignored" "$(render 1280x800 idle "$OUT/lock-broken.png"; echo $?)" "0"
 head -c 200 "$OUT/lock-idle-1920x1080.png" > "$bg"
@@ -95,18 +95,18 @@ check "an oversized background is ignored" "$(render 1280x800 idle "$OUT/lock-ov
 
 # Look-file parsing and fallbacks (with and without config or the new LOOK_* lines)
 H2="$TMP/home2"
-mkdir -p "$H2/.cache/infynitae"
-got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
+mkdir -p "$H2/.cache/infyae"
+got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infyae-lock" --print-look | tr '\n' '|')
 check "lock default look without config or look file" "$got" \
     "card=#111317|edge=#333b54|edge_alpha=0.90|text=#eef2f8|muted=#a7abb0|accent=#7aa2f7|accent_text=#7aa2f7|alert=#7aa2f7|corners=8|small_corners=4|font=sans-serif|"
 
 printf 'LOOK_CARD="#000000"\nLOOK_EDGE="#404040"\nLOOK_TEXT="#ffffff"\nLOOK_ACCENT="#cc70a9"\nLOOK_CORNERS="12"\n' \
-    > "$H2/.cache/infynitae/look"
-got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
+    > "$H2/.cache/infyae/look"
+got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infyae-lock" --print-look | tr '\n' '|')
 check "lock partial look without config computes muted, small corner and accent fallback" "$got" \
     "card=#000000|edge=#404040|edge_alpha=0.90|text=#ffffff|muted=#adadad|accent=#cc70a9|accent_text=#cc70a9|alert=#cc70a9|corners=12|small_corners=7|font=sans-serif|"
 
-cat > "$H2/.cache/infynitae/look" <<'LOOK'
+cat > "$H2/.cache/infyae/look" <<'LOOK'
 LOOK_CARD="#201010"
 LOOK_EDGE="#eef2f8"
 LOOK_EDGE_AA="1a"
@@ -118,31 +118,31 @@ LOOK_CORNERS="24"
 LOOK_SMALL_RADIUS="0"
 LOOK_FONT="DejaVu Sans"
 LOOK
-got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
+got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infyae-lock" --print-look | tr '\n' '|')
 check "lock full look uses muted, accent_text, small_corners, edge_alpha and font" "$got" \
     "card=#201010|edge=#eef2f8|edge_alpha=0.10|text=#eef2f8|muted=#3377bb|accent=#cc70a9|accent_text=#22cc44|alert=#22cc44|corners=24|small_corners=0|font=DejaVu Sans|"
 
-printf 'LOOK_FONT="Bad; color: red"\nLOOK_CARD="not-a-color"\n' >> "$H2/.cache/infynitae/look"
-got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
+printf 'LOOK_FONT="Bad; color: red"\nLOOK_CARD="not-a-color"\n' >> "$H2/.cache/infyae/look"
+got=$(HOME="$H2" XDG_CACHE_HOME= "$TMP/infyae-lock" --print-look | tr '\n' '|')
 check "lock ignores invalid font and colour lines" "$got" \
     "card=#201010|edge=#eef2f8|edge_alpha=0.10|text=#eef2f8|muted=#3377bb|accent=#cc70a9|accent_text=#22cc44|alert=#22cc44|corners=24|small_corners=0|font=DejaVu Sans|"
 
 H_cfg="$TMP/home_cfg"
-mkdir -p "$H_cfg/.config/infynitae"
-printf 'BORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H_cfg/.config/infynitae/config"
-got_cfg1=$(HOME="$H_cfg" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
+mkdir -p "$H_cfg/.config/infyae"
+printf 'BORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H_cfg/.config/infyae/config"
+got_cfg1=$(HOME="$H_cfg" XDG_CACHE_HOME= "$TMP/infyae-lock" --print-look | tr '\n' '|')
 check "lock config takes ACCENT" \
     "$(printf '%s' "$got_cfg1" | tr '|' '\n' | grep '^accent=')" "accent=#1188ee"
 # BORDER_ACTIVE, ACCENT's old name, is converted at update (live/config-renames) and not read
-printf 'BORDER_ACTIVE="#cc70a9"\n' > "$H_cfg/.config/infynitae/config"
-got_cfg2=$(HOME="$H_cfg" XDG_CACHE_HOME= "$TMP/infynitae-lock" --print-look | tr '\n' '|')
+printf 'BORDER_ACTIVE="#cc70a9"\n' > "$H_cfg/.config/infyae/config"
+got_cfg2=$(HOME="$H_cfg" XDG_CACHE_HOME= "$TMP/infyae-lock" --print-look | tr '\n' '|')
 check "lock config does not read BORDER_ACTIVE" \
     "$(printf '%s' "$got_cfg2" | tr '|' '\n' | grep -c '^accent=#cc70a9')" "0"
 
 # Rendered pixel checks without wallpaper
-mkdir -p "$H2/.config/infynitae"
-printf 'CANVAS_COLOR="#102030"\n' > "$H2/.config/infynitae/config"
-cat > "$H2/.cache/infynitae/look" <<'LOOK'
+mkdir -p "$H2/.config/infyae"
+printf 'CANVAS_COLOR="#102030"\n' > "$H2/.config/infyae/config"
+cat > "$H2/.cache/infyae/look" <<'LOOK'
 LOOK_CARD="#201010"
 LOOK_EDGE="#404040"
 LOOK_EDGE_AA="e6"
@@ -154,19 +154,19 @@ LOOK_CORNERS="24"
 LOOK_SMALL_RADIUS="0"
 LOOK_FONT="DejaVu Sans"
 LOOK
-render2() { HOME="$H2" XDG_CACHE_HOME= INFYNITAE_LOCK_RENDER_STATE="$2" "$TMP/infynitae-lock" --render "$1" "$3"; }
+render2() { HOME="$H2" XDG_CACHE_HOME= INFYAE_LOCK_RENDER_STATE="$2" "$TMP/infyae-lock" --render "$1" "$3"; }
 render2 1280x800 idle "$OUT/t-idle-sq.png"
 render2 1280x800 failed "$OUT/t-failed.png"
 render2 1280x800 caps "$OUT/t-caps.png"
 render2 1280x800 osk "$OUT/t-osk-sans.png"
 
 sed -e 's/LOOK_SMALL_RADIUS="0"/LOOK_SMALL_RADIUS="18"/' -e 's/LOOK_FONT="DejaVu Sans"/LOOK_FONT="DejaVu Serif"/' \
-    "$H2/.cache/infynitae/look" > "$H2/.cache/infynitae/look.2"
-mv "$H2/.cache/infynitae/look.2" "$H2/.cache/infynitae/look"
+    "$H2/.cache/infyae/look" > "$H2/.cache/infyae/look.2"
+mv "$H2/.cache/infyae/look.2" "$H2/.cache/infyae/look"
 render2 1280x800 idle "$OUT/t-idle-rd.png"
 render2 1280x800 osk "$OUT/t-osk-serif.png"
 
-printf 'LOOK_ALERT="#ed6a6f"\n' >> "$H2/.cache/infynitae/look"
+printf 'LOOK_ALERT="#ed6a6f"\n' >> "$H2/.cache/infyae/look"
 render2 1280x800 failed "$OUT/t-failed-alert.png"
 render2 1280x800 caps "$OUT/t-caps-alert.png"
 
@@ -251,13 +251,13 @@ PY
 check "rendered look: flat bg, small corner, muted, accent, alert, OSK key and font" "$px_check" \
     "flat_bg=True small_corner=True muted=True failed_accent=True caps_accent=True osk_key=True font_idle=True font_osk=True failed_alert=True caps_still_accent=True"
 
-# Password prompt CSS (infynitae-polkit)
+# Password prompt CSS (infyae-polkit)
 if pkg-config --exists polkit-agent-1 gtk+-3.0 2>/dev/null; then
-    cc -O1 -Wall -Wextra -Werror -o "$TMP/infynitae-polkit" "$LIVE/polkit/infynitae-polkit.c" \
+    cc -O1 -Wall -Wextra -Werror -o "$TMP/infyae-polkit" "$LIVE/polkit/infyae-polkit.c" \
         $(pkg-config --cflags --libs polkit-agent-1 gtk+-3.0)
     H3="$TMP/home3"
-    mkdir -p "$H3/.cache/infynitae"
-    css_def=$(HOME="$H3" XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
+    mkdir -p "$H3/.cache/infyae"
+    css_def=$(HOME="$H3" XDG_CACHE_HOME= "$TMP/infyae-polkit" --print-css)
     check "prompt default CSS uses sans-serif, muted, small radius, soft accent block and no button outline" \
         "$(printf '%s' "$css_def" | python3 -c '
 import sys
@@ -275,8 +275,8 @@ print("yes" if ok else s)
 ')" "yes"
 
     printf 'LOOK_CARD="#000000"\nLOOK_EDGE="#404040"\nLOOK_TEXT="#ffffff"\nLOOK_ACCENT="#cc70a9"\nLOOK_CORNERS="12"\n' \
-        > "$H3/.cache/infynitae/look"
-    css_part=$(HOME="$H3" XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
+        > "$H3/.cache/infyae/look"
+    css_part=$(HOME="$H3" XDG_CACHE_HOME= "$TMP/infyae-polkit" --print-css)
     check "prompt partial look computes muted and small corner fallbacks" \
         "$(printf '%s' "$css_part" | python3 -c '
 import sys
@@ -290,7 +290,7 @@ ok = all(x in s for x in [
 print("yes" if ok else s)
 ')" "yes"
 
-    cat > "$H3/.cache/infynitae/look" <<'LOOK'
+    cat > "$H3/.cache/infyae/look" <<'LOOK'
 LOOK_CARD="#f5f5f5"
 LOOK_EDGE="#1a1a1a"
 LOOK_EDGE_AA="1a"
@@ -302,8 +302,8 @@ LOOK_CORNERS="12"
 LOOK_SMALL_RADIUS="7"
 LOOK_FONT="DejaVu Sans"
 LOOK
-    printf 'LOOK_FONT="Bad; color: red"\nLOOK_CARD="not-a-color"\n' >> "$H3/.cache/infynitae/look"
-    css_full=$(HOME="$H3" LC_NUMERIC=de_DE.UTF-8 XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
+    printf 'LOOK_FONT="Bad; color: red"\nLOOK_CARD="not-a-color"\n' >> "$H3/.cache/infyae/look"
+    css_full=$(HOME="$H3" LC_NUMERIC=de_DE.UTF-8 XDG_CACHE_HOME= "$TMP/infyae-polkit" --print-css)
     check "prompt full look uses LOOK_MUTED, LOOK_ACCENT_TEXT, LOOK_EDGE_AA, LOOK_FONT and dot decimals" \
         "$(printf '%s' "$css_full" | python3 -c '
 import sys
@@ -319,8 +319,8 @@ ok = all(x in s for x in [
 print("yes" if ok else s)
 ')" "yes"
 
-    printf 'LOOK_ALERT="#ed6a6f"\n' >> "$H3/.cache/infynitae/look"
-    css_alert=$(HOME="$H3" LC_NUMERIC=de_DE.UTF-8 XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
+    printf 'LOOK_ALERT="#ed6a6f"\n' >> "$H3/.cache/infyae/look"
+    css_alert=$(HOME="$H3" LC_NUMERIC=de_DE.UTF-8 XDG_CACHE_HOME= "$TMP/infyae-polkit" --print-css)
     check "prompt error label uses LOOK_ALERT while prompt accent stays LOOK_ACCENT_TEXT" \
         "$(printf '%s' "$css_alert" | python3 -c '
 import sys
@@ -331,13 +331,13 @@ print("yes" if ok else s)
 ')" "yes"
 
     H4="$TMP/home4"
-    mkdir -p "$H4/.config/infynitae"
-    printf 'BORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H4/.config/infynitae/config"
-    css_cfg1=$(HOME="$H4" XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
+    mkdir -p "$H4/.config/infyae"
+    printf 'BORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H4/.config/infyae/config"
+    css_cfg1=$(HOME="$H4" XDG_CACHE_HOME= "$TMP/infyae-polkit" --print-css)
     check "prompt config takes ACCENT" \
         "$(printf '%s' "$css_cfg1" | grep -c 'alpha(#1188ee,' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
-    printf 'BORDER_ACTIVE="#cc70a9"\n' > "$H4/.config/infynitae/config"
-    css_cfg2=$(HOME="$H4" XDG_CACHE_HOME= "$TMP/infynitae-polkit" --print-css)
+    printf 'BORDER_ACTIVE="#cc70a9"\n' > "$H4/.config/infyae/config"
+    css_cfg2=$(HOME="$H4" XDG_CACHE_HOME= "$TMP/infyae-polkit" --print-css)
     check "prompt config does not read BORDER_ACTIVE" "$(printf '%s' "$css_cfg2" | grep -c '#cc70a9')" "0"
 
     cat > "$TMP/check_css.c" <<'C'

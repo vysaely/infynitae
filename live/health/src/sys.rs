@@ -61,9 +61,9 @@ impl SysEnv {
             dev_dir: PathBuf::from("/dev"),
             var_log_dir: PathBuf::from("/var/log"),
             amdgpu_ids: PathBuf::from("/usr/share/libdrm/amdgpu.ids"),
-            state_dir: state_base.join("infynitae"),
-            runtime_dir: runtime_base.join("infynitae"),
-            config_dir: config_base.join("infynitae"),
+            state_dir: state_base.join("infyae"),
+            runtime_dir: runtime_base.join("infyae"),
+            config_dir: config_base.join("infyae"),
             home_dir,
             path_env: std::env::var_os("PATH"),
             now_unix,
@@ -87,7 +87,7 @@ impl SysEnv {
                 return Some(expand_home(line, self.home_dir.as_deref()));
             }
         }
-        self.home_dir.as_ref().map(|h| h.join("infynitae"))
+        self.home_dir.as_ref().map(|h| h.join("infyae"))
     }
 
     pub fn program_on_path(&self, name: &str) -> Option<PathBuf> {

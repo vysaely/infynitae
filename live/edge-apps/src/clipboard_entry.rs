@@ -30,7 +30,7 @@ impl ClipItem {
 }
 
 /// A string as one shell word.
-pub use infynitae_settings::config::sq;
+pub use infyae_settings::config::sq;
 
 fn strip_url_scheme(t: &str) -> Option<&str> {
     for prefix in ["https://", "http://", "ftp://"] {

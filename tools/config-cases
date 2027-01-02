@@ -1,6 +1,6 @@
 # Config lines and what every reader must make of them: live/config.sh with infy_on
 # (tools/test-settings-actions), the compositor's config_line and parse_bool
-# (crates/infynitae-wayland/src/lib.rs) and the edge's value_text (live/edge-apps/src/config.rs).
+# (crates/infyae-wayland/src/lib.rs) and the edge's value_text (live/edge-apps/src/config.rs).
 # Format (tab-separated, empty lines and # lines ignored; line is last so values may hold spaces/tabs):
 # KEY	EXPECTED	ON_OR_OFF	LINE
 # ON_OR_OFF is "on", "off", or "-" (non-boolean).

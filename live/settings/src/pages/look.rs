@@ -40,7 +40,7 @@ pub const TABLE_APPEARANCE: &[LookRow] = &[
     LookRow {
         key: "SURFACE_COLOR",
         name: "App background",
-        says: "Background of panels, menus, terminals and Infynitae apps",
+        says: "Background of panels, menus, terminals and Infyae apps",
         control: LookControl::Color,
         after: After::Save,
         more: false,
@@ -56,7 +56,7 @@ pub const TABLE_APPEARANCE: &[LookRow] = &[
     LookRow {
         key: "TEXT_COLOR",
         name: "Text colour",
-        says: "Text on panels, menus and Infynitae apps",
+        says: "Text on panels, menus and Infyae apps",
         control: LookControl::Color,
         after: After::Save,
         more: false,

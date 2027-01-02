@@ -1,5 +1,5 @@
 /*
- * Screen sharing for Infynitae's portal: what org.freedesktop.impl.portal.ScreenCast streams
+ * Screen sharing for Infyae's portal: what org.freedesktop.impl.portal.ScreenCast streams
  * (remote-desktop.c answers the calls). Before 2026-11-25 xdg-desktop-portal-wlr did this and ran
  * all session (43 MB on the owner's PC); now the portal does it itself.
  *
@@ -274,7 +274,7 @@ guint portal_wl_source_add(struct wl_display *display, void (*on_disconnect)(voi
 }
 
 static void wl_disconnected(void) {
-    g_printerr("[infynitae-portal] screen sharing: the compositor went away; will reconnect on next share\n");
+    g_printerr("[infyae-portal] screen sharing: the compositor went away; will reconnect on next share\n");
     wl_source = 0; /* returning G_SOURCE_REMOVE removes this source */
     wl_teardown();
 }
@@ -329,7 +329,7 @@ static void on_pw_core_error(void *data, uint32_t id, int seq, int res, const ch
     (void)data;
     (void)seq;
     if (id == PW_ID_CORE || res == -EPIPE || res == -ECONNRESET || res == -ESHUTDOWN) {
-        g_printerr("[infynitae-portal] screen sharing: PipeWire disconnected (%s); will reconnect on next share\n",
+        g_printerr("[infyae-portal] screen sharing: PipeWire disconnected (%s); will reconnect on next share\n",
                    message ? message : strerror(-res));
         if (!pw_teardown_id)
             pw_teardown_id = g_idle_add(pw_teardown_idle, NULL);
@@ -345,7 +345,7 @@ static gboolean pw_readable(gint fd, GIOCondition cond, gpointer data) {
     (void)fd;
     (void)data;
     if (!pw_main || (cond & (G_IO_HUP | G_IO_ERR)) || pw_loop_iterate(pw_main, 0) < 0) {
-        g_printerr("[infynitae-portal] screen sharing: PipeWire loop went away; will reconnect on next share\n");
+        g_printerr("[infyae-portal] screen sharing: PipeWire loop went away; will reconnect on next share\n");
         pw_source = 0; /* returning G_SOURCE_REMOVE removes this source */
         pw_teardown(TRUE);
         return G_SOURCE_REMOVE;
@@ -452,20 +452,20 @@ static gboolean ready(void) {
     if (!wl) {
         wl = portal_wl_connect();
         if (!wl) {
-            g_printerr("[infynitae-portal] screen sharing: no Wayland display\n");
+            g_printerr("[infyae-portal] screen sharing: no Wayland display\n");
             return FALSE;
         }
         wl_reg = wl_display_get_registry(wl);
         wl_registry_add_listener(wl_reg, &registry_listener, NULL);
         if (wl_display_roundtrip(wl) < 0 || wl_display_roundtrip(wl) < 0) {
-            g_printerr("[infynitae-portal] screen sharing: compositor disconnected during setup\n");
+            g_printerr("[infyae-portal] screen sharing: compositor disconnected during setup\n");
             wl_teardown();
             return FALSE;
         }
         wl_source = portal_wl_source_add(wl, wl_disconnected);
     }
     if (!copy_manager || !screen_sources || !shm) {
-        g_printerr("[infynitae-portal] screen sharing: the compositor does not let this portal "
+        g_printerr("[infyae-portal] screen sharing: the compositor does not let this portal "
                    "capture (ALLOW_CAPTURE)\n");
         wl_teardown();
         return FALSE;
@@ -478,7 +478,7 @@ static gboolean ready(void) {
         }
         pw_main = pw_loop_new(NULL);
         if (!pw_main) {
-            g_printerr("[infynitae-portal] screen sharing: could not create PipeWire loop\n");
+            g_printerr("[infyae-portal] screen sharing: could not create PipeWire loop\n");
             return FALSE;
         }
         pw_loop_enter(pw_main);
@@ -487,7 +487,7 @@ static gboolean ready(void) {
             pw_loop_leave(pw_main);
             pw_loop_destroy(pw_main);
             pw_main = NULL;
-            g_printerr("[infynitae-portal] screen sharing: could not create PipeWire context\n");
+            g_printerr("[infyae-portal] screen sharing: could not create PipeWire context\n");
             return FALSE;
         }
         pw_source = g_unix_fd_add(pw_loop_get_fd(pw_main), G_IO_IN | G_IO_HUP | G_IO_ERR,
@@ -496,7 +496,7 @@ static gboolean ready(void) {
     if (!pw_core) {
         pw_core = pw_ctx ? pw_context_connect(pw_ctx, NULL, 0) : NULL;
         if (!pw_core) {
-            g_printerr("[infynitae-portal] screen sharing: PipeWire is not running: %s\n", strerror(errno));
+            g_printerr("[infyae-portal] screen sharing: PipeWire is not running: %s\n", strerror(errno));
             return FALSE;
         }
         spa_zero(pw_core_listener);
@@ -695,7 +695,7 @@ static void stream_connect(Stream *s) {
         stream_fail(s);
         return;
     }
-    s->stream = pw_stream_new(pw_core, "infynitae-screencast",
+    s->stream = pw_stream_new(pw_core, "infyae-screencast",
                               pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", NULL));
     if (!s->stream) {
         stream_fail(s);
@@ -710,7 +710,7 @@ static void stream_connect(Stream *s) {
 static void stream_state(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *error) {
     Stream *s = data;
     if (state == PW_STREAM_STATE_ERROR) {
-        g_printerr("[infynitae-portal] screen sharing: stream: %s\n", error ? error : "error");
+        g_printerr("[infyae-portal] screen sharing: stream: %s\n", error ? error : "error");
         stream_fail(s);
         return;
     }
@@ -783,7 +783,7 @@ static void stream_add_buffer(void *data, struct pw_buffer *pb) {
             return;
         }
         stride = s->w * 4;
-        fd = memfd_create("infynitae-screencast", MFD_CLOEXEC);
+        fd = memfd_create("infyae-screencast", MFD_CLOEXEC);
         if (fd < 0 || ftruncate(fd, (off_t)stride * s->h) < 0) {
             if (fd >= 0)
                 close(fd);
@@ -1135,7 +1135,7 @@ static void chosen(GObject *source, GAsyncResult *res, gpointer data) {
     }
     if (!ok) {
         if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-            g_printerr("[infynitae-portal] screen sharing: the chooser failed: %s\n", error->message);
+            g_printerr("[infyae-portal] screen sharing: the chooser failed: %s\n", error->message);
         g_error_free(error);
     }
     cast_apply_choices(c, out);
@@ -1152,7 +1152,7 @@ void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
     if (!wl || wl_display_roundtrip(wl) < 0) {
         wl_teardown();
         if (!ready() || wl_display_roundtrip(wl) < 0) {
-            g_printerr("[infynitae-portal] screen sharing: cannot reach compositor\n");
+            g_printerr("[infyae-portal] screen sharing: cannot reach compositor\n");
             started(NULL, data);
             return;
         }
@@ -1190,14 +1190,14 @@ void cast_start(Cast *c, CastStarted started, CastEnded ended, gpointer data) {
     GSubprocessLauncher *launcher = g_subprocess_launcher_new(
         G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
     if (c->multiple)
-        g_subprocess_launcher_setenv(launcher, "INFYNITAE_CHOOSER_MULTIPLE", "1", TRUE);
+        g_subprocess_launcher_setenv(launcher, "INFYAE_CHOOSER_MULTIPLE", "1", TRUE);
     else
-        g_subprocess_launcher_unsetenv(launcher, "INFYNITAE_CHOOSER_MULTIPLE");
+        g_subprocess_launcher_unsetenv(launcher, "INFYAE_CHOOSER_MULTIPLE");
     GSubprocess *p = g_subprocess_launcher_spawn(launcher, &error, chooser, NULL);
     g_object_unref(launcher);
     g_free(chooser);
     if (!p) {
-        g_printerr("[infynitae-portal] screen sharing: no chooser: %s\n", error->message);
+        g_printerr("[infyae-portal] screen sharing: no chooser: %s\n", error->message);
         g_error_free(error);
         g_string_free(lines, TRUE);
         c->started = NULL;

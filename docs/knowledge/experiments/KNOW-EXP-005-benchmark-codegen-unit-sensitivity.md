@@ -34,13 +34,13 @@
 - Measured with the scratch `perfbench` harness (outside the repository), model only (no Smithay, no renderer, no hardware); not a C14 baseline (OB-44).
 
 ## Reproduction Instructions
-Build each commit's `infynitae-core` into the harness, then:
+Build each commit's `infyae-core` into the harness, then:
 ```bash
 PANLOOP=0      perf stat -x, -e instructions:u ref-<commit>/target/release/perfbench x 3000
 PANLOOP=200000 perf stat -x, -e instructions:u ref-<commit>/target/release/perfbench x 3000
 # instructions per step = (second − first) / 200000; repeat with [profile.release] codegen-units = 1
 ```
-Harness and data: `~/.cache/infynitae-integration/perf/bench/`; review report `~/Infynitae-INC7-EXIT-REVIEW-2026-10-14/INC7_FINAL_GOVERNANCE_REVIEW.md` §5.
+Harness and data: `~/.cache/infyae-integration/perf/bench/`; review report `~/Infyae-INC7-EXIT-REVIEW-2026-10-14/INC7_FINAL_GOVERNANCE_REVIEW.md` §5.
 
 ## Links & Citations
 - Related Pitfall: [KNOW-PITFALL-005: Quadratic Scale-State Evaluation](../pitfalls/KNOW-PITFALL-005-quadratic-scale-state-evaluation.md)

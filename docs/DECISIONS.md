@@ -1,13 +1,13 @@
 # Decisions
 
-Key architectural and UX decisions that govern Infynitae.
+Key architectural and UX decisions that govern Infyae.
 
 ## Core principles
 
-- **Pure state machine:** `crates/infynitae-core` has no Wayland, no I/O, and `#![forbid(unsafe_code)]`. Events go in, `Effect`s come out, and `crates/infynitae-wayland` applies them.
+- **Pure state machine:** `crates/infyae-core` has no Wayland, no I/O, and `#![forbid(unsafe_code)]`. Events go in, `Effect`s come out, and `crates/infyae-wayland` applies them.
 - **Zero wasted resources:** Nothing runs in the background unless needed; idle compositor CPU stays near 0%.
 - **Modular:** Every desktop piece (edge, lock, wallpaper, portal, keyring, XWayland) can be disabled or swapped in `config/config`.
-- **Updates never overwrite user settings:** `infynitae-update` updates binaries and scripts without touching `~/.config/infynitae/config`.
+- **Updates never overwrite user settings:** `infyae-update` updates binaries and scripts without touching `~/.config/infyae/config`.
 - **No slop ([NO_SLOP.md](NO_SLOP.md)):** All UI colours come from the system theme; no decorative filler or invented data.
 - **No Python at runtime:** Runtime session helpers are Rust, C, or POSIX shell (Python is used only in build/CI/VM test tools).
 
@@ -27,5 +27,5 @@ Key architectural and UX decisions that govern Infynitae.
 - **Fail-closed lock screen:** With `START_LOCKED`, a broken lock screen ends the session; a dead lock client during a locked session is restarted while keeping the screen locked; input methods receive nothing while locked.
 - **Privileged protocols ([SECURITY.md](SECURITY.md)):** Sandboxed apps (Flatpak via `security-context-v1`) are denied capture, clipboard control, virtual input, window lists, display control, layer-shell, and lock unless allowed in `ALLOW_*`.
 - **Visible capture:** Screen sharing prompts once per app (`SCREENSHARE_ASK="app"`) and always shows an indicator (`CAPTURE_INDICATOR="edge"` or `"dot"`).
-- **Shell IPC:** JSON lines over `$XDG_RUNTIME_DIR/infynitae/shell.sock`.
+- **Shell IPC:** JSON lines over `$XDG_RUNTIME_DIR/infyae/shell.sock`.
 - **Vendored Smithay:** `vendor/smithay-0.7.0` carries eight documented patches (`patches/README.md`).

@@ -1,27 +1,27 @@
 #!/bin/sh
-# Infynitae's shortcut actions (the compositor runs: launch.sh <action>)
+# Infyae's shortcut actions (the compositor runs: launch.sh <action>)
 # Dispatches shortcuts: terminal (Super+Q), file-manager (Super+E), apps (Super+W), windows (Super+L)
 # The keys follow the owner's rule (2026-10-31): often used on the left hand (Super+Tab, Q, W, E, D,
 # A, S, C, V), rare on the right (Super+Shift+L, Shift+O, Shift+P, Shift+I, Alt+P, Shift+BackSpace).
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 ACTION="$1"
 
 _infy_fast_env=false
-if [ "${INFYNITAE_SETTINGS_APPLIED:-0}" = "1" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
-    && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -f "$INFYNITAE_DIR/live/config.sh" ] \
-    && [ -r "$XDG_RUNTIME_DIR/infynitae-env-pushed" ] \
-    && [ -r "$XDG_RUNTIME_DIR/infynitae-portal.pid" ]; then
-    IFS= read -r _infy_ep < "$XDG_RUNTIME_DIR/infynitae-env-pushed" 2>/dev/null || _infy_ep=""
-    IFS= read -r _infy_pp < "$XDG_RUNTIME_DIR/infynitae-portal.pid" 2>/dev/null || _infy_pp=""
+if [ "${INFYAE_SETTINGS_APPLIED:-0}" = "1" ] && [ -n "${WAYLAND_DISPLAY:-}" ] \
+    && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -f "$INFYAE_DIR/live/config.sh" ] \
+    && [ -r "$XDG_RUNTIME_DIR/infyae-env-pushed" ] \
+    && [ -r "$XDG_RUNTIME_DIR/infyae-portal.pid" ]; then
+    IFS= read -r _infy_ep < "$XDG_RUNTIME_DIR/infyae-env-pushed" 2>/dev/null || _infy_ep=""
+    IFS= read -r _infy_pp < "$XDG_RUNTIME_DIR/infyae-portal.pid" 2>/dev/null || _infy_pp=""
     case "$_infy_ep" in
         "$WAYLAND_DISPLAY|"*)
             if [ -n "$_infy_pp" ] && [ -d "/proc/$_infy_pp" ] && [ -O "/proc/$_infy_pp" ] \
                 && [ -r "/proc/$_infy_pp/comm" ]; then
                 IFS= read -r _infy_pc < "/proc/$_infy_pp/comm" 2>/dev/null || _infy_pc=""
-                [ "$_infy_pc" = "infynitae-porta" ] && _infy_fast_env=true
+                [ "$_infy_pc" = "infyae-portal" ] && _infy_fast_env=true
             fi
             ;;
     esac
@@ -31,13 +31,13 @@ fi
 if [ "$_infy_fast_env" = true ]; then
     # Live session already ran env.sh, synced this WAYLAND_DISPLAY, and has the portal running;
     # only re-read the user's config (0 external processes).
-    . "$INFYNITAE_DIR/live/config.sh"
+    . "$INFYAE_DIR/live/config.sh"
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
         *) export PATH="$HOME/.local/bin:$PATH" ;;
     esac
-elif [ -f "$INFYNITAE_DIR/live/env.sh" ]; then
-    . "$INFYNITAE_DIR/live/env.sh"
+elif [ -f "$INFYAE_DIR/live/env.sh" ]; then
+    . "$INFYAE_DIR/live/env.sh"
 fi
 unset _infy_fast_env
 
@@ -52,8 +52,8 @@ if [ "$ACTION" != lock-screen ]; then
     [ -n "$oom" ] && [ "$oom" -lt 300 ] && { echo 300 > /proc/self/oom_score_adj; } 2>/dev/null
 fi
 
-# Allow complete user-script overrides in ~/.config/infynitae/launch.sh if present
-USER_SCRIPT="$HOME/.config/infynitae/launch.sh"
+# Allow complete user-script overrides in ~/.config/infyae/launch.sh if present
+USER_SCRIPT="$HOME/.config/infyae/launch.sh"
 if [ -x "$USER_SCRIPT" ]; then
     exec "$USER_SCRIPT" "$ACTION"
 fi
@@ -77,31 +77,31 @@ resolve_terminal() {
 # Resolve TERMINAL lazily only inside actions that spawn a terminal (avoid subshell + PATH scan on every shortcut).
 TERM_CMD=""
 
-INFYNITAE_BIN="${INFYNITAE_BIN:-}"
-if [ -z "$INFYNITAE_BIN" ]; then
-    if command -v infynitae >/dev/null 2>&1; then
-        INFYNITAE_BIN="infynitae"
+INFYAE_BIN="${INFYAE_BIN:-}"
+if [ -z "$INFYAE_BIN" ]; then
+    if command -v infyae >/dev/null 2>&1; then
+        INFYAE_BIN="infyae"
     else
-        INFYNITAE_BIN="$HOME/.local/bin/infynitae"
+        INFYAE_BIN="$HOME/.local/bin/infyae"
     fi
 fi
 
 # The edge (ENABLE_EDGE) serves Super+W, Super+L, Super+A and Super+V when it is on and installed
-# (EDGE_BIN; its name before 2026-10-31, infynitae-island, until an update builds the new one)
+# (EDGE_BIN; its name before 2026-10-31, infyae-island, until an update builds the new one)
 edge_on() {
     infy_on "${ENABLE_EDGE:-true}" || return 1
-    for EDGE_BIN in "$HOME/.local/bin/infynitae-edge" "$HOME/.local/bin/infynitae-island"; do
+    for EDGE_BIN in "$HOME/.local/bin/infyae-edge" "$HOME/.local/bin/infyae-island"; do
         [ -x "$EDGE_BIN" ] && return 0
     done
     return 1
 }
 
 # Fast path for opening/toggling a panel on the already-running edge daemon without spawning a
-# second infynitae-edge-apps binary (matches live/edge-apps/src/wayland.rs::send_panel).
+# second infyae-edge-apps binary (matches live/edge-apps/src/wayland.rs::send_panel).
 edge_open() {
     _eo_rt="${XDG_RUNTIME_DIR:-}"
-    if [ -n "$_eo_rt" ] && [ -r "$_eo_rt/infynitae-edge-rs.pid" ]; then
-        IFS= read -r _eo_pid < "$_eo_rt/infynitae-edge-rs.pid" 2>/dev/null || _eo_pid=""
+    if [ -n "$_eo_rt" ] && [ -r "$_eo_rt/infyae-edge-rs.pid" ]; then
+        IFS= read -r _eo_pid < "$_eo_rt/infyae-edge-rs.pid" 2>/dev/null || _eo_pid=""
         case "$_eo_pid" in
             ''|*[!0-9]*) ;;
             *)
@@ -109,8 +109,8 @@ edge_open() {
                     && [ -r "/proc/$_eo_pid/comm" ]; then
                     IFS= read -r _eo_comm < "/proc/$_eo_pid/comm" 2>/dev/null || _eo_comm=""
                     case "$_eo_comm" in
-                        infynitae-edge|infynitae-edge-*)
-                            if printf '%s\n' "$1" > "$_eo_rt/infynitae-edge-rs.panel" 2>/dev/null \
+                        infyae-edge|infyae-edge-*)
+                            if printf '%s\n' "$1" > "$_eo_rt/infyae-edge-rs.panel" 2>/dev/null \
                                 && { kill -s RTMIN+2 "$_eo_pid" 2>/dev/null || kill -36 "$_eo_pid" 2>/dev/null; }; then
                                 exit 0
                             fi
@@ -125,7 +125,7 @@ edge_open() {
 
 notify_err() {
     if command -v notify-send >/dev/null 2>&1; then
-        notify-send -a Infynitae "$1" "${2:-}" 2>/dev/null || true
+        notify-send -a Infyae "$1" "${2:-}" 2>/dev/null || true
     fi
 }
 
@@ -140,7 +140,7 @@ case "$ACTION" in
         elif [ -n "$TERM_CMD" ]; then
             exec $TERM_CMD
         else
-            echo "[infynitae] Error: No terminal emulator found. Please install kitty, alacritty, or foot." >&2
+            echo "[infyae] Error: No terminal emulator found. Please install kitty, alacritty, or foot." >&2
             notify_err "No terminal installed" "Install foot, kitty or alacritty, or set TERMINAL in config."
         fi
         ;;
@@ -154,7 +154,7 @@ case "$ACTION" in
         # (for every active field) stays off. The session starts it hidden (session.sh); one
         # that is not running (OSK="off", or it ended) starts here and keeps running.
         command -v squeekboard >/dev/null 2>&1 || {
-            [ "$2" = show ] && notify-send -a Infynitae "On-screen keyboard" \
+            [ "$2" = show ] && notify-send -a Infyae "On-screen keyboard" \
                 "It needs squeekboard: sudo pacman -S squeekboard" 2>/dev/null
             exit 0
         }
@@ -195,7 +195,7 @@ GM_ARGS
         # The edge holds them while the game-quiet file is there; mako's do-not-disturb does
         # for mako. One the owner turned on stays on (only the one set here is removed)
         if infy_on "${GAME_QUIET:-true}"; then
-            gm_dir="${XDG_RUNTIME_DIR:-/tmp}/infynitae"
+            gm_dir="${XDG_RUNTIME_DIR:-/tmp}/infyae"
             gm_mark="$gm_dir/game-quiet"
             gm_mako="$gm_dir/game-quiet-mako"
             if [ "$gm_mode" = on ] && [ "$gm_quiet" = quiet ]; then
@@ -217,9 +217,9 @@ GM_ARGS
         # Super+Shift+Escape: a window of its own if one is installed, else in the terminal
         SM="${SYSTEM_MONITOR:-auto}"
         case "$SM" in
-            auto|infynitae|"")
-                # Infynitae's own (live/tasks) when installed; started again it focuses itself
-                [ -x "$HOME/.local/bin/infynitae-tasks" ] && exec "$HOME/.local/bin/infynitae-tasks"
+            auto|infyae|"")
+                # Infyae's own (live/tasks) when installed; started again it focuses itself
+                [ -x "$HOME/.local/bin/infyae-tasks" ] && exec "$HOME/.local/bin/infyae-tasks"
                 for m in missioncenter gnome-system-monitor plasma-systemmonitor; do
                     command -v "$m" >/dev/null 2>&1 && exec "$m"
                 done
@@ -229,7 +229,7 @@ GM_ARGS
                         [ -n "$TERM_CMD" ] && exec $TERM_CMD -e "$m"
                     fi
                 done
-                notify_err "No system monitor installed" "Run infynitae-update or install btop or htop."
+                notify_err "No system monitor installed" "Run infyae-update or install btop or htop."
                 ;;
             *)
                 exec sh -c "$SM"
@@ -237,12 +237,12 @@ GM_ARGS
         esac
         ;;
     file-manager|files)
-        # Super+E: File explorer (configurable via ~/.config/infynitae/config)
+        # Super+E: File explorer (configurable via ~/.config/infyae/config)
         FM="${FILE_MANAGER:-auto}"
         case "$FM" in
             auto|"")
-                if command -v infynitae-files >/dev/null 2>&1; then
-                    exec infynitae-files
+                if command -v infyae-files >/dev/null 2>&1; then
+                    exec infyae-files
                 fi
                 if command -v yazi >/dev/null 2>&1; then
                     resolve_terminal
@@ -265,7 +265,7 @@ GM_ARGS
                     if [ -n "$TERM_CMD" ]; then
                         exec $TERM_CMD -e sh -c "ls -la; exec \$SHELL"
                     else
-                        notify_err "No file manager installed" "Run infynitae-update or set FILE_MANAGER in config."
+                        notify_err "No file manager installed" "Run infyae-update or set FILE_MANAGER in config."
                     fi
                 fi
                 ;;
@@ -289,8 +289,8 @@ GM_ARGS
                 fm_cmd=$(eval "set -- $FM; while :; do case \"\$1\" in [A-Za-z_]*=*) shift ;; *) break ;; esac; done; printf '%s' \"\$1\"" 2>/dev/null || true)
                 if [ -n "$fm_cmd" ] && command -v "$fm_cmd" >/dev/null 2>&1; then
                     exec sh -c "$FM"
-                elif command -v infynitae-files >/dev/null 2>&1; then
-                    exec infynitae-files
+                elif command -v infyae-files >/dev/null 2>&1; then
+                    exec infyae-files
                 else
                     notify_err "File manager not found" "$FM is not installed; set FILE_MANAGER in config."
                     exit 1
@@ -348,8 +348,8 @@ GM_ARGS
         ;;
     overview|radar)
         # Super+Shift+Tab: the overview, a menu of the windows to go to
-        if command -v "$INFYNITAE_BIN" >/dev/null 2>&1; then
-            exec "$INFYNITAE_BIN" msg overview
+        if command -v "$INFYAE_BIN" >/dev/null 2>&1; then
+            exec "$INFYAE_BIN" msg overview
         elif command -v fuzzel >/dev/null 2>&1; then
             exec fuzzel
         fi
@@ -357,7 +357,7 @@ GM_ARGS
     reload|reload-shell|restart-shell)
         # Re-apply settings and reload all configured helpers (windows stay open)
         reload_rc=0
-        "$INFYNITAE_DIR/live/infynitae-reload" all >/dev/null 2>&1 || reload_rc=$?
+        "$INFYAE_DIR/live/infyae-reload" all >/dev/null 2>&1 || reload_rc=$?
 
         if pidof waybar >/dev/null 2>&1; then
             killall -SIGUSR2 waybar 2>/dev/null || true
@@ -368,10 +368,10 @@ GM_ARGS
 
         if command -v notify-send >/dev/null 2>&1; then
             if [ "$reload_rc" -eq 0 ]; then
-                notify-send -a Infynitae -u low -h int:transient:1 "Settings reloaded" 2>/dev/null || true
+                notify-send -a Infyae -u low -h int:transient:1 "Settings reloaded" 2>/dev/null || true
             else
-                notify-send -a Infynitae -u critical "Could not reload settings" \
-                    "Check ~/.local/state/infynitae/helpers.log or run infynitae-reload." 2>/dev/null || true
+                notify-send -a Infyae -u critical "Could not reload settings" \
+                    "Check ~/.local/state/infyae/helpers.log or run infyae-reload." 2>/dev/null || true
             fi
         fi
         ;;
@@ -380,16 +380,16 @@ GM_ARGS
         SHOT_DIR="${SCREENSHOT_DIR:-$HOME/Pictures/Screenshots}"
         mkdir -p "$SHOT_DIR"
         SHOT_FILE="$SHOT_DIR/shot-$(date +%Y%m%d-%H%M%S).png"
-        SHOT_BIN="$HOME/.local/bin/infynitae-shot"
+        SHOT_BIN="$HOME/.local/bin/infyae-shot"
         if [ -n "$SCREENSHOT_CMD" ]; then
             exec sh -c "$SCREENSHOT_CMD \"\$1\"" -- "$SHOT_FILE"
         elif [ -x "$SHOT_BIN" ]; then
             if "$SHOT_BIN" screen "$SHOT_FILE" >/dev/null && [ -f "$SHOT_FILE" ]; then
                 if command -v notify-send >/dev/null 2>&1; then
-                    notify-send -a Infynitae "Screenshot saved" "$SHOT_FILE"
+                    notify-send -a Infyae "Screenshot saved" "$SHOT_FILE"
                 fi
             elif command -v notify-send >/dev/null 2>&1; then
-                notify-send -u critical -a Infynitae "Screenshot failed" "Could not capture the screen."
+                notify-send -u critical -a Infyae "Screenshot failed" "Could not capture the screen."
             fi
         elif command -v grim >/dev/null 2>&1; then
             grim "$SHOT_FILE"
@@ -397,7 +397,7 @@ GM_ARGS
                 wl-copy < "$SHOT_FILE"
             fi
             if [ -f "$SHOT_FILE" ] && command -v notify-send >/dev/null 2>&1; then
-                notify-send -a Infynitae "Screenshot saved" "$SHOT_FILE"
+                notify-send -a Infyae "Screenshot saved" "$SHOT_FILE"
             fi
         elif command -v spectacle >/dev/null 2>&1; then
             spectacle -b -n -o "$SHOT_FILE" 2>/dev/null || true
@@ -405,7 +405,7 @@ GM_ARGS
                 wl-copy < "$SHOT_FILE"
             fi
         else
-            notify_err "Screenshot tool not found" "Run infynitae-update or install grim."
+            notify_err "Screenshot tool not found" "Run infyae-update or install grim."
         fi
         ;;
     force-close-x11)
@@ -413,15 +413,15 @@ GM_ARGS
         # windows share xwayland-satellite's connection), and only one inside the session: the
         # compositor started this script, so its process is the session's root
         rc=0
-        "$HOME/.local/bin/infynitae-xkill" "$2" "$3" "$PPID" || rc=$?
+        "$HOME/.local/bin/infyae-xkill" "$2" "$3" "$PPID" || rc=$?
         case "$rc" in
             0) why="" ;;
             3) why="Its process is not one this session started, so it was left running." ;;
-            2) why="Finding its process needs xprop and infynitae-xres-pid (infynitae-update builds it)." ;;
+            2) why="Finding its process needs xprop and infyae-xres-pid (infyae-update builds it)." ;;
             *) why="No single process was found for its window." ;;
         esac
         if [ -n "$why" ] && command -v notify-send >/dev/null 2>&1; then
-            notify-send -a Infynitae "Could not end ${3:-${2:-the window}}" \
+            notify-send -a Infyae "Could not end ${3:-${2:-the window}}" \
                 "$why It was asked to close." 2>/dev/null || true
         fi
         ;;
@@ -429,20 +429,20 @@ GM_ARGS
         # a window asked to close is still there and its app did not answer the compositor's
         # ping: $2 $3 the window, $4 its title. End ends it as Super+Shift+Delete does. Only an
         # edge that says it can ask is asked (an older one takes "ask" as a reason to restart);
-        # infynitae-edge-rs.features is the name an edge installed before 2026-12-06 writes.
+        # infyae-edge-rs.features is the name an edge installed before 2026-12-06 writes.
         name=${4:-A window}
-        if edge_on && [ -n "${XDG_RUNTIME_DIR:-}" ] && cat "$XDG_RUNTIME_DIR/infynitae-edge.features" \
-            "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask; then
+        if edge_on && [ -n "${XDG_RUNTIME_DIR:-}" ] && cat "$XDG_RUNTIME_DIR/infyae-edge.features" \
+            "$XDG_RUNTIME_DIR/infyae-edge-rs.features" 2>/dev/null | grep -qx ask; then
             rc=0
             answer=$(printf 'End\nWait\n' | "$EDGE_BIN" ask "$name is not responding") || rc=$?
             # 3: the edge stopped before it could ask
             if [ "$rc" != 3 ]; then
-                [ "$answer" = End ] && exec "$INFYNITAE_BIN" msg force-close "$2" "$3"
+                [ "$answer" = End ] && exec "$INFYAE_BIN" msg force-close "$2" "$3"
                 exit 0
             fi
         fi
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a Infynitae -- "$name is not responding" \
+            notify-send -a Infyae -- "$name is not responding" \
                 "Super+Shift+Delete ends it." 2>/dev/null || true
         fi
         ;;
@@ -452,7 +452,7 @@ GM_ARGS
         SHOT_DIR="${SCREENSHOT_DIR:-$HOME/Pictures/Screenshots}"
         mkdir -p "$SHOT_DIR"
         SHOT_FILE="$SHOT_DIR/region-$(date +%Y%m%d-%H%M%S).png"
-        SHOT_BIN="$HOME/.local/bin/infynitae-shot"
+        SHOT_BIN="$HOME/.local/bin/infyae-shot"
         if [ -x "$SHOT_BIN" ]; then
             LIVE_FLAG=""
             if ! infy_on "${FREEZE_SCREENSHOT:-true}"; then
@@ -462,9 +462,9 @@ GM_ARGS
             if "$SHOT_BIN" region $LIVE_FLAG "$SHOT_FILE" >/dev/null \
                 && command -v notify-send >/dev/null 2>&1; then
                 if [ -f "$SHOT_FILE" ]; then
-                    notify-send -a Infynitae "Screenshot saved" "$SHOT_FILE"
+                    notify-send -a Infyae "Screenshot saved" "$SHOT_FILE"
                 else
-                    notify-send -a Infynitae "Screenshot copied"
+                    notify-send -a Infyae "Screenshot copied"
                 fi
             fi
         elif command -v slurp >/dev/null 2>&1 && command -v grim >/dev/null 2>&1; then
@@ -472,11 +472,11 @@ GM_ARGS
             # shown frozen above every window while the region is chosen, then cut from it
             FREEZE_DIR=""
             FREEZERS=""
-            FREEZER="$HOME/.local/bin/infynitae-wallpaper"
+            FREEZER="$HOME/.local/bin/infyae-wallpaper"
             if infy_on "${FREEZE_SCREENSHOT:-true}" && [ -x "$FREEZER" ]; then
-                FREEZE_DIR=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/infynitae-freeze.XXXXXX")
+                FREEZE_DIR=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/infyae-freeze.XXXXXX")
                 # the output names are the only "name" keys of the snapshot
-                for out in $("$INFYNITAE_BIN" msg snapshot 2>/dev/null \
+                for out in $("$INFYAE_BIN" msg snapshot 2>/dev/null \
                     | grep -o '"name":"[^"]*"' | cut -d'"' -f4); do
                     grim -o "$out" "$FREEZE_DIR/$out.png" 2>/dev/null || continue
                     if command -v setpriv >/dev/null 2>&1; then
@@ -504,7 +504,7 @@ GM_ARGS
                     wl-copy < "$SHOT_FILE"
                 fi
                 if [ -f "$SHOT_FILE" ] && command -v notify-send >/dev/null 2>&1; then
-                    notify-send -a Infynitae "Screenshot saved" "$SHOT_FILE"
+                    notify-send -a Infyae "Screenshot saved" "$SHOT_FILE"
                 fi
             fi
         elif command -v spectacle >/dev/null 2>&1; then
@@ -513,7 +513,7 @@ GM_ARGS
                 wl-copy < "$SHOT_FILE"
             fi
         else
-            notify_err "Region screenshot tool not found" "Run infynitae-update or install grim and slurp."
+            notify_err "Region screenshot tool not found" "Run infyae-update or install grim and slurp."
         fi
         ;;
     browser)
@@ -750,12 +750,12 @@ GM_ARGS
         [ -n "$2" ] && exec sh -c "$2"
         ;;
     lock-screen)
-        # Super+Shift+L: Lock screen (native infynitae-lock, hyprlock, swaylock, gtklock, waylock)
+        # Super+Shift+L: Lock screen (native infyae-lock, hyprlock, swaylock, gtklock, waylock)
         LOCKER="${SCREEN_LOCKER:-auto}"
         case "$LOCKER" in
             auto|"")
-                if command -v infynitae-lock >/dev/null 2>&1; then
-                    exec infynitae-lock
+                if command -v infyae-lock >/dev/null 2>&1; then
+                    exec infyae-lock
                 elif command -v hyprlock >/dev/null 2>&1; then
                     exec hyprlock
                 elif command -v swaylock >/dev/null 2>&1; then
@@ -765,7 +765,7 @@ GM_ARGS
                 elif command -v waylock >/dev/null 2>&1; then
                     exec waylock
                 else
-                    notify_err "No screen locker installed" "Run infynitae-update or install swaylock."
+                    notify_err "No screen locker installed" "Run infyae-update or install swaylock."
                 fi
                 ;;
             *)
@@ -779,7 +779,7 @@ GM_ARGS
         if edge_on; then
             edge_open control
         fi
-        for m in "$HOME/.local/bin/infynitae-control-menu" "$INFYNITAE_DIR/live/control-menu"; do
+        for m in "$HOME/.local/bin/infyae-control-menu" "$INFYAE_DIR/live/control-menu"; do
             if [ -x "$m" ]; then exec "$m"; fi
         done
         ;;
@@ -789,39 +789,39 @@ GM_ARGS
         if edge_on && [ -z "${MENU_PICKER:-}" ]; then
             edge_open clipboard
         fi
-        if LIST=$("$INFYNITAE_BIN" msg clipboard 2>/dev/null); then
+        if LIST=$("$INFYAE_BIN" msg clipboard 2>/dev/null); then
             PICKER="${MENU_PICKER:-fuzzel --dmenu}"
             # a line is "[pinned:]id<TAB>text"; Escape selects nothing and leaves the clipboard
             PICK=$(printf '%s\n' "$LIST" | $PICKER)
             ID=${PICK%%"$(printf '\t')"*}
             ID=${ID#pinned:}
-            [ -n "$PICK" ] && exec "$INFYNITAE_BIN" msg clipboard use "$ID"
+            [ -n "$PICK" ] && exec "$INFYAE_BIN" msg clipboard use "$ID"
         elif command -v cliphist >/dev/null 2>&1; then
             PICKER="${MENU_PICKER:-fuzzel --dmenu}"
             # Escape in the picker selects nothing: the clipboard is left as it was
             PICK=$(cliphist list | $PICKER)
             [ -n "$PICK" ] && printf '%s\n' "$PICK" | cliphist decode | wl-copy
         elif command -v notify-send >/dev/null 2>&1; then
-            notify-send -a Infynitae "Clipboard history needs cliphist" "Install it with: sudo pacman -S cliphist"
+            notify-send -a Infyae "Clipboard history needs cliphist" "Install it with: sudo pacman -S cliphist"
             exit 0
         fi
         ;;
     mute|toggle-mute)
         # Discord / App Global Shortcuts portal (in-app mute only, without muting OS hardware)
-        if [ -S "$XDG_RUNTIME_DIR/infynitae/shortcuts.sock" ]; then
-            "$INFYNITAE_BIN" msg shortcut mute 2>/dev/null || true
+        if [ -S "$XDG_RUNTIME_DIR/infyae/shortcuts.sock" ]; then
+            "$INFYAE_BIN" msg shortcut mute 2>/dev/null || true
         fi
         ;;
     deafen|toggle-deafen)
         # Discord / App Global Shortcuts portal (in-app deafen only, without muting OS hardware)
-        if [ -S "$XDG_RUNTIME_DIR/infynitae/shortcuts.sock" ]; then
-            "$INFYNITAE_BIN" msg shortcut deafen 2>/dev/null || true
+        if [ -S "$XDG_RUNTIME_DIR/infyae/shortcuts.sock" ]; then
+            "$INFYAE_BIN" msg shortcut deafen 2>/dev/null || true
         fi
         ;;
     config-check)
         # the config changed while running: what it has that was skipped (unknown, unreadable)
         # keeps its default, and a notification names it
-        exec "$INFYNITAE_DIR/live/config-check" --notify >/dev/null 2>&1
+        exec "$INFYAE_DIR/live/config-check" --notify >/dev/null 2>&1
         ;;
     remember-window)
         # a per-window toggle kept for the window's app (the compositor, Super+Shift+P / Super+Shift+K):
@@ -829,10 +829,10 @@ GM_ARGS
         key="${2:-}" app="${3:-}" state="${4:-}"
         case "$key" in PRIVACY_APPS|KEEP_ON_TOP) ;; *) exit 1 ;; esac
         [ -n "$app" ] || exit 1
-        [ -f "$HOME/.config/infynitae/config" ] || exit 0
+        [ -f "$HOME/.config/infyae/config" ] || exit 0
         # read and written by settings.sh, as the Settings cards do: the last line of KEY in either
         # quotes, every line of it rewritten
-        cur=$(sh "$INFYNITAE_DIR/live/settings.sh" get "$key") || exit 1
+        cur=$(sh "$INFYAE_DIR/live/settings.sh" get "$key") || exit 1
         new=$(RW_KEY="$key" RW_APP="$app" RW_ON="$state" RW_CUR="$cur" awk '
             function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
             BEGIN {
@@ -848,114 +848,114 @@ GM_ARGS
                 print out
             }') || exit 1
         [ "$new" != "$cur" ] || exit 0
-        sh "$INFYNITAE_DIR/live/settings.sh" set "$key" "$new" >/dev/null
+        sh "$INFYAE_DIR/live/settings.sh" set "$key" "$new" >/dev/null
         ;;
     notify-privacy-on)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i security-high -h int:transient:1 -h string:x-canonical-private-synchronous:privacy -t 1500 "This window is hidden from captures" 2>/dev/null || true
+            notify-send -a "Infyae" -i security-high -h int:transient:1 -h string:x-canonical-private-synchronous:privacy -t 1500 "This window is hidden from captures" 2>/dev/null || true
         fi
         ;;
     notify-privacy-off)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i security-low -h int:transient:1 -h string:x-canonical-private-synchronous:privacy -t 1500 "This window shows in captures again" 2>/dev/null || true
+            notify-send -a "Infyae" -i security-low -h int:transient:1 -h string:x-canonical-private-synchronous:privacy -t 1500 "This window shows in captures again" 2>/dev/null || true
         fi
         ;;
     notify-capture-hidden)
         # the capture dot steps aside over a fullscreen window: a capture is still never silent
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i camera-web -h int:transient:1 -h string:x-canonical-private-synchronous:capture -t 4000 "Screen is being captured" "The red dot is hidden while a window is fullscreen" 2>/dev/null || true
+            notify-send -a "Infyae" -i camera-web -h int:transient:1 -h string:x-canonical-private-synchronous:capture -t 4000 "Screen is being captured" "The red dot is hidden while a window is fullscreen" 2>/dev/null || true
         fi
         ;;
     notify-tearing-on)
         # Super+Shift+O (Super+Shift+T too): the focused window tears while fullscreen
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i video-display -h int:transient:1 -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is on for this window" "Fullscreen frames show at once: lowest latency" 2>/dev/null || true
+            notify-send -a "Infyae" -i video-display -h int:transient:1 -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is on for this window" "Fullscreen frames show at once: lowest latency" 2>/dev/null || true
         fi
         ;;
     notify-tearing-off)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i video-display -h int:transient:1 -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is off for this window" "Frames wait for the screen's refresh" 2>/dev/null || true
+            notify-send -a "Infyae" -i video-display -h int:transient:1 -h string:x-canonical-private-synchronous:tearing -t 1500 "Tearing is off for this window" "Frames wait for the screen's refresh" 2>/dev/null || true
         fi
         ;;
     notify-idle-inhibit-on)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i display -h int:transient:1 -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is on" "The screens stay on until you turn it off" 2>/dev/null || true
+            notify-send -a "Infyae" -i display -h int:transient:1 -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is on" "The screens stay on until you turn it off" 2>/dev/null || true
         fi
         ;;
     notify-idle-inhibit-off)
         if command -v notify-send >/dev/null 2>&1; then
-            notify-send -a "Infynitae" -i display -h int:transient:1 -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is off" "The screens turn off after the usual time" 2>/dev/null || true
+            notify-send -a "Infyae" -i display -h int:transient:1 -h string:x-canonical-private-synchronous:idle -t 1500 "Stay awake is off" "The screens turn off after the usual time" 2>/dev/null || true
         fi
         ;;
     toggle-idle-inhibit|inhibit-idle)
-        if [ -S "$XDG_RUNTIME_DIR/infynitae/shortcuts.sock" ]; then
-            "$INFYNITAE_BIN" msg shortcut idle_inhibit 2>/dev/null || true
+        if [ -S "$XDG_RUNTIME_DIR/infyae/shortcuts.sock" ]; then
+            "$INFYAE_BIN" msg shortcut idle_inhibit 2>/dev/null || true
         fi
         ;;
     toggle-privacy|privacy)
-        if [ -S "$XDG_RUNTIME_DIR/infynitae/shortcuts.sock" ]; then
-            "$INFYNITAE_BIN" msg shortcut privacy 2>/dev/null || true
+        if [ -S "$XDG_RUNTIME_DIR/infyae/shortcuts.sock" ]; then
+            "$INFYAE_BIN" msg shortcut privacy 2>/dev/null || true
         fi
         ;;
     save-replay|clip-save|clip)
         # Super+Alt+C: the replay saved as a clip (its length: REPLAY_BUFFER_MINUTES)
-        if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
-            exec "$HOME/.local/bin/infynitae-recorder" save-replay
-        elif command -v infynitae-recorder >/dev/null 2>&1; then
-            exec infynitae-recorder save-replay
+        if [ -x "$HOME/.local/bin/infyae-recorder" ]; then
+            exec "$HOME/.local/bin/infyae-recorder" save-replay
+        elif command -v infyae-recorder >/dev/null 2>&1; then
+            exec infyae-recorder save-replay
         else
-            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            notify_err "Screen recording is not installed" "Install it: infyae-update --with-recorder"
             exit 1
         fi
         ;;
     record-toggle|toggle-record)
         # Super+Alt+P (Super+Alt+R too): a recording started or stopped
-        if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
-            exec "$HOME/.local/bin/infynitae-recorder" record-toggle
-        elif command -v infynitae-recorder >/dev/null 2>&1; then
-            exec infynitae-recorder record-toggle
+        if [ -x "$HOME/.local/bin/infyae-recorder" ]; then
+            exec "$HOME/.local/bin/infyae-recorder" record-toggle
+        elif command -v infyae-recorder >/dev/null 2>&1; then
+            exec infyae-recorder record-toggle
         else
-            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            notify_err "Screen recording is not installed" "Install it: infyae-update --with-recorder"
             exit 1
         fi
         ;;
     record-start)
-        if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
-            exec "$HOME/.local/bin/infynitae-recorder" record-start
-        elif command -v infynitae-recorder >/dev/null 2>&1; then
-            exec infynitae-recorder record-start
+        if [ -x "$HOME/.local/bin/infyae-recorder" ]; then
+            exec "$HOME/.local/bin/infyae-recorder" record-start
+        elif command -v infyae-recorder >/dev/null 2>&1; then
+            exec infyae-recorder record-start
         else
-            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            notify_err "Screen recording is not installed" "Install it: infyae-update --with-recorder"
             exit 1
         fi
         ;;
     record-stop)
-        if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
-            exec "$HOME/.local/bin/infynitae-recorder" record-stop
-        elif command -v infynitae-recorder >/dev/null 2>&1; then
-            exec infynitae-recorder record-stop
+        if [ -x "$HOME/.local/bin/infyae-recorder" ]; then
+            exec "$HOME/.local/bin/infyae-recorder" record-stop
+        elif command -v infyae-recorder >/dev/null 2>&1; then
+            exec infyae-recorder record-stop
         else
-            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            notify_err "Screen recording is not installed" "Install it: infyae-update --with-recorder"
             exit 1
         fi
         ;;
     replay-start)
-        if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
-            exec "$HOME/.local/bin/infynitae-recorder" replay-start
-        elif command -v infynitae-recorder >/dev/null 2>&1; then
-            exec infynitae-recorder replay-start
+        if [ -x "$HOME/.local/bin/infyae-recorder" ]; then
+            exec "$HOME/.local/bin/infyae-recorder" replay-start
+        elif command -v infyae-recorder >/dev/null 2>&1; then
+            exec infyae-recorder replay-start
         else
-            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            notify_err "Screen recording is not installed" "Install it: infyae-update --with-recorder"
             exit 1
         fi
         ;;
     replay-supervisor|record-supervisor)
-        if [ -x "$HOME/.local/bin/infynitae-recorder" ]; then
-            exec "$HOME/.local/bin/infynitae-recorder" supervisor
-        elif command -v infynitae-recorder >/dev/null 2>&1; then
-            exec infynitae-recorder supervisor
+        if [ -x "$HOME/.local/bin/infyae-recorder" ]; then
+            exec "$HOME/.local/bin/infyae-recorder" supervisor
+        elif command -v infyae-recorder >/dev/null 2>&1; then
+            exec infyae-recorder supervisor
         else
-            notify_err "Screen recording is not installed" "Install it: infynitae-update --with-recorder"
+            notify_err "Screen recording is not installed" "Install it: infyae-update --with-recorder"
             exit 1
         fi
         ;;

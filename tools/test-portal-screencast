@@ -7,12 +7,12 @@
 # PipeWire: the test VM. Run from the repository root.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-portal-screencast.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-portal-screencast.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
 MODS="gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm"
 # shellcheck disable=SC2046
-cc -O1 -Wall -Werror -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+cc -O1 -Wall -Werror -o "$TMP/portal" "$P/infyae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
     "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
     "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" "$P/ext-image-capture-source-v1-protocol.c" \
     "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
@@ -22,7 +22,7 @@ check() {
     if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $2"; fail=1; fi
 }
 
-# Unit checks for screencast.c: SelectSources multiple parsing, INFYNITAE_CHOOSER_MULTIPLE env,
+# Unit checks for screencast.c: SelectSources multiple parsing, INFYAE_CHOOSER_MULTIPLE env,
 # multi-line chosen() parsing (single vs multiple, deduplication, MAX_STREAMS cap), multi-stream
 # cast_report() a(ua{sv}) payload, and teardown on cast_free() and mid-startup stream failure.
 cat > "$TMP/unit_screencast.c" <<'EOF'
@@ -446,13 +446,13 @@ int main(int argc, char **argv) {
     clear_fake_screens();
     clear_fake_windows();
 
-    /* 3. cast_start() passes INFYNITAE_CHOOSER_MULTIPLE env accurately, parses multi-line output,
+    /* 3. cast_start() passes INFYAE_CHOOSER_MULTIPLE env accurately, parses multi-line output,
      *    reports all streams in a(ua{sv}) once all PipeWire nodes arrive, and cleans up on close/failure. */
     add_fake_screen(1, 0x20001, "DP-1", 0, 0, 1920, 1080);
     add_fake_screen(2, 0x20002, "HDMI-A-1", 1920, 0, 2560, 1440);
 
     char *home_dir = g_build_filename(tmp_dir, "sc_home", NULL);
-    char *cfg_dir = g_build_filename(home_dir, ".config", "infynitae", NULL);
+    char *cfg_dir = g_build_filename(home_dir, ".config", "infyae", NULL);
     char *ck_dir = g_build_filename(tmp_dir, "sc_checkout", NULL);
     char *live_dir = g_build_filename(ck_dir, "live", NULL);
     char *env_file = g_build_filename(tmp_dir, "chooser.env", NULL);
@@ -463,20 +463,20 @@ int main(int argc, char **argv) {
     g_file_set_contents(checkout_rec, ck_dir, -1, NULL);
     g_setenv("HOME", home_dir, TRUE);
 
-    /* Stub chooser records INFYNITAE_CHOOSER_MULTIPLE and prints all stdin Monitor lines. */
+    /* Stub chooser records INFYAE_CHOOSER_MULTIPLE and prints all stdin Monitor lines. */
     char *stub = g_strdup_printf(
         "#!/bin/sh\n"
-        "printf '%%s\\n' \"${INFYNITAE_CHOOSER_MULTIPLE-<unset>}\" > '%s'\n"
+        "printf '%%s\\n' \"${INFYAE_CHOOSER_MULTIPLE-<unset>}\" > '%s'\n"
         "cat\n",
         env_file);
     g_file_set_contents(chooser_path, stub, -1, NULL);
     chmod(chooser_path, 0755);
     g_free(stub);
 
-    /* 3a. Single-select unsets INFYNITAE_CHOOSER_MULTIPLE even if set in portal env. */
+    /* 3a. Single-select unsets INFYAE_CHOOSER_MULTIPLE even if set in portal env. */
     {
         reset_wire_counts();
-        g_setenv("INFYNITAE_CHOOSER_MULTIPLE", "1", TRUE);
+        g_setenv("INFYAE_CHOOSER_MULTIPLE", "1", TRUE);
         Cast *c = make_cast();
         c->multiple = FALSE;
         CastObs obs = { 0 };
@@ -486,14 +486,14 @@ int main(int argc, char **argv) {
         g_file_get_contents(env_file, &seen_env, NULL, NULL);
         if (seen_env)
             g_strstrip(seen_env);
-        check_ok("cast_start single-select unsets INFYNITAE_CHOOSER_MULTIPLE in chooser env",
+        check_ok("cast_start single-select unsets INFYAE_CHOOSER_MULTIPLE in chooser env",
                  g_strcmp0(seen_env, "<unset>") == 0 && c->streams->len == 1);
         g_free(seen_env);
-        g_unsetenv("INFYNITAE_CHOOSER_MULTIPLE");
+        g_unsetenv("INFYAE_CHOOSER_MULTIPLE");
         cast_free(c);
     }
 
-    /* 3b. Multi-select sets INFYNITAE_CHOOSER_MULTIPLE=1, opens 2 PipeWire streams, reports both in a(ua{sv}). */
+    /* 3b. Multi-select sets INFYAE_CHOOSER_MULTIPLE=1, opens 2 PipeWire streams, reports both in a(ua{sv}). */
     {
         reset_wire_counts();
         Cast *c = make_cast();
@@ -505,7 +505,7 @@ int main(int argc, char **argv) {
         g_file_get_contents(env_file, &seen_env, NULL, NULL);
         if (seen_env)
             g_strstrip(seen_env);
-        check_ok("cast_start multi-select sets INFYNITAE_CHOOSER_MULTIPLE=1 and opens 2 monitor streams",
+        check_ok("cast_start multi-select sets INFYAE_CHOOSER_MULTIPLE=1 and opens 2 monitor streams",
                  g_strcmp0(seen_env, "1") == 0 && c->streams->len == 2);
         g_free(seen_env);
 
@@ -756,7 +756,7 @@ fi
 mkdir -p "$TMP/home" "$TMP/run"
 cat > "$TMP/bus.sh" <<'BUS'
 set -u
-D=org.freedesktop.impl.portal.desktop.infynitae O=/org/freedesktop/portal/desktop
+D=org.freedesktop.impl.portal.desktop.infyae O=/org/freedesktop/portal/desktop
 SC=org.freedesktop.impl.portal.ScreenCast SS=org.freedesktop.impl.portal.Screenshot
 env -u WAYLAND_DISPLAY -u DISPLAY HOME="$1" XDG_RUNTIME_DIR="$2" "$3" > "$1/portal.log" 2>&1 &
 pid=$!
@@ -817,7 +817,7 @@ int main(void) {
     GVariantBuilder opts;
     g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
     Call call = { g_main_loop_new(NULL, FALSE), NULL };
-    g_dbus_connection_call(c, "org.freedesktop.impl.portal.desktop.infynitae", "/org/freedesktop/portal/desktop",
+    g_dbus_connection_call(c, "org.freedesktop.impl.portal.desktop.infyae", "/org/freedesktop/portal/desktop",
         "org.freedesktop.impl.portal.Screenshot", "Screenshot",
         g_variant_new("(ossa{sv})", "/r/ss1", "org.test.App", "", &opts),
         G_VARIANT_TYPE("(ua{sv})"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, done, &call);
@@ -834,15 +834,15 @@ int main(void) {
 EOF
 cc -O1 -Wall -Werror -o "$TMP/ss_driver" "$TMP/ss_driver.c" $(pkg-config --cflags --libs gio-2.0)
 mkdir -p "$TMP/home/.local/bin"
-cat > "$TMP/home/.local/bin/infynitae-shot" <<EOF
+cat > "$TMP/home/.local/bin/infyae-shot" <<EOF
 #!/bin/sh
 printf '%s\n' "\${WAYLAND_DISPLAY:-}" > "$TMP/ss.wd"
 : > "\$2"
 EOF
-chmod +x "$TMP/home/.local/bin/infynitae-shot"
+chmod +x "$TMP/home/.local/bin/infyae-shot"
 cat > "$TMP/ss_bus.sh" <<'BUS'
 set -u
-D=org.freedesktop.impl.portal.desktop.infynitae O=/org/freedesktop/portal/desktop
+D=org.freedesktop.impl.portal.desktop.infyae O=/org/freedesktop/portal/desktop
 env -u WAYLAND_DISPLAY -u DISPLAY HOME="$1" XDG_RUNTIME_DIR="$2" "$3" > "$1/ss-portal.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT

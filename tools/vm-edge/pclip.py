@@ -6,7 +6,7 @@ res = []
 def ok(name, good, detail=""):
     res.append(bool(good)); print(("PASS " if good else "FAIL ") + name, detail, flush=True)
 def paste(): return sh("timeout 3 wl-paste -n 2>&1").strip()
-ok("the compositor answers for the clipboard", sh("infynitae msg clipboard >/dev/null 2>&1 && echo yes") == "yes")
+ok("the compositor answers for the clipboard", sh("infyae msg clipboard >/dev/null 2>&1 && echo yes") == "yes")
 ok("no wl-clip-persist running", sh("pgrep -x wl-clip-persist") == "")
 for i in range(3):
     close_all(); sh("rm -rf ~/.local/share/Mousepad ~/.config/Mousepad; true")
@@ -23,6 +23,6 @@ for i in range(3):
     ok(f"round {i}: an X11 copy reaches wl-paste", paste() == t2, paste())
     sh("pkill -x xclip; pkill -f 'xterm -T pclip-x11'; true"); wait(1.5)
     ok(f"round {i}: it outlives the X11 app", paste() == t2, paste())
-hist = sh("infynitae msg clipboard 2>&1")
+hist = sh("infyae msg clipboard 2>&1")
 ok("the history holds both kinds", "x11copy2" in hist and "wl2copy" in hist, hist.splitlines()[:4])
 print(f"SUMMARY {sum(res)} of {len(res)}", flush=True)

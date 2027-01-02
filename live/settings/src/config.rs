@@ -73,10 +73,10 @@ pub fn parse_config(text: &str) -> HashMap<String, String> {
     out
 }
 
-/// The Infynitae checkout the desktop scripts run from, as they resolve it: the one install.sh
-/// recorded in `~/.config/infynitae/checkout` (its first line), else `~/infynitae`.
+/// The Infyae checkout the desktop scripts run from, as they resolve it: the one install.sh
+/// recorded in `~/.config/infyae/checkout` (its first line), else `~/infyae`.
 pub fn checkout_dir(home: &Path) -> PathBuf {
-    std::fs::read_to_string(home.join(".config/infynitae/checkout"))
+    std::fs::read_to_string(home.join(".config/infyae/checkout"))
         .ok()
         .and_then(|s| {
             s.lines()
@@ -84,7 +84,7 @@ pub fn checkout_dir(home: &Path) -> PathBuf {
                 .filter(|l| !l.is_empty())
                 .map(PathBuf::from)
         })
-        .unwrap_or_else(|| home.join("infynitae"))
+        .unwrap_or_else(|| home.join("infyae"))
 }
 
 /// The config as the settings read it: the owner's lines, and the shipped defaults.
@@ -132,9 +132,9 @@ impl ConfigData {
     }
 }
 
-/// Shell snippet that resolves `_d` to the active Infynitae checkout: `$INFYNITAE_DIR` if set,
-/// else the first line of `~/.config/infynitae/checkout`, else `~/infynitae`.
-pub const RESOLVE_CHECKOUT_SH: &str = r#"_d="${INFYNITAE_DIR:-}"; if [ -z "$_d" ] && [ -r "$HOME/.config/infynitae/checkout" ]; then read -r _d < "$HOME/.config/infynitae/checkout"; fi; _d="${_d:-$HOME/infynitae}""#;
+/// Shell snippet that resolves `_d` to the active Infyae checkout: `$INFYAE_DIR` if set,
+/// else the first line of `~/.config/infyae/checkout`, else `~/infyae`.
+pub const RESOLVE_CHECKOUT_SH: &str = r#"_d="${INFYAE_DIR:-}"; if [ -z "$_d" ] && [ -r "$HOME/.config/infyae/checkout" ]; then read -r _d < "$HOME/.config/infyae/checkout"; fi; _d="${_d:-$HOME/infyae}""#;
 
 /// The command a change runs: the old value logged (Undo reads it), the new one set, then the
 /// key's reload.
@@ -146,7 +146,7 @@ pub fn change_command(key: &str, old: Option<&str>, new: &str, after: After) -> 
         sq(new)
     );
     if let After::Reload(part) = after {
-        cmd += &format!(" && sh \"$_d/live/infynitae-reload\" {part} >/dev/null 2>&1");
+        cmd += &format!(" && sh \"$_d/live/infyae-reload\" {part} >/dev/null 2>&1");
     }
     cmd
 }

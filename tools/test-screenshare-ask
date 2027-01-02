@@ -1,12 +1,12 @@
 #!/bin/sh
-# live/remote/screenshare-ask with stand-ins for infynitae-edge, fuzzel and MENU_PICKER in a
-# throwaway HOME and PATH. Verifies infynitae-edge ask use, safe deny when cancelled or
+# live/remote/screenshare-ask with stand-ins for infyae-edge, fuzzel and MENU_PICKER in a
+# throwaway HOME and PATH. Verifies infyae-edge ask use, safe deny when cancelled or
 # unavailable, explicit MENU_PICKER override, SCREENSHARE_ASK bypass, recorded checkout config
 # loading, and input sanitising. Nothing here touches the running desktop.
 set -u
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT="$REPO_DIR/live/remote/screenshare-ask"
-TMP=$(mktemp -d "/tmp/infynitae-test-screenshare-ask.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-screenshare-ask.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail=0
@@ -21,11 +21,11 @@ check() {
 
 H="$TMP/home"
 CO="$TMP/checkout"
-mkdir -p "$H/.config/infynitae" "$H/.local/bin" "$H/infynitae/live" "$CO/live" "$TMP/nobin" "$TMP/pathbin"
-printf '%s\n' "$CO" > "$H/.config/infynitae/checkout"
+mkdir -p "$H/.config/infyae" "$H/.local/bin" "$H/infyae/live" "$CO/live" "$TMP/nobin" "$TMP/pathbin"
+printf '%s\n' "$CO" > "$H/.config/infyae/checkout"
 cp "$REPO_DIR/live/config.sh" "$CO/live/config.sh"
-# Poison ~/infynitae/live/config.sh to prove ~/.config/infynitae/checkout takes precedence.
-printf 'SCREENSHARE_ASK="false"\n' > "$H/infynitae/live/config.sh"
+# Poison ~/infyae/live/config.sh to prove ~/.config/infyae/checkout takes precedence.
+printf 'SCREENSHARE_ASK="false"\n' > "$H/infyae/live/config.sh"
 
 make_edge_stub() {
     cat > "$1" <<'EOF'
@@ -43,8 +43,8 @@ EOF
     chmod +x "$1"
 }
 
-make_edge_stub "$H/.local/bin/infynitae-edge"
-make_edge_stub "$TMP/pathbin/infynitae-edge"
+make_edge_stub "$H/.local/bin/infyae-edge"
+make_edge_stub "$TMP/pathbin/infyae-edge"
 
 # Poisoned fuzzel stub: must never be invoked unless explicitly chosen via MENU_PICKER.
 cat > "$TMP/nobin/fuzzel" <<'EOF'
@@ -67,7 +67,7 @@ EOF
 chmod +x "$TMP/custom-picker"
 
 write_cfg() {
-    printf '%s\n' "$1" > "$H/.config/infynitae/config"
+    printf '%s\n' "$1" > "$H/.config/infyae/config"
 }
 
 reset_marks() {
@@ -92,14 +92,14 @@ run_ask() {
         sh "$SCRIPT" "$@"
 }
 
-# 1. Sandboxed app with default SCREENSHARE_ASK="app": uses infynitae-edge ask, Deny first.
+# 1. Sandboxed app with default SCREENSHARE_ASK="app": uses infyae-edge ask, Deny first.
 write_cfg 'SCREENSHARE_ASK="app"
 MENU_PICKER=""'
 
 reset_marks
 got=$(PICK=1 run_ask -- com.obsproject.Studio || true)
 check "sandboxed: Deny prints nothing" "$got" ""
-check "sandboxed: infynitae-edge ask was used" "$([ -f "$TMP/edge.mark" ] && echo yes || echo no)" "yes"
+check "sandboxed: infyae-edge ask was used" "$([ -f "$TMP/edge.mark" ] && echo yes || echo no)" "yes"
 check "sandboxed: fuzzel was not called" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
 check "sandboxed: title names the app" "$([ -f "$TMP/ask.title" ] && grep -c 'com.obsproject.Studio' "$TMP/ask.title" || echo missing)" "1"
 check "sandboxed: 3 choices offered" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "3"
@@ -140,17 +140,17 @@ got=$(EDGE_STATUS=1 EDGE_ECHO_ON_ERR=2 run_ask -- com.obsproject.Studio || true)
 check "non-zero edge exit denies even with stdout text" "$got" ""
 
 reset_marks
-mv "$H/.local/bin/infynitae-edge" "$H/.local/bin/infynitae-edge.off"
+mv "$H/.local/bin/infyae-edge" "$H/.local/bin/infyae-edge.off"
 got=$(run_ask -- com.obsproject.Studio || true)
-check "missing infynitae-edge denies" "$got" ""
-check "missing infynitae-edge does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+check "missing infyae-edge denies" "$got" ""
+check "missing infyae-edge does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
 
-# 4. infynitae-edge on PATH works when ~/.local/bin/infynitae-edge is absent.
+# 4. infyae-edge on PATH works when ~/.local/bin/infyae-edge is absent.
 reset_marks
 got=$(TEST_PATH="$TMP/pathbin:$TMP/nobin:/usr/bin:/bin" PICK=2 run_ask -- com.obsproject.Studio || true)
-check "infynitae-edge on PATH prints once" "$got" "once"
-check "infynitae-edge on PATH does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
-mv "$H/.local/bin/infynitae-edge.off" "$H/.local/bin/infynitae-edge"
+check "infyae-edge on PATH prints once" "$got" "once"
+check "infyae-edge on PATH does not call fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
+mv "$H/.local/bin/infyae-edge.off" "$H/.local/bin/infyae-edge"
 
 # 5. App id sanitisation: control characters stripped, trimmed, capped at 80 bytes (fits 159-byte ask limit).
 reset_marks
@@ -183,7 +183,7 @@ MENU_PICKER=\"\""
         "$([ -f "$TMP/edge.mark" ] || [ -f "$TMP/fuzzel.mark" ] && echo called || echo clean)" "clean"
 done
 
-# 7. Explicit MENU_PICKER is honoured instead of infynitae-edge ask.
+# 7. Explicit MENU_PICKER is honoured instead of infyae-edge ask.
 write_cfg "SCREENSHARE_ASK=\"app\"
 MENU_PICKER=\"$TMP/custom-picker\""
 

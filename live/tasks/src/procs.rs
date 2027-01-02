@@ -805,7 +805,7 @@ amd-requested-vram:\t10414000 KiB
 ";
 
     fn temp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("infynitae-tasks-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("infyae-tasks-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

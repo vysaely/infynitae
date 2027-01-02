@@ -11,7 +11,7 @@ def run_py(name, env, code):
     run_bg(f"{env} python3 /tmp/{name}.py; echo $? > /tmp/{name}.rc")
 
 def snap_apps():
-    return [str(e.get("app_id", "")) for e in json.loads(sh(f"{BIN}/infynitae msg snapshot"))["snapshot"].get("elements", [])]
+    return [str(e.get("app_id", "")) for e in json.loads(sh(f"{BIN}/infyae msg snapshot"))["snapshot"].get("elements", [])]
 
 checks = []
 gtk3 = sh("python3 -c 'import gi; gi.require_version(\"Gtk\",\"3.0\"); from gi.repository import Gtk' 2>/dev/null && echo ok").strip()

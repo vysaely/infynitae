@@ -798,7 +798,7 @@ fn draw_places(
             };
             draw_place_icon(
                 cr,
-                infynitae_ui::icons::place_folder_icon_names(&folder.name, folder.is_home),
+                infyae_ui::icons::place_folder_icon_names(&folder.name, folder.is_home),
                 ic,
                 row_r.x + 7.0,
                 row_r.y + 6.0,
@@ -923,7 +923,7 @@ fn draw_places(
 
     let content_h = (y - start_y) + 16.0;
     hits.places_max_scroll = (content_h - r.h).max(0.0);
-    let _ = infynitae_ui::controls::draw_scrollbar(
+    let _ = infyae_ui::controls::draw_scrollbar(
         cr,
         r.x + r.w,
         r.y,
@@ -1387,7 +1387,7 @@ fn draw_main_area(
         }
     }
 
-    let _ = infynitae_ui::controls::draw_scrollbar(
+    let _ = infyae_ui::controls::draw_scrollbar(
         cr,
         list_r.x + list_r.w,
         list_r.y,
@@ -1422,7 +1422,7 @@ pub(crate) fn draw_place_icon(
     size: f64,
     fallback_color: crate::look::Rgba,
 ) {
-    if !infynitae_ui::icons::draw_themed_icon(cr, names, x, y, size, 2.0, 1.0) {
+    if !infyae_ui::icons::draw_themed_icon(cr, names, x, y, size, 2.0, 1.0) {
         let off = (size - 16.0) * 0.5;
         draw::icon(cr, fallback, x + off, y + off, fallback_color);
     }
@@ -1440,9 +1440,8 @@ pub(crate) fn draw_entry_icon(
     selected: bool,
     alpha: f64,
 ) {
-    let names =
-        infynitae_ui::icons::entry_icon_names(&entry.mime, &entry.display_name, entry.is_dir);
-    if !infynitae_ui::icons::draw_themed_icon(cr, names, x, y, size, 2.0, alpha) {
+    let names = infyae_ui::icons::entry_icon_names(&entry.mime, &entry.display_name, entry.is_dir);
+    if !infyae_ui::icons::draw_themed_icon(cr, names, x, y, size, 2.0, alpha) {
         let ic = entry_icon(entry, mime_db);
         let ic_col = (if selected {
             look.accent_text

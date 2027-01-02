@@ -33,7 +33,7 @@ impl TestDir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "infynitae-health-test-{tag}-{}-{n}",
+            "infyae-health-test-{tag}-{}-{n}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&path);
@@ -58,9 +58,9 @@ fn fixture_env(root: &Path, now_unix: i64, sample_mode: bool) -> SysEnv {
     let etc_dir = root.join("etc");
     let dev_dir = root.join("dev");
     let var_log_dir = root.join("var/log");
-    let state_dir = root.join("state/infynitae");
-    let runtime_dir = root.join("run/infynitae");
-    let config_dir = root.join("config/infynitae");
+    let state_dir = root.join("state/infyae");
+    let runtime_dir = root.join("run/infyae");
+    let config_dir = root.join("config/infyae");
     for d in [
         &proc_dir,
         &proc_dir.join("self"),
@@ -404,11 +404,10 @@ fn parses_cpu_gpu_systemd_and_updates_thresholds() {
     assert_eq!(failed, vec!["broken.service", "other.timer"]);
     assert!(parse_systemctl_failed("").is_empty());
 
-    let us = parse_update_status(
-        "system=12\ninfynitae=2\ncheckupdates=present\nchecked_at=1795850000\n",
-    );
+    let us =
+        parse_update_status("system=12\ninfyae=2\ncheckupdates=present\nchecked_at=1795850000\n");
     assert_eq!(us.system, Some(12));
-    assert_eq!(us.infynitae, Some(2));
+    assert_eq!(us.infyae, Some(2));
     assert_eq!(us.checkupdates, Some(true));
     assert_eq!(evaluate_updates(Some(0), Some(0), true).0, State::Ok);
     assert_eq!(evaluate_updates(Some(2), Some(0), true).0, State::Watch);
@@ -418,14 +417,14 @@ fn parses_cpu_gpu_systemd_and_updates_thresholds() {
 #[test]
 fn parses_compositor_session_log_and_computes_1h_deltas_across_restarts() {
     let log = "\
-[infynitae-session] 2026-11-28 07:00:00 Starting Infynitae compositor...
-[infynitae] Latency OutputId(1): input to screen p50 6.00 ms, p95 8.00 ms, max 9.00 ms (50 frames); budget 2.00 ms, margin 1.50 ms, 999 of 9999 frames in a run missed their refresh (0 of 0 after pause); paused 0 times
-[infynitae-session] 2026-11-28 08:15:00 Starting Infynitae compositor...
-[infynitae] Latency OutputId(1): input to screen p50 7.50 ms, p95 8.75 ms, max 8.91 ms (235 frames); budget 2.11 ms, margin 2.00 ms (direct 1.00, composited 2.00), 75 of 21383 frames in a run missed their refresh (987 of 5277 after pause); paused 0 times
-[infynitae] Slow turn 7.0 ms: client requests 7.0 ms
-[infynitae] Slow turn 16.9 ms: libinput 16.9 ms
-[infynitae] Latency OutputId(1): input to screen p50 11.56 ms, p95 12.15 ms, max 12.18 ms (144 frames); budget 1.63 ms, margin 1.50 ms (direct 1.00, composited 1.50), 86 of 22596 frames in a run missed their refresh (1025 of 6115 after pause); paused 1 times (now)
-[infynitae] Slow turn 92.3 ms: screen off 91.2 ms, auto-lock 1.1 ms
+[infyae-session] 2026-11-28 07:00:00 Starting Infyae compositor...
+[infyae] Latency OutputId(1): input to screen p50 6.00 ms, p95 8.00 ms, max 9.00 ms (50 frames); budget 2.00 ms, margin 1.50 ms, 999 of 9999 frames in a run missed their refresh (0 of 0 after pause); paused 0 times
+[infyae-session] 2026-11-28 08:15:00 Starting Infyae compositor...
+[infyae] Latency OutputId(1): input to screen p50 7.50 ms, p95 8.75 ms, max 8.91 ms (235 frames); budget 2.11 ms, margin 2.00 ms (direct 1.00, composited 2.00), 75 of 21383 frames in a run missed their refresh (987 of 5277 after pause); paused 0 times
+[infyae] Slow turn 7.0 ms: client requests 7.0 ms
+[infyae] Slow turn 16.9 ms: libinput 16.9 ms
+[infyae] Latency OutputId(1): input to screen p50 11.56 ms, p95 12.15 ms, max 12.18 ms (144 frames); budget 1.63 ms, margin 1.50 ms (direct 1.00, composited 1.50), 86 of 22596 frames in a run missed their refresh (1025 of 6115 after pause); paused 1 times (now)
+[infyae] Slow turn 92.3 ms: screen off 91.2 ms, auto-lock 1.1 ms
 ";
     let parsed = parse_session_log(log.as_bytes());
     assert_eq!(parsed.session_start.as_deref(), Some("2026-11-28 08:15:00"));
@@ -472,10 +471,10 @@ fn parses_compositor_session_log_and_computes_1h_deltas_across_restarts() {
 fn a_long_session_log_does_not_look_like_a_compositor_restart() {
     let dir = TestDir::new("long-session-log");
     let env = fixture_env(dir.path(), 1_795_856_400, false);
-    let latency = "[infynitae] Latency OutputId(1): input to screen p50 6.00 ms, p95 8.00 ms, max 9.00 ms (50 frames); budget 2.00 ms, margin 1.50 ms, 6243 of 3146071 frames in a run missed their refresh (0 of 0 after pause); paused 0 times\n";
-    let stall = "[infynitae] Slow turn 20.0 ms: libinput 20.0 ms\n";
+    let latency = "[infyae] Latency OutputId(1): input to screen p50 6.00 ms, p95 8.00 ms, max 9.00 ms (50 frames); budget 2.00 ms, margin 1.50 ms, 6243 of 3146071 frames in a run missed their refresh (0 of 0 after pause); paused 0 times\n";
+    let stall = "[infyae] Slow turn 20.0 ms: libinput 20.0 ms\n";
     let mut log =
-        String::from("[infynitae-session] 2026-11-28 00:33:26 Starting Infynitae compositor...\n");
+        String::from("[infyae-session] 2026-11-28 00:33:26 Starting Infyae compositor...\n");
     log.push_str(&stall.repeat(24));
     log.push_str(&"2026-11-28 DEBUG some app writes a lot\n".repeat(80_000)); // about 3 MB
     log.push_str(latency);
@@ -638,10 +637,10 @@ fn full_snapshot_on_fixture_tree_orders_problems_first_and_serializes_stable_jso
     std::fs::write(env.state_dir.join("systemd-failed-system.txt"), "").unwrap();
     std::fs::write(env.state_dir.join("systemd-failed-user.txt"), "").unwrap();
 
-    // Updates: 3 Infynitae commits behind -> Watch
+    // Updates: 3 Infyae commits behind -> Watch
     std::fs::write(
         env.state_dir.join("update-status"),
-        format!("system=5\ninfynitae=3\ncheckupdates=present\nchecked_at={now}\n"),
+        format!("system=5\ninfyae=3\ncheckupdates=present\nchecked_at={now}\n"),
     )
     .unwrap();
 
@@ -709,7 +708,7 @@ fn parses_all_log_sources_condensed_newest_first() {
     std::fs::create_dir_all(&crashes).unwrap();
     std::fs::write(
         crashes.join("2026-11-28_08-30-00.log"),
-        "Infynitae crashed (signal ABRT) after 42s\nDate:    2026-11-28T08:30:00Z\nPanic:   assertion failed\n",
+        "Infyae crashed (signal ABRT) after 42s\nDate:    2026-11-28T08:30:00Z\nPanic:   assertion failed\n",
     )
     .unwrap();
     let cr_ev = parse_crash_reports_dir(&crashes, since, now);
@@ -727,7 +726,7 @@ fn parses_all_log_sources_condensed_newest_first() {
             (now - 200) * 1_000_000
         ),
         format!(
-            r#"{{"__REALTIME_TIMESTAMP":"{}","_SYSTEMD_USER_UNIT":"infynitae-disk-guard.service","MESSAGE":"Root drive metadata is nearly full"}}"#,
+            r#"{{"__REALTIME_TIMESTAMP":"{}","_SYSTEMD_USER_UNIT":"infyae-disk-guard.service","MESSAGE":"Root drive metadata is nearly full"}}"#,
             (now - 250) * 1_000_000
         ),
         format!(
@@ -787,12 +786,12 @@ fn parses_all_log_sources_condensed_newest_first() {
     assert_eq!(pac_ev[0].summary, "Upgraded 2 packages (linux, mesa)");
 
     let inst_ev = parse_install_log(
-        "==> 2026-11-28 08:45:00 Updating Infynitae in /home/u/infynitae\n",
+        "==> 2026-11-28 08:45:00 Updating Infyae in /home/u/infyae\n",
         since - 86_400,
         now + 86_400,
     );
     assert_eq!(inst_ev.len(), 1);
-    assert_eq!(inst_ev[0].summary, "Infynitae updated");
+    assert_eq!(inst_ev[0].summary, "Infyae updated");
 
     // Combined ordering is strictly newest first and deduplicated
     let mut all = Vec::new();

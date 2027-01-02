@@ -23,22 +23,22 @@ camera.
 ## Crates
 
 ```
-infynitae (binary) ──► backends ──► infynitae-wayland ──► infynitae-core
+infyae (binary) ──► backends ──► infyae-wayland ──► infyae-core
                         (drm, winit, headless)   │                ▲
-                                                 └── infynitae-ipc ┘
+                                                 └── infyae-ipc ┘
 ```
 
-- **infynitae-core** is the whole spatial and policy model, and nothing else: no Wayland, no I/O,
+- **infyae-core** is the whole spatial and policy model, and nothing else: no Wayland, no I/O,
   no external crate, no `unsafe`. It takes events (physical input, client snapshots, output
   changes, shell commands) and returns `Effect`s (configure this window, enter this surface on
   that output, move the pointer…). Everything it decides is testable without a display.
-- **infynitae-wayland** is the Smithay adapter. It turns client requests into snapshots for Core,
+- **infyae-wayland** is the Smithay adapter. It turns client requests into snapshots for Core,
   applies Core's effects to clients, renders Core's render list, and runs the session loop, the
   lock, screencopy, the clipboard, XWayland supervision and the pointer drawn on the console.
 - **Backends** own a target: real screens and input (DRM/KMS, libinput, libseat), a window inside
   another desktop (winit), or nothing (headless, for the tests). They feed physical events in and
   present frames.
-- **infynitae-ipc** is the shell socket: JSON lines, state snapshots and events out, camera, focus
+- **infyae-ipc** is the shell socket: JSON lines, state snapshots and events out, camera, focus
   and window commands in.
 
 `tools/verify-architecture` enforces these edges and the external crates each may name.
@@ -86,7 +86,7 @@ their exclusive zones.
 
 ## Around it
 
-The session (`infynitae-wayland::session`) owns every process it starts and their children
+The session (`infyae-wayland::session`) owns every process it starts and their children
 (they end with it). The lock (ext-session-lock-v1) replaces every screen with the lock surface
 until the holder unlocks. XWayland runs as a separate client (xwayland-satellite). Everything a
 desktop needs beyond the compositor (wallpaper, portal, polkit, recorder, the scripts) is in
@@ -204,7 +204,7 @@ Each normative formula or coordinate algorithm is defined once here. Refinements
 
 ### F-ROUND-1 — Rounding points
 - **Definition:** R1 unproject OutputLogical → CanvasPos (Q16, ties-even); R2 camera gesture update (Q16 of the f64 gesture sum); R3 placement commit (CanvasPos → integral CanvasPoint, half-even); R4 physical edges (F-LATTICE-1); R5 snapped camera c_eff; R6 host-device deltas: none; R7 view-origin quantisation (F-VIEW-1); R8 popup constraint target: inward rounding (ceiling at the minimum edges, floor at the maximum edges). Forbidden: F1–F7 (B1.4).
-- **Definition:** External quantisations (not Infynitae rounding points): protocol `wl_fixed` (1/256) for client pointer and relative-motion values; `preferred_scale` in 1/120 steps; `wl_output.scale` = ⌈scale⌉.
+- **Definition:** External quantisations (not Infyae rounding points): protocol `wl_fixed` (1/256) for client pointer and relative-motion values; `preferred_scale` in 1/120 steps; `wl_output.scale` = ⌈scale⌉.
 - **Extracted invariant text:** INV-COORD-2 ⟦R7 = view-origin quantisation; R8 = inward rounding of a popup constraint target (ceiling at minimum edges, floor at maximum edges)⟧
 - **Historical sources:** B1.4; C3.2 R7; C12.R1 R8
 

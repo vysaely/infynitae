@@ -3,7 +3,7 @@
 //! built from the accent, light/dark polarity, the corners, the cards' opacity.
 
 use crate::config::Config;
-pub use infynitae_ui::look::Rgba;
+pub use infyae_ui::look::Rgba;
 
 #[derive(Clone, Debug)]
 pub struct Theme {
@@ -137,7 +137,7 @@ impl Theme {
         }
     }
 
-    /// The resolved look as shell lines (`--print-theme`), for everything else Infynitae draws or
+    /// The resolved look as shell lines (`--print-theme`), for everything else Infyae draws or
     /// configures (GTK, mako, fuzzel, the lock screen, the C helpers): one place decides the look.
     /// Colours as #rrggbb, their opacity as two hex digits.
     pub fn shell_lines(&self) -> String {

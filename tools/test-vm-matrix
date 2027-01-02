@@ -6,7 +6,7 @@ set -u
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 RUN="$REPO_DIR/tools/vm-matrix/run"
-TMP=$(mktemp -d "/tmp/infynitae-test-vm-matrix.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-vm-matrix.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail=0

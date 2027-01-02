@@ -51,7 +51,7 @@ pub(crate) fn state_dir_from(
         .map(|h| h.join(".local/state"))
 }
 
-pub use infynitae_settings::config::checkout_dir;
+pub use infyae_settings::config::checkout_dir;
 
 #[cfg(test)]
 mod tests {
@@ -107,21 +107,17 @@ mod tests {
         );
     }
 
-    /// The installer's record, else `~/infynitae`.
+    /// The installer's record, else `~/infyae`.
     #[test]
-    fn the_checkout_is_the_recorded_one_else_home_infynitae() {
+    fn the_checkout_is_the_recorded_one_else_home_infyae() {
         let home = std::env::temp_dir().join(format!("edge-checkout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join(".config/infynitae")).unwrap();
-        assert_eq!(checkout_dir(&home), home.join("infynitae"));
-        std::fs::write(home.join(".config/infynitae/checkout"), "").unwrap();
-        assert_eq!(checkout_dir(&home), home.join("infynitae"));
-        std::fs::write(
-            home.join(".config/infynitae/checkout"),
-            "/src/my infynitae\n",
-        )
-        .unwrap();
-        assert_eq!(checkout_dir(&home), PathBuf::from("/src/my infynitae"));
+        std::fs::create_dir_all(home.join(".config/infyae")).unwrap();
+        assert_eq!(checkout_dir(&home), home.join("infyae"));
+        std::fs::write(home.join(".config/infyae/checkout"), "").unwrap();
+        assert_eq!(checkout_dir(&home), home.join("infyae"));
+        std::fs::write(home.join(".config/infyae/checkout"), "/src/my infyae\n").unwrap();
+        assert_eq!(checkout_dir(&home), PathBuf::from("/src/my infyae"));
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

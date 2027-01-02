@@ -123,7 +123,7 @@ fn arm(prefix: &Path) -> io::Result<Watches> {
         if wd < 0 {
             // gone since plan() looked, or out of watches: the next change arms again
             eprintln!(
-                "infynitae-winapp: cannot watch {}: {}",
+                "infyae-winapp: cannot watch {}: {}",
                 dir.display(),
                 io::Error::last_os_error()
             );

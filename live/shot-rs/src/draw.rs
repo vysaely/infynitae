@@ -150,7 +150,7 @@ fn draw_size_label(
 }
 
 pub fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-    infynitae_ui::draw::round_rect(cr, x, y, w, h, radius);
+    infyae_ui::draw::round_rect(cr, x, y, w, h, radius);
 }
 
 #[cfg(test)]

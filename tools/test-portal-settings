@@ -1,15 +1,15 @@
 #!/bin/sh
 # tools/test-portal-settings: the Settings portal (live/portal/settings.c) tells apps the desktop's
-# dark or light (COLOR_SCHEME) and accent colour (ACCENT). Builds infynitae-portal; checks
+# dark or light (COLOR_SCHEME) and accent colour (ACCENT). Builds infyae-portal; checks
 # what it reads from configs (`--appearance`); then, on a private D-Bus session (dbus-run-session),
 # runs it with a stand-in home and checks ReadAll and Read answer, an unknown key is NotFound, and
 # a config change sends SettingChanged with the new accent. Run from the repository root.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-portal-settings.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-portal-settings.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
-cc -O1 -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+cc -O1 -o "$TMP/portal" "$P/infyae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
     "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
     "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" "$P/ext-image-capture-source-v1-protocol.c" \
     "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
@@ -32,19 +32,19 @@ printf 'BORDER_ACTIVE="#ff0000"\n' > "$TMP/e"
 check "BORDER_ACTIVE, converted at update, is not read" "$(look "$TMP/e")" "color-scheme 1|accent-color 0.478 0.635 0.969|contrast 0|"
 check "no config: the defaults" "$(look "$TMP/none")" "color-scheme 1|accent-color 0.478 0.635 0.969|contrast 0|"
 
-# When reading the user's own config, LOOK_ACCENT in ~/.cache/infynitae/look overrides ACCENT="auto" / built schemes
-mkdir -p "$TMP/lookhome/.config/infynitae" "$TMP/lookhome/.cache/infynitae"
-printf 'ACCENT="auto"\nTHEME_SCHEME="tonal"\n' > "$TMP/lookhome/.config/infynitae/config"
-printf 'LOOK_CARD="#f5f5f5"\nLOOK_ACCENT="#00ff00"\n' > "$TMP/lookhome/.cache/infynitae/look"
-got_look=$(HOME="$TMP/lookhome" XDG_CACHE_HOME="$TMP/lookhome/.cache" "$TMP/portal" --appearance "$TMP/lookhome/.config/infynitae/config" | tr '\n' '|')
+# When reading the user's own config, LOOK_ACCENT in ~/.cache/infyae/look overrides ACCENT="auto" / built schemes
+mkdir -p "$TMP/lookhome/.config/infyae" "$TMP/lookhome/.cache/infyae"
+printf 'ACCENT="auto"\nTHEME_SCHEME="tonal"\n' > "$TMP/lookhome/.config/infyae/config"
+printf 'LOOK_CARD="#f5f5f5"\nLOOK_ACCENT="#00ff00"\n' > "$TMP/lookhome/.cache/infyae/look"
+got_look=$(HOME="$TMP/lookhome" XDG_CACHE_HOME="$TMP/lookhome/.cache" "$TMP/portal" --appearance "$TMP/lookhome/.config/infyae/config" | tr '\n' '|')
 check "user config reads LOOK_ACCENT and light scheme from look cache" "$got_look" "color-scheme 2|accent-color 0.000 1.000 0.000|contrast 0|"
 
 if command -v dbus-run-session >/dev/null 2>&1 && command -v gdbus >/dev/null 2>&1; then
-    mkdir -p "$TMP/home/.config/infynitae"
-    printf 'COLOR_SCHEME="prefer-dark"\nACCENT="#ff0000"\n' > "$TMP/home/.config/infynitae/config"
+    mkdir -p "$TMP/home/.config/infyae"
+    printf 'COLOR_SCHEME="prefer-dark"\nACCENT="#ff0000"\n' > "$TMP/home/.config/infyae/config"
     cat > "$TMP/bus.sh" <<'BUS'
 set -u
-D=org.freedesktop.impl.portal.desktop.infynitae O=/org/freedesktop/portal/desktop I=org.freedesktop.impl.portal.Settings
+D=org.freedesktop.impl.portal.desktop.infyae O=/org/freedesktop/portal/desktop I=org.freedesktop.impl.portal.Settings
 HOME="$1" XDG_RUNTIME_DIR="$1" "$2" > "$1/portal.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do gdbus introspect --session --dest $D --object-path $O 2>/dev/null | grep -q "$I" && break; sleep 0.1; done
@@ -54,8 +54,8 @@ echo "unknown=$(gdbus call --session --dest $D --object-path $O --method $I.Read
 gdbus monitor --session --dest $D > "$1/monitor.log" 2>&1 &
 mon=$!
 sleep 0.5
-printf 'COLOR_SCHEME="prefer-dark"\nACCENT="#0000ff"\n' > "$1/.config/infynitae/config.new"
-mv "$1/.config/infynitae/config.new" "$1/.config/infynitae/config"
+printf 'COLOR_SCHEME="prefer-dark"\nACCENT="#0000ff"\n' > "$1/.config/infyae/config.new"
+mv "$1/.config/infyae/config.new" "$1/.config/infyae/config"
 for _ in $(seq 30); do grep -q SettingChanged "$1/monitor.log" && break; sleep 0.1; done
 sleep 0.2
 echo "changed=$(grep SettingChanged "$1/monitor.log" | tr -d '\n')"

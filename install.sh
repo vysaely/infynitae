@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Infynitae installer for Arch Linux. In a terminal with no options it asks, in menus, what to
+# Infyae installer for Arch Linux. In a terminal with no options it asks, in menus, what to
 # install; with options, or through curl, it runs by itself. Your password once.
-#   git clone https://github.com/vysaely/infynitae.git ~/infynitae && ~/infynitae/install.sh
-#   curl -fsSL https://raw.githubusercontent.com/vysaely/infynitae/main/install.sh | bash
+#   git clone https://github.com/vysaely/infyae.git ~/infyae && ~/infyae/install.sh
+#   curl -fsSL https://raw.githubusercontent.com/vysaely/infyae/main/install.sh | bash
 # Options (through curl: ... | bash -s -- --minimal): ./install.sh --help
 
 # One block, closed on the last line: through curl, bash reads all of it before running any of it,
@@ -10,16 +10,16 @@
 {
 set -eE
 # files it creates are readable by everyone, like any installed file: the session's private
-# umask (077) would make /etc/pam.d/infynitae unreadable to the lock screen, and the session
+# umask (077) would make /etc/pam.d/infyae unreadable to the lock screen, and the session
 # entry unreadable to a display manager
 umask 022
 
-REPO_URL="https://github.com/vysaely/infynitae.git"
-# the checkout Infynitae runs from: this one when the installer is run from a checkout (from any
-# folder: path/to/install.sh), else, through curl, a new clone in ~/infynitae
-INSTALL_DIR="$HOME/infynitae"
+REPO_URL="https://github.com/vysaely/infyae.git"
+# the checkout Infyae runs from: this one when the installer is run from a checkout (from any
+# folder: path/to/install.sh), else, through curl, a new clone in ~/infyae
+INSTALL_DIR="$HOME/infyae"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd -P)"
-if [ -f "$HERE/Cargo.toml" ] && [ -d "$HERE/crates/infynitae" ]; then
+if [ -f "$HERE/Cargo.toml" ] && [ -d "$HERE/crates/infyae" ]; then
     INSTALL_DIR="$HERE"
 fi
 
@@ -27,19 +27,19 @@ usage() {
     cat <<'USAGE'
 Usage: install.sh [options]
 
-Installs Infynitae on Arch Linux. In a terminal with no options, menus ask what to install;
+Installs Infyae on Arch Linux. In a terminal with no options, menus ask what to install;
 with any option it runs by itself. Asks for your password once; reboot when it is done.
 The system is installed; the extras below only when chosen (docs/DEFAULT_BUILD.md).
 
-  --defaults           no menus: minimal core + Infynitae native stack (default)
+  --defaults           no menus: minimal core + Infyae native stack (default)
   --full-system        also include optional hardware/system parts (automount, Noto fonts,
                        Bluetooth, laptop power modes, autorotate, OSK, realtime, thermald)
   --timezone=AREA/CITY the time zone, e.g. --timezone=Europe/Kyiv (the menus ask while the
-                       system is on UTC; later: infynitae-settings timezone)
+                       system is on UTC; later: infyae-settings timezone)
 
 Leave out a part:
   --no-notifications   notifications helper (libnotify; Edge serves notifications natively)
-  --no-keyring         password store for apps (infynitae-keyring + libsecret)
+  --no-keyring         password store for apps (infyae-keyring + libsecret)
   --no-automount       USB drives mounted when plugged in (udisks2)
   --no-clipboard       clipboard history, Super+V (built into the compositor)
   --no-fonts           fonts for other languages and emoji (Noto)
@@ -50,7 +50,7 @@ Leave out a part:
   --no-osk             an on-screen keyboard on convertibles and touchscreens (squeekboard)
   --no-realtime        real-time audio and desktop priority (rtkit, realtime-privileges)
   --no-thermal         Intel's thermal manager on Intel laptops (thermald)
-  --no-gtk-portal      GTK3 fallback portal (gtk3, xdg-desktop-portal-gtk; Infynitae has its own portal/picker)
+  --no-gtk-portal      GTK3 fallback portal (gtk3, xdg-desktop-portal-gtk; Infyae has its own portal/picker)
   --no-fuzzel          fuzzel fallback dmenu/launcher (Edge serves launcher and prompts natively)
   --no-disk-guard      btrfs cleanup/reserve and alerts when systemd-oomd closes an app
   --minimal            strip even notifications, keyring, clipboard, and terminal
@@ -67,7 +67,7 @@ Add an optional system part (off by default in the minimal default install):
   --with-gtk-portal    GTK3 fallback portal (gtk3, xdg-desktop-portal-gtk)
   --with-fuzzel        fuzzel fallback dmenu/launcher
 
-Add an extra (later too: infynitae-update --with-<extra>):
+Add an extra (later too: infyae-update --with-<extra>):
   --with-recorder      screen recording and replay clips (ffmpeg, gpu-screen-recorder)
   --with-files         a file manager (thunar) with previews, archives and phones, unless one
                        is in use
@@ -81,7 +81,7 @@ Add an extra (later too: infynitae-update --with-<extra>):
                        `sudo waydroid init` once afterwards: it downloads Android (~1 GB)
   --with-all           every extra above
   --gaming             32-bit graphics drivers for Steam, Wine and 32-bit games (~400 MB), with
-                       the gamemode extra; later: infynitae-drivers --gaming.
+                       the gamemode extra; later: infyae-drivers --gaming.
                        The drivers are automatic when Steam or Wine is installed
 
 Turn on:
@@ -110,7 +110,7 @@ BLUETOOTH=false
 POWER_PROFILES=false
 DISK_GUARD=true
 SNAP_PAC=false
-# Minimal by default: core Arch + Infynitae native stack (Edge notifications, infynitae-keyring,
+# Minimal by default: core Arch + Infyae native stack (Edge notifications, infyae-keyring,
 # compositor clipboard, foot). Optional third-party/hardware packages are opt-in or --full-system.
 SKIP="automount fonts autorotate osk realtime thermal gtk-portal fuzzel"
 # the extras chosen (live/packages-extra.txt); "all" is read once the source is here
@@ -165,7 +165,7 @@ SKIP="$(echo $SKIP)"
 fail() { echo "==> $*" >&2; exit 1; }
 [ "$(id -u)" -ne 0 ] || fail "Run the installer as your own user, not root: it asks for your password itself."
 command -v pacman >/dev/null 2>&1 || fail "This installer is for Arch Linux (pacman was not found)."
-[ -d /run/systemd/system ] || fail "Infynitae needs systemd (logind runs the seat)."
+[ -d /run/systemd/system ] || fail "Infyae needs systemd (logind runs the seat)."
 getent ahosts archlinux.org >/dev/null 2>&1 || getent ahosts github.com >/dev/null 2>&1 \
     || fail "No internet connection (archlinux.org and github.com cannot be resolved)."
 # the build needs ~3 GB (the compiler and the build), packages up to ~2 GB more
@@ -180,7 +180,7 @@ free_gb() {
 # (a clone, the compiler, the build) fails the build with "Permission denied (os error 13)"
 not_mine=""
 for p in "$HOME/.rustup" "$HOME/.cargo" "$INSTALL_DIR" "$INSTALL_DIR/target" "$HOME/.local/bin" \
-    "$HOME/.local/state/infynitae" "$HOME/.config/infynitae"; do
+    "$HOME/.local/state/infyae" "$HOME/.config/infyae"; do
     [ -e "$p" ] || continue
     if [ -n "$(find -H "$p" -maxdepth 3 ! -user "$(id -u)" -print -quit 2>/dev/null)" ] || [ ! -w "$p" ]; then
         not_mine="$not_mine $p"
@@ -193,6 +193,7 @@ done
 echo "==> Your password, once (packages, drivers, login setup)"
 if [ -f "$INSTALL_DIR/live/install-lib.sh" ]; then
     . "$INSTALL_DIR/live/install-lib.sh"
+migrate_from_infynitae "$HOME/.local/bin"
     sudo_once
 else
     # through curl, before the clone: the clone brings the shared library
@@ -219,18 +220,19 @@ update_system() {
 
 # ---- 2. the source --------------------------------------------------------------------------------
 if [ ! -f "$INSTALL_DIR/Cargo.toml" ]; then
-    [ -e "$INSTALL_DIR" ] && fail "$INSTALL_DIR exists but is not Infynitae: move it away, then run this again."
+    [ -e "$INSTALL_DIR" ] && fail "$INSTALL_DIR exists but is not Infyae: move it away, then run this again."
     if ! command -v git >/dev/null 2>&1; then
         update_system
         sudo pacman -S --needed --noconfirm git
     fi
-    echo "==> Downloading Infynitae..."
+    echo "==> Downloading Infyae..."
     git clone -q "$REPO_URL" "$INSTALL_DIR"
 elif [ -d "$INSTALL_DIR/.git" ] && git -C "$INSTALL_DIR" diff --quiet 2>/dev/null; then
     git -C "$INSTALL_DIR" pull -q --ff-only 2>/dev/null || echo "==> Could not get the latest source (offline or local commits): installing it as it is"
 fi
 cd "$INSTALL_DIR"
 . "$INSTALL_DIR/live/install-lib.sh"
+migrate_from_infynitae "$HOME/.local/bin"
 [ -n "${SUDO_KEEPER:-}" ] || sudo_once
 expand_extras || exit 2
 
@@ -250,7 +252,7 @@ fi
 mkdir -p "$INFY_STATE"
 LOG="$INFY_STATE/install.log"
 exec > >(tee -a "$LOG") 2>&1
-echo "==> $(date '+%F %T') Infynitae install${SKIP:+, leaving out: $SKIP}${WITH:+, with: $WITH}$([ "$GAMING" = true ] && echo ', gaming')$([ "$FOREIGN_APPS" = true ] && echo ', Windows, Android and Flatpak apps')"
+echo "==> $(date '+%F %T') Infyae install${SKIP:+, leaving out: $SKIP}${WITH:+, with: $WITH}$([ "$GAMING" = true ] && echo ', gaming')$([ "$FOREIGN_APPS" = true ] && echo ', Windows, Android and Flatpak apps')"
 trap 'echo "==> The install stopped (install.sh line $LINENO). Log: $LOG" >&2' ERR
 
 [ "${SYSTEM_UPDATED:-false}" = true ] || update_system
@@ -289,13 +291,14 @@ if [ -L target ] && [ ! -d target/ ]; then
     echo "==> The build folder's drive is not mounted ($(readlink target)): building in ./target"
     rm target && mkdir target
 fi
-echo "==> Building Infynitae ($JOBS jobs, a few minutes)..."
-cargo build --release -p infynitae -j "$JOBS"
+echo "==> Building Infyae ($JOBS jobs, a few minutes)..."
+cargo build --release -p infyae -j "$JOBS"
 
 # ---- 7. install -------------------------------------------------------------------------------------
 echo "==> Installing..."
 record_checkout "$INSTALL_DIR"
 install_programs "$INSTALL_DIR"
+migrate_from_infynitae "$HOME/.local/bin"
 install_system_files "$INSTALL_DIR"
 install_config "$INSTALL_DIR"
 install_default_apps
@@ -308,34 +311,34 @@ fi
 if [ -n "$TIMEZONE" ]; then
     set_timezone "$TIMEZONE" || true
 elif timezone_unset; then
-    echo "==> The time zone is still UTC: infynitae-settings timezone Europe/Kyiv (your city) sets it"
+    echo "==> The time zone is still UTC: infyae-settings timezone Europe/Kyiv (your city) sets it"
 fi
-# terminals started outside Infynitae find its commands too
+# terminals started outside Infyae find its commands too
 for prof in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.zprofile"; do
     if [ -f "$prof" ] && ! grep -q '\.local/bin' "$prof"; then
         echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$prof"
     fi
 done
 
-# ---- 8. how Infynitae starts after a reboot: a display manager's session list; else tty1 logs in
-#         by itself to the Infynitae lock screen (or, with --no-autologin or no lock screen,
-#         logging in on tty1 starts Infynitae) --------------------------------------------------
+# ---- 8. how Infyae starts after a reboot: a display manager's session list; else tty1 logs in
+#         by itself to the Infyae lock screen (or, with --no-autologin or no lock screen,
+#         logging in on tty1 starts Infyae) --------------------------------------------------
 AUTOLOGIN_ON=false
 if systemctl is-enabled --quiet display-manager.service 2>/dev/null; then
-    START_HOW="pick Infynitae at your display manager's login"
+    START_HOW="pick Infyae at your display manager's login"
 elif [ "$AUTOLOGIN" = true ] && sudo sh live/setup-autologin.sh; then
-    START_HOW="it starts at the Infynitae lock screen"
+    START_HOW="it starts at the Infyae lock screen"
     AUTOLOGIN_ON=true
 else
     sh live/setup-autologin.sh --autostart
-    START_HOW="log in on tty1 to start Infynitae"
+    START_HOW="log in on tty1 to start Infyae"
 fi
 
 echo ""
-echo "==> Infynitae is installed. Reboot, then $START_HOW."
+echo "==> Infyae is installed. Reboot, then $START_HOW."
 echo "    Runs from:   $INSTALL_DIR"
-echo "    Update:      infynitae-update"
-echo "    Config:      ~/.config/infynitae/config"
+echo "    Update:      infyae-update"
+echo "    Config:      ~/.config/infyae/config"
 echo "    Install log: $LOG"
 if [ "$FOREIGN_APPS" = true ] && ! waydroid_ready; then
     echo "    Android apps: once, sudo waydroid init (downloads Android, ~1 GB),"

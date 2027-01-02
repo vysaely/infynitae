@@ -5,7 +5,7 @@
 //! by the negative probes. The rules then run on the syntax tree, not on text, so formatting,
 //! comments or line breaks cannot hide a violation.
 //!
-//! Usage: `infynitae-source-rules [--root <workspace root>]`. Exit status 0 when every rule holds.
+//! Usage: `infyae-source-rules [--root <workspace root>]`. Exit status 0 when every rule holds.
 
 #![deny(unsafe_code)]
 
@@ -55,11 +55,11 @@ const ALLOCATING_WRAPPERS: [&str; 4] = [
 ];
 /// Product crates outside Core that call Core (the adapter, the backends, the binary).
 const CORE_CALLERS: [&str; 5] = [
-    "infynitae-wayland",
-    "infynitae-backend-headless",
-    "infynitae-backend-winit",
-    "infynitae-backend-drm",
-    "infynitae",
+    "infyae-wayland",
+    "infyae-backend-headless",
+    "infyae-backend-winit",
+    "infyae-backend-drm",
+    "infyae",
 ];
 /// Identifiers that would give `output_reconfigured` camera authority (E1R, verify.sh step 2h).
 const RECONFIGURE_FORBIDDEN: [&str; 4] = ["mint", "Authorized", "navigation", "set_center"];
@@ -73,47 +73,43 @@ enum UnsafeLevel {
 /// Every workspace crate, its root file and its required `unsafe_code` level (C9, INV-ARCH-2).
 const CRATES: [(&str, &str, UnsafeLevel); 9] = [
     (
-        "infynitae-core",
-        "crates/infynitae-core/src/lib.rs",
+        "infyae-core",
+        "crates/infyae-core/src/lib.rs",
         UnsafeLevel::Forbid,
     ),
     (
-        "infynitae-ipc",
-        "crates/infynitae-ipc/src/lib.rs",
+        "infyae-ipc",
+        "crates/infyae-ipc/src/lib.rs",
         UnsafeLevel::Forbid,
     ),
     (
-        "infynitae-wayland",
-        "crates/infynitae-wayland/src/lib.rs",
+        "infyae-wayland",
+        "crates/infyae-wayland/src/lib.rs",
         UnsafeLevel::Deny,
     ),
     (
-        "infynitae-backend-headless",
-        "crates/infynitae-backend-headless/src/lib.rs",
+        "infyae-backend-headless",
+        "crates/infyae-backend-headless/src/lib.rs",
         UnsafeLevel::Deny,
     ),
     (
-        "infynitae-backend-winit",
-        "crates/infynitae-backend-winit/src/lib.rs",
+        "infyae-backend-winit",
+        "crates/infyae-backend-winit/src/lib.rs",
         UnsafeLevel::Deny,
     ),
     (
-        "infynitae-backend-drm",
-        "crates/infynitae-backend-drm/src/lib.rs",
+        "infyae-backend-drm",
+        "crates/infyae-backend-drm/src/lib.rs",
         UnsafeLevel::Deny,
     ),
+    ("infyae", "crates/infyae/src/main.rs", UnsafeLevel::Deny),
     (
-        "infynitae",
-        "crates/infynitae/src/main.rs",
-        UnsafeLevel::Deny,
-    ),
-    (
-        "infynitae-architecture-probes",
+        "infyae-architecture-probes",
         "enforcement/probes/src/lib.rs",
         UnsafeLevel::Deny,
     ),
     (
-        "infynitae-source-rules",
+        "infyae-source-rules",
         "enforcement/source-rules/src/main.rs",
         UnsafeLevel::Deny,
     ),
@@ -157,7 +153,7 @@ const POINTER_DELIVERY: [&str; 8] = [
     "unset_grab",
     "get_pointer",
 ];
-/// Smithay keyboard delivery and acquisition: callable only within `infynitae-wayland`.
+/// Smithay keyboard delivery and acquisition: callable only within `infyae-wayland`.
 const KEYBOARD_DELIVERY: [&str; 3] = ["input_forward", "input_intercept", "get_keyboard"];
 
 const UNSAFE_INVENTORY: &str = "docs/foundation/UNSAFE_INVENTORY.md";
@@ -189,7 +185,7 @@ fn main() -> ExitCode {
         match (a.as_str(), args.next()) {
             ("--root", Some(r)) => root = PathBuf::from(r),
             _ => {
-                eprintln!("usage: infynitae-source-rules [--root <workspace root>]");
+                eprintln!("usage: infyae-source-rules [--root <workspace root>]");
                 return ExitCode::from(2);
             }
         }
@@ -205,11 +201,11 @@ fn main() -> ExitCode {
         }
     }
     report.rule("load");
-    if let Some(core) = crates.get("infynitae-core") {
+    if let Some(core) = crates.get("infyae-core") {
         check_core(core, &mut report);
         check_stage_writers(core, &mut report);
     }
-    if let Some(wayland) = crates.get("infynitae-wayland") {
+    if let Some(wayland) = crates.get("infyae-wayland") {
         check_wayland(wayland, &mut report);
         check_wayland_geometry(wayland, &mut report);
     }
@@ -242,10 +238,10 @@ fn main() -> ExitCode {
 // ---------------------------------------------------------------- loading
 
 const PROBE_CRATES: [&str; 4] = [
-    "infynitae-core",
-    "infynitae-wayland",
-    "infynitae-backend-headless",
-    "infynitae-ipc",
+    "infyae-core",
+    "infyae-wayland",
+    "infyae-backend-headless",
+    "infyae-ipc",
 ];
 
 fn parse(path: &Path, crate_name: &str) -> Result<syn::File, String> {
@@ -388,13 +384,13 @@ fn retain<T, P: Default>(p: &mut Punctuated<T, P>, keep: impl Fn(&T) -> bool) {
 
 fn is_authorized_probe_unsafe(path: &Path, item: &syn::Item) -> bool {
     let path_str = path.to_string_lossy().replace('\\', "/");
-    if path_str.ends_with("crates/infynitae-core/src/probes.rs") {
+    if path_str.ends_with("crates/infyae-core/src/probes.rs") {
         return true;
     }
     if let syn::Item::Fn(f) = item
         && f.sig.ident == "probe_unsafe_block"
-        && (path_str.ends_with("crates/infynitae-ipc/src/lib.rs")
-            || path_str.ends_with("crates/infynitae-wayland/src/lib.rs"))
+        && (path_str.ends_with("crates/infyae-ipc/src/lib.rs")
+            || path_str.ends_with("crates/infyae-wayland/src/lib.rs"))
     {
         return true;
     }
@@ -1099,7 +1095,7 @@ fn check_effects_only_from_core(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mu
     }
     for (name, _, _) in CRATES[..PRODUCT_CRATES]
         .iter()
-        .filter(|(n, _, _)| *n != "infynitae-core")
+        .filter(|(n, _, _)| *n != "infyae-core")
     {
         let Some(files) = crates.get(name) else {
             continue;
@@ -1121,7 +1117,7 @@ fn check_effects_only_from_core(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mu
     }
 }
 
-/// Smithay pointer delivery only in `infynitae-wayland`'s `pointer` module. Method calls,
+/// Smithay pointer delivery only in `infyae-wayland`'s `pointer` module. Method calls,
 /// qualified calls and macro tokens are all checked.
 fn check_pointer_delivery(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Report) {
     const R: &str = "smithay-pointer-only-in-adapter-pointer";
@@ -1162,13 +1158,13 @@ fn check_pointer_delivery(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Repo
     }
     for (name, _, _) in CRATES[..PRODUCT_CRATES]
         .iter()
-        .filter(|(n, _, _)| *n != "infynitae-core")
+        .filter(|(n, _, _)| *n != "infyae-core")
     {
         let Some(files) = crates.get(name) else {
             continue;
         };
         for f in files {
-            if *name == "infynitae-wayland" && f.module == ["pointer"] {
+            if *name == "infyae-wayland" && f.module == ["pointer"] {
                 continue;
             }
             let mut v = V {
@@ -1179,14 +1175,14 @@ fn check_pointer_delivery(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Repo
             for (n, loc) in v.found {
                 r.fail(
                     R,
-                    format!("{loc}: calls `{n}` outside infynitae-wayland::pointer (C4.2)"),
+                    format!("{loc}: calls `{n}` outside infyae-wayland::pointer (C4.2)"),
                 );
             }
         }
     }
 }
 
-/// The device ceiling reaches Core only from `infynitae-wayland`'s `limits` module, which takes
+/// The device ceiling reaches Core only from `infyae-wayland`'s `limits` module, which takes
 /// it from a renderer's `RendererLimits` (OB-13): no backend hands Core a number of its own.
 /// Method calls, qualified calls and macro tokens are all checked.
 fn check_device_limit(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Report) {
@@ -1223,13 +1219,13 @@ fn check_device_limit(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Report) 
     }
     for (name, _, _) in CRATES[..PRODUCT_CRATES]
         .iter()
-        .filter(|(n, _, _)| *n != "infynitae-core")
+        .filter(|(n, _, _)| *n != "infyae-core")
     {
         let Some(files) = crates.get(name) else {
             continue;
         };
         for f in files {
-            if *name == "infynitae-wayland" && f.module == ["limits"] {
+            if *name == "infyae-wayland" && f.module == ["limits"] {
                 continue;
             }
             let mut v = V {
@@ -1241,7 +1237,7 @@ fn check_device_limit(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Report) 
                 r.fail(
                     R,
                     format!(
-                        "{loc}: calls `{SETTER}` outside infynitae-wayland::limits (OB-13: the \
+                        "{loc}: calls `{SETTER}` outside infyae-wayland::limits (OB-13: the \
                          device limit comes from a renderer's RendererLimits)"
                     ),
                 );
@@ -1250,7 +1246,7 @@ fn check_device_limit(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Report) 
     }
 }
 
-/// Smithay keyboard input only in `infynitae-wayland`. Method calls, qualified calls and
+/// Smithay keyboard input only in `infyae-wayland`. Method calls, qualified calls and
 /// macro tokens are checked across all other product crates.
 fn check_keyboard_delivery(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Report) {
     const R: &str = "smithay-keyboard-only-in-adapter";
@@ -1291,7 +1287,7 @@ fn check_keyboard_delivery(crates: &BTreeMap<&str, Vec<SourceFile>>, r: &mut Rep
     }
     for (name, _, _) in CRATES[..PRODUCT_CRATES]
         .iter()
-        .filter(|(n, _, _)| *n != "infynitae-wayland" && *n != "infynitae-core")
+        .filter(|(n, _, _)| *n != "infyae-wayland" && *n != "infyae-core")
     {
         let Some(files) = crates.get(name) else {
             continue;

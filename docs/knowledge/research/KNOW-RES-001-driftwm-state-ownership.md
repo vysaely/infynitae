@@ -19,16 +19,16 @@
 ## Verified Facts
 1. Upstream DriftWM bypasses Smithay's built-in `Space` element management for window layout and z-order. It introduces its own `Stage<W>` struct (`src/stage/mod.rs`), enforcing via Clippy lints that `Space` must never mutate window positions.
 2. However, DriftWM still relies on Smithay's `Window` struct to store toplevel state, popup maps, and subsurfaces, resulting in dual state ownership between `Stage` and Smithay `Window`.
-3. Infynitae Native achieves a far more rigorous separation: `infynitae-core` owns all authoritative layout, z-order, element lifecycle, and surface tree snapshots with zero dependencies on Smithay or Wayland server types.
+3. Infyae Native achieves a far more rigorous separation: `infyae-core` owns all authoritative layout, z-order, element lifecycle, and surface tree snapshots with zero dependencies on Smithay or Wayland server types.
 
 ## Unverified Hypotheses
 - Hypothesized that DriftWM's `Stage` could be simplified to pure integer coordinates without breaking snap reflow; not verified in DriftWM.
 
 ## Performance & Correctness Implications
-- Infynitae's clean Core-Adapter boundary guarantees that Core state can be formally verified via mathematical proofs and state-machine tests without running an event loop or mocking Wayland displays.
+- Infyae's clean Core-Adapter boundary guarantees that Core state can be formally verified via mathematical proofs and state-machine tests without running an event loop or mocking Wayland displays.
 
 ## Limitations & Counterexamples
-- DriftWM is licensed under **GPL-3.0-or-later**. Zero lines of code or algorithm implementations may be copied into Infynitae Native.
+- DriftWM is licensed under **GPL-3.0-or-later**. Zero lines of code or algorithm implementations may be copied into Infyae Native.
 
 ## Reproduction Instructions
 Inspect DriftWM's `Stage` implementation:
@@ -38,5 +38,5 @@ view_file /home/<user>/.gemini/antigravity/scratch/driftwm/src/stage/mod.rs
 
 ## Links & Citations
 - Upstream Repository: `https://github.com/malbiruk/driftwm`
-- Independent Review: `INDEPENDENT_REVIEW.md` (archived in `~/Infynitae-KNOWLEDGE-SOURCES-2026-10-14/agy-scratch/`); benchmark reproduction: [KNOW-EXP-001](../experiments/KNOW-EXP-001-pull-cost-bench-reproduction.md)
+- Independent Review: `INDEPENDENT_REVIEW.md` (archived in `~/Infyae-KNOWLEDGE-SOURCES-2026-10-14/agy-scratch/`); benchmark reproduction: [KNOW-EXP-001](../experiments/KNOW-EXP-001-pull-cost-bench-reproduction.md)
 - Camera, viewport and hit-testing: [KNOW-RES-009](KNOW-RES-009-driftwm-camera-viewport-and-hit-testing.md)

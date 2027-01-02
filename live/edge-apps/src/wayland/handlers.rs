@@ -339,15 +339,13 @@ pub(super) fn key_of(event: &KeyEvent, m: &Modifiers) -> Option<crate::shell::Ke
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::BackSpace if m.ctrl => Key::BackspaceWord,
         Keysym::BackSpace => Key::Backspace,
-        k if m.ctrl => match k.key_char().and_then(infynitae_ui::search::shortcut_latin) {
+        k if m.ctrl => match k.key_char().and_then(infyae_ui::search::shortcut_latin) {
             Some('u') => Key::ClearInput,
             Some('v') => Key::Paste,
             _ => return None,
         },
         k if m.logo => {
-            let c = k
-                .key_char()
-                .and_then(infynitae_ui::search::shortcut_latin)?;
+            let c = k.key_char().and_then(infyae_ui::search::shortcut_latin)?;
             if !c.is_ascii_alphabetic() {
                 return None;
             }
@@ -1157,7 +1155,7 @@ mod tests {
         app.sync_all();
         eq.roundtrip(&mut app).unwrap();
         assert!(app.widget_layer.is_none());
-        assert_eq!(layers(&mock), vec![(2, "infynitae-edge".to_string())]);
+        assert_eq!(layers(&mock), vec![(2, "infyae-edge".to_string())]);
         drop(app);
         drop(mock);
 
@@ -1183,8 +1181,8 @@ mod tests {
         assert_eq!(
             layers(&mock),
             vec![
-                (1, "infynitae-widgets".to_string()),
-                (2, "infynitae-edge".to_string())
+                (1, "infyae-widgets".to_string()),
+                (2, "infyae-edge".to_string())
             ]
         );
         let sid = {

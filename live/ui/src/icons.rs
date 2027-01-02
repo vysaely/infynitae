@@ -1,7 +1,7 @@
-//! Shared XDG icon-theme resolver and Cairo SVG/PNG renderer/cache for Infynitae UI apps
+//! Shared XDG icon-theme resolver and Cairo SVG/PNG renderer/cache for Infyae UI apps
 //! (`files`, `tasks`, `edge-apps`, `shot-rs`).
 //!
-//! Resolves icons from the user's active GTK icon theme (e.g. `Infynitae-Papirus-Dark` ->
+//! Resolves icons from the user's active GTK icon theme (e.g. `Infyae-Papirus-Dark` ->
 //! `Papirus-Dark` -> `Papirus` -> `hicolor` -> common themes), including `places`, `mimetypes`,
 //! `apps`, `devices`, `status`, `categories`, and `actions`. Loads `librsvg-2.so.2` lazily via
 //! `dlopen` so binaries still start cleanly if librsvg is absent.
@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use std::time::{Instant, SystemTime};
 
 const ICON_SUBDIRS: &[&str] = &[
-    // Places (sized first so Infynitae-Papirus-Dark recoloured folders win over scalable/Papirus)
+    // Places (sized first so Infyae-Papirus-Dark recoloured folders win over scalable/Papirus)
     "48x48/places",
     "64x64/places",
     "32x32/places",
@@ -450,7 +450,7 @@ fn load_svg_surface(path: &Path, px: i32) -> Option<ImageSurface> {
 struct ThemeStamp {
     gtk3: Option<SystemTime>,
     gtk4: Option<SystemTime>,
-    infynitae_places: Option<SystemTime>,
+    infyae_places: Option<SystemTime>,
 }
 
 impl ThemeStamp {
@@ -464,10 +464,10 @@ impl ThemeStamp {
             .as_ref()
             .and_then(|c| std::fs::metadata(c.join("gtk-4.0/settings.ini")).ok())
             .and_then(|m| m.modified().ok());
-        let infynitae_places = home_dir()
+        let infyae_places = home_dir()
             .and_then(|h| {
                 std::fs::metadata(
-                    h.join(".local/share/icons/Infynitae-Papirus-Dark/48x48/places/folder.svg"),
+                    h.join(".local/share/icons/Infyae-Papirus-Dark/48x48/places/folder.svg"),
                 )
                 .ok()
             })
@@ -475,14 +475,14 @@ impl ThemeStamp {
         Self {
             gtk3,
             gtk4,
-            infynitae_places,
+            infyae_places,
         }
     }
 
     fn same(&self, other: &Self) -> bool {
         self.gtk3 == other.gtk3
             && self.gtk4 == other.gtk4
-            && self.infynitae_places == other.infynitae_places
+            && self.infyae_places == other.infyae_places
     }
 }
 
@@ -727,17 +727,16 @@ mod tests {
 
     #[test]
     fn resolves_places_and_mimetypes_in_theme_order() {
-        let tmp =
-            std::env::temp_dir().join(format!("infynitae-ui-icons-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("infyae-ui-icons-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let child = tmp.join("Infynitae-Test");
+        let child = tmp.join("Infyae-Test");
         let parent = tmp.join("Parent-Test");
         std::fs::create_dir_all(child.join("48x48/places")).unwrap();
         std::fs::create_dir_all(parent.join("48x48/places")).unwrap();
         std::fs::create_dir_all(parent.join("48x48/mimetypes")).unwrap();
         std::fs::write(
             child.join("index.theme"),
-            "[Icon Theme]\nName=Infynitae-Test\nInherits=Parent-Test\n",
+            "[Icon Theme]\nName=Infyae-Test\nInherits=Parent-Test\n",
         )
         .unwrap();
         let child_folder = child.join("48x48/places/folder.svg");
@@ -747,7 +746,7 @@ mod tests {
         std::fs::write(&parent_folder, "<svg/>").unwrap();
         std::fs::write(&parent_pdf, "<svg/>").unwrap();
 
-        let search = IconSearch::with_dirs(vec![tmp.clone()], Some("Infynitae-Test"));
+        let search = IconSearch::with_dirs(vec![tmp.clone()], Some("Infyae-Test"));
         assert_eq!(search.resolve("folder"), Some(child_folder));
         assert_eq!(
             search.resolve_first(&["missing-icon", "application-pdf"]),

@@ -1,4 +1,4 @@
-//! Stable data model and formatting helpers for `infynitae-health` (documented in `docs/HEALTH.md`).
+//! Stable data model and formatting helpers for `infyae-health` (documented in `docs/HEALTH.md`).
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -269,7 +269,7 @@ pub struct CompositorInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatesInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub infynitae_behind: Option<u32>,
+    pub infyae_behind: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pacman_updates: Option<u32>,
     pub checkupdates_present: bool,
@@ -328,7 +328,7 @@ pub struct HistoryDisk {
     pub btrfs_state: Option<State>,
 }
 
-/// Compact 60 s JSONL history line written to `~/.local/state/infynitae/health/YYYY-MM-DD.jsonl`.
+/// Compact 60 s JSONL history line written to `~/.local/state/infyae/health/YYYY-MM-DD.jsonl`.
 /// Keeps every numeric metric, non-ok alert, and compositor counter while dropping per-item
 /// boilerplate prose so 7 days of 60 s samples stay small on disk.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -376,7 +376,7 @@ pub struct HistorySample {
     pub gpu_resets_1h: u64,
     pub compositor_counters: CompositorCounters,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub infynitae_behind: Option<u32>,
+    pub infyae_behind: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pacman_updates: Option<u32>,
 }
@@ -448,14 +448,14 @@ impl HistorySample {
             stalls_1h: snap.compositor.stalls_1h,
             gpu_resets_1h: snap.compositor.gpu_resets_1h,
             compositor_counters: snap.compositor.counters.clone(),
-            infynitae_behind: snap.updates.infynitae_behind,
+            infyae_behind: snap.updates.infyae_behind,
             pacman_updates: snap.updates.pacman_updates,
         }
     }
 }
 
 /// Formats bytes using binary GiB/MiB/KiB magnitudes with plain GB/MB/KB/TB labels,
-/// matching the rest of Infynitae's monitor and drives cards.
+/// matching the rest of Infyae's monitor and drives cards.
 pub fn format_bytes(bytes: u64) -> String {
     const KIB: f64 = 1024.0;
     const MIB: f64 = 1024.0 * 1024.0;
@@ -499,7 +499,7 @@ pub fn round2(v: f64) -> f64 {
 }
 
 /// Converts Unix seconds (UTC) into `(year, month, day, hour, minute, second)` via Howard
-/// Hinnant's civil-from-days algorithm (same formula as `crates/infynitae-wayland/src/journal.rs`).
+/// Hinnant's civil-from-days algorithm (same formula as `crates/infyae-wayland/src/journal.rs`).
 pub fn civil_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400) as u32;

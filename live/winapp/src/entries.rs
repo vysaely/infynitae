@@ -1,14 +1,14 @@
 //! The prefix's Start menu shortcuts as launcher entries: each .lnk under ProgramData's and each
-//! user's Start Menu\Programs becomes ~/.local/share/applications/infynitae-winapp-<name>.desktop,
+//! user's Start Menu\Programs becomes ~/.local/share/applications/infyae-winapp-<name>.desktop,
 //! and an entry whose shortcut is gone is removed. Only entries carrying the
-//! X-Infynitae-Winapp-Link line are ever changed or removed.
+//! X-Infyae-Winapp-Link line are ever changed or removed.
 
 use crate::desktop::{exec_arg, slug};
 use crate::{icon, lnk};
 use std::path::{Path, PathBuf};
 
-pub const ID_PREFIX: &str = "infynitae-winapp-";
-const MARK: &str = "X-Infynitae-Winapp-Link=";
+pub const ID_PREFIX: &str = "infyae-winapp-";
+const MARK: &str = "X-Infyae-Winapp-Link=";
 pub const START_MENU_PATH: &str = "Microsoft/Windows/Start Menu/Programs";
 
 /// A shortcut that will be an entry.
@@ -237,7 +237,7 @@ fn icon_for(s: &Shortcut, png: &Path) -> Option<PathBuf> {
     match write_if_changed(png, &data) {
         Ok(_) => Some(png.to_path_buf()),
         Err(e) => {
-            eprintln!("infynitae-winapp: cannot write {}: {e}", png.display());
+            eprintln!("infyae-winapp: cannot write {}: {e}", png.display());
             None
         }
     }
@@ -397,8 +397,8 @@ mod tests {
             icon_index: 0,
         };
         assert_eq!(
-            exec_line(Path::new("/home/u/.local/bin/infynitae-winapp"), &s).unwrap(),
-            "/home/u/.local/bin/infynitae-winapp run --cwd \"/p/drive_c/Program Files/Game\" \"/p/drive_c/Program Files/Game/game.exe\" -config \"C:/Game/my cfg.ini\""
+            exec_line(Path::new("/home/u/.local/bin/infyae-winapp"), &s).unwrap(),
+            "/home/u/.local/bin/infyae-winapp run --cwd \"/p/drive_c/Program Files/Game\" \"/p/drive_c/Program Files/Game/game.exe\" -config \"C:/Game/my cfg.ini\""
         );
     }
 
@@ -465,31 +465,28 @@ mod tests {
         let prefix = prefix_with_shortcuts(&t.0);
         let apps = t.0.join("applications");
         let icons = t.0.join("icons");
-        let runner = Path::new("/bin/infynitae-winapp");
+        let runner = Path::new("/bin/infyae-winapp");
         std::fs::create_dir_all(&apps).unwrap();
         // an entry of someone else's with our prefix but no mark: never touched
         std::fs::write(
-            apps.join("infynitae-winapp-other.desktop"),
+            apps.join("infyae-winapp-other.desktop"),
             "[Desktop Entry]\n",
         )
         .unwrap();
 
         let r = sync(&prefix, &apps, &icons, runner).unwrap();
-        assert_eq!(
-            r.written,
-            ["infynitae-winapp-game", "infynitae-winapp-game-2"]
-        );
+        assert_eq!(r.written, ["infyae-winapp-game", "infyae-winapp-game-2"]);
         let mut why: Vec<String> = r.skipped.iter().map(|s| s.1.clone()).collect();
         why.sort();
         assert_eq!(why, ["an uninstaller", "not a program"]);
 
-        let game = std::fs::read_to_string(apps.join("infynitae-winapp-game.desktop")).unwrap();
+        let game = std::fs::read_to_string(apps.join("infyae-winapp-game.desktop")).unwrap();
         let dir = prefix.join("drive_c/Program Files/Game");
-        let icon = icons.join("infynitae-winapp-game.png");
+        let icon = icons.join("infyae-winapp-game.png");
         assert_eq!(
             game,
             format!(
-                "[Desktop Entry]\nType=Application\nName=Game\nComment=The game\nExec=/bin/infynitae-winapp run --cwd \"{d}\" \"{d}/game.exe\" -windowed\nPath={d}\nIcon={i}\nTerminal=false\nX-Infynitae-Winapp-Link={l}\n",
+                "[Desktop Entry]\nType=Application\nName=Game\nComment=The game\nExec=/bin/infyae-winapp run --cwd \"{d}\" \"{d}/game.exe\" -windowed\nPath={d}\nIcon={i}\nTerminal=false\nX-Infyae-Winapp-Link={l}\n",
                 d = dir.display(),
                 i = icon.display(),
                 l = prefix
@@ -515,19 +512,19 @@ mod tests {
         .unwrap();
         let r = sync(&prefix, &apps, &icons, runner).unwrap();
         // the user's own shortcut keeps the first id now: its entry is rewritten under it
-        assert_eq!(r.written, ["infynitae-winapp-game"]);
-        assert_eq!(r.removed, ["infynitae-winapp-game-2"]);
-        assert!(!icons.join("infynitae-winapp-game-2.png").exists());
+        assert_eq!(r.written, ["infyae-winapp-game"]);
+        assert_eq!(r.removed, ["infyae-winapp-game-2"]);
+        assert!(!icons.join("infyae-winapp-game-2.png").exists());
 
         std::fs::remove_dir_all(prefix.join("drive_c/users")).unwrap();
         let r = sync(&prefix, &apps, &icons, runner).unwrap();
-        assert_eq!(r.removed, ["infynitae-winapp-game"]);
+        assert_eq!(r.removed, ["infyae-winapp-game"]);
         assert!(!icon.exists());
         let left: Vec<String> = std::fs::read_dir(&apps)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(left, ["infynitae-winapp-other.desktop"]);
+        assert_eq!(left, ["infyae-winapp-other.desktop"]);
     }
 
     #[test]

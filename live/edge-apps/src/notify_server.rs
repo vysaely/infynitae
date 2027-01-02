@@ -218,8 +218,8 @@ impl Server {
 
     fn get_server_information(&self) -> (String, String, String, String) {
         (
-            "Infynitae".into(),
-            "Infynitae".into(),
+            "Infyae".into(),
+            "Infyae".into(),
             env!("CARGO_PKG_VERSION").into(),
             "1.2".into(),
         )
@@ -260,7 +260,7 @@ pub fn start(tx: Sender<Incoming>) -> Result<zbus::Connection, String> {
     let is_mako = holder.as_deref() == Some("mako");
     let is_old_edge = holder
         .as_deref()
-        .is_some_and(|h| h.starts_with("infynitae-edge"));
+        .is_some_and(|h| h.starts_with("infyae-edge"));
     if is_mako || is_old_edge {
         if is_mako {
             if let Some(pid) = holder_pid.filter(|&p| p > 1 && p <= i32::MAX as u32) {
@@ -329,7 +329,7 @@ pub fn send(conn: &zbus::Connection, out: Vec<Outgoing>) {
                 }
             };
             if let Err(e) = res {
-                eprintln!("infynitae-edge-apps: notifications: signal: {e}");
+                eprintln!("infyae-edge-apps: notifications: signal: {e}");
             }
         }
     });

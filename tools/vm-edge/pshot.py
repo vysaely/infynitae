@@ -1,10 +1,10 @@
 import sys, os, time, struct, subprocess
 exec(open("/home/tester/g/feat.py").read().split("which = sys.argv[1:]")[0])
-# infynitae-shot with real input: the whole screen, a dragged region, a click on a window, Escape,
-# the clipboard holding the PNG afterwards, and the markup editor after a pick (its INFYNITAE_SHOT_BOXES
+# infyae-shot with real input: the whole screen, a dragged region, a click on a window, Escape,
+# the clipboard holding the PNG afterwards, and the markup editor after a pick (its INFYAE_SHOT_BOXES
 # dump: `editor MS` from the end of the pick to its first frame, `image X Y W H`, `hit NAME X Y W H`),
 # the first frame's dim and hover outline before the pointer moves, and each markup tool.
-SHOT = "/home/tester/.local/bin/infynitae-shot"
+SHOT = "/home/tester/.local/bin/infyae-shot"
 D = "/tmp/shots"
 sh(f"rm -rf {D}; mkdir -p {D}; chmod 777 {D}")
 def size(path):
@@ -29,7 +29,7 @@ def boxes():
         w = l.split()
         if len(w) >= 2: out[w[0] if w[0] != "hit" else "hit " + w[1]] = [float(v) for v in w[1 if w[0] != "hit" else 2:]]
     return out if "image" in out else None
-def editor_cmd(name): return f"INFYNITAE_SHOT_BOXES={BOX} {SHOT} region {D}/{name}.png"
+def editor_cmd(name): return f"INFYAE_SHOT_BOXES={BOX} {SHOT} region {D}/{name}.png"
 def pick(x, y, w, h):
     # a region picked with the mouse; returns when the editor drew its first frame (None if it did not)
     sh(f"rm -f {D}/rc {BOX}")
@@ -63,7 +63,7 @@ def pixels(path):
 def look(key, v):
     # a colour of the look file, else the helper's default `v`
     try:
-        for l in open("/home/tester/.cache/infynitae/look"):
+        for l in open("/home/tester/.cache/infyae/look"):
             if l.startswith(key + "="): v = l.split("=", 1)[1].strip().strip("\"'").lstrip("#")
     except OSError: pass
     return tuple(int(v[i:i + 2], 16) for i in (0, 2, 4))

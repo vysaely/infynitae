@@ -1,4 +1,4 @@
-//! Settings, Infynitae's own (no desktop entry): the Network, Bluetooth and Power mode cards
+//! Settings, Infyae's own (no desktop entry): the Network, Bluetooth and Power mode cards
 //! (`docs/EDGE_APPS.md`, `docs/design/apps-edge/system-cards.html`). The data comes from `nmcli`,
 //! `bluetoothctl` and `powerprofilesctl`.
 
@@ -85,7 +85,7 @@ impl Provider for Settings {
 /// The shell line that opens the System window (`live/tasks`, which holds the settings) on the
 /// page `id`; a running one comes to the front on it.
 pub fn open_system_page(id: &str) -> String {
-    format!("setsid -f ~/.local/bin/infynitae-tasks --page {id} >/dev/null 2>&1")
+    format!("setsid -f ~/.local/bin/infyae-tasks --page {id} >/dev/null 2>&1")
 }
 
 /// A source's output cut at its "---" lines (each command's part), however empty a part is.
@@ -104,7 +104,7 @@ pub fn sections(out: &str) -> Vec<String> {
 }
 
 /// A string as one shell word.
-pub use infynitae_edge_apps::clipboard_entry::sq;
+pub use infyae_edge_apps::clipboard_entry::sq;
 
 // ---------------------------------------------------------------------------------------------
 // Network
@@ -384,7 +384,7 @@ fn saved_profile<'a>(ssid: &str, saved: &'a [SavedWifi]) -> Option<&'a str> {
 fn add_and_up_sh(ssid_arg: &str, title_arg: &str, hidden: bool) -> String {
     let extra = if hidden { " wifi.hidden yes" } else { "" };
     format!(
-        "pw=$(infynitae-edge ask --text --secret {title_arg}) || exit 0; \
+        "pw=$(infyae-edge ask --text --secret {title_arg}) || exit 0; \
          add_out=$(nmcli connection add type wifi con-name {ssid_arg} ssid {ssid_arg}{extra} wifi-sec.key-mgmt wpa-psk) || {{ rc=$?; unset pw; exit $rc; }}; \
          uuid=$(printf '%s\\n' \"$add_out\" | sed -n 's/.*(\\([0-9a-fA-F]\\{{8\\}}-[0-9a-fA-F]\\{{4\\}}-[0-9a-fA-F]\\{{4\\}}-[0-9a-fA-F]\\{{4\\}}-[0-9a-fA-F]\\{{12\\}}\\)).*/\\1/p' | head -n 1); \
          if [ -n \"$uuid\" ]; then \
@@ -587,7 +587,7 @@ impl Card for NetworkCard {
             }
             (H_HIDDEN, Button::Left) => {
                 out.push(Action::Run(format!(
-                    "ssid=$(infynitae-edge ask --text 'Name of the hidden network') || exit 0; \
+                    "ssid=$(infyae-edge ask --text 'Name of the hidden network') || exit 0; \
                      [ -n \"$ssid\" ] || exit 0; {}",
                     add_and_up_sh("\"$ssid\"", "\"Password for $ssid\"", true)
                 )));
@@ -1506,7 +1506,7 @@ pub(crate) mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "infynitae-settings-bug5-{}-{}",
+            "infyae-settings-bug5-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1516,7 +1516,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log_path = dir.join("nmcli.log");
 
-        let ask_stub = dir.join("infynitae-edge");
+        let ask_stub = dir.join("infyae-edge");
         std::fs::write(&ask_stub, "#!/bin/sh\necho 'wrongpass'\n").unwrap();
         std::fs::set_permissions(&ask_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
 

@@ -434,7 +434,7 @@ impl WindowMenu {
         }
     }
 
-    /// Parses `INFYNITAE_EDGE_RENDER_WINDOW_MENU` (`"x,y[,on_top|off_top|maximized|fullscreen]"`).
+    /// Parses `INFYAE_EDGE_RENDER_WINDOW_MENU` (`"x,y[,on_top|off_top|maximized|fullscreen]"`).
     pub fn from_render_env(raw: &str) -> Self {
         let mut wm = Self {
             element: (1, 1),
@@ -613,7 +613,7 @@ pub fn parse_event_output(line: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Parses a `"desktop_menu"` event line from `$XDG_RUNTIME_DIR/infynitae/shell.sock`.
+/// Parses a `"desktop_menu"` event line from `$XDG_RUNTIME_DIR/infyae/shell.sock`.
 pub fn parse_desktop_menu_event(line: &str) -> Option<(DesktopMenu, Option<String>)> {
     let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
     if !compact.contains("\"event\":\"desktop_menu\"") {
@@ -630,7 +630,7 @@ pub fn parse_desktop_menu_event(line: &str) -> Option<(DesktopMenu, Option<Strin
     ))
 }
 
-/// Parses a `"window_menu"` event line from `$XDG_RUNTIME_DIR/infynitae/shell.sock`.
+/// Parses a `"window_menu"` event line from `$XDG_RUNTIME_DIR/infyae/shell.sock`.
 pub fn parse_window_menu_event(line: &str) -> Option<WindowMenu> {
     let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
     if !compact.contains("\"event\":\"window_menu\"") {
@@ -699,7 +699,7 @@ pub struct Shell {
     /// what the cards asked for: the action, its card ("owner/kind": one command at a time per
     /// card), and the provider and source keys to fetch again after it ran
     pub actions: Vec<(Action, String, &'static str, &'static [&'static str])>,
-    /// the ask prompt (`infynitae-edge ask`): over everything while it asks
+    /// the ask prompt (`infyae-edge ask`): over everything while it asks
     pub ask: crate::ask::World,
     /// what was typed while the panel is open (the cards with a search field read it)
     pub query: String,
@@ -832,7 +832,7 @@ impl Shell {
     pub fn load_recent(&mut self, path: std::path::PathBuf) {
         match crate::recent::Recent::load(&path) {
             Ok(r) => self.recent = r,
-            Err(e) => eprintln!("infynitae-edge-apps: read {}: {e}", path.display()),
+            Err(e) => eprintln!("infyae-edge-apps: read {}: {e}", path.display()),
         }
         self.recent_path = Some(path);
     }
@@ -842,7 +842,7 @@ impl Shell {
         self.recent.note(id, chrono::Utc::now().timestamp());
         if let Some(p) = &self.recent_path {
             if let Err(e) = self.recent.save(p) {
-                eprintln!("infynitae-edge-apps: write {}: {e}", p.display());
+                eprintln!("infyae-edge-apps: write {}: {e}", p.display());
             }
         }
     }
@@ -1161,11 +1161,11 @@ impl Shell {
                     })
                     .collect::<String>()
             );
-            let cmd = infynitae_settings::config::change_command(
+            let cmd = infyae_settings::config::change_command(
                 &key,
                 Some(&before_line),
                 &new_line,
-                infynitae_settings::After::Save,
+                infyae_settings::After::Save,
             );
             self.actions
                 .push((Action::RunBackground(cmd), panel_name, "settings", &[]));
@@ -1311,7 +1311,7 @@ impl Shell {
         self.keyboard = false;
         let launch_cmd = |sub: &str| {
             format!(
-                "INFY=$(cat \"$HOME/.config/infynitae/checkout\" 2>/dev/null || echo \"$HOME/infynitae\"); exec sh \"$INFY/live/launch.sh\" {sub}"
+                "INFY=$(cat \"$HOME/.config/infyae/checkout\" 2>/dev/null || echo \"$HOME/infyae\"); exec sh \"$INFY/live/launch.sh\" {sub}"
             )
         };
         match action {
@@ -2281,14 +2281,14 @@ impl Shell {
 fn copy_to_clipboard(text: &str) {
     let text = text.to_owned();
     std::thread::spawn(move || {
-        let _ = infynitae_ui::clipboard::copy_text(&text);
+        let _ = infyae_ui::clipboard::copy_text(&text);
     });
 }
 
 /// Reads plain text from the Wayland clipboard natively (`ext_data_control_v1`, fallback
-/// `wl-paste`) off the UI thread, bounded to [`infynitae_ui::clipboard::MAX_PASTE_BYTES`].
+/// `wl-paste`) off the UI thread, bounded to [`infyae_ui::clipboard::MAX_PASTE_BYTES`].
 pub(crate) fn paste_from_clipboard() -> Option<String> {
-    infynitae_ui::clipboard::paste_text(infynitae_ui::clipboard::MAX_PASTE_BYTES).ok()
+    infyae_ui::clipboard::paste_text(infyae_ui::clipboard::MAX_PASTE_BYTES).ok()
 }
 
 #[cfg(test)]
@@ -3019,10 +3019,8 @@ mod tests {
 
     #[test]
     fn new_app_in_desktop_folder_appears_when_panel_opens() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-shell-apps-refresh-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-shell-apps-refresh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let apps_dir = dir.join("applications");
         std::fs::create_dir_all(&apps_dir).unwrap();
@@ -3192,7 +3190,7 @@ mod tests {
     fn opens_keys_page(sh: &Shell) -> bool {
         matches!(
             sh.actions.as_slice(),
-            [(Action::RunBackground(cmd), ..)] if cmd.contains("infynitae-tasks --page keys")
+            [(Action::RunBackground(cmd), ..)] if cmd.contains("infyae-tasks --page keys")
         )
     }
 

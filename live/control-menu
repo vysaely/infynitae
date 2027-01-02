@@ -6,12 +6,12 @@
 # (empty: fuzzel --dmenu); any dmenu-style command works.
 # Super+A runs another command with BIND_CONTROL="none" and EXEC_<NAME>="SUPER+A:command" in the config.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 # the user's settings: config.sh does not export them, so a script started on its own loads them
-if [ -f "$INFYNITAE_DIR/live/config.sh" ]; then
-    . "$INFYNITAE_DIR/live/config.sh"
+if [ -f "$INFYAE_DIR/live/config.sh" ]; then
+    . "$INFYAE_DIR/live/config.sh"
 fi
 
 PICKER="${MENU_PICKER:-fuzzel --dmenu}"
@@ -25,8 +25,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 edge_ask_bin() {
     [ -z "${MENU_PICKER:-}" ] || return 1
     [ -n "${XDG_RUNTIME_DIR:-}" ] || return 1
-    cat "$XDG_RUNTIME_DIR/infynitae-edge.features" "$XDG_RUNTIME_DIR/infynitae-edge-rs.features" 2>/dev/null | grep -qx ask || return 1
-    for _c in "$HOME/.local/bin/infynitae-edge" "$(command -v infynitae-edge 2>/dev/null || true)"; do
+    cat "$XDG_RUNTIME_DIR/infyae-edge.features" "$XDG_RUNTIME_DIR/infyae-edge-rs.features" 2>/dev/null | grep -qx ask || return 1
+    for _c in "$HOME/.local/bin/infyae-edge" "$(command -v infyae-edge 2>/dev/null || true)"; do
         [ -n "$_c" ] && [ -x "$_c" ] && { printf '%s\n' "$_c"; return 0; }
     done
     return 1
@@ -69,7 +69,7 @@ pick_row() {
     PICKED_ROW=$(printf '%s\n' "$_rows" | CHOICE="$PICKED" awk -F'\t' '$1 == ENVIRON["CHOICE"] { print; exit }')
     [ -n "$PICKED_ROW" ]
 }
-note() { have notify-send && notify-send -a Infynitae "$1" "${2:-}"; }
+note() { have notify-send && notify-send -a Infyae "$1" "${2:-}"; }
 in_terminal() { [ "$TERM_BIN" != "auto" ] && exec $TERM_BIN -e "$@"; note "No terminal found" "Set TERMINAL in the config"; }
 
 # ---- Wi-Fi
@@ -243,7 +243,7 @@ power_menu() {
 # ---- Do not disturb
 # One switch, its state a flag file the compositor reads (FOCUS_ON_OPEN=priority: no window an
 # app opens takes the focus while it is on); the notification daemon follows it
-DND_FLAG="${XDG_RUNTIME_DIR:-/tmp}/infynitae/do-not-disturb"
+DND_FLAG="${XDG_RUNTIME_DIR:-/tmp}/infyae/do-not-disturb"
 dnd_on() { [ -e "$DND_FLAG" ]; }
 dnd_toggle() {
     if dnd_on; then
@@ -261,30 +261,30 @@ dnd_toggle() {
 # ---- Replay buffer
 # on or off: ENABLE_REPLAY_BUFFER in the config (read from the file again: the copy loaded above
 # is from the menu's start), then the recorder restarted for it
-CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/infynitae/config"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/infyae/config"
 # the config's value read and written as the session and Settings do (audit B8)
-config_set() { CONFIG_FILE="$CONFIG" sh "$INFYNITAE_DIR/live/settings.sh" set "$1" "$2" >/dev/null; }
+config_set() { CONFIG_FILE="$CONFIG" sh "$INFYAE_DIR/live/settings.sh" set "$1" "$2" >/dev/null; }
 replay_on() {
-    (unset ENABLE_REPLAY_BUFFER; CONFIG_FILE="$CONFIG"; . "$INFYNITAE_DIR/live/config.sh"
+    (unset ENABLE_REPLAY_BUFFER; CONFIG_FILE="$CONFIG"; . "$INFYAE_DIR/live/config.sh"
         infy_on "${ENABLE_REPLAY_BUFFER:-false}") 2>/dev/null
 }
 replay_toggle() {
     if replay_on; then to=false; else to=true; fi
     config_set ENABLE_REPLAY_BUFFER "$to"
-    reload="$HOME/.local/bin/infynitae-reload"
-    [ -x "$reload" ] || reload="$INFYNITAE_DIR/live/infynitae-reload"
+    reload="$HOME/.local/bin/infyae-reload"
+    [ -x "$reload" ] || reload="$INFYAE_DIR/live/infyae-reload"
     "$reload" recorder >/dev/null 2>&1
     if [ "$to" = true ]; then note "Replay on" "Super+Alt+C saves a clip"; else note "Replay off"; fi
 }
 
 # ---- Battery limit
 # BATTERY_LIMIT in the config (80 or off), applied at once and at every login
-BATTERY_LIMIT_SCRIPT="$INFYNITAE_DIR/live/battery-limit"
+BATTERY_LIMIT_SCRIPT="$INFYAE_DIR/live/battery-limit"
 battery_limit_now() { sh "$BATTERY_LIMIT_SCRIPT" 2>/dev/null; }
 battery_limit_toggle() {
     if [ "$(battery_limit_now)" = off ]; then to=80; else to=off; fi
     if ! sh "$BATTERY_LIMIT_SCRIPT" "$to" 2>/dev/null; then
-        note "Battery limit" "Not allowed yet: run infynitae-update once"
+        note "Battery limit" "Not allowed yet: run infyae-update once"
         return
     fi
     config_set BATTERY_LIMIT "$to"
@@ -295,7 +295,7 @@ battery_limit_toggle() {
 # GUI apps connected to the display or session bus that have no window on the canvas right now
 # (minimized to tray, or lingering in the background).
 apps_list() {
-    inf_bin="${INFYNITAE_BIN:-$HOME/.local/bin/infynitae}"
+    inf_bin="${INFYAE_BIN:-$HOME/.local/bin/infyae}"
     snap=$("$inf_bin" msg snapshot 2>/dev/null)
     {
         echo "===MAPPED==="
@@ -343,7 +343,7 @@ apps_list() {
             for (p in is_client) {
                 if (!(p in comm_of)) continue
                 cl = norm(comm_of[p])
-                if (cl ~ /^(infynitae.*|xwayland.*|wl-paste|wl-clip-persist|mako|swaync.*|dunst|fnott|udiskie|infynitae-automount|xdg-.*|dbus-.*|systemd.*|wireplumber|pipewire.*|pulseaudio|gvfs.*|at-spi.*|dconf.*|gnome-keyring.*|polkit.*|squeekboard|slurp|grim|fuzzel|rofi|wofi|tofi|busctl|bash|zsh|fish|sh)$/) continue
+                if (cl ~ /^(infyae.*|xwayland.*|wl-paste|wl-clip-persist|mako|swaync.*|dunst|fnott|udiskie|infyae-automount|xdg-.*|dbus-.*|systemd.*|wireplumber|pipewire.*|pulseaudio|gvfs.*|at-spi.*|dconf.*|gnome-keyring.*|polkit.*|squeekboard|slurp|grim|fuzzel|rofi|wofi|tofi|busctl|bash|zsh|fish|sh)$/) continue
                 if (seen[cl]++) continue
                 if (is_Mapped(cl)) continue
                 mb = int((rss_by_app[cl] + 512) / 1024)
@@ -409,23 +409,23 @@ apps_menu() {
 
 # ---- Session & power
 session_menu() {
-    lock_bin="$HOME/.local/bin/infynitae-lock"
-    [ -x "$lock_bin" ] || lock_bin="$INFYNITAE_DIR/live/lock/infynitae-lock"
-    sess_bin="$HOME/.local/bin/infynitae-session"
-    [ -x "$sess_bin" ] || sess_bin="$INFYNITAE_DIR/live/infynitae-session"
+    lock_bin="$HOME/.local/bin/infyae-lock"
+    [ -x "$lock_bin" ] || lock_bin="$INFYAE_DIR/live/lock/infyae-lock"
+    sess_bin="$HOME/.local/bin/infyae-session"
+    [ -x "$sess_bin" ] || sess_bin="$INFYAE_DIR/live/infyae-session"
     choice=$(pick "Lock screen" "Reboot" "Power off" "Log out")
     case "$choice" in
         "Lock screen")
             [ -x "$lock_bin" ] && setsid -f "$lock_bin" >/dev/null 2>&1
             ;;
         "Reboot")
-            : > "$HOME/.local/state/infynitae/stop" 2>/dev/null || true
+            : > "$HOME/.local/state/infyae/stop" 2>/dev/null || true
             [ -x "$lock_bin" ] && setsid -f "$lock_bin" --status "Rebooting…" >/dev/null 2>&1
             sleep 0.25
             systemctl reboot
             ;;
         "Power off")
-            : > "$HOME/.local/state/infynitae/stop" 2>/dev/null || true
+            : > "$HOME/.local/state/infyae/stop" 2>/dev/null || true
             [ -x "$lock_bin" ] && setsid -f "$lock_bin" --status "Shutting down…" >/dev/null 2>&1
             sleep 0.25
             systemctl poweroff
@@ -471,7 +471,7 @@ have pactl && add "Sound output"
 add "Tray & background apps"
 have powerprofilesctl && add "Power mode"
 if dnd_on; then add "Do not disturb: on (turn off)"; else add "Do not disturb"; fi
-if have ffmpeg && { have infynitae-recorder || [ -x "$HOME/.local/bin/infynitae-recorder" ]; }; then
+if have ffmpeg && { have infyae-recorder || [ -x "$HOME/.local/bin/infyae-recorder" ]; }; then
     if infy_on "${ENABLE_REPLAY_BUFFER:-false}"; then add "Replay: on (turn off)"; else add "Replay: off (turn on)"; fi
 fi
 bat_lim=$(battery_limit_now)

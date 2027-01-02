@@ -4,7 +4,7 @@ exec(open("/home/tester/g/everyday.py").read().split("names = sys.argv[1:]")[0])
 # before; held, each Tab goes one further in the order of use and the camera follows; Shift+Tab steps
 # back; letting Super go keeps the chosen window; Escape goes back to the window and camera of before;
 # a minimized window comes last and comes back only on release. Needs this branch's compositor in
-# ~/.local/bin/infynitae. Screenshots st-*.png in ~/results.
+# ~/.local/bin/infyae. Screenshots st-*.png in ~/results.
 res = []
 def ok(name, good, detail=""):
     res.append(bool(good)); print(("PASS " if good else "FAIL ") + name, detail, flush=True)
@@ -19,10 +19,10 @@ def key(k, v): emit((1, KEYS[k], v)); wait(0.05)
 def tab():
     key("tab", 1); key("tab", 0); wait(0.5)
 def move_to(t, x, y):
-    # the shell socket's move_element (`infynitae msg` has no move)
+    # the shell socket's move_element (`infyae msg` has no move)
     req = json.dumps({"id": 1, "cmd": "move_element", "element": win(t)["id"], "to": [x, y]})
     sh("python3 -c 'import socket,sys,os; s=socket.socket(socket.AF_UNIX); "
-       "s.connect(os.environ[\"XDG_RUNTIME_DIR\"]+\"/infynitae/shell.sock\"); "
+       "s.connect(os.environ[\"XDG_RUNTIME_DIR\"]+\"/infyae/shell.sock\"); "
        "s.sendall(sys.argv[1].encode()+b\"\\n\"); print(s.recv(4096).decode())' " + "'" + req + "'")
 
 close_all()
@@ -35,7 +35,7 @@ for i, t in enumerate(("st-A", "st-B", "st-C")):
 wait(0.5)
 ok("the windows are apart", len({win(t)["anchor"][0] for t in ("st-A", "st-B", "st-C")}) == 3, str([win(t)["anchor"] for t in ("st-A", "st-B", "st-C")]))
 for t in ("st-A", "st-B", "st-C"):
-    inst, el = win(t)["id"]; sh(f"infynitae msg focus {inst} {el}"); wait(0.3)
+    inst, el = win(t)["id"]; sh(f"infyae msg focus {inst} {el}"); wait(0.3)
 move(-3000, -3000, 30); wait(0.4)
 ok("C is focused to start", focus_title() == "st-C", str(focus_title()))
 
@@ -76,8 +76,8 @@ key("super", 0); wait(0.6)
 ok("still there after Super is let go", focus_title() == start, str(focus_title()))
 
 # 5. a minimized window comes last and only comes back on release
-inst, el = win("st-A")["id"]; sh(f"infynitae msg focus {inst} {el}"); wait(0.3)
-sh(f"infynitae msg minimize {inst} {el}"); wait(0.8)
+inst, el = win("st-A")["id"]; sh(f"infyae msg focus {inst} {el}"); wait(0.3)
+sh(f"infyae msg minimize {inst} {el}"); wait(0.8)
 ok("A is minimized", win("st-A").get("minimized") is True, str(win("st-A")))
 # with strict focus nothing may be focused after the minimize; then the first step is the last used
 start = focus_title()

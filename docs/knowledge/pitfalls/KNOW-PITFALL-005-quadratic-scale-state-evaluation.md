@@ -19,7 +19,7 @@
 
 ## Verified Facts
 1. On commit `40ddd7d` before rule P-1 was repaired, scale policy evaluation evaluated every element on the Canvas on every commit, allocating 5,028 objects per pan step and 5,022 per commit at 1,000 windows.
-2. In commit `f1ef262`, Infynitae repaired P-1 (`scoped_scale_evaluation_equals_the_full_reference`), restricting scale updates to elements observed by an output and verifying that no stale scale state persists for destroyed elements.
+2. In commit `f1ef262`, Infyae repaired P-1 (`scoped_scale_evaluation_equals_the_full_reference`), restricting scale updates to elements observed by an output and verifying that no stale scale state persists for destroyed elements.
 3. This reduced allocations from 5,028 to 15 allocations per pan step at 1,000 windows, completely eliminating quadratic behavior.
 
 ## Unverified Hypotheses
@@ -34,10 +34,10 @@
 ## Reproduction Instructions
 Execute the P-1 scale repair integration test:
 ```bash
-cargo test -p infynitae-core --test t0_hot_path_allocations steady_state_batches_do_not_evaluate_every_element   # as recorded; correction 2026-10-15 below
+cargo test -p infyae-core --test t0_hot_path_allocations steady_state_batches_do_not_evaluate_every_element   # as recorded; correction 2026-10-15 below
 # 2026-10-15: steady_state_batches_do_not_evaluate_every_element is a Core library test, and the ratchet moved:
-cargo test -p infynitae-core --lib steady_state_batches_do_not_evaluate_every_element
-cargo test -p infynitae-backend-headless --test t0_hot_path_allocations
+cargo test -p infyae-core --lib steady_state_batches_do_not_evaluate_every_element
+cargo test -p infyae-backend-headless --test t0_hot_path_allocations
 ```
 
 ## Links & Citations

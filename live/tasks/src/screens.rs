@@ -4,8 +4,8 @@
 
 use std::process::{Command, Stdio};
 
-use infynitae_settings::config::{change_command, sq, ConfigData};
-use infynitae_settings::After;
+use infyae_settings::config::{change_command, sq, ConfigData};
+use infyae_settings::After;
 use serde_json::Value;
 
 const SCALES: &[&str] = &["1", "1.25", "1.5", "2"];
@@ -78,8 +78,8 @@ pub fn read() -> Result<Vec<Screen>, String> {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     };
-    let snapshot = out("infynitae", &["msg", "snapshot"])
-        .ok_or("Could not ask the compositor for its screens (infynitae msg snapshot)")?;
+    let snapshot = out("infyae", &["msg", "snapshot"])
+        .ok_or("Could not ask the compositor for its screens (infyae msg snapshot)")?;
     let wlr = out("wlr-randr", &["--json"]).unwrap_or_default();
     parse(&snapshot, &wlr).ok_or_else(|| "The compositor's answer lists no screens".into())
 }
@@ -304,8 +304,8 @@ impl Screen {
             };
             format!(
                 "wlr-randr --output {out} --mode {} >/dev/null 2>&1 || exit 1; \
-                 if [ -x \"$HOME/.local/bin/infynitae-edge\" ]; then EDGE=\"$HOME/.local/bin/infynitae-edge\"; else EDGE=infynitae-edge; fi; \
-                 if ! command -v \"$EDGE\" >/dev/null 2>&1 || [ ! -f \"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}/infynitae-edge.features\" ]; then \
+                 if [ -x \"$HOME/.local/bin/infyae-edge\" ]; then EDGE=\"$HOME/.local/bin/infyae-edge\"; else EDGE=infyae-edge; fi; \
+                 if ! command -v \"$EDGE\" >/dev/null 2>&1 || [ ! -f \"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}/infyae-edge.features\" ]; then \
                  wlr-randr --output {out} --mode {} >/dev/null 2>&1 || true; exit 1; fi; \
                  ans=$(printf 'Keep\\nBack\\n' | timeout 10 \"$EDGE\" ask 'Keep this? 10' 2>/dev/null) || ans=''; \
                  if [ \"$ans\" = 'Keep' ]; then {{ {keep_cmd}; }}; \

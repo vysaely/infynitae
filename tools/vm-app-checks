@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/vm-app-checks: runs the app compatibility matrix (docs/APP_CHECKS.md) in throwaway
-# copy-on-write VM overlays over a fresh-installed Infynitae image, one batch per overlay so apps
+# copy-on-write VM overlays over a fresh-installed Infyae image, one batch per overlay so apps
 # do not pollute each other and disk usage stays bounded.
 #
 #   tools/vm-app-checks --installed IMG [options]
@@ -8,7 +8,7 @@
 #   tools/vm-app-checks --list
 #
 # Options:
-#   --installed IMG      fresh-installed Infynitae qcow2 image (with IMG.key alongside or --ssh-key)
+#   --installed IMG      fresh-installed Infyae qcow2 image (with IMG.key alongside or --ssh-key)
 #   --ssh-key KEY        SSH private key for tester@guest
 #   --batch LIST         comma-separated batches (default: all native batches)
 #   --with-flatpak       also run the Flatpak batches (flatpak-browsers,flatpak-apps)
@@ -63,7 +63,7 @@ for b in $BATCH_LIST; do
     esac
 done
 
-OUT=${OUT:-/tmp/infynitae-vm-apps-$(date +%Y%m%d-%H%M%S)}
+OUT=${OUT:-/tmp/infyae-vm-apps-$(date +%Y%m%d-%H%M%S)}
 case "$OUT$INSTALLED" in
     *" "*) echo "vm-app-checks: paths may not contain spaces" >&2; exit 2 ;;
 esac
@@ -96,7 +96,7 @@ fi
 KEY=${SSH_KEY_IN:-${INSTALLED}.key}
 [ -f "$KEY" ] || { echo "vm-app-checks: SSH key not found: $KEY (pass --ssh-key)" >&2; exit 1; }
 
-WORK=$(mktemp -d /tmp/infynitae-apps-work.XXXXXX)
+WORK=$(mktemp -d /tmp/infyae-apps-work.XXXXXX)
 mkdir -p "$OUT"
 TABLE="$OUT/results.tsv"
 printf 'batch\tapp\tcheck\tresult\tevidence\n' > "$TABLE"
@@ -133,7 +133,7 @@ run_batch() {
     t0=$(date +%s)
     up=0
     while [ $(($(date +%s) - t0)) -lt 240 ]; do
-        if vm 'pgrep -x infynitae-lock' >/dev/null 2>&1; then
+        if vm 'pgrep -x infyae-lock' >/dev/null 2>&1; then
             up=1
             break
         fi
@@ -155,23 +155,23 @@ run_batch() {
         vm_copy "$WORK/worktree.diff" "/tmp/worktree.diff"
         vm '
             set -eu
-            rm -rf ~/infynitae-origin.git
-            git clone --bare -q /tmp/repo.bundle ~/infynitae-origin.git
-            git -C ~/infynitae remote set-url origin ~/infynitae-origin.git
-            git -C ~/infynitae fetch -q origin HEAD
-            git -C ~/infynitae reset --hard -q FETCH_HEAD
-            [ -s /tmp/worktree.diff ] && git -C ~/infynitae apply /tmp/worktree.diff
+            rm -rf ~/infyae-origin.git
+            git clone --bare -q /tmp/repo.bundle ~/infyae-origin.git
+            git -C ~/infyae remote set-url origin ~/infyae-origin.git
+            git -C ~/infyae fetch -q origin HEAD
+            git -C ~/infyae reset --hard -q FETCH_HEAD
+            [ -s /tmp/worktree.diff ] && git -C ~/infyae apply /tmp/worktree.diff
             rm -f /tmp/repo.bundle /tmp/worktree.diff
-            cd ~/infynitae && source live/install-lib.sh && load_install_choices \
-                && cargo build --release -p infynitae -j 4 \
-                && install_programs ~/infynitae && install_system_files ~/infynitae \
-                && install_config ~/infynitae && install_default_apps
+            cd ~/infyae && source live/install-lib.sh && load_install_choices \
+                && cargo build --release -p infyae -j 4 \
+                && install_programs ~/infyae && install_system_files ~/infyae \
+                && install_config ~/infyae && install_default_apps
         ' > "$D/sync.log" 2>&1
         vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
         sleep 6
         t0=$(date +%s)
         while [ $(($(date +%s) - t0)) -lt 240 ]; do
-            vm 'pgrep -x infynitae-lock' >/dev/null 2>&1 && break
+            vm 'pgrep -x infyae-lock' >/dev/null 2>&1 && break
             sleep 2
         done
         sleep 2
@@ -193,8 +193,8 @@ run_batch() {
         row "$b" "runner" "batch completed" FAIL "rc=$rc (see $D/checks.txt)"
     fi
 
-    vm 'cat ~/.local/state/infynitae/session.log' > "$D/session.log" 2>&1 || true
-    vm 'cat ~/.local/state/infynitae/portal.log' > "$D/portal.log" 2>&1 || true
+    vm 'cat ~/.local/state/infyae/session.log' > "$D/session.log" 2>&1 || true
+    vm 'cat ~/.local/state/infyae/portal.log' > "$D/portal.log" 2>&1 || true
     vm 'sudo systemctl poweroff' >/dev/null 2>&1 || true
     t0=$(date +%s)
     while kill -0 "$QEMU_PID" 2>/dev/null && [ $(($(date +%s) - t0)) -lt 60 ]; do sleep 2; done

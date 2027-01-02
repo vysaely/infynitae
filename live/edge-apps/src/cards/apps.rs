@@ -1,8 +1,8 @@
 //! App cards: installed app list, favorites, search, and background tray items.
 //!
 //! Replaces `edge-rs`'s `apps`, `favorites`, `search`, and `tray` modules on the `Card` trait.
-//! `BackgroundSource` reads `$XDG_RUNTIME_DIR/infynitae/capturing` and session D-Bus
-//! `StatusNotifierWatcher` items off the UI thread (with `INFYNITAE_EDGE_RENDER_DATA` fixtures
+//! `BackgroundSource` reads `$XDG_RUNTIME_DIR/infyae/capturing` and session D-Bus
+//! `StatusNotifierWatcher` items off the UI thread (with `INFYAE_EDGE_RENDER_DATA` fixtures
 //! supported for offline rendering).
 
 use std::any::Any;
@@ -1127,7 +1127,7 @@ fn query_terms(query: &str) -> Vec<(String, Option<String>)> {
         .split_whitespace()
         .map(|w| {
             let lower = w.to_lowercase();
-            let alt = infynitae_ui::search::cyrillic_to_latin(&lower);
+            let alt = infyae_ui::search::cyrillic_to_latin(&lower);
             (lower, alt)
         })
         .collect()
@@ -1650,7 +1650,7 @@ pub fn parse_tray_data(raw: &str) -> TrayData {
 }
 
 fn capture_item(runtime_dir: &Path) -> Option<TrayItem> {
-    let path = runtime_dir.join("infynitae").join("capturing");
+    let path = runtime_dir.join("infyae").join("capturing");
     let raw = std::fs::read_to_string(path).ok()?;
     let mut lines = raw.lines().map(str::trim);
     let target = lines.next().unwrap_or("");
@@ -1862,7 +1862,7 @@ impl BackgroundSource {
 
 impl Source for BackgroundSource {
     fn fetch(&mut self) -> Data {
-        if std::env::var_os("INFYNITAE_EDGE_RENDER_DATA").is_some_and(|p| !p.is_empty()) {
+        if std::env::var_os("INFYAE_EDGE_RENDER_DATA").is_some_and(|p| !p.is_empty()) {
             let raw = run_sh("background", "");
             let raw = if raw.is_empty() {
                 run_sh("tray", "")
@@ -2568,7 +2568,7 @@ mod tests {
             .is_empty());
 
         let dir = temp_dir("capturing");
-        let inf_dir = dir.join("infynitae");
+        let inf_dir = dir.join("infyae");
         std::fs::create_dir_all(&inf_dir).unwrap();
         let src = BackgroundSource {
             runtime_dir: Some(dir.clone()),

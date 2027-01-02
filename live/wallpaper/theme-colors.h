@@ -1,5 +1,5 @@
 /* The desktop's colours from the wallpaper (owner, 2026-11-06: "change the theme to the wallpaper
- * accents"): `infynitae-wallpaper --colors IMAGE` prints them, `infynitae-settings
+ * accents"): `infyae-wallpaper --colors IMAGE` prints them, `infyae-settings
  * wallpaper-colors` writes them into the config, and every part follows the config as before.
  *
  * accent   the most present vivid hue: pixels are binned by hue (24 bins of 15 degrees), each
@@ -10,8 +10,8 @@
  * canvas   the same, darker (0.055): behind windows
  * border   the surface lightened toward the accent: outlines and dividers
  * Light themes (COLOR_SCHEME=prefer-light) are not derived: the text colour is left alone. */
-#ifndef INFYNITAE_THEME_COLORS_H
-#define INFYNITAE_THEME_COLORS_H
+#ifndef INFYAE_THEME_COLORS_H
+#define INFYAE_THEME_COLORS_H
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <math.h>
@@ -132,7 +132,7 @@ static int tc_accents_from_bins(const double bin_w[24], double bin_rgb[24][3],
     }
 
     if (count == 0) {
-        /* a grey image: Infynitae's own blue (#7aa2f7) */
+        /* a grey image: Infyae's own blue (#7aa2f7) */
         out[0][0] = 0x7a / 255.0; out[0][1] = 0xa2 / 255.0; out[0][2] = 0xf7 / 255.0;
         if (pos) {
             pos[0][0] = 0.5;

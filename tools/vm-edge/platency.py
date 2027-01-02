@@ -1,10 +1,10 @@
 import os, re, sys, time
 exec(open("/home/tester/g/everyday.py").read().split("names = sys.argv[1:]")[0])
 # LATENCY_STATS across app input (review item 3): key presses that commit after an empty render
-# still count in `[infynitae] Latency ... (N frames)` instead of being dropped at once.
+# still count in `[infyae] Latency ... (N frames)` instead of being dropped at once.
 BIN = "/home/tester/.local/bin"
-SET = "sh /home/tester/infynitae/live/settings.sh"
-LOG = "/home/tester/.local/state/infynitae/session.log"
+SET = "sh /home/tester/infyae/live/settings.sh"
+LOG = "/home/tester/.local/state/infyae/session.log"
 prev = sh(f"{SET} get LATENCY_STATS").strip().strip("'\"") or "false"
 start_len = os.path.getsize(LOG) if os.path.exists(LOG) else 0
 sh(f"{SET} set LATENCY_STATS true")

@@ -3,18 +3,18 @@
 # Watches orientation changes from iio-sensor-proxy via monitor-sensor and sets
 # the display transform using wlr-randr.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 # the user's settings: config.sh does not export them, so a script started on its own loads them
-if [ -f "$INFYNITAE_DIR/live/config.sh" ]; then
-    . "$INFYNITAE_DIR/live/config.sh"
+if [ -f "$INFYAE_DIR/live/config.sh" ]; then
+    . "$INFYAE_DIR/live/config.sh"
 fi
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/infyae"
 LOG="$STATE_DIR/autorotate.log"
 mkdir -p "$STATE_DIR" 2>/dev/null || true
-for _r in "$(dirname "$0")/log-rotate.sh" "$INFYNITAE_DIR/live/log-rotate.sh"; do
+for _r in "$(dirname "$0")/log-rotate.sh" "$INFYAE_DIR/live/log-rotate.sh"; do
     [ -f "$_r" ] && { . "$_r"; break; }
 done
 unset _r

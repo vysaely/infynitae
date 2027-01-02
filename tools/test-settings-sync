@@ -7,7 +7,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-settings-sync.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-settings-sync.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # Stub host session-bus and systemd tools so live/settings.sh cannot touch the host session.
@@ -39,13 +39,13 @@ check() {
 apply() {
     h="$1"
     shift
-    HOME="$h" CONFIG_FILE="$h/.config/infynitae/config" sh "$REPO_DIR/live/settings.sh" apply "$@" >/dev/null 2>&1 || true
+    HOME="$h" CONFIG_FILE="$h/.config/infyae/config" sh "$REPO_DIR/live/settings.sh" apply "$@" >/dev/null 2>&1 || true
 }
 
 # 1. With foot not installed and no ~/.config/foot, apply writes nothing there
 H1="$TMP/h1"
-mkdir -p "$H1/.config/infynitae"
-printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H1/.config/infynitae/config"
+mkdir -p "$H1/.config/infyae"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H1/.config/infyae/config"
 
 apply "$H1"
 check "with foot not installed and no ~/.config/foot, apply writes nothing there" \
@@ -61,25 +61,25 @@ for cmd in sh cat cmp mv rm mkdir stat sed awk grep; do
     [ -n "$p" ] && ln -sf "$p" "$MIN_BIN/$cmd"
 done
 H_nokitty="$TMP/h_nokitty"
-mkdir -p "$H_nokitty/.config/infynitae"
-printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H_nokitty/.config/infynitae/config"
+mkdir -p "$H_nokitty/.config/infyae"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H_nokitty/.config/infyae/config"
 PATH="$MIN_BIN" apply "$H_nokitty"
 check "with kitty not installed and no ~/.config/kitty, apply writes nothing there" \
     "$([ -e "$H_nokitty/.config/kitty" ] && echo exists || echo none)" "none"
 
 # 2. When config folder already exists, apply writes the theme file
 H2="$TMP/h2"
-mkdir -p "$H2/.config/infynitae" "$H2/.config/foot" "$H2/.config/alacritty"
-printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H2/.config/infynitae/config"
+mkdir -p "$H2/.config/infyae" "$H2/.config/foot" "$H2/.config/alacritty"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\n' > "$H2/.config/infyae/config"
 
 apply "$H2"
 check "when ~/.config/foot exists, apply writes foot.ini" \
     "$([ -f "$H2/.config/foot/foot.ini" ] && echo yes || echo no)" "yes"
-check "when ~/.config/alacritty exists, apply writes infynitae-theme.toml" \
-    "$([ -f "$H2/.config/alacritty/infynitae-theme.toml" ] && echo yes || echo no)" "yes"
+check "when ~/.config/alacritty exists, apply writes infyae-theme.toml" \
+    "$([ -f "$H2/.config/alacritty/infyae-theme.toml" ] && echo yes || echo no)" "yes"
 
 # 3. Second apply with nothing changed writes nothing (skips)
-stamp="$H2/.cache/infynitae/settings-applied"
+stamp="$H2/.cache/infyae/settings-applied"
 check "stamp file created on apply" "$([ -f "$stamp" ] && echo yes || echo no)" "yes"
 
 # Touch a file that apply manages to a custom sentinel value
@@ -90,32 +90,32 @@ check "second apply with nothing changed writes nothing (marker preserved)" \
 
 # 4. A changed config writes again
 # Sleep briefly or use touch -d to ensure timestamp advance
-touch -d "+2 seconds" "$H2/.config/infynitae/config"
-printf 'SURFACE_COLOR="#222530"\n' >> "$H2/.config/infynitae/config"
+touch -d "+2 seconds" "$H2/.config/infyae/config"
+printf 'SURFACE_COLOR="#222530"\n' >> "$H2/.config/infyae/config"
 apply "$H2"
 check "changed config writes again (marker overwritten)" \
     "$([ "$(cat "$H2/.icons/default/index.theme" 2>/dev/null)" = "custom-marker" ] && echo unchanged || echo overwritten)" "overwritten"
 
 # 5. --force re-applies even when unchanged
 printf 'custom-marker-force\n' > "$H2/.icons/default/index.theme"
-HOME="$H2" CONFIG_FILE="$H2/.config/infynitae/config" sh "$REPO_DIR/live/settings.sh" apply --force >/dev/null 2>&1 || true
+HOME="$H2" CONFIG_FILE="$H2/.config/infyae/config" sh "$REPO_DIR/live/settings.sh" apply --force >/dev/null 2>&1 || true
 check "apply --force writes even when unchanged" \
     "$([ "$(cat "$H2/.icons/default/index.theme" 2>/dev/null)" = "custom-marker-force" ] && echo unchanged || echo overwritten)" "overwritten"
 
 # 6. Fallback defaults without edge binary and resolved LOOK_* scheme propagation
 H_FALLBACK="$TMP/h_fallback"
-mkdir -p "$H_FALLBACK/.config/infynitae"
-: > "$H_FALLBACK/.config/infynitae/config"
+mkdir -p "$H_FALLBACK/.config/infyae"
+: > "$H_FALLBACK/.config/infyae/config"
 apply "$H_FALLBACK"
-look_fb="$H_FALLBACK/.cache/infynitae/look"
+look_fb="$H_FALLBACK/.cache/infyae/look"
 check "fallback look uses #111317 card and ff opacity (solid, the default since 2026-11-22)" \
     "$(grep -E '^LOOK_CARD=|^LOOK_CARD_AA=|^LOOK_TEXT=|^LOOK_SMALL_RADIUS=' "$look_fb" | tr '\n' ' ')" \
     'LOOK_CARD="#111317" LOOK_CARD_AA="ff" LOOK_TEXT="#eef2f8" LOOK_SMALL_RADIUS="4" '
 
 H3="$TMP/h3"
-mkdir -p "$H3/.local/bin" "$H3/.config/infynitae" "$H3/.config/mako" "$H3/.config/fuzzel" \
+mkdir -p "$H3/.local/bin" "$H3/.config/infyae" "$H3/.config/mako" "$H3/.config/fuzzel" \
     "$H3/.config/foot" "$H3/.config/kitty" "$H3/.config/alacritty"
-cat > "$H3/.local/bin/infynitae-edge-apps" << 'EOF'
+cat > "$H3/.local/bin/infyae-edge-apps" << 'EOF'
 #!/bin/sh
 [ "${1:-}" = "--print-theme" ] || exit 1
 cat << 'OUT'
@@ -142,8 +142,8 @@ LOOK_SMALL_RADIUS="7"
 LOOK_FONT="Cantarell"
 OUT
 EOF
-chmod +x "$H3/.local/bin/infynitae-edge-apps"
-printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\n' > "$H3/.config/infynitae/config"
+chmod +x "$H3/.local/bin/infyae-edge-apps"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\n' > "$H3/.config/infyae/config"
 
 # Count awk invocations during apply when --print-theme prints the full palette
 AWK_REAL=$(command -v awk)
@@ -160,10 +160,10 @@ chmod +x "$AWK_BIN/awk"
 PATH="$AWK_BIN:$PATH" apply "$H3"
 check "apply with full --print-theme runs awk at most once" "$(wc -l < "$AWK_LOG" | tr -d ' ')" "1"
 
-check "look file saves all 22 LOOK_* lines" "$(wc -l < "$H3/.cache/infynitae/look" | tr -d ' ')" "22"
-check "look file saves LOOK_ACCENT_TEXT" "$(grep '^LOOK_ACCENT_TEXT=' "$H3/.cache/infynitae/look")" 'LOOK_ACCENT_TEXT="#d0b2fa"'
-check "look file saves LOOK_ALERT" "$(grep '^LOOK_ALERT=' "$H3/.cache/infynitae/look")" 'LOOK_ALERT="#ed6a6f"'
-check "look file saves LOOK_FONT" "$(grep '^LOOK_FONT=' "$H3/.cache/infynitae/look")" 'LOOK_FONT="Cantarell"'
+check "look file saves all 22 LOOK_* lines" "$(wc -l < "$H3/.cache/infyae/look" | tr -d ' ')" "22"
+check "look file saves LOOK_ACCENT_TEXT" "$(grep '^LOOK_ACCENT_TEXT=' "$H3/.cache/infyae/look")" 'LOOK_ACCENT_TEXT="#d0b2fa"'
+check "look file saves LOOK_ALERT" "$(grep '^LOOK_ALERT=' "$H3/.cache/infyae/look")" 'LOOK_ALERT="#ed6a6f"'
+check "look file saves LOOK_FONT" "$(grep '^LOOK_FONT=' "$H3/.cache/infyae/look")" 'LOOK_FONT="Cantarell"'
 
 gtk3_ini="$H3/.config/gtk-3.0/settings.ini"
 gtk3_css="$H3/.config/gtk-3.0/gtk.css"
@@ -194,40 +194,40 @@ check "fuzzel match uses LOOK_ACCENT_TEXT" "$(grep '^match=' "$fuzzel_cfg")" "ma
 check "fuzzel padding is 20/16" "$(grep '^horizontal-pad=' "$fuzzel_cfg")|$(grep '^vertical-pad=' "$fuzzel_cfg")" "horizontal-pad=20|vertical-pad=16"
 
 check "foot background uses LOOK_CARD" "$(grep '^background=' "$H3/.config/foot/foot.ini")" "background=1b1824"
-check "kitty padding is 8" "$(grep '^window_padding_width ' "$H3/.config/kitty/infynitae-theme.conf")" "window_padding_width 8"
-check "kitty selection mixes 30% accent into surface" "$(grep '^selection_background ' "$H3/.config/kitty/infynitae-theme.conf")" "selection_background #4e4063"
-check "alacritty selection mixes 30% accent into surface" "$(grep '^background = ' "$H3/.config/alacritty/infynitae-theme.toml" | tail -1)" 'background = "#4e4063"'
+check "kitty padding is 8" "$(grep '^window_padding_width ' "$H3/.config/kitty/infyae-theme.conf")" "window_padding_width 8"
+check "kitty selection mixes 30% accent into surface" "$(grep '^selection_background ' "$H3/.config/kitty/infyae-theme.conf")" "selection_background #4e4063"
+check "alacritty selection mixes 30% accent into surface" "$(grep '^background = ' "$H3/.config/alacritty/infyae-theme.toml" | tail -1)" 'background = "#4e4063"'
 
 # 7. Old-key-only config produces the same look file and themed app outputs as ACCENT, and ACCENT wins
 H_old="$TMP/h_old" H_both="$TMP/h_both"
 for d in "$H_old" "$H_both"; do
-    mkdir -p "$d/.config/infynitae" "$d/.config/mako" "$d/.config/fuzzel" "$d/.config/foot"
+    mkdir -p "$d/.config/infyae" "$d/.config/mako" "$d/.config/fuzzel" "$d/.config/foot"
 done
-printf 'SURFACE_COLOR="#171013"\nBORDER_ACTIVE="#cc70a9"\n' > "$H_old/.config/infynitae/config"
+printf 'SURFACE_COLOR="#171013"\nBORDER_ACTIVE="#cc70a9"\n' > "$H_old/.config/infyae/config"
 apply "$H_old"
 mkdir -p "$TMP/old_snap"
-cp "$H_old/.cache/infynitae/look" "$TMP/old_snap/look"
+cp "$H_old/.cache/infyae/look" "$TMP/old_snap/look"
 cp "$H_old/.config/gtk-3.0/gtk.css" "$TMP/old_snap/gtk.css"
 cp "$H_old/.config/mako/config" "$TMP/old_snap/mako.config"
 cp "$H_old/.config/fuzzel/fuzzel.ini" "$TMP/old_snap/fuzzel.ini"
-printf 'SURFACE_COLOR="#171013"\nACCENT="#cc70a9"\n' > "$H_old/.config/infynitae/config"
+printf 'SURFACE_COLOR="#171013"\nACCENT="#cc70a9"\n' > "$H_old/.config/infyae/config"
 apply "$H_old" --force
-check "old BORDER_ACTIVE gives same look file as ACCENT" "$(cmp -s "$TMP/old_snap/look" "$H_old/.cache/infynitae/look" && echo same || echo diff)" "same"
+check "old BORDER_ACTIVE gives same look file as ACCENT" "$(cmp -s "$TMP/old_snap/look" "$H_old/.cache/infyae/look" && echo same || echo diff)" "same"
 check "old BORDER_ACTIVE gives same GTK CSS as ACCENT" "$(cmp -s "$TMP/old_snap/gtk.css" "$H_old/.config/gtk-3.0/gtk.css" && echo same || echo diff)" "same"
 check "old BORDER_ACTIVE gives same mako config as ACCENT" "$(cmp -s "$TMP/old_snap/mako.config" "$H_old/.config/mako/config" && echo same || echo diff)" "same"
 check "old BORDER_ACTIVE gives same fuzzel config as ACCENT" "$(cmp -s "$TMP/old_snap/fuzzel.ini" "$H_old/.config/fuzzel/fuzzel.ini" && echo same || echo diff)" "same"
 
-printf 'SURFACE_COLOR="#171013"\nBORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H_both/.config/infynitae/config"
+printf 'SURFACE_COLOR="#171013"\nBORDER_ACTIVE="#cc70a9"\nACCENT="#1188ee"\n' > "$H_both/.config/infyae/config"
 apply "$H_both"
-check "ACCENT wins when both ACCENT and BORDER_ACTIVE are set" "$(grep '^LOOK_ACCENT=' "$H_both/.cache/infynitae/look")" 'LOOK_ACCENT="#1188ee"'
-printf 'SURFACE_COLOR="#171013"\nACCENT=""\nBORDER_ACTIVE="#cc70a9"\n' > "$H_both/.config/infynitae/config"
+check "ACCENT wins when both ACCENT and BORDER_ACTIVE are set" "$(grep '^LOOK_ACCENT=' "$H_both/.cache/infyae/look")" 'LOOK_ACCENT="#1188ee"'
+printf 'SURFACE_COLOR="#171013"\nACCENT=""\nBORDER_ACTIVE="#cc70a9"\n' > "$H_both/.config/infyae/config"
 apply "$H_both" --force
-check "empty ACCENT falls back to BORDER_ACTIVE" "$(grep '^LOOK_ACCENT=' "$H_both/.cache/infynitae/look")" 'LOOK_ACCENT="#cc70a9"'
+check "empty ACCENT falls back to BORDER_ACTIVE" "$(grep '^LOOK_ACCENT=' "$H_both/.cache/infyae/look")" 'LOOK_ACCENT="#cc70a9"'
 
 # 8. Light-mode polarity, Chromium flags, kdeglobals colors, and ~/.Xresources DPI
 H_light="$TMP/h_light"
-mkdir -p "$H_light/.config/infynitae" "$H_light/.config/foot" "$H_light/.config/chromium"
-printf 'SURFACE_COLOR="#f4f5f7"\nTEXT_COLOR="#1a1d24"\nACCENT="#2a62c8"\nCOLOR_SCHEME="prefer-light"\nOUTPUT_SCALE="1.5"\n' > "$H_light/.config/infynitae/config"
+mkdir -p "$H_light/.config/infyae" "$H_light/.config/foot" "$H_light/.config/chromium"
+printf 'SURFACE_COLOR="#f4f5f7"\nTEXT_COLOR="#1a1d24"\nACCENT="#2a62c8"\nCOLOR_SCHEME="prefer-light"\nOUTPUT_SCALE="1.5"\n' > "$H_light/.config/infyae/config"
 apply "$H_light"
 check "light mode foot uses light-background ANSI ink (regular0=1e222a, regular7=4a5160)" \
     "$(grep '^regular0=' "$H_light/.config/foot/foot.ini")|$(grep '^regular7=' "$H_light/.config/foot/foot.ini")" \

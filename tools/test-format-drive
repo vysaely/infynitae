@@ -1,14 +1,14 @@
 #!/bin/sh
-# tools/test-format-drive: test live/infynitae-format-drive without root or real drives. Every tool
+# tools/test-format-drive: test live/infyae-format-drive without root or real drives. Every tool
 # it calls is a mock (udisksctl, gdbus, lsblk, findmnt, fuzzel's answers, notify-send), so what it
 # would do to a drive is read from the calls it made.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-FMT="$REPO_DIR/live/infynitae-format-drive"
+FMT="$REPO_DIR/live/infyae-format-drive"
 [ -x "$FMT" ] || { echo "FAIL: $FMT not found or not executable" >&2; exit 1; }
 
-TMP=$(mktemp -d "/tmp/infynitae-test-format.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-format.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 BIN="$TMP/bin"
 mkdir -p "$BIN" "$TMP/state"
@@ -113,9 +113,9 @@ chmod +x "$BIN"/*
 
 run() {
     : > "$CALLS"; : > "$NOTES"; rm -f "$TMP/unmounted" "$TMP"/offered-*
-    PATH="$BIN:$PATH" XDG_STATE_HOME="$TMP/state" INFYNITAE_FORMAT_ASK="$BIN/ask" \
-        INFYNITAE_FORMAT_SWAPS="${SWAP_FILE:-}" \
-        INFYNITAE_FORMAT_HAVE="${HAVE-mkfs.exfat mkfs.vfat mkfs.ext4}" "$FMT" "$@" >"$TMP/out" 2>&1
+    PATH="$BIN:$PATH" XDG_STATE_HOME="$TMP/state" INFYAE_FORMAT_ASK="$BIN/ask" \
+        INFYAE_FORMAT_SWAPS="${SWAP_FILE:-}" \
+        INFYAE_FORMAT_HAVE="${HAVE-mkfs.exfat mkfs.vfat mkfs.ext4}" "$FMT" "$@" >"$TMP/out" 2>&1
 }
 
 fails=0
@@ -191,8 +191,8 @@ check "no mkfs tools: says what to install" '! formatted && grep -q "exfatprogs"
 
 # the edge asks (it says so in its features file): titles, choices and the default name reach it
 mkdir -p "$TMP/rt"
-echo ask > "$TMP/rt/infynitae-edge.features"
-cat > "$BIN/infynitae-edge" <<EOF
+echo ask > "$TMP/rt/infyae-edge.features"
+cat > "$BIN/infyae-edge" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$TMP/edge-calls"
 case "\$*" in
@@ -206,11 +206,11 @@ cat > "$BIN/fuzzel" <<EOF
 echo fuzzel >> "$TMP/fuzzel-calls"
 cat >/dev/null
 EOF
-chmod +x "$BIN/infynitae-edge" "$BIN/fuzzel"
+chmod +x "$BIN/infyae-edge" "$BIN/fuzzel"
 edge_run() {
     : > "$CALLS"; : > "$NOTES"; : > "$TMP/edge-calls"; : > "$TMP/fuzzel-calls"; rm -f "$TMP/unmounted"
     PATH="$BIN:$PATH" XDG_STATE_HOME="$TMP/state" XDG_RUNTIME_DIR="$TMP/rt" WAYLAND_DISPLAY=w \
-        INFYNITAE_FORMAT_HAVE="mkfs.exfat mkfs.vfat" "$FMT" "$@" >"$TMP/out" 2>&1
+        INFYAE_FORMAT_HAVE="mkfs.exfat mkfs.vfat" "$FMT" "$@" >"$TMP/out" 2>&1
 }
 edge_run /run/media/me/home
 check "edge: asked three times, fuzzel never" '[ "$(wc -l < "$TMP/edge-calls")" = 3 ] && [ ! -s "$TMP/fuzzel-calls" ]'
@@ -218,7 +218,7 @@ check "edge: the name is typed, starting from USB" 'grep -q -- "ask --text --def
 check "edge: the answers are used" "called \"exfat {'label': <'Photos'>}\""
 EDGE_RC=3 edge_run /run/media/me/home || true
 check "an edge gone away: fuzzel asks instead" '[ -s "$TMP/fuzzel-calls" ]'
-rm -f "$TMP/rt/infynitae-edge.features"
+rm -f "$TMP/rt/infyae-edge.features"
 edge_run /run/media/me/home || true
 check "an edge that does not say it can ask is never asked (it would restart)" '[ ! -s "$TMP/edge-calls" ]'
 

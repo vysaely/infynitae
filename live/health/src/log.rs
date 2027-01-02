@@ -1,4 +1,4 @@
-//! Condensed recent system and Infynitae event log (`infynitae-health log`).
+//! Condensed recent system and Infyae event log (`infyae-health log`).
 //!
 //! Combines: app crashes (coredumps + compositor crash reports), OOM kills, failed systemd units,
 //! disk-guard/btrfs warnings, GPU resets, USB/drive plug events, suspends, and updates installed.
@@ -40,7 +40,7 @@ pub fn collect_log(env: &SysEnv, since_unix: i64) -> LogReport {
         events.extend(parse_coredumpctl_json(&raw, since_unix, now));
     }
 
-    // 1b. Infynitae compositor crash reports (~/.local/state/infynitae/crashes/*.log)
+    // 1b. Infyae compositor crash reports (~/.local/state/infyae/crashes/*.log)
     events.extend(parse_crash_reports_dir(
         &env.state_dir.join("crashes"),
         since_unix,
@@ -57,12 +57,12 @@ pub fn collect_log(env: &SysEnv, since_unix: i64) -> LogReport {
         events.extend(parse_journal_jsonl(&journal_raw, since_unix, now));
     }
 
-    // 3. Infynitae automount log (drive plug/mount/unmount)
+    // 3. Infyae automount log (drive plug/mount/unmount)
     if let Ok(raw) = read_file_tail(&env.state_dir.join("automount.log"), LOG_TAIL_BYTES) {
         events.extend(parse_automount_log(&raw, since_unix, now));
     }
 
-    // 4. Infynitae sleep-lock log
+    // 4. Infyae sleep-lock log
     if let Ok(raw) = read_file_tail(&env.state_dir.join("sleep-lock.log"), LOG_TAIL_BYTES) {
         events.extend(parse_sleep_lock_log(&raw, since_unix, now));
     }
@@ -72,12 +72,12 @@ pub fn collect_log(env: &SysEnv, since_unix: i64) -> LogReport {
         events.extend(parse_pacman_log(&raw, since_unix, now));
     }
 
-    // 6. Infynitae install/update log
+    // 6. Infyae install/update log
     if let Ok(raw) = read_file_tail(&env.state_dir.join("install.log"), LOG_TAIL_BYTES) {
         events.extend(parse_install_log(&raw, since_unix, now));
     }
 
-    // 6b. Infynitae screen-sharing portal log (0 screens offered = stale compositor connection)
+    // 6b. Infyae screen-sharing portal log (0 screens offered = stale compositor connection)
     if let Ok(raw) = read_file_tail(&env.state_dir.join("screenshare.log"), LOG_TAIL_BYTES) {
         events.extend(parse_screenshare_log(&raw, since_unix, now));
     }
@@ -131,7 +131,7 @@ fn query_journalctl(env: &SysEnv, since_unix: i64) -> String {
             "--no-pager",
             "-n",
             "100",
-            "_SYSTEMD_USER_UNIT=infynitae-disk-guard.service",
+            "_SYSTEMD_USER_UNIT=infyae-disk-guard.service",
             "+",
             "SYSLOG_IDENTIFIER=systemd",
             "PRIORITY=3",
@@ -233,7 +233,7 @@ pub fn parse_coredumpctl_json(text: &str, since_unix: i64, now_unix: i64) -> Vec
     out
 }
 
-/// Parses Infynitae compositor crash reports (`~/.local/state/infynitae/crashes/*.log`).
+/// Parses Infyae compositor crash reports (`~/.local/state/infyae/crashes/*.log`).
 pub fn parse_crash_reports_dir(dir: &Path, since_unix: i64, now_unix: i64) -> Vec<LogEvent> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -251,7 +251,7 @@ pub fn parse_crash_reports_dir(dir: &Path, since_unix: i64, now_unix: i64) -> Ve
         let mut date_ts = None;
         let mut panic_line = None;
         for line in text.lines().take(12) {
-            if headline.is_none() && line.starts_with("Infynitae crashed") {
+            if headline.is_none() && line.starts_with("Infyae crashed") {
                 headline = Some(line.trim().to_string());
             } else if let Some(d) = line.strip_prefix("Date:") {
                 date_ts = parse_timestamp_to_unix(d.trim());
@@ -266,14 +266,14 @@ pub fn parse_crash_reports_dir(dir: &Path, since_unix: i64, now_unix: i64) -> Ve
         let summary = match (headline, panic_line) {
             (Some(h), Some(p)) if !p.is_empty() => format!("{h}: {p}"),
             (Some(h), _) => h,
-            _ => "Infynitae compositor crashed".to_string(),
+            _ => "Infyae compositor crashed".to_string(),
         };
         out.push(make_event(
             ts,
             now_unix,
             "crash",
             "problem",
-            "infynitae-session",
+            "infyae-session",
             summary,
         ));
     }
@@ -388,7 +388,7 @@ pub fn parse_journal_jsonl(text: &str, since_unix: i64, now_unix: i64) -> Vec<Lo
         }
 
         // 2. Disk guard / btrfs warnings
-        if unit == "infynitae-disk-guard.service" {
+        if unit == "infyae-disk-guard.service" {
             let lower = msg.to_ascii_lowercase();
             if lower.contains("reserve")
                 || lower.contains("full")
@@ -554,7 +554,7 @@ pub fn parse_journal_jsonl(text: &str, since_unix: i64, now_unix: i64) -> Vec<Lo
     out
 }
 
-/// Parses `~/.local/state/infynitae/automount.log` for mount/unmount events (skipping `ignoring`).
+/// Parses `~/.local/state/infyae/automount.log` for mount/unmount events (skipping `ignoring`).
 pub fn parse_automount_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<LogEvent> {
     let mut out = Vec::new();
     for raw in text.lines() {
@@ -601,7 +601,7 @@ pub fn parse_automount_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<Lo
     out
 }
 
-/// Parses `~/.local/state/infynitae/sleep-lock.log` for suspend/wake lock events.
+/// Parses `~/.local/state/infyae/sleep-lock.log` for suspend/wake lock events.
 pub fn parse_sleep_lock_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<LogEvent> {
     let mut out = Vec::new();
     for raw in text.lines() {
@@ -792,7 +792,7 @@ fn format_pkg_group(verb: &str, pkgs: &[String]) -> String {
     format!("{verb} {n} {word} ({sample})")
 }
 
-/// Parses `~/.local/state/infynitae/install.log` for Infynitae update runs.
+/// Parses `~/.local/state/infyae/install.log` for Infyae update runs.
 pub fn parse_install_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<LogEvent> {
     let mut out = Vec::new();
     for raw in text.lines() {
@@ -808,23 +808,23 @@ pub fn parse_install_log(text: &str, since_unix: i64, now_unix: i64) -> Vec<LogE
         if ts < since_unix {
             continue;
         }
-        if msg.starts_with("Updating Infynitae") {
+        if msg.starts_with("Updating Infyae") {
             out.push(make_event(
                 ts,
                 now_unix,
                 "update",
                 "info",
-                "infynitae-update",
-                "Infynitae updated".into(),
+                "infyae-update",
+                "Infyae updated".into(),
             ));
-        } else if msg.starts_with("Infynitae install") {
+        } else if msg.starts_with("Infyae install") {
             out.push(make_event(
                 ts,
                 now_unix,
                 "update",
                 "info",
-                "infynitae-install",
-                "Infynitae installed".into(),
+                "infyae-install",
+                "Infyae installed".into(),
             ));
         }
     }

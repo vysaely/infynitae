@@ -40,10 +40,10 @@
 
 ## Reproduction Instructions
 ```bash
-cargo test -p infynitae-core --lib focus_does_not_move_to_an_element_a_presentation_hides
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial focus_does_not_move_to_a_window_the_presentation_hides
+cargo test -p infyae-core --lib focus_does_not_move_to_an_element_a_presentation_hides
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial focus_does_not_move_to_a_window_the_presentation_hides
 ```
-Retention probes R1–R3 (scratch, not in the repository): `~/Infynitae-INC7-EXIT-REVIEW-2026-10-14/evidence/review_probes.rs`, output `review_probes_output.txt`.
+Retention probes R1–R3 (scratch, not in the repository): `~/Infyae-INC7-EXIT-REVIEW-2026-10-14/evidence/review_probes.rs`, output `review_probes_output.txt`.
 
 ## Links & Citations
 - Related Architecture: [KNOW-ARCH-003: Presentation Visibility Gating](../architecture/KNOW-ARCH-003-presentation-visibility-gating.md)

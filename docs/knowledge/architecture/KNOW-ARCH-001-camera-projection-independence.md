@@ -17,7 +17,7 @@
 ---
 
 ## Verified Facts
-1. In Infynitae Native, when a mapped toplevel enters fullscreen (`SetFullscreen`), its canvas anchor and layout position are **never mutated** (`INV-PRES-1`, `INV-CAMERA-4`).
+1. In Infyae Native, when a mapped toplevel enters fullscreen (`SetFullscreen`), its canvas anchor and layout position are **never mutated** (`INV-PRES-1`, `INV-CAMERA-4`).
 2. Fullscreen presentation is implemented purely by the projection pipeline overriding the output viewport: the presenting element is projected directly to output bounds at scale 1.0, while background camera panning continues without moving the window's anchor.
 3. This completely prevents the coordinate corruption, window displacement, and complex recentering logic (`pending_recenter`) observed in traditional compositors like DriftWM.
 
@@ -37,7 +37,7 @@
 ## Reproduction Instructions
 Execute Core presentation invariant tests:
 ```bash
-cargo test -p infynitae-core --lib a_presentation_is_independent_of_the_camera
+cargo test -p infyae-core --lib a_presentation_is_independent_of_the_camera
 ```
 
 ## Links & Citations

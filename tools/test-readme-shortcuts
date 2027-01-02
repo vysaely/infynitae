@@ -2,7 +2,7 @@
 """tools/test-readme-shortcuts: every keyboard shortcut in README.md matches keys.rs.
 
 Parses the shortcuts table in README.md, verifies each keyboard shortcut against
-crates/infynitae-core/src/input/keys.rs, and confirms that:
+crates/infyae-core/src/input/keys.rs, and confirms that:
 1. Every listed keyboard shortcut resolves to a bound KeyAction in keys.rs.
 2. The action in keys.rs matches what README documents.
 3. Unbound shortcuts (like Super+C) or misassigned shortcuts (like Super+L for lock) fail.
@@ -18,7 +18,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, ".."))
 README = os.path.join(REPO, "README.md")
-KEYS_RS = os.path.join(REPO, "crates", "infynitae-core", "src", "input", "keys.rs")
+KEYS_RS = os.path.join(REPO, "crates", "infyae-core", "src", "input", "keys.rs")
 
 # Canonical actions in keys.rs and their associated semantic keywords in the docs.
 ACTION_KEYWORDS = {

@@ -170,7 +170,7 @@ pub(super) fn spawn_worker(id: SourceId, fetch_tx: Sender<Fetched>) -> SourceWor
     {
         Ok(h) => Some(h),
         Err(e) => {
-            eprintln!("infynitae-edge-apps: spawn worker {prov}/{key}: {e}");
+            eprintln!("infyae-edge-apps: spawn worker {prov}/{key}: {e}");
             None
         }
     };
@@ -252,7 +252,7 @@ pub(super) fn spawn_apps_worker(
         }) {
         Ok(_) => true,
         Err(e) => {
-            eprintln!("infynitae-edge-apps: spawn apps worker: {e}");
+            eprintln!("infyae-edge-apps: spawn apps worker: {e}");
             false
         }
     }
@@ -340,7 +340,7 @@ pub(super) fn run_sh_result_exec(cmd: &str) -> CommandResult {
             stderr_line: crate::card::last_stderr_line(&out.stderr),
         },
         Err(e) => {
-            eprintln!("infynitae-edge-apps: run {cmd}: {e}");
+            eprintln!("infyae-edge-apps: run {cmd}: {e}");
             CommandResult {
                 command: cmd.to_string(),
                 status: None,
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn apps_refresh_skips_when_closed_and_reloads_on_worker_when_opened() {
         let dir = std::env::temp_dir().join(format!(
-            "infynitae-wayland-apps-refresh-{}",
+            "infyae-wayland-apps-refresh-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

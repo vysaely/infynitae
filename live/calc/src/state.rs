@@ -1,4 +1,4 @@
-//! Editor, page-list, selection, undo/redo, and UI interaction state for `infynitae-calc`.
+//! Editor, page-list, selection, undo/redo, and UI interaction state for `infyae-calc`.
 
 use crate::engine::{self, LineEval, SheetEval};
 use crate::store::{self, Notebook, Page};

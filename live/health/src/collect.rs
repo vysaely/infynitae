@@ -1,4 +1,4 @@
-//! System health snapshot collectors, parsers, and threshold evaluation (`infynitae-health now`).
+//! System health snapshot collectors, parsers, and threshold evaluation (`infyae-health now`).
 
 use crate::history::{self, CpuPrev};
 use crate::model::{
@@ -322,7 +322,7 @@ pub fn read_btrfs_metadata(
     let d_logical = read_u64_file(&alloc.join("data/total_bytes"));
 
     let mut effective_dev_bytes = dev_bytes;
-    // Match infynitae-disk-guard: a single-device btrfs with a 4 GiB resize reserve has
+    // Match infyae-disk-guard: a single-device btrfs with a 4 GiB resize reserve has
     // statfs total < devices/*/size.
     if dev_count == 1 && d_logical == Some(d_tot) {
         if let Some(fs_tot) = fs_total_bytes {
@@ -1494,7 +1494,7 @@ pub struct SessionLogParsed {
 }
 
 fn parse_latency_line(line: &str) -> Option<(String, u64, u64)> {
-    let rest = line.strip_prefix("[infynitae] Latency ")?;
+    let rest = line.strip_prefix("[infyae] Latency ")?;
     let (out_id, body) = rest.split_once(':')?;
     // "... , 86 of 22596 frames in a run missed their refresh ..."
     let idx = body.find(" frames in a run missed their refresh")?;
@@ -1508,7 +1508,7 @@ fn parse_latency_line(line: &str) -> Option<(String, u64, u64)> {
 }
 
 fn parse_slow_turn_ms(line: &str) -> Option<f64> {
-    let rest = line.strip_prefix("[infynitae] Slow turn ")?;
+    let rest = line.strip_prefix("[infyae] Slow turn ")?;
     let (ms_s, _) = rest.split_once(" ms:")?;
     ms_s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
 }
@@ -1524,13 +1524,13 @@ pub fn parse_session_log(mut log: impl BufRead) -> SessionLogParsed {
         raw.clear();
         log.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0)
     } {
-        if !raw.starts_with(b"[infynitae") {
+        if !raw.starts_with(b"[infyae") {
             continue;
         }
         let text = String::from_utf8_lossy(&raw);
         let line = text.trim();
-        if let Some(rest) = line.strip_prefix("[infynitae-session] ") {
-            if rest.ends_with("Starting Infynitae compositor...") {
+        if let Some(rest) = line.strip_prefix("[infyae-session] ") {
+            if rest.ends_with("Starting Infyae compositor...") {
                 if let Some(ts) = rest.get(..19) {
                     out = SessionLogParsed {
                         session_start: Some(ts.to_string()),
@@ -1555,7 +1555,7 @@ pub fn parse_session_log(mut log: impl BufRead) -> SessionLogParsed {
             out.worst_stall_ms = Some(out.worst_stall_ms.map_or(ms, |prev| prev.max(ms)));
             continue;
         }
-        if line.starts_with("[infynitae] The GPU reset or ran out of memory:") {
+        if line.starts_with("[infyae] The GPU reset or ran out of memory:") {
             out.gpu_resets_total += 1;
         }
     }
@@ -1799,12 +1799,12 @@ pub fn evaluate_compositor(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Updates (Infynitae git origin/main + pacman checkupdates / update-status)
+// Updates (Infyae git origin/main + pacman checkupdates / update-status)
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateStatusFile {
     pub system: Option<u32>,
-    pub infynitae: Option<u32>,
+    pub infyae: Option<u32>,
     pub checkupdates: Option<bool>,
     pub checked_at: Option<i64>,
 }
@@ -1818,7 +1818,7 @@ pub fn parse_update_status(text: &str) -> UpdateStatusFile {
         let v = v.trim();
         match k.trim() {
             "system" => out.system = v.parse::<u32>().ok(),
-            "infynitae" => out.infynitae = v.parse::<u32>().ok(),
+            "infyae" => out.infyae = v.parse::<u32>().ok(),
             "checkupdates" => {
                 out.checkupdates = match v {
                     "present" => Some(true),
@@ -1902,11 +1902,11 @@ pub fn collect_updates(env: &SysEnv) -> UpdatesInfo {
         cached.checkupdates.unwrap_or(path_has_cu)
     };
 
-    let mut infynitae_behind = cached.infynitae;
+    let mut infyae_behind = cached.infyae;
     if let Some(repo) = env.resolve_checkout() {
         if repo.exists() {
             if let Some(zero) = fast_git_matches_origin_main(&repo) {
-                infynitae_behind = Some(zero);
+                infyae_behind = Some(zero);
             } else if env.run_commands {
                 if let Some(git) = env.program_on_path("git") {
                     if let Some(repo_s) = repo.to_str() {
@@ -1917,7 +1917,7 @@ pub fn collect_updates(env: &SysEnv) -> UpdatesInfo {
                         ) {
                             if out.status == Some(0) {
                                 if let Ok(n) = out.stdout.trim().parse::<u32>() {
-                                    infynitae_behind = Some(n);
+                                    infyae_behind = Some(n);
                                 }
                             }
                         }
@@ -1951,9 +1951,9 @@ pub fn collect_updates(env: &SysEnv) -> UpdatesInfo {
         }
     }
 
-    let (state, reason) = evaluate_updates(infynitae_behind, pacman_updates, checkupdates_present);
+    let (state, reason) = evaluate_updates(infyae_behind, pacman_updates, checkupdates_present);
     UpdatesInfo {
-        infynitae_behind,
+        infyae_behind,
         pacman_updates,
         checkupdates_present,
         checked_at_unix: cached.checked_at,
@@ -1963,17 +1963,17 @@ pub fn collect_updates(env: &SysEnv) -> UpdatesInfo {
 }
 
 pub fn evaluate_updates(
-    infynitae_behind: Option<u32>,
+    infyae_behind: Option<u32>,
     pacman_updates: Option<u32>,
     checkupdates_present: bool,
 ) -> (State, String) {
-    let infy = infynitae_behind.unwrap_or(0);
+    let infy = infyae_behind.unwrap_or(0);
     let pac = pacman_updates.unwrap_or(0);
     if infy > 0 || pac >= 25 {
         let mut parts = Vec::new();
         if infy > 0 {
             let word = if infy == 1 { "commit" } else { "commits" };
-            parts.push(format!("Infynitae {infy} {word} behind origin/main"));
+            parts.push(format!("Infyae {infy} {word} behind origin/main"));
         }
         if pac > 0 {
             let word = if pac == 1 { "package" } else { "packages" };
@@ -1988,10 +1988,10 @@ pub fn evaluate_updates(
         );
     }
     let mut parts = Vec::new();
-    match infynitae_behind {
-        Some(0) => parts.push("Infynitae up to date".to_string()),
-        Some(n) => parts.push(format!("Infynitae {n} behind")),
-        None => parts.push("Infynitae status unknown".to_string()),
+    match infyae_behind {
+        Some(0) => parts.push("Infyae up to date".to_string()),
+        Some(n) => parts.push(format!("Infyae {n} behind")),
+        None => parts.push("Infyae status unknown".to_string()),
     }
     if !checkupdates_present {
         parts.push("checkupdates not installed".to_string());
@@ -2264,17 +2264,17 @@ fn build_items(
 
     // Updates
     let upd_sum = match (
-        updates.infynitae_behind,
+        updates.infyae_behind,
         updates.pacman_updates,
         updates.checkupdates_present,
     ) {
         (Some(0), Some(0), true) => "Up to date".to_string(),
         (Some(i), Some(p), true) if i > 0 && p > 0 => {
-            format!("{i} Infynitae, {p} pacman waiting")
+            format!("{i} Infyae, {p} pacman waiting")
         }
-        (Some(i), _, _) if i > 0 => format!("{i} Infynitae behind"),
+        (Some(i), _, _) if i > 0 => format!("{i} Infyae behind"),
         (_, Some(p), true) if p > 0 => format!("{p} pacman waiting"),
-        (Some(0), None, false) => "Infynitae current, no checkupdates".to_string(),
+        (Some(0), None, false) => "Infyae current, no checkupdates".to_string(),
         _ => "Checked".to_string(),
     };
     items.push(HealthItem {
@@ -2284,7 +2284,7 @@ fn build_items(
         state: updates.state,
         summary: upd_sum,
         reason: updates.reason.clone(),
-        threshold: "watch when Infynitae is behind origin/main or 25+ pacman packages wait".into(),
+        threshold: "watch when Infyae is behind origin/main or 25+ pacman packages wait".into(),
         action: (updates.state != State::Ok).then(|| "updates".to_string()),
     });
 

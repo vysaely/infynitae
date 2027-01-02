@@ -1,5 +1,5 @@
 #!/bin/sh
-# Names what in ~/.config/infynitae/config Infynitae does not use: settings it does not know
+# Names what in ~/.config/infyae/config Infyae does not use: settings it does not know
 # (misspelled, or removed), lines that are not a setting, and lines the shell cannot read. None of
 # them stops the session: each is skipped and its setting keeps the default.
 #
@@ -8,21 +8,21 @@
 #                           and the compositor's live reload run this)
 
 # Fast path: use the compiled Rust validator (zero per-line shell forks) when available.
-if command -v infynitae-ctl >/dev/null 2>&1; then
-    exec infynitae-ctl check "$@"
-elif [ -x "${HOME:-}/.local/bin/infynitae-ctl" ]; then
-    exec "$HOME/.local/bin/infynitae-ctl" check "$@"
+if command -v infyae-ctl >/dev/null 2>&1; then
+    exec infyae-ctl check "$@"
+elif [ -x "${HOME:-}/.local/bin/infyae-ctl" ]; then
+    exec "$HOME/.local/bin/infyae-ctl" check "$@"
 fi
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 
-CONFIG="${CONFIG_FILE:-$HOME/.config/infynitae/config}"
-STATE_DIR="$HOME/.local/state/infynitae"
+CONFIG="${CONFIG_FILE:-$HOME/.config/infyae/config}"
+STATE_DIR="$HOME/.local/state/infyae"
 # the settings there are: the shipped config, else the copy the installer left
-KNOWN_FROM="$INFYNITAE_DIR/config/config"
-[ -f "$KNOWN_FROM" ] || KNOWN_FROM="$HOME/.config/infynitae/config.template"
+KNOWN_FROM="$INFYAE_DIR/config/config"
+[ -f "$KNOWN_FROM" ] || KNOWN_FROM="$HOME/.config/infyae/config.template"
 
 [ -f "$CONFIG" ] || exit 0
 
@@ -31,7 +31,7 @@ if [ -f "$KNOWN_FROM" ]; then
     known=" $(grep -oE '[A-Z][A-Z0-9_]+=' "$KNOWN_FROM" | tr -d = | sort -u | tr '\n' ' ')"
     # old names of renamed settings, still read (live/config.sh)
     renames="$(dirname "$KNOWN_FROM")/../live/config-renames"
-    [ -f "$renames" ] || renames="$INFYNITAE_DIR/live/config-renames"
+    [ -f "$renames" ] || renames="$INFYAE_DIR/live/config-renames"
     known="$known $(sed -n 's/^\([A-Z][A-Z0-9_]*\)[[:space:]].*/\1/p' "$renames" 2>/dev/null | tr '\n' ' ') "
 fi
 
@@ -47,7 +47,7 @@ problems=$(
             echo "line $n: cannot be read (a quote left open?), skipped"
             continue
         fi
-        # an `export` is an environment variable for apps, which Infynitae need not know
+        # an `export` is an environment variable for apps, which Infyae need not know
         case "$trimmed" in
             export\ *) continue ;;
         esac
@@ -118,8 +118,8 @@ if [ "$1" = "--notify" ]; then
             count=$(printf '%s\n' "$problems" | wc -l)
             body=$(printf '%s\n' "$problems" | head -n 5)
             [ "$count" -gt 5 ] && body="$body
-… and $((count - 5)) more (run $INFYNITAE_DIR/live/config-check)"
-            notify-send -a Infynitae -u normal \
+… and $((count - 5)) more (run $INFYAE_DIR/live/config-check)"
+            notify-send -a Infyae -u normal \
                 "Config: $count line(s) skipped, defaults used" \
                 "$(printf '%s' "$body" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')"
         fi

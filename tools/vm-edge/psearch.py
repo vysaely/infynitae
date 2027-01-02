@@ -1,5 +1,5 @@
 # Launcher search VM test: checks app, window, settings row, clipboard, and plocate file
-# results (present and absent) via uinput and INFYNITAE_EDGE_BOXES.
+# results (present and absent) via uinput and INFYAE_EDGE_BOXES.
 
 import os
 import shutil
@@ -9,7 +9,7 @@ import sys
 exec(open("/home/tester/vmlib.py").read())
 
 BIN = "/home/tester/.local/bin"
-EDGE = f"{BIN}/infynitae-edge-apps"
+EDGE = f"{BIN}/infyae-edge-apps"
 LOCATE_TAG = f"psearch-loc-{os.getpid()}"
 LOCATE_FILE = f"/home/tester/{LOCATE_TAG}.txt"
 NO_PLOCATE_BIN = "/tmp/psearch-no-plocate"
@@ -70,13 +70,13 @@ def focused_el():
 
 
 def start_edge(path_spec=None):
-    sh("pkill -x infynitae-edge; pkill -x infynitae-edge-apps; pkill -f '[i]nfynitae-edge-apps'; true")
+    sh("pkill -x infyae-edge; pkill -f '[i]nfyae-edge-apps'; pkill -f '[i]nfyae-edge-apps'; true")
     wait(0.8)
     sh(f"rm -f {BOX}")
     if path_spec is None:
         tester_path = sh('printf "%s" "$PATH"', 5).strip()
         path_spec = f"{BIN}:{tester_path}" if BIN not in tester_path.split(":") else tester_path
-    run_bg(f"PATH={path_spec} INFYNITAE_EDGE_BOXES={BOX} {EDGE}")
+    run_bg(f"PATH={path_spec} INFYAE_EDGE_BOXES={BOX} {EDGE}")
     wait(2.0)
 
 
@@ -187,13 +187,13 @@ try:
     res_labels = [(hid, txt) for k, hid, txt in d["labels"] if k == "apps/results"]
     app_stolen = any(k == "apps/list" for k, _, _ in d["labels"])
     chord("enter")
-    in_system = until(lambda: sh("pgrep -af 'infynitae-tasks --page display' | head -1") != "", 8, 0.2)
+    in_system = until(lambda: sh("pgrep -af 'infyae-tasks --page display' | head -1") != "", 8, 0.2)
     check(
         "settings row search for 'night light' opens the System window on Display",
         opened and seen_set and not app_stolen and in_system,
         f"seen={seen_set} stolen={app_stolen} res={res_labels} system={in_system}",
     )
-    sh("pkill -f 'infynitae-tasks --page display'; true")
+    sh("pkill -f 'infyae-tasks --page display'; true")
     close_panel()
 
     # 4. Clipboard search: query shows copied entry and Enter restores it to the clipboard.
@@ -281,7 +281,7 @@ finally:
     sh("pkill -x wl-copy; true")
     if started_clip_watch:
         sh("pkill -f '[w]l-paste.*cliphist store'; true")
-    sh("pkill -f '[i]nfynitae-edge-apps'; true")
+    sh("pkill -f '[i]nfyae-edge-apps'; true")
     clear_windows()
     restart_edge()
 

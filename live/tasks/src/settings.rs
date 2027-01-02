@@ -1,9 +1,9 @@
 //! The Settings pages: which rows of the shared tables (live/settings) this machine shows, the
 //! value each shows, and the value a click or a typed answer writes.
 
-use infynitae_settings::config::{is_on, ConfigData};
-use infynitae_settings::pages::{self, keys, Kind, Page, Row};
-use infynitae_settings::{After, Control, HideRule, LookControl};
+use infyae_settings::config::{is_on, ConfigData};
+use infyae_settings::pages::{self, keys, Kind, Page, Row};
+use infyae_settings::{After, Control, HideRule, LookControl};
 use std::path::Path;
 
 /// A change to write: the key, its line before (none: the default applied), the new value.
@@ -82,7 +82,7 @@ pub fn shown(page: Page, cfg: &ConfigData, home: &Path) -> Vec<Row> {
 }
 
 fn shown_with_power(page: Page, cfg: &ConfigData, home: &Path, power_supply: &Path) -> Vec<Row> {
-    let wallpaper_bin = home.join(".local/bin/infynitae-wallpaper").is_file();
+    let wallpaper_bin = home.join(".local/bin/infyae-wallpaper").is_file();
     let battery_limit = page == Page::Lock && has_battery_limit(power_supply);
     pages::rows_of(page)
         .filter(|r| {
@@ -105,7 +105,7 @@ pub fn shown_file_key(key: &str, cfg: &ConfigData) -> bool {
         key,
         "ENABLE_REPLAY_BUFFER" | "REPLAY_DIR" | "REPLAY_DISK_DIR" | "CLIPS_DIR" | "RECORDINGS_DIR"
     ) {
-        return cfg.has("infynitae-recorder");
+        return cfg.has("infyae-recorder");
     }
     true
 }
@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn recording_rows_and_shortcuts_wait_for_infynitae_recorder() {
+    fn recording_rows_and_shortcuts_wait_for_infyae_recorder() {
         let home = Path::new("/nonexistent");
         let empty = cfg(&[]);
         let rec_keys: Vec<&str> = shown(Page::Recording, &empty, home)
@@ -388,7 +388,7 @@ mod tests {
         assert!(!key_keys.contains(&"BIND_RECORD"));
 
         let mut with_rec = cfg(&[]);
-        with_rec.programs.insert("infynitae-recorder".into());
+        with_rec.programs.insert("infyae-recorder".into());
         let rec_keys: Vec<&str> = shown(Page::Recording, &with_rec, home)
             .into_iter()
             .map(|r| r.key)
@@ -432,12 +432,11 @@ mod tests {
     /// part. The PATH holds the shell tools alone, so nothing reaches a running session.
     #[test]
     fn every_row_writes_its_line_and_asks_its_reload() {
-        use infynitae_settings::config::{change_command, parse_config};
+        use infyae_settings::config::{change_command, parse_config};
         let live = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let root =
-            std::env::temp_dir().join(format!("infynitae_tasks_rows_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("infyae_tasks_rows_{}", std::process::id()));
         let home = root.join("home");
-        let checkout = home.join("infynitae");
+        let checkout = home.join("infyae");
         let bin = root.join("bin");
         for d in [checkout.join("live"), checkout.join("config"), bin.clone()] {
             std::fs::create_dir_all(&d).unwrap();
@@ -448,7 +447,7 @@ mod tests {
         let defaults = live.join("../config/config");
         std::fs::copy(&defaults, checkout.join("config/config")).unwrap();
         std::fs::write(
-            checkout.join("live/infynitae-reload"),
+            checkout.join("live/infyae-reload"),
             "echo \"$*\" >> \"$HOME/reloads\"\n",
         )
         .unwrap();
@@ -465,7 +464,7 @@ mod tests {
                 std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
             }
         }
-        let config = home.join(".config/infynitae/config");
+        let config = home.join(".config/infyae/config");
         let mut failed = Vec::new();
         for r in pages::rows() {
             let _ = std::fs::remove_file(&config);
@@ -477,7 +476,7 @@ mod tests {
                 .arg(change_command(&c.key, c.old.as_deref(), &c.new, c.after))
                 .env_clear()
                 .env("HOME", &home)
-                .env("INFYNITAE_DIR", &checkout)
+                .env("INFYAE_DIR", &checkout)
                 .env("PATH", &bin)
                 .output()
                 .unwrap();
@@ -503,7 +502,7 @@ mod tests {
 
     #[test]
     fn battery_limit_is_hidden_without_sysfs_charge_threshold() {
-        let root = std::env::temp_dir().join(format!("infynitae_tasks_bat_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("infyae_tasks_bat_{}", std::process::id()));
         let empty_power = root.join("empty");
         let laptop_power = root.join("laptop");
         std::fs::create_dir_all(&empty_power).unwrap();

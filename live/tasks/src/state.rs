@@ -10,10 +10,10 @@ use crate::procs::Proc;
 use crate::screens::{Field, Screen};
 use crate::settings::{self, Change};
 use crate::system::Series;
-use infynitae_settings::config::{ConfigData, FileEntry};
-use infynitae_settings::pages::{self, keys, Page};
-use infynitae_settings::search::{self, Doc, Found, Group as Heading, Static};
-use infynitae_settings::After;
+use infyae_settings::config::{ConfigData, FileEntry};
+use infyae_settings::pages::{self, keys, Page};
+use infyae_settings::search::{self, Doc, Found, Group as Heading, Static};
+use infyae_settings::After;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -213,7 +213,7 @@ pub enum Act {
     Save,
     /// the last Settings change, back to the value before it
     Undo,
-    /// export History app usage to ~/infynitae-history.csv
+    /// export History app usage to ~/infyae-history.csv
     ExportHistory,
     /// clear saved History and monitor.log
     ClearHistory,
@@ -840,7 +840,7 @@ impl State {
         }
         let mut ranked = search::rank(&typed, docs.clone(), |(_, doc)| *doc);
         if ranked.is_empty() {
-            if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(&self.search) {
+            if let Some(mapped) = infyae_ui::search::cyrillic_to_latin(&self.search) {
                 let alt = search::words(&mapped);
                 if !alt.is_empty() {
                     ranked = search::rank(&alt, docs, |(_, doc)| *doc);
@@ -2065,7 +2065,7 @@ pub mod tests {
 
     pub fn sample() -> (State, Vec<Proc>) {
         let procs = vec![
-            proc(10, 1, "infynitae", None, 1.0, 400 << 20),
+            proc(10, 1, "infyae", None, 1.0, 400 << 20),
             proc(20, 10, "firefox", Some(0), 4.0, 900 << 20),
             proc(21, 20, "Web Content", None, 2.0, 300 << 20),
             proc(30, 10, "kitty", Some(1), 9.0, 80 << 20),
@@ -2099,7 +2099,7 @@ pub mod tests {
                 "kitty",
                 "Firefox",
                 "[background]",
-                "infynitae",
+                "infyae",
                 "pipewire"
             ]
         );
@@ -2120,11 +2120,10 @@ pub mod tests {
         s.tab = Page::Appearance;
         let defaults = include_str!("../../../config/config");
         let shown: Vec<pages::Row> = pages::rows().collect();
-        let file_keys = infynitae_settings::config::file_entries(defaults, |k| {
-            !shown.iter().any(|r| r.key == k)
-        });
+        let file_keys =
+            infyae_settings::config::file_entries(defaults, |k| !shown.iter().any(|r| r.key == k));
         let config = ConfigData {
-            default: infynitae_settings::config::parse_config(defaults),
+            default: infyae_settings::config::parse_config(defaults),
             ..ConfigData::default()
         };
         s.set_config(config, shown, file_keys, &procs);
@@ -2396,7 +2395,7 @@ pub mod tests {
         // the compositor's group is the session: never ended (collapse Firefox first after Enter expanded it)
         s.press(Press::Left, 10, &procs);
         s.press(Press::Down, 10, &procs);
-        assert_eq!(s.selected_group().unwrap().name.as_ref(), "infynitae");
+        assert_eq!(s.selected_group().unwrap().name.as_ref(), "infyae");
         assert!(s
             .press(Press::Delete { shift: false }, 10, &procs)
             .is_empty());
@@ -2515,8 +2514,8 @@ pub mod tests {
         // firefox's parent is the compositor, a background group
         s.click(Hit::Parent, &procs);
         assert_eq!(s.chosen, Some((10, 10)));
-        assert_eq!(s.selected_group().unwrap().name.as_ref(), "infynitae");
-        let at = row_of(&s, "infynitae");
+        assert_eq!(s.selected_group().unwrap().name.as_ref(), "infyae");
+        let at = row_of(&s, "infyae");
         assert_eq!(s.rows[at + 1], Row::Proc(0));
     }
 

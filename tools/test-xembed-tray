@@ -1,11 +1,11 @@
 #!/bin/sh
-# tools/test-xembed-tray: end-to-end headless test for live/xembed-tray/infynitae-xembed-tray.c
+# tools/test-xembed-tray: end-to-end headless test for live/xembed-tray/infyae-xembed-tray.c
 # Uses an isolated X server (Xvfb or Xvnc) and a private D-Bus session bus (dbus-run-session);
 # never touches the host display or session bus.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-xembed-tray.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-xembed-tray.XXXXXX")
 XSRV_PID=""
 cleanup() {
     [ -n "$XSRV_PID" ] && kill -TERM "$XSRV_PID" 2>/dev/null || true
@@ -13,7 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-BIN="$TMP/infynitae-xembed-tray"
+BIN="$TMP/infyae-xembed-tray"
 CLIENT="$TMP/xembed-client"
 
 # Build the helper exactly as build-helpers.sh does (with -Wextra -Werror).
@@ -21,7 +21,7 @@ CLIENT="$TMP/xembed-client"
 gcc -O2 -Wall -Wextra -Werror \
     $(pkg-config --cflags gio-2.0 gio-unix-2.0 xcb xcb-res cairo) \
     -o "$BIN" \
-    "$REPO_DIR/live/xembed-tray/infynitae-xembed-tray.c" \
+    "$REPO_DIR/live/xembed-tray/infyae-xembed-tray.c" \
     $(pkg-config --libs gio-2.0 gio-unix-2.0 xcb xcb-res cairo)
 
 # 1. Unset DISPLAY exits 0 immediately (XWAYLAND=false must not look like a crash).

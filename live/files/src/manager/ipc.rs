@@ -1,4 +1,4 @@
-//! Single-instance Unix domain socket IPC (`$XDG_RUNTIME_DIR/infynitae/files.sock`) for routing
+//! Single-instance Unix domain socket IPC (`$XDG_RUNTIME_DIR/infyae/files.sock`) for routing
 //! `--tab <path>`, `--select <path>`, and default invocations into an already-running standalone
 //! file manager window without spawning duplicates.
 
@@ -88,14 +88,14 @@ pub enum SendOutcome {
     Rejected(String),
 }
 
-/// Resolves the default single-instance socket path (`$XDG_RUNTIME_DIR/infynitae/files.sock`).
+/// Resolves the default single-instance socket path (`$XDG_RUNTIME_DIR/infyae/files.sock`).
 pub fn default_socket_path() -> Option<PathBuf> {
     resolve_socket_path(std::env::var_os("XDG_RUNTIME_DIR").as_deref())
 }
 
 pub fn resolve_socket_path(runtime_dir: Option<&OsStr>) -> Option<PathBuf> {
     let dir = runtime_dir.filter(|s| !s.is_empty())?;
-    Some(PathBuf::from(dir).join("infynitae/files.sock"))
+    Some(PathBuf::from(dir).join("infyae/files.sock"))
 }
 
 /// Resolves a relative path against `cwd` and normalizes lexical `.` / `..` components so the
@@ -358,7 +358,7 @@ mod tests {
     fn resolves_default_socket_path_from_runtime_dir() {
         assert_eq!(
             resolve_socket_path(Some(OsStr::new("/run/user/1000"))),
-            Some(PathBuf::from("/run/user/1000/infynitae/files.sock"))
+            Some(PathBuf::from("/run/user/1000/infyae/files.sock"))
         );
         assert_eq!(resolve_socket_path(Some(OsStr::new(""))), None);
         assert_eq!(resolve_socket_path(None), None);

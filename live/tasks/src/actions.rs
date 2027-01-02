@@ -79,12 +79,12 @@ pub fn lower_priority(proc_dir: &Path, pid: u32, start: u64, nice: i32) -> Resul
 
 /// Puts `text` on the clipboard natively over Wayland (`ext_data_control_v1`, fallback `wl-copy`).
 pub fn copy(text: &str) -> Result<(), String> {
-    infynitae_ui::clipboard::copy_text(text)
+    infyae_ui::clipboard::copy_text(text)
 }
 
 /// Reads plain text from the clipboard natively over Wayland (`ext_data_control_v1`, fallback `wl-paste`).
 pub fn paste() -> Result<String, String> {
-    infynitae_ui::clipboard::paste_text(infynitae_ui::clipboard::MAX_PASTE_BYTES)
+    infyae_ui::clipboard::paste_text(infyae_ui::clipboard::MAX_PASTE_BYTES)
 }
 
 /// The folder of the program `pid` runs.
@@ -133,11 +133,11 @@ pub fn run_waiting(line: &str, what: &str) -> Result<(), String> {
     }
 }
 
-/// The next keys pressed, as the compositor reads them without acting on them (`infynitae msg
+/// The next keys pressed, as the compositor reads them without acting on them (`infyae msg
 /// capture-chord`, which gives up after 10 seconds): call it off the window's thread. None when
 /// the capture was cancelled.
 pub fn capture_chord() -> Result<Option<String>, String> {
-    let out = Command::new("infynitae")
+    let out = Command::new("infyae")
         .args(["msg", "capture-chord"])
         .stdin(Stdio::null())
         .output()
@@ -163,14 +163,13 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
 
 /// Follows a unit's journal in TERMINAL, through live/launch.sh as the edge does.
 pub fn open_log(unit: &str, system: bool) -> Result<(), String> {
-    let checkout = std::env::var_os("INFYNITAE_DIR")
+    let checkout = std::env::var_os("INFYAE_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| infynitae_settings::config::checkout_dir(Path::new(&h)))
+            std::env::var_os("HOME").map(|h| infyae_settings::config::checkout_dir(Path::new(&h)))
         })
-        .ok_or("Neither INFYNITAE_DIR nor HOME is set")?;
+        .ok_or("Neither INFYAE_DIR nor HOME is set")?;
     let launch = checkout.join("live/launch.sh");
     if !launch.is_file() {
         return Err(format!(

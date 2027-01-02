@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=System Monitor
+Comment=Processes, performance, startup apps and usage history
+Exec=infyae-tasks
+Icon=infyae-tasks
+Categories=System;Monitor;
+Terminal=false

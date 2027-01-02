@@ -1,14 +1,14 @@
-# Infynitae's system health and condensed log collector (`infynitae-health`): its own crate and
+# Infyae's system health and condensed log collector (`infyae-health`): its own crate and
 # lockfile, outside the compositor workspace, like live/shot-rs.
 [package]
-name = "infynitae-health"
+name = "infyae-health"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Infynitae's system health snapshot, 60 s sampler, and condensed event log"
+description = "Infyae's system health snapshot, 60 s sampler, and condensed event log"
 
 [[bin]]
-name = "infynitae-health"
+name = "infyae-health"
 path = "src/main.rs"
 
 [dependencies]

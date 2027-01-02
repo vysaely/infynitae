@@ -1,5 +1,5 @@
 //! External app launch helpers for standalone file manager mode: opening regular files via
-//! `xdg-open` / `infynitae-open-with` / `infynitae-winapp`, resolving `TERMINAL` matching
+//! `xdg-open` / `infyae-open-with` / `infyae-winapp`, resolving `TERMINAL` matching
 //! `live/launch.sh`, and formatting/parsing Wayland file clipboard payloads (`text/uri-list` and
 //! `x-special/gnome-copied-files`).
 
@@ -37,7 +37,7 @@ pub enum ClipboardMode {
     Cut,
 }
 
-/// Checks if `path` has a Windows executable/installer suffix handled by `infynitae-winapp`.
+/// Checks if `path` has a Windows executable/installer suffix handled by `infyae-winapp`.
 pub fn is_windows_executable(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -45,11 +45,11 @@ pub fn is_windows_executable(path: &Path) -> bool {
 }
 
 /// Resolves the ordered launch plan for opening a regular file:
-/// 1. `xdg-open <path>` (in Infynitae, `live/xdg-open` runs `gio open` which routes `.exe` via
-///    `infynitae-winapp.desktop` and falls back to `infynitae-open-with`)
+/// 1. `xdg-open <path>` (in Infyae, `live/xdg-open` runs `gio open` which routes `.exe` via
+///    `infyae-winapp.desktop` and falls back to `infyae-open-with`)
 /// 2. `gio open <path>` (if `xdg-open` is absent)
-/// 3. For `.exe`/`.msi`, `infynitae-winapp run <path>` if installed
-/// 4. `infynitae-open-with <path>` if installed
+/// 3. For `.exe`/`.msi`, `infyae-winapp run <path>` if installed
+/// 4. `infyae-open-with <path>` if installed
 pub fn resolve_open_plan(path: &Path, search_dirs: &[PathBuf]) -> Vec<LaunchCmd> {
     let target = path.to_string_lossy().into_owned();
     let mut plan = Vec::new();
@@ -67,7 +67,7 @@ pub fn resolve_open_plan(path: &Path, search_dirs: &[PathBuf]) -> Vec<LaunchCmd>
     }
 
     if is_windows_executable(path) {
-        if let Some(winapp) = find_executable("infynitae-winapp", search_dirs) {
+        if let Some(winapp) = find_executable("infyae-winapp", search_dirs) {
             plan.push(LaunchCmd {
                 program: winapp,
                 args: vec!["run".to_string(), target.clone()],
@@ -75,7 +75,7 @@ pub fn resolve_open_plan(path: &Path, search_dirs: &[PathBuf]) -> Vec<LaunchCmd>
         }
     }
 
-    if let Some(open_with) = find_executable("infynitae-open-with", search_dirs) {
+    if let Some(open_with) = find_executable("infyae-open-with", search_dirs) {
         plan.push(LaunchCmd {
             program: open_with,
             args: vec![target],
@@ -85,10 +85,10 @@ pub fn resolve_open_plan(path: &Path, search_dirs: &[PathBuf]) -> Vec<LaunchCmd>
     plan
 }
 
-/// Resolves `Open with...` command (`infynitae-open-with`, falling back to `xdg-open`).
+/// Resolves `Open with...` command (`infyae-open-with`, falling back to `xdg-open`).
 pub fn resolve_open_with_cmd(path: &Path, search_dirs: &[PathBuf]) -> Option<LaunchCmd> {
     let target = path.to_string_lossy().into_owned();
-    if let Some(open_with) = find_executable("infynitae-open-with", search_dirs) {
+    if let Some(open_with) = find_executable("infyae-open-with", search_dirs) {
         return Some(LaunchCmd {
             program: open_with,
             args: vec![target],
@@ -101,7 +101,7 @@ pub fn resolve_open_with_cmd(path: &Path, search_dirs: &[PathBuf]) -> Option<Lau
 }
 
 /// Resolves the terminal command for "Open terminal here", matching `live/launch.sh:34-46`:
-/// `TERMINAL` from `~/.config/infynitae/config` (if not empty / `auto`), then `$TERMINAL` env var,
+/// `TERMINAL` from `~/.config/infyae/config` (if not empty / `auto`), then `$TERMINAL` env var,
 /// then the first installed terminal in `TERMINAL_FALLBACKS`.
 pub fn resolve_terminal_cmd(
     config_text: Option<&str>,
@@ -176,8 +176,8 @@ pub fn system_search_dirs() -> Vec<PathBuf> {
     if let Some(home) = env::var_os("HOME").filter(|s| !s.is_empty()) {
         let h = PathBuf::from(home);
         dirs.push(h.join(".local/bin"));
-        // Also check the recorded Infynitae checkout's live/ folder for helper scripts.
-        if let Ok(checkout) = fs::read_to_string(h.join(".config/infynitae/checkout")) {
+        // Also check the recorded Infyae checkout's live/ folder for helper scripts.
+        if let Ok(checkout) = fs::read_to_string(h.join(".config/infyae/checkout")) {
             let trimmed = checkout.trim();
             if !trimmed.is_empty() {
                 dirs.push(PathBuf::from(trimmed).join("live"));
@@ -208,7 +208,7 @@ fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
 }
 
-fn load_infynitae_config() -> Option<String> {
+fn load_infyae_config() -> Option<String> {
     let cfg = env::var_os("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -217,7 +217,7 @@ fn load_infynitae_config() -> Option<String> {
                 .filter(|s| !s.is_empty())
                 .map(|h| PathBuf::from(h).join(".config"))
         })?;
-    fs::read_to_string(cfg.join("infynitae/config")).ok()
+    fs::read_to_string(cfg.join("infyae/config")).ok()
 }
 
 /// Spawns the opener for a regular file on a detached thread so the Wayland UI never blocks.
@@ -225,7 +225,7 @@ pub fn spawn_open_file(path: PathBuf) -> Result<(), String> {
     let dirs = system_search_dirs();
     let plan = resolve_open_plan(&path, &dirs);
     if plan.is_empty() {
-        return Err("No file opener found (xdg-open, gio, or infynitae-open-with)".to_string());
+        return Err("No file opener found (xdg-open, gio, or infyae-open-with)".to_string());
     }
     thread::spawn(move || {
         for (i, cmd) in plan.iter().enumerate() {
@@ -251,11 +251,11 @@ pub fn spawn_open_file(path: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-/// Spawns `infynitae-open-with` (or `xdg-open` fallback) for a file.
+/// Spawns `infyae-open-with` (or `xdg-open` fallback) for a file.
 pub fn spawn_open_with(path: PathBuf) -> Result<(), String> {
     let dirs = system_search_dirs();
     let Some(cmd) = resolve_open_with_cmd(&path, &dirs) else {
-        return Err("infynitae-open-with not found".to_string());
+        return Err("infyae-open-with not found".to_string());
     };
     let mut child = Command::new(&cmd.program)
         .args(&cmd.args)
@@ -273,11 +273,11 @@ pub fn spawn_open_with(path: PathBuf) -> Result<(), String> {
 /// Spawns the configured or detected terminal emulator with working directory `dir`.
 pub fn spawn_terminal_in(dir: &Path) -> Result<(), String> {
     let dirs = system_search_dirs();
-    let cfg = load_infynitae_config();
+    let cfg = load_infyae_config();
     let env_term = env::var("TERMINAL").ok();
     let Some(cmd) = resolve_terminal_cmd(cfg.as_deref(), env_term.as_deref(), &dirs) else {
         return Err(
-            "No terminal emulator found (set TERMINAL in ~/.config/infynitae/config)".to_string(),
+            "No terminal emulator found (set TERMINAL in ~/.config/infyae/config)".to_string(),
         );
     };
     let mut child = Command::new(&cmd.program)
@@ -379,7 +379,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "infynitae-files-launch-{label}-{}-{id}",
+                "infyae-files-launch-{label}-{}-{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);
@@ -405,8 +405,8 @@ mod tests {
     fn open_plan_orders_xdg_open_winapp_and_open_with() {
         let bins = TestBinDir::new("open-plan");
         let xdg = bins.add_exec("xdg-open");
-        let winapp = bins.add_exec("infynitae-winapp");
-        let open_with = bins.add_exec("infynitae-open-with");
+        let winapp = bins.add_exec("infyae-winapp");
+        let open_with = bins.add_exec("infyae-open-with");
         let dirs = vec![bins.0.clone()];
 
         let plan_txt = resolve_open_plan(Path::new("/tmp/notes.txt"), &dirs);

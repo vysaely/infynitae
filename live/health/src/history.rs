@@ -226,7 +226,7 @@ pub fn notify_new_problems(env: &SysEnv, items: &[HealthItem]) -> Vec<String> {
         return Vec::new();
     }
 
-    let notify_prog = std::env::var_os("INFYNITAE_HEALTH_NOTIFY_SEND")
+    let notify_prog = std::env::var_os("INFYAE_HEALTH_NOTIFY_SEND")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| env.program_on_path("notify-send"));
@@ -240,7 +240,7 @@ pub fn notify_new_problems(env: &SysEnv, items: &[HealthItem]) -> Vec<String> {
         let title = format!("Health: {}", item.label);
         let ok = run_cmd(
             OsStr::new(prog.as_os_str()),
-            &["-a", "Infynitae", "-u", "critical", &title, &item.reason],
+            &["-a", "Infyae", "-u", "critical", &title, &item.reason],
             Duration::from_secs(3),
         )
         .is_some_and(|out| out.status == Some(0));

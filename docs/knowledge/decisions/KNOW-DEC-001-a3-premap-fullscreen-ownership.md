@@ -36,8 +36,8 @@
 ## Reproduction Instructions
 Execute the pre-map fullscreen newcomer adversarial tests:
 ```bash
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial a_pre_map_grant_takes_the_output_only_when_its_window_maps
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial a_pre_map_grant_that_never_draws_ends_nothing
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial a_pre_map_grant_takes_the_output_only_when_its_window_maps
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial a_pre_map_grant_that_never_draws_ends_nothing
 ```
 
 ## Links & Citations

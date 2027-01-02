@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn text_preview_caps_at_16kib_and_skips_binary() {
         let dir =
-            std::env::temp_dir().join(format!("infynitae-files-prev-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-files-prev-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let db = MimeDb::default();

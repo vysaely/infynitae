@@ -1,14 +1,14 @@
 #!/bin/sh
-# tools/test-qt-theme: Qt and GTK 4 apps follow the Infynitae colours (live/settings.sh, sections 3
+# tools/test-qt-theme: Qt and GTK 4 apps follow the Infyae colours (live/settings.sh, sections 3
 # and 4a). In a
 # stand-in home it checks: the qt6ct and qt5ct palettes are written, 22 colours a row, the window
 # colour is SURFACE_COLOR, the selection ACCENT, the text TEXT_COLOR; qt6ct.conf points at
 # the palette and the icon theme; Open and Save dialogs come from the portal unless
-# FILE_PICKER="gtk"; a qt6ct.conf the user saved (no infynitae_managed) is kept; a colour change
+# FILE_PICKER="gtk"; a qt6ct.conf the user saved (no infyae_managed) is kept; a colour change
 # rewrites the palette; THEME_SYNC=false writes none. Run from the repository root.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-qt-theme.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-qt-theme.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 STUB_BIN="$TMP/stub-bin"
 mkdir -p "$STUB_BIN"
@@ -28,31 +28,31 @@ fail=0
 check() {
     if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected $3, got $2"; fail=1; fi
 }
-apply() { HOME="$1" CONFIG_FILE="$1/.config/infynitae/config" sh "$REPO_DIR/live/settings.sh" apply >/dev/null 2>&1 || true; }
+apply() { HOME="$1" CONFIG_FILE="$1/.config/infyae/config" sh "$REPO_DIR/live/settings.sh" apply >/dev/null 2>&1 || true; }
 role() { sed -n "s/^active_colors=//p" "$1" | tr -d ' ' | cut -d, -f"$2"; }
 
-H="$TMP/a"; mkdir -p "$H/.config/infynitae"
-printf 'SURFACE_COLOR="#202124"\nTEXT_COLOR="#f0f0f0"\nACCENT="#ff5577"\nICON_THEME="Papirus-Dark"\n' > "$H/.config/infynitae/config"
+H="$TMP/a"; mkdir -p "$H/.config/infyae"
+printf 'SURFACE_COLOR="#202124"\nTEXT_COLOR="#f0f0f0"\nACCENT="#ff5577"\nICON_THEME="Papirus-Dark"\n' > "$H/.config/infyae/config"
 apply "$H"
 for qt in qt6ct qt5ct; do
-    p="$H/.config/$qt/colors/infynitae.conf"
+    p="$H/.config/$qt/colors/infyae.conf"
     check "$qt palette has 22 colours a row" "$(sed -n 's/^active_colors=//p' "$p" | tr ',' '\n' | grep -c .)" "22"
     check "$qt window is SURFACE_COLOR" "$(role "$p" 11)" "#ff202124"
     check "$qt highlight is ACCENT" "$(role "$p" 13)" "#ffff5577"
     check "$qt text is TEXT_COLOR" "$(role "$p" 7)" "#fff0f0f0"
 done
 c="$H/.config/qt6ct/qt6ct.conf"
-check "qt6ct.conf uses the palette" "$(sed -n 's/^color_scheme_path=//p' "$c")" "$H/.config/qt6ct/colors/infynitae.conf"
-# Papirus installed here: the folder-coloured copy Infynitae makes of it (folder_icon_theme); else the plain name
+check "qt6ct.conf uses the palette" "$(sed -n 's/^color_scheme_path=//p' "$c")" "$H/.config/qt6ct/colors/infyae.conf"
+# Papirus installed here: the folder-coloured copy Infyae makes of it (folder_icon_theme); else the plain name
 icon=$(sed -n 's/^icon_theme=//p' "$c")
-[ "$icon" = "Infynitae-Papirus-Dark" ] && icon="Papirus-Dark"
+[ "$icon" = "Infyae-Papirus-Dark" ] && icon="Papirus-Dark"
 check "qt6ct.conf has the icon theme" "$icon" "Papirus-Dark"
 for qt in qt6ct qt5ct; do
     check "$qt.conf asks the portal for Open and Save dialogs" \
         "$(sed -n 's/^standard_dialogs=//p' "$H/.config/$qt/$qt.conf")" "xdgdesktopportal"
 done
-H_gtk="$TMP/d"; mkdir -p "$H_gtk/.config/infynitae"
-printf 'FILE_PICKER="gtk"\n' > "$H_gtk/.config/infynitae/config"
+H_gtk="$TMP/d"; mkdir -p "$H_gtk/.config/infyae"
+printf 'FILE_PICKER="gtk"\n' > "$H_gtk/.config/infyae/config"
 apply "$H_gtk"
 check "FILE_PICKER=gtk leaves Qt its own dialogs" \
     "$(sed -n 's/^standard_dialogs=//p' "$H_gtk/.config/qt6ct/qt6ct.conf")" "default"
@@ -60,9 +60,9 @@ check "FILE_PICKER=gtk leaves Qt its own dialogs" \
 g="$H/.config/gtk-4.0/gtk.css"
 check "GTK 4 window_bg_color is SURFACE_COLOR" "$(sed -n 's/^@define-color window_bg_color \(.*\);$/\1/p' "$g")" "#202124"
 check "GTK 4 accent_bg_color is ACCENT" "$(sed -n 's/^@define-color accent_bg_color \(.*\);$/\1/p' "$g")" "#ff5577"
-sed -i 's/^ACCENT=.*/ACCENT="#33cc66"/' "$H/.config/infynitae/config"
+sed -i 's/^ACCENT=.*/ACCENT="#33cc66"/' "$H/.config/infyae/config"
 apply "$H"
-check "a new accent rewrites the palette" "$(role "$H/.config/qt6ct/colors/infynitae.conf" 13)" "#ff33cc66"
+check "a new accent rewrites the palette" "$(role "$H/.config/qt6ct/colors/infyae.conf" 13)" "#ff33cc66"
 
 printf '[Appearance]\nstyle=kvantum\n' > "$c"
 apply "$H"
@@ -74,7 +74,7 @@ check "GTK 4 gets colour names only" "$(grep -c '^button {' "$g")" "0"
 # fonts: apps FONT_NAME, terminals TERMINAL_FONT, else FONT_NAME when monospace, else monospace
 fonts() {  # $1 config lines -> "gtk|foot|qt fixed"
     # foot in use (its folder exists): theme sync writes terminal files only for terminals in use
-    h="$TMP/f$$"; rm -rf "$h"; mkdir -p "$h/.config/infynitae" "$h/.config/foot"; printf "$1" > "$h/.config/infynitae/config"
+    h="$TMP/f$$"; rm -rf "$h"; mkdir -p "$h/.config/infyae" "$h/.config/foot"; printf "$1" > "$h/.config/infyae/config"
     apply "$h"
     echo "$(sed -n 's/^gtk-font-name=//p' "$h/.config/gtk-3.0/settings.ini")|$(sed -n 's/^font=//p' "$h/.config/foot/foot.ini")|$(sed -n 's/^fixed="\([^,]*\),.*/\1/p' "$h/.config/qt6ct/qt6ct.conf")"
 }
@@ -82,14 +82,14 @@ check "defaults: sans apps, monospace terminals" "$(fonts '')" "sans-serif 10|mo
 check "an old monospace FONT_NAME keeps terminals" "$(fonts 'FONT_NAME="monospace"\n')" "monospace 10|monospace:size=10|monospace"
 check "TERMINAL_FONT wins for terminals" "$(fonts 'FONT_NAME="Inter"\nTERMINAL_FONT="Hack"\n')" "Inter 10|Hack:size=10|Hack"
 
-H="$TMP/b"; mkdir -p "$H/.config/infynitae"
-printf 'THEME_SYNC="false"\n' > "$H/.config/infynitae/config"
+H="$TMP/b"; mkdir -p "$H/.config/infyae"
+printf 'THEME_SYNC="false"\n' > "$H/.config/infyae/config"
 apply "$H"
 check "THEME_SYNC=false writes no Qt palette" "$([ -e "$H/.config/qt6ct" ] && echo written || echo none)" "none"
 
 # Built scheme via --print-theme drives Qt and GTK from LOOK_* (ignoring stale SURFACE_COLOR / ACCENT)
-H="$TMP/c"; mkdir -p "$H/.config/infynitae" "$H/.local/bin"
-cat > "$H/.local/bin/infynitae-edge-apps" << 'EOF'
+H="$TMP/c"; mkdir -p "$H/.config/infyae" "$H/.local/bin"
+cat > "$H/.local/bin/infyae-edge-apps" << 'EOF'
 #!/bin/sh
 [ "${1:-}" = "--print-theme" ] || exit 1
 cat << 'OUT'
@@ -114,10 +114,10 @@ LOOK_SMALL_RADIUS="4"
 LOOK_FONT="Cantarell"
 OUT
 EOF
-chmod +x "$H/.local/bin/infynitae-edge-apps"
-printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\nICON_THEME="Adwaita"\n' > "$H/.config/infynitae/config"
+chmod +x "$H/.local/bin/infyae-edge-apps"
+printf 'SURFACE_COLOR="#111317"\nACCENT="#7aa2f7"\nTEXT_COLOR="#eef2f8"\nTHEME_SCHEME="tonal"\nICON_THEME="Adwaita"\n' > "$H/.config/infyae/config"
 apply "$H"
-p="$H/.config/qt6ct/colors/infynitae.conf"
+p="$H/.config/qt6ct/colors/infyae.conf"
 check "scheme Qt window uses LOOK_CARD" "$(role "$p" 11)" "#ff1b1824"
 check "scheme Qt highlight uses LOOK_ACCENT" "$(role "$p" 13)" "#ffc49ef7"
 check "scheme Qt highlighted text uses LOOK_ON_ACCENT" "$(role "$p" 14)" "#ff111015"
@@ -128,9 +128,9 @@ check "scheme GTK 4 window_bg_color uses LOOK_CARD" "$(sed -n 's/^@define-color 
 check "scheme GTK 4 accent_fg_color uses LOOK_ON_ACCENT" "$(sed -n 's/^@define-color accent_fg_color \(.*\);$/\1/p' "$H/.config/gtk-4.0/gtk.css")" "#111015"
 
 # Light polarity Qt palette uses dark BrightText (#ff000000) and light Base instead of dark mixes
-H_light="$TMP/light"; mkdir -p "$H_light/.config/infynitae"
-printf 'SURFACE_COLOR="#f5f5f5"\nTEXT_COLOR="#1a1a1a"\nACCENT="#2a62c8"\nCOLOR_SCHEME="prefer-light"\n' > "$H_light/.config/infynitae/config"
+H_light="$TMP/light"; mkdir -p "$H_light/.config/infyae"
+printf 'SURFACE_COLOR="#f5f5f5"\nTEXT_COLOR="#1a1a1a"\nACCENT="#2a62c8"\nCOLOR_SCHEME="prefer-light"\n' > "$H_light/.config/infyae/config"
 apply "$H_light"
-check "light Qt palette uses dark BrightText (role 8)" "$(role "$H_light/.config/qt6ct/colors/infynitae.conf" 8)" "#ff000000"
-check "light Qt palette Base (role 10) is lighter than card" "$(role "$H_light/.config/qt6ct/colors/infynitae.conf" 10)" "#fffbfbfb"
+check "light Qt palette uses dark BrightText (role 8)" "$(role "$H_light/.config/qt6ct/colors/infyae.conf" 8)" "#ff000000"
+check "light Qt palette Base (role 10) is lighter than card" "$(role "$H_light/.config/qt6ct/colors/infyae.conf" 10)" "#fffbfbfb"
 exit $fail

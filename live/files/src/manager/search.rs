@@ -162,7 +162,7 @@ pub fn run_plocate_query(
         &is_cancelled,
     )?;
     if res.entries.is_empty() && !is_cancelled() {
-        if let Some(mapped) = infynitae_ui::search::cyrillic_to_latin(trimmed) {
+        if let Some(mapped) = infyae_ui::search::cyrillic_to_latin(trimmed) {
             return run_plocate_once(
                 plocate_bin,
                 &mapped,

@@ -489,7 +489,7 @@ pub fn restore_trash_entry(
             // entry (e.g. `foo.2` restoring to `foo`) can never overwrite or collide with an
             // unrelated `parent/foo.2`.
             let stage_dir = parent.join(format!(
-                ".infynitae-restore-{}-{}",
+                ".infyae-restore-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -699,7 +699,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "infynitae-files-trash-{label}-{}-{id}",
+                "infyae-files-trash-{label}-{}-{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);

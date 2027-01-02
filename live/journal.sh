@@ -1,7 +1,7 @@
 #!/bin/sh
-# The desktop journal, for Infynitae's scripts (sourced): journal_write EVENT PID DETAIL OUTCOME
-# appends one line to $XDG_STATE_HOME/infynitae/journal/journal.tsv in the compositor's format
-# (crates/infynitae-wayland/src/journal.rs): UTC time, event, program (/proc/PID/exe), pid,
+# The desktop journal, for Infyae's scripts (sourced): journal_write EVENT PID DETAIL OUTCOME
+# appends one line to $XDG_STATE_HOME/infyae/journal/journal.tsv in the compositor's format
+# (crates/infyae-wayland/src/journal.rs): UTC time, event, program (/proc/PID/exe), pid,
 # detail, outcome, separated by tabs. An empty PID is unknown. The compositor rotates the file.
 
 # a field with backslash, tab, carriage return and newline escaped
@@ -11,7 +11,7 @@ _journal_escape() {
 }
 
 journal_write() {
-    _jdir="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/journal"
+    _jdir="${XDG_STATE_HOME:-$HOME/.local/state}/infyae/journal"
     mkdir -p "$_jdir" 2>/dev/null || return 0
     _jprog=""
     [ -n "$2" ] && _jprog=$(readlink "/proc/$2/exe" 2>/dev/null)

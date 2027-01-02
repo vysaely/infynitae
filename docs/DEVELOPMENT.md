@@ -1,18 +1,18 @@
-# Working on Infynitae
+# Working on Infyae
 
 ## Layout
 
 | Path | What it is |
 | :--- | :--- |
-| `crates/infynitae-core` | The spatial model: canvas, cameras, focus, input, scale, fullscreen, layers. A pure state machine: no Wayland, no I/O, `#![forbid(unsafe_code)]`. It takes events and returns effects. |
-| `crates/infynitae-wayland` | The Smithay adapter: Wayland protocols in, Core's effects out to clients. Also the session loop, the lock, screencopy, clipboard, XWayland supervision. |
-| `crates/infynitae-backend-drm` | Real screens: DRM/KMS, GBM/EGL, libinput, libseat, VRR, idle screen-off. |
-| `crates/infynitae-backend-winit` | A session in a window inside another desktop, for trying things. |
-| `crates/infynitae-backend-headless` | An off-screen backend. Its `tests/` are the bulk of the test suite: real Wayland clients against a real compositor. |
-| `crates/infynitae-ipc` | The shell socket (`$XDG_RUNTIME_DIR/infynitae/shell.sock`, JSON lines). |
-| `crates/infynitae` | The binary: command line, picks a backend. |
+| `crates/infyae-core` | The spatial model: canvas, cameras, focus, input, scale, fullscreen, layers. A pure state machine: no Wayland, no I/O, `#![forbid(unsafe_code)]`. It takes events and returns effects. |
+| `crates/infyae-wayland` | The Smithay adapter: Wayland protocols in, Core's effects out to clients. Also the session loop, the lock, screencopy, clipboard, XWayland supervision. |
+| `crates/infyae-backend-drm` | Real screens: DRM/KMS, GBM/EGL, libinput, libseat, VRR, idle screen-off. |
+| `crates/infyae-backend-winit` | A session in a window inside another desktop, for trying things. |
+| `crates/infyae-backend-headless` | An off-screen backend. Its `tests/` are the bulk of the test suite: real Wayland clients against a real compositor. |
+| `crates/infyae-ipc` | The shell socket (`$XDG_RUNTIME_DIR/infyae/shell.sock`, JSON lines). |
+| `crates/infyae` | The binary: command line, picks a backend. |
 | `live/` | The desktop around the compositor: session scripts, environment, shortcut dispatcher, settings sync, and the helpers: C (lock, wallpaper, portal, polkit, recorder, bus-watch, xres) and Rust (`live/edge-apps`, `live/shot-rs`, `live/sandbox-socket`, `live/tasks`; each its own crate and lockfile; CI jobs "Edge (apps)", "Shot (Rust)", "Sandbox socket (Rust)", "Tasks (Rust)"). `live/sysread` holds the `/proc` and sysfs readers the edge and `live/tasks` share. |
-| `config/config` | The config template, installed as `~/.config/infynitae/config`. |
+| `config/config` | The config template, installed as `~/.config/infyae/config`. |
 | `vendor/smithay-0.7.0` | Smithay, vendored with eight authorized patches (`patches/README.md`). |
 | `patches/xwayland-satellite-*` | Our patch to xwayland-satellite; `live/build-satellite.sh` builds it at install. |
 | `tools/`, `enforcement/` | The checks (below). |
@@ -25,16 +25,16 @@
 cargo build                                   # debug build
 cargo run -- --nested --width 1600 --height 900   # a session in a window
 live/run.sh                                   # the same with the whole desktop (session.sh)
-./install.sh / infynitae-update               # release build installed to ~/.local/bin
+./install.sh / infyae-update               # release build installed to ~/.local/bin
 tools/vm-edge/everyday.py                     # how people use the desktop, in a throwaway VM only
 ```
 
 Never start a second compositor on the console of a running session.
 
-The desktop runs its scripts from the checkout `install.sh` (or `infynitae-update`) was run from,
-recorded in `~/.config/infynitae/checkout`; without that file (an install from before it), from
-`~/infynitae`. Every script resolves it with the same two lines at its top, the compositor with
-`checkout_dir` (`crates/infynitae-wayland/src/lib.rs`), the edge with `paths::checkout_dir`, the
+The desktop runs its scripts from the checkout `install.sh` (or `infyae-update`) was run from,
+recorded in `~/.config/infyae/checkout`; without that file (an install from before it), from
+`~/infyae`. Every script resolves it with the same two lines at its top, the compositor with
+`checkout_dir` (`crates/infyae-wayland/src/lib.rs`), the edge with `paths::checkout_dir`, the
 portal with `checkout_dir` in `live/portal/remote-desktop.c`. `tools/test-checkout` checks it.
 
 The C helpers (`live/build-helpers.sh`) build against pkg-config libraries: GLib/GIO, wayland-client,

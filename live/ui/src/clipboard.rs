@@ -1,7 +1,7 @@
 //! Native Wayland clipboard over `ext_data_control_v1` (with `wl-copy`/`wl-paste` fallback
 //! when running under a compositor without `ext_data_control_manager_v1`).
 //!
-//! Infynitae's compositor advertises `ext_data_control_manager_v1` and persists selections in
+//! Infyae's compositor advertises `ext_data_control_manager_v1` and persists selections in
 //! memory as soon as they are set, so both copy and paste complete natively over Wayland in
 //! under a millisecond without spawning external CLI tools.
 
@@ -656,8 +656,8 @@ mod tests {
     #[test]
     fn read_pipe_bounded_reads_and_caps_payload() {
         let (r, w) = nonblocking_pipe().unwrap();
-        write_all_bounded(w, b"hello infynitae clipboard", IO_TIMEOUT);
+        write_all_bounded(w, b"hello infyae clipboard", IO_TIMEOUT);
         let got = read_pipe_bounded(r, 15, IO_TIMEOUT).unwrap();
-        assert_eq!(got, b"hello infynitae");
+        assert_eq!(got, b"hello infyae");
     }
 }

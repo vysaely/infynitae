@@ -6,7 +6,7 @@ mod geom;
 mod wayland;
 
 pub mod look {
-    pub use infynitae_ui::look::{Look, Rgba as Color};
+    pub use infyae_ui::look::{Look, Rgba as Color};
 }
 
 use std::fs::{File, OpenOptions};
@@ -52,7 +52,7 @@ fn instance_lock_path() -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    dir.join("infynitae-shot.lock")
+    dir.join("infyae-shot.lock")
 }
 
 fn main() {
@@ -60,7 +60,7 @@ fn main() {
     let cmd = match cli::parse_args(&args) {
         Ok(c) => c,
         Err(err) => {
-            eprintln!("infynitae-shot: {err}");
+            eprintln!("infyae-shot: {err}");
             process::exit(2);
         }
     };
@@ -86,7 +86,7 @@ fn main() {
         Ok(wayland::Outcome::Copy(bytes)) => (bytes, false),
         Ok(wayland::Outcome::Cancelled) => process::exit(1),
         Err(err) => {
-            eprintln!("infynitae-shot: {err}");
+            eprintln!("infyae-shot: {err}");
             process::exit(1);
         }
     };
@@ -96,7 +96,7 @@ fn main() {
 
     if save {
         if let Err(err) = geom::write_png_file(&file, &png_bytes) {
-            eprintln!("infynitae-shot: {err}");
+            eprintln!("infyae-shot: {err}");
             process::exit(1);
         }
     }
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn instance_lock_blocks_second_holder_until_dropped() {
         let path =
-            std::env::temp_dir().join(format!("infynitae-shot-lock-test-{}.lock", process::id()));
+            std::env::temp_dir().join(format!("infyae-shot-lock-test-{}.lock", process::id()));
         let _ = std::fs::remove_file(&path);
 
         let first = InstanceLock::try_acquire(&path)

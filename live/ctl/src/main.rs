@@ -1,5 +1,5 @@
-//! `infynitae-ctl`: fast, zero-dependency desktop control, config validator, live status, and
-//! health doctor for Infynitae (`status`, `doctor`, `check`, `sync`, `reload`).
+//! `infyae-ctl`: fast, zero-dependency desktop control, config validator, live status, and
+//! health doctor for Infyae (`status`, `doctor`, `check`, `sync`, `reload`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -13,7 +13,7 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Parses `KEY=VALUE` lines from an Infynitae shell config file without executing shell code.
+/// Parses `KEY=VALUE` lines from an Infyae shell config file without executing shell code.
 fn parse_config(text: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for raw in text.lines() {
@@ -87,7 +87,7 @@ fn find_live_script(name: &str) -> Option<PathBuf> {
     let home = home_dir()?;
     [
         home.join(".local/bin").join(name),
-        home.join("infynitae/live").join(name),
+        home.join("infyae/live").join(name),
     ]
     .into_iter()
     .find(|candidate| candidate.is_file())
@@ -119,7 +119,7 @@ fn cmd_doctor() -> ExitCode {
     };
     let mut issues = 0u32;
 
-    let cfg_path = home.join(".config/infynitae/config");
+    let cfg_path = home.join(".config/infyae/config");
     let cfg = match fs::read_to_string(&cfg_path) {
         Ok(text) => {
             let map = parse_config(&text);
@@ -141,7 +141,7 @@ fn cmd_doctor() -> ExitCode {
         }
     };
 
-    let look_path = home.join(".cache/infynitae/look");
+    let look_path = home.join(".cache/infyae/look");
     match fs::read_to_string(&look_path) {
         Ok(text) => {
             let map = parse_config(&text);
@@ -154,7 +154,7 @@ fn cmd_doctor() -> ExitCode {
         }
         Err(_) => {
             println!(
-                "warn look cache: {} not generated yet (run infynitae-ctl sync)",
+                "warn look cache: {} not generated yet (run infyae-ctl sync)",
                 look_path.display()
             );
         }
@@ -192,7 +192,7 @@ fn cmd_doctor() -> ExitCode {
     }
 
     let rustdesk = process_running("rustdesk");
-    let portal = process_running("infynitae-porta") || process_running("infynitae-portal");
+    let portal = process_running("infyae-portal");
     println!("info session: portal_running={portal} rustdesk_running={rustdesk}");
 
     if let Some(map) = cfg {
@@ -228,13 +228,13 @@ fn cmd_sync(args: &[String]) -> ExitCode {
                     .join("\n")
                     + "\n";
                 if let Err(e) = write_if_changed(&foot_path, &migrated) {
-                    eprintln!("[infynitae-ctl] warn: could not migrate foot.ini: {e}");
+                    eprintln!("[infyae-ctl] warn: could not migrate foot.ini: {e}");
                 }
             }
         }
     }
     let Some(script) = find_live_script("settings.sh") else {
-        eprintln!("[infynitae-ctl] settings.sh not found");
+        eprintln!("[infyae-ctl] settings.sh not found");
         return ExitCode::FAILURE;
     };
     let status = Command::new("sh")
@@ -246,15 +246,15 @@ fn cmd_sync(args: &[String]) -> ExitCode {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
         Err(e) => {
-            eprintln!("[infynitae-ctl] failed to run {}: {e}", script.display());
+            eprintln!("[infyae-ctl] failed to run {}: {e}", script.display());
             ExitCode::FAILURE
         }
     }
 }
 
 fn cmd_reload(args: &[String]) -> ExitCode {
-    let Some(script) = find_live_script("infynitae-reload") else {
-        eprintln!("[infynitae-ctl] infynitae-reload not found");
+    let Some(script) = find_live_script("infyae-reload") else {
+        eprintln!("[infyae-ctl] infyae-reload not found");
         return ExitCode::FAILURE;
     };
     let status = Command::new("sh").arg(&script).args(args).status();
@@ -262,7 +262,7 @@ fn cmd_reload(args: &[String]) -> ExitCode {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
         Err(e) => {
-            eprintln!("[infynitae-ctl] failed to run {}: {e}", script.display());
+            eprintln!("[infyae-ctl] failed to run {}: {e}", script.display());
             ExitCode::FAILURE
         }
     }
@@ -387,7 +387,7 @@ fn is_dynamic_family(key: &str) -> bool {
         || key.starts_with("PLACE_")
 }
 
-/// Validates an Infynitae config file in pure Rust (zero subprocess forks), matching the exact
+/// Validates an Infyae config file in pure Rust (zero subprocess forks), matching the exact
 /// rules and diagnostics of `live/config-check`.
 fn check_config_text(config: &str, known: &BTreeSet<String>) -> Vec<String> {
     let mut problems = Vec::new();
@@ -483,7 +483,7 @@ fn check_config_text(config: &str, known: &BTreeSet<String>) -> Vec<String> {
 }
 
 fn checkout_dir(home: &Path) -> PathBuf {
-    let marker = home.join(".config/infynitae/checkout");
+    let marker = home.join(".config/infyae/checkout");
     if let Ok(raw) = fs::read_to_string(marker) {
         if let Some(first) = raw.lines().next() {
             let p = first.trim();
@@ -492,7 +492,7 @@ fn checkout_dir(home: &Path) -> PathBuf {
             }
         }
     }
-    home.join("infynitae")
+    home.join("infyae")
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
@@ -503,7 +503,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
     let cfg_path = env::var_os("CONFIG_FILE")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/infynitae/config"));
+        .unwrap_or_else(|| home.join(".config/infyae/config"));
     let Ok(config_text) = fs::read_to_string(&cfg_path) else {
         return ExitCode::SUCCESS;
     };
@@ -511,7 +511,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
     let inf_dir = checkout_dir(&home);
     let known_path = [
         inf_dir.join("config/config"),
-        home.join(".config/infynitae/config.template"),
+        home.join(".config/infyae/config.template"),
     ]
     .into_iter()
     .find(|p| p.is_file());
@@ -536,7 +536,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
     }
 
     if notify {
-        let state_dir = home.join(".local/state/infynitae");
+        let state_dir = home.join(".local/state/infyae");
         let last_path = state_dir.join("config-problems");
         let _ = fs::create_dir_all(&state_dir);
         if problems.is_empty() {
@@ -551,7 +551,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 .join("\n");
             if problems.len() > 5 {
                 body.push_str(&format!(
-                    "\n... and {} more (run infynitae-ctl check)",
+                    "\n... and {} more (run infyae-ctl check)",
                     problems.len() - 5
                 ));
             }
@@ -562,7 +562,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
             let _ = Command::new("notify-send")
                 .args([
                     "-a",
-                    "Infynitae",
+                    "Infyae",
                     "-u",
                     "normal",
                     &format!("Config: {} line(s) skipped, defaults used", problems.len()),
@@ -595,10 +595,10 @@ fn cmd_status() -> ExitCode {
     println!("wayland:  {wayland}");
 
     let daemons = [
-        ("compositor", &["infynitae"][..]),
-        ("portal", &["infynitae-porta", "infynitae-portal"]),
-        ("edge", &["infynitae-edge-", "infynitae-edge-apps"]),
-        ("keyring", &["infynitae-keyri", "infynitae-keyring"]),
+        ("compositor", &["infyae"][..]),
+        ("portal", &["infyae-portal"]),
+        ("edge", &["infyae-edge", "infyae-edge-app"]),
+        ("keyring", &["infyae-keyring"]),
         ("pipewire", &["pipewire"]),
         ("wireplumber", &["wireplumber"]),
         ("rustdesk", &["rustdesk"]),
@@ -629,7 +629,7 @@ fn cmd_status() -> ExitCode {
         }
     );
 
-    let cfg = fs::read_to_string(home.join(".config/infynitae/config"))
+    let cfg = fs::read_to_string(home.join(".config/infyae/config"))
         .map(|t| parse_config(&t))
         .unwrap_or_default();
     let term = cfg.get("TERMINAL").map(String::as_str).unwrap_or("default");
@@ -650,7 +650,7 @@ fn cmd_status() -> ExitCode {
         "config:   TERMINAL={term} SURFACE_OPACITY={opacity:.2} SCALING_FILTER={filter} MAX_APP_SCALE={max_scale} REPLAY_STORAGE={replay}"
     );
 
-    let look_tokens = fs::read_to_string(home.join(".cache/infynitae/look"))
+    let look_tokens = fs::read_to_string(home.join(".cache/infyae/look"))
         .map(|t| parse_config(&t).len())
         .unwrap_or(0);
     println!("look:     {look_tokens} cached tokens");
@@ -660,13 +660,13 @@ fn cmd_status() -> ExitCode {
 
 fn usage() {
     eprintln!(
-        "Usage: infynitae-ctl <command> [args]\n\
+        "Usage: infyae-ctl <command> [args]\n\
          Commands:\n\
          \x20 status   Show live compositor, daemon, config, and theme status\n\
          \x20 doctor   Check config, look cache, foot config, Wayland socket, and portal status\n\
-         \x20 check    Validate ~/.config/infynitae/config without shell forks (supports --notify)\n\
+         \x20 check    Validate ~/.config/infyae/config without shell forks (supports --notify)\n\
          \x20 sync     Sync config to theme/look/terminal settings\n\
-         \x20 reload   Safely reload Infynitae services without dropping active RustDesk sessions"
+         \x20 reload   Safely reload Infyae services without dropping active RustDesk sessions"
     );
 }
 

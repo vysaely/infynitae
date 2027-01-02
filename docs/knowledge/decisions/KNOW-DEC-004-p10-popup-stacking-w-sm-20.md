@@ -32,7 +32,7 @@
 ## Reproduction Instructions
 Execute the popup stacking order test:
 ```bash
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial a_newer_popup_is_stacked_above_every_older_one
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial a_newer_popup_is_stacked_above_every_older_one
 ```
 
 ## Links & Citations

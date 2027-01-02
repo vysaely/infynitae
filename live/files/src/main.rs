@@ -1,4 +1,4 @@
-//! `infynitae-files`: shared binary for Infynitae's portal file picker (`--portal`, stage 1)
+//! `infyae-files`: shared binary for Infyae's portal file picker (`--portal`, stage 1)
 //! and standalone file manager (stage 2, `docs/FILE_MANAGER.md`).
 
 mod added;
@@ -17,7 +17,7 @@ mod icon;
 #[path = "../../winapp/src/lnk.rs"]
 #[allow(dead_code)]
 mod lnk;
-pub use infynitae_ui::look;
+pub use infyae_ui::look;
 mod manager;
 mod mime;
 mod places;
@@ -164,7 +164,7 @@ fn main() -> ExitCode {
     let action = match parse_cli(&args) {
         Ok(a) => a,
         Err(msg) => {
-            eprintln!("infynitae-files: {msg}");
+            eprintln!("infyae-files: {msg}");
             return ExitCode::from(2);
         }
     };
@@ -173,11 +173,11 @@ fn main() -> ExitCode {
         CliAction::Help => {
             println!(
                 "Usage:\n  \
-                 infynitae-files [--new-window] [PATH]  Open the file manager (defaults to $HOME)\n  \
-                 infynitae-files --tab PATH             Open PATH in a new tab of a running window (or start one)\n  \
-                 infynitae-files --select PATH          Open parent folder and select PATH\n  \
-                 infynitae-files --run-added FILE [ARGS]  Start a program added to the apps\n  \
-                 infynitae-files --portal               Read one FileChooser JSON request from stdin and write the reply to stdout"
+                 infyae-files [--new-window] [PATH]  Open the file manager (defaults to $HOME)\n  \
+                 infyae-files --tab PATH             Open PATH in a new tab of a running window (or start one)\n  \
+                 infyae-files --select PATH          Open parent folder and select PATH\n  \
+                 infyae-files --run-added FILE [ARGS]  Start a program added to the apps\n  \
+                 infyae-files --portal               Read one FileChooser JSON request from stdin and write the reply to stdout"
             );
             ExitCode::SUCCESS
         }
@@ -185,13 +185,13 @@ fn main() -> ExitCode {
         CliAction::RunAdded { file, args } => {
             let args: Vec<_> = args.into_iter().map(Into::into).collect();
             let error = added::run_added(&file, &args);
-            eprintln!("infynitae-files: {error}");
+            eprintln!("infyae-files: {error}");
             // started from the launcher, where nobody reads stderr
             if let Err(e) = std::process::Command::new("notify-send")
-                .args(["-a", "Infynitae", "The app did not start", &error])
+                .args(["-a", "Infyae", "The app did not start", &error])
                 .status()
             {
-                eprintln!("infynitae-files: cannot run notify-send: {e}");
+                eprintln!("infyae-files: cannot run notify-send: {e}");
             }
             ExitCode::FAILURE
         }
@@ -212,7 +212,7 @@ fn main() -> ExitCode {
                         SendOutcome::Delivered => return ExitCode::SUCCESS,
                         SendOutcome::NoLiveInstance => {}
                         SendOutcome::Rejected(err) => {
-                            eprintln!("infynitae-files: {err}");
+                            eprintln!("infyae-files: {err}");
                             return ExitCode::FAILURE;
                         }
                     }
@@ -241,7 +241,7 @@ fn main() -> ExitCode {
             match manager::wayland::run_manager_window(initial_dir, select_path, socket_path) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
-                    eprintln!("infynitae-files: {err}");
+                    eprintln!("infyae-files: {err}");
                     ExitCode::FAILURE
                 }
             }
@@ -252,14 +252,14 @@ fn main() -> ExitCode {
 fn run_portal_mode() -> ExitCode {
     let mut input = String::new();
     if let Err(e) = io::stdin().read_to_string(&mut input) {
-        eprintln!("infynitae-files: failed to read stdin: {e}");
+        eprintln!("infyae-files: failed to read stdin: {e}");
         return ExitCode::FAILURE;
     }
 
     let req: PortalRequest = match serde_json::from_str(&input) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("infynitae-files: invalid portal request JSON: {e}");
+            eprintln!("infyae-files: invalid portal request JSON: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -269,18 +269,18 @@ fn run_portal_mode() -> ExitCode {
             Ok(line) => {
                 let mut stdout = io::stdout().lock();
                 if let Err(e) = writeln!(stdout, "{line}") {
-                    eprintln!("infynitae-files: failed to write reply: {e}");
+                    eprintln!("infyae-files: failed to write reply: {e}");
                     return ExitCode::FAILURE;
                 }
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("infynitae-files: failed to serialize reply: {e}");
+                eprintln!("infyae-files: failed to serialize reply: {e}");
                 ExitCode::FAILURE
             }
         },
         Err(err) => {
-            eprintln!("infynitae-files: {err}");
+            eprintln!("infyae-files: {err}");
             ExitCode::FAILURE
         }
     }

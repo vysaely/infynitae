@@ -316,7 +316,7 @@ pub fn switch(cr: &Context, cx: &Cx, hits: &mut Hits, id: u32, row: Rect, x_righ
         draw::set(cr, th.text.alpha(LIGHT_ALPHA));
         let _ = cr.fill();
     }
-    infynitae_ui::controls::draw_switch(cr, x, y, on, th.track, th.accent, th.on_accent, th.text);
+    infyae_ui::controls::draw_switch(cr, x, y, on, th.track, th.accent, th.on_accent, th.text);
 }
 
 /// The width "More" (or "Less") takes, for a row's `right`.
@@ -515,7 +515,7 @@ pub fn slider(cr: &Context, cx: &Cx, hits: &mut Hits, id: u32, r: Rect, part: f6
     hits.mark_draggable(id);
     let (bar, knob) = if lit { (6.0, 7.0) } else { (4.0, 6.0) };
     let mid = r.1 + r.3 / 2.0;
-    infynitae_ui::controls::draw_slider(
+    infyae_ui::controls::draw_slider(
         cr,
         r.0,
         mid,

@@ -20,7 +20,7 @@ pub const TABLE: &[Setting] = &[
         ]),
         after: After::Reload("recorder"),
         more: false,
-        needs: &["infynitae-recorder"],
+        needs: &["infyae-recorder"],
         also: &[],
     },
     Setting {
@@ -37,7 +37,7 @@ pub const TABLE: &[Setting] = &[
         ]),
         after: After::Reload("recorder"),
         more: false,
-        needs: &["infynitae-recorder"],
+        needs: &["infyae-recorder"],
         also: &[],
     },
     Setting {
@@ -47,7 +47,7 @@ pub const TABLE: &[Setting] = &[
         control: Control::Pick(&[("30", "30"), ("60", "60"), ("120", "120")]),
         after: After::Reload("recorder"),
         more: false,
-        needs: &["infynitae-recorder"],
+        needs: &["infyae-recorder"],
         also: &["fps", "framerate"],
     },
     Setting {
@@ -72,7 +72,7 @@ pub const TABLE: &[Setting] = &[
         ]),
         after: After::Reload("recorder"),
         more: true,
-        needs: &["infynitae-recorder"],
+        needs: &["infyae-recorder"],
         also: &[],
     },
     Setting {
@@ -82,11 +82,11 @@ pub const TABLE: &[Setting] = &[
         control: Control::Pick(&[
             ("auto", "Automatic"),
             ("gpu-screen-recorder", "gpu-screen-recorder"),
-            ("infynitae", "Infynitae"),
+            ("infyae", "Infyae"),
         ]),
         after: After::Reload("recorder"),
         more: true,
-        needs: &["infynitae-recorder"],
+        needs: &["infyae-recorder"],
         also: &[],
     },
     Setting {
@@ -96,7 +96,7 @@ pub const TABLE: &[Setting] = &[
         control: Control::Pick(&[("ram", "Memory"), ("disk", "The clips folder")]),
         after: After::Reload("recorder"),
         more: true,
-        needs: &["infynitae-recorder", "gpu-screen-recorder"],
+        needs: &["infyae-recorder", "gpu-screen-recorder"],
         also: &[],
     },
 ];

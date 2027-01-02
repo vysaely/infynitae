@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/test-portal-file-chooser: D-Bus integration test for live/portal/file-chooser.c on a
-# private dbus-run-session with a stand-in HOME, XDG_RUNTIME_DIR, and fake infynitae-files stub.
+# private dbus-run-session with a stand-in HOME, XDG_RUNTIME_DIR, and fake infyae-files stub.
 # Checks: AccessDenied for non-portal callers; OpenFile, SaveFile, and SaveFiles JSON forwarding
 # and reply conversion (uris, writable, choices, current_filter, raw ay paths), with filters,
 # current_folder and choices on each of the three calls; cancel (1) without fallback;
@@ -8,11 +8,11 @@
 # fallback to org.freedesktop.impl.portal.desktop.gtk on crash, invalid JSON, or missing binary.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-portal-fc.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-portal-fc.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
 
-cc -O1 -Wall -o "$TMP/portal" "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+cc -O1 -Wall -o "$TMP/portal" "$P/infyae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
     "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" \
     "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
     "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
@@ -32,7 +32,7 @@ cat > "$TMP/driver.c" <<'EOF'
 #include <string.h>
 #include <sys/stat.h>
 
-#define DEST "org.freedesktop.impl.portal.desktop.infynitae"
+#define DEST "org.freedesktop.impl.portal.desktop.infyae"
 #define OBJ  "/org/freedesktop/portal/desktop"
 #define IFACE "org.freedesktop.impl.portal.FileChooser"
 #define REQ_IFACE "org.freedesktop.impl.portal.Request"
@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
     GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
     if (!conn) fail("no session bus");
 
-    /* Wait for infynitae-portal to expose FileChooser. */
+    /* Wait for infyae-portal to expose FileChooser. */
     GVariant *ver = NULL;
     for (int i = 0; i < 60 && !ver; i++) {
         g_clear_error(&err);
@@ -537,7 +537,7 @@ set -eu
 env -u WAYLAND_DISPLAY -u DISPLAY HOME="$1" XDG_RUNTIME_DIR="$2" "$3" > "$1/portal.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
-"$4" "$1/.local/bin/infynitae-files" "$5"
+"$4" "$1/.local/bin/infyae-files" "$5"
 BUS
 
 dbus-run-session -- sh "$TMP/bus.sh" "$TMP/home" "$TMP/run" "$TMP/portal" "$TMP/driver" "$TMP"

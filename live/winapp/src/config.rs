@@ -1,4 +1,4 @@
-//! The two settings this helper reads from ~/.config/infynitae/config, and the programs it finds
+//! The two settings this helper reads from ~/.config/infyae/config, and the programs it finds
 //! on this PC: umu-run and Proton.
 
 use std::path::{Path, PathBuf};
@@ -69,14 +69,14 @@ impl Settings {
     }
 
     pub fn load(home: &Path) -> Settings {
-        let path = home.join(".config/infynitae/config");
+        let path = home.join(".config/infyae/config");
         // no config file yet (a fresh install) is the defaults; one that cannot be read is said
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
                 eprintln!(
-                    "infynitae-winapp: cannot read {}: {e}; using the defaults",
+                    "infyae-winapp: cannot read {}: {e}; using the defaults",
                     path.display()
                 );
                 String::new()

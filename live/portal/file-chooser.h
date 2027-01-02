@@ -1,4 +1,4 @@
-/* FileChooser backend for Infynitae's portal (file-chooser.c). */
+/* FileChooser backend for Infyae's portal (file-chooser.c). */
 #pragma once
 #include <gio/gio.h>
 

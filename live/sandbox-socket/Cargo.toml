@@ -1,15 +1,15 @@
-# Infynitae's sandbox socket (`infynitae-sandbox-socket`): a Wayland socket for one sandboxed program
+# Infyae's sandbox socket (`infyae-sandbox-socket`): a Wayland socket for one sandboxed program
 # through security-context-v1. Its own crate and lockfile, outside the compositor workspace, like
 # live/shot-rs.
 [package]
-name = "infynitae-sandbox-socket"
+name = "infyae-sandbox-socket"
 version = "0.1.0"
 edition = "2021"
 publish = false
 description = "A security-context-v1 Wayland socket for one sandboxed program"
 
 [[bin]]
-name = "infynitae-sandbox-socket"
+name = "infyae-sandbox-socket"
 path = "src/main.rs"
 
 [dependencies]

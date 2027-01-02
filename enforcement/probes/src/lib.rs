@@ -7,13 +7,13 @@
 #![deny(unsafe_code)]
 #![allow(dead_code, unused_imports, unused_variables)]
 
-use infynitae_core::geom::CanvasPos;
-use infynitae_core::output::{OutputDescriptor, OutputId};
-use infynitae_core::{Core, InputPort, OutputLifecycleToken, PhysicalEvent};
+use infyae_core::geom::CanvasPos;
+use infyae_core::output::{OutputDescriptor, OutputId};
+use infyae_core::{Core, InputPort, OutputLifecycleToken, PhysicalEvent};
 
 /// p1: mutate a camera through the read accessor. Expected E0624 (`set_center` is private).
 #[cfg(feature = "p1_mutate_through_read_accessor")]
-pub fn handler(core: &mut Core, proof: infynitae_core::authority::Authorized) {
+pub fn handler(core: &mut Core, proof: infyae_core::authority::Authorized) {
     core.cameras()
         .set_center(proof, 0, CanvasPos { x: 1, y: 1 });
 }
@@ -28,13 +28,13 @@ pub fn handler(_core: &mut Core) -> InputPort {
 #[cfg(feature = "p3_physical_input_without_port")]
 pub fn handler(core: &mut Core, ev: PhysicalEvent) {
     // everything but the port, so the one missing argument is the port
-    let _ = core.physical_input(ev, &mut infynitae_core::protocol::EffectBuf::new());
+    let _ = core.physical_input(ev, &mut infyae_core::protocol::EffectBuf::new());
 }
 
 /// p4: reach the navigation internals. Expected E0603 (`Authority` is private).
 #[cfg(feature = "p4_call_navigation_internals")]
 pub fn handler(_core: &mut Core) {
-    let _ = infynitae_core::navigation::Authority::Shell;
+    let _ = infyae_core::navigation::Authority::Shell;
 }
 
 /// p5: positive control. Read access must compile.
@@ -119,13 +119,13 @@ pub fn handler() {
 /// p16: duplicate the shell port. Expected E0277.
 #[cfg(feature = "p16_clone_shell_port")]
 pub fn handler() {
-    require_clone::<infynitae_core::ShellPort>();
+    require_clone::<infyae_core::ShellPort>();
 }
 
 /// p17: duplicate an authority proof. Expected E0277.
 #[cfg(feature = "p17_clone_authorized")]
 pub fn handler() {
-    require_clone::<infynitae_core::authority::Authorized>();
+    require_clone::<infyae_core::authority::Authorized>();
 }
 
 /// p18: hit-test with a Canvas position where an OutputLogical point is required.
@@ -145,14 +145,14 @@ pub fn handler(core: &mut Core, port: &mut InputPort) {
             delta_unaccel: (1.0, 1.0),
             time_us: 0,
         },
-        &mut infynitae_core::protocol::EffectBuf::new(),
+        &mut infyae_core::protocol::EffectBuf::new(),
     );
 }
 
 /// p20: pan a camera from outside core. Expected E0624 (`pan` is crate-private and
 /// consumes a proof only `entry` can mint).
 #[cfg(feature = "p20_pan_from_outside_core")]
-pub fn handler(core: &mut Core, proof: infynitae_core::authority::Authorized) {
+pub fn handler(core: &mut Core, proof: infyae_core::authority::Authorized) {
     core.cameras()
         .pan(proof, 0, CanvasPos { x: 0, y: 0 }, (1.0, 0.0));
 }
@@ -161,7 +161,7 @@ pub fn handler(core: &mut Core, proof: infynitae_core::authority::Authorized) {
 /// (`locate` is crate-private; OBJ-20 has one writer).
 #[cfg(feature = "p21_place_pointer_from_outside_core")]
 pub fn handler(_core: &mut Core) {
-    let _ = infynitae_core::pointer::locate;
+    let _ = infyae_core::pointer::locate;
 }
 
 /// p22 (F01): mutate key ownership from outside core. Expected E0599 (no such method).
@@ -172,8 +172,8 @@ pub fn handler(core: &mut Core) {
 
 /// p23 (F01): forge ElementId from outside core. Expected E0624 (`new` is crate-private).
 #[cfg(feature = "p23_forge_element_id")]
-pub fn handler() -> infynitae_core::stage::ElementId {
-    infynitae_core::stage::ElementId::new(std::num::NonZeroU64::new(1).unwrap())
+pub fn handler() -> infyae_core::stage::ElementId {
+    infyae_core::stage::ElementId::new(std::num::NonZeroU64::new(1).unwrap())
 }
 
 /// p24 (F01): set keyboard focus without an InputPort. Expected E0061 (missing argument).
@@ -184,31 +184,31 @@ pub fn handler(core: &mut Core) {
 
 /// p25: call set_preemption_strategy in production. Expected E0599.
 #[cfg(feature = "p25_set_preemption_strategy_in_production")]
-pub fn handler(state: &mut infynitae_wayland::WaylandState) {
+pub fn handler(state: &mut infyae_wayland::WaylandState) {
     state.set_preemption_strategy(());
 }
 
 /// p26: call set_nested_grab_keep_pointer in production. Expected E0599.
 #[cfg(feature = "p26_set_nested_grab_keep_pointer_in_production")]
-pub fn handler(state: &mut infynitae_wayland::WaylandState) {
+pub fn handler(state: &mut infyae_wayland::WaylandState) {
     state.set_nested_grab_keep_pointer(false);
 }
 
 /// p27: call test_set_keyboard_grab in production. Expected E0599.
 #[cfg(feature = "p27_test_set_keyboard_grab_in_production")]
-pub fn handler(state: &mut infynitae_wayland::WaylandState) {
+pub fn handler(state: &mut infyae_wayland::WaylandState) {
     state.test_set_keyboard_grab(0);
 }
 
 /// p28: call sync_seat_key without an auth token. Expected E0061.
 #[cfg(feature = "p28_portless_sync_seat_key")]
-pub fn handler(state: &mut infynitae_wayland::WaylandState) {
+pub fn handler(state: &mut infyae_wayland::WaylandState) {
     state.sync_seat_key(30, true);
 }
 
 /// p29: call keyboard_handle outside adapter. Expected E0624.
 #[cfg(feature = "p29_keyboard_handle_outside_adapter")]
-pub fn handler(state: &infynitae_wayland::WaylandState) {
+pub fn handler(state: &infyae_wayland::WaylandState) {
     let _ = state.keyboard_handle();
 }
 
@@ -216,13 +216,13 @@ pub fn handler(state: &infynitae_wayland::WaylandState) {
 #[cfg(feature = "p30_input_auth_token_send")]
 pub fn handler() {
     fn assert_send<T: Send>() {}
-    assert_send::<infynitae_core::InputAuthToken>();
+    assert_send::<infyae_core::InputAuthToken>();
 }
 
 /// p31 (C3): an InputAuthToken authorizes exactly one seat update — it is consumed.
 /// Expected E0382 (use of moved value).
 #[cfg(feature = "p31_input_auth_token_reuse")]
-pub fn handler(state: &mut infynitae_wayland::WaylandState, port: &infynitae_core::InputPort) {
+pub fn handler(state: &mut infyae_wayland::WaylandState, port: &infyae_core::InputPort) {
     let token = state.core().verify_input_port(port, 30, true).unwrap();
     let _ = state.sync_seat_key(token);
     let _ = state.sync_seat_key(token);

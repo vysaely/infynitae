@@ -2,7 +2,7 @@
 //! and sysfs, and their last [`LINE`] values. A value the machine does not have is None, and its
 //! number is not shown.
 
-use infynitae_sysread::{
+use infyae_sysread::{
     cpu_percent, find_drm_card_device, find_hwmon_temp_file, gpu_model, parse_hwmon_temp,
     parse_mem_cache, parse_meminfo, parse_proc_stat, parse_proc_stat_cores, parse_swap,
     read_gpu_now, GpuNow,

@@ -1261,7 +1261,7 @@ mod tests {
             ),
             apps,
         );
-        let mut win_cfg = infynitae_settings::config::ConfigData::default();
+        let mut win_cfg = infyae_settings::config::ConfigData::default();
         win_cfg
             .now
             .insert("PLACE_DEV".into(), "10,20,1.0 Dev".into());

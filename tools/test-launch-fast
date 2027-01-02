@@ -7,15 +7,15 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-launch-fast.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-launch-fast.XXXXXX")
 trap 'kill $(cat "$TMP/portal.pids" 2>/dev/null) 2>/dev/null || true; rm -rf "$TMP"' EXIT INT TERM
 BIN="$TMP/bin"
 HOMEDIR="$TMP/home"
 RUN="$TMP/run"
 LOG="$TMP/calls"
-mkdir -p "$BIN" "$HOMEDIR/.local/bin" "$HOMEDIR/.config/infynitae" "$RUN"
+mkdir -p "$BIN" "$HOMEDIR/.local/bin" "$HOMEDIR/.config/infyae" "$RUN"
 chmod 700 "$RUN"
-ln -s "$REPO_DIR" "$HOMEDIR/infynitae"
+ln -s "$REPO_DIR" "$HOMEDIR/infyae"
 for tool in dbus-update-activation-environment systemctl pgrep localectl gdbus; do
     printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$tool" "$LOG" > "$BIN/$tool"
 done
@@ -23,9 +23,9 @@ done
 printf 'exit 1\n' >> "$BIN/pgrep"
 # the portal: a script named like the real one, so /proc/<pid>/comm matches (no exec, which would
 # rename it); stays up until killed
-printf '#!/bin/sh\necho $$ >> "%s"\nwhile :; do sleep 1; done\n' "$TMP/portal.pids" > "$HOMEDIR/.local/bin/infynitae-portal"
+printf '#!/bin/sh\necho $$ >> "%s"\nwhile :; do sleep 1; done\n' "$TMP/portal.pids" > "$HOMEDIR/.local/bin/infyae-portal"
 # the edge: logs what it was asked
-printf '#!/bin/sh\necho "edge $*" >> "%s"\n' "$LOG" > "$HOMEDIR/.local/bin/infynitae-edge"
+printf '#!/bin/sh\necho "edge $*" >> "%s"\n' "$LOG" > "$HOMEDIR/.local/bin/infyae-edge"
 chmod +x "$BIN"/* "$HOMEDIR/.local/bin"/*
 [ "$(PATH="$BIN:/usr/bin:/bin" command -v dbus-update-activation-environment)" = "$BIN/dbus-update-activation-environment" ] \
     && [ "$(PATH="$BIN:/usr/bin:/bin" command -v systemctl)" = "$BIN/systemctl" ] || {
@@ -36,7 +36,7 @@ chmod +x "$BIN"/* "$HOMEDIR/.local/bin"/*
 fail=0
 press() {
     env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" DISPLAY=:9 \
-        WAYLAND_DISPLAY="${2:-wayland-9}" XKB_DEFAULT_LAYOUT=us LIBSEAT_BACKEND=logind INFYNITAE_SETTINGS_APPLIED=1 \
+        WAYLAND_DISPLAY="${2:-wayland-9}" XKB_DEFAULT_LAYOUT=us LIBSEAT_BACKEND=logind INFYAE_SETTINGS_APPLIED=1 \
         sh "$REPO_DIR/live/launch.sh" "$1" >/dev/null 2>&1 || true
 }
 count() { grep -c "^$1" "$LOG" 2>/dev/null || true; }
@@ -75,12 +75,12 @@ sleep 0.3
 check "a portal that died is started again" "$(portals)" 2
 
 # GAME_QUIET="True" is on, as the compositor reads it: a game holds the notifications back
-printf 'GAME_QUIET="True"\n' > "$HOMEDIR/.config/infynitae/config"
+printf 'GAME_QUIET="True"\n' > "$HOMEDIR/.config/infyae/config"
 env -i HOME="$HOMEDIR" PATH="$BIN:/usr/bin:/bin" XDG_RUNTIME_DIR="$RUN" DISPLAY=:9 \
-    WAYLAND_DISPLAY=wayland-8 XKB_DEFAULT_LAYOUT=us LIBSEAT_BACKEND=logind INFYNITAE_SETTINGS_APPLIED=1 \
+    WAYLAND_DISPLAY=wayland-8 XKB_DEFAULT_LAYOUT=us LIBSEAT_BACKEND=logind INFYAE_SETTINGS_APPLIED=1 \
     sh "$REPO_DIR/live/launch.sh" game-mode "on 4321 quiet" >/dev/null 2>&1 || true
 check "GAME_QUIET=\"True\" holds notifications during a game" \
-    "$([ -e "$RUN/infynitae/game-quiet" ] && echo held || echo shown)" held
+    "$([ -e "$RUN/infyae/game-quiet" ] && echo held || echo shown)" held
 
 # config.sh syntax check stamp: warm presses skip sh -n while edits, rollbacks and path switches re-check
 SH_BIN="$TMP/sh_bin"
@@ -105,7 +105,7 @@ cfg_load() {
         /bin/sh -eu -c '. "'"$REPO_DIR"'/live/config.sh"; printf "%s" "${GOOD:-}"'
 }
 sh_n_count() { grep -c '^-n ' "$SH_LOG" 2>/dev/null || true; }
-CFG_A="$HOMEDIR/.config/infynitae/config"
+CFG_A="$HOMEDIR/.config/infyae/config"
 CFG_B="$TMP/other.conf"
 printf 'GOOD="v1"\n' > "$CFG_A"
 touch -d @2000 "$CFG_A"
@@ -143,12 +143,12 @@ touch -d @5000 "$CFG_A"
 cfg_load "$CFG_A" >/dev/null 2>&1 || true
 : > "$SH_LOG"
 check "config.sh edit during the check is checked next time" "$(cfg_load "$CFG_A" 2>/dev/null)" "edited"
-check "config.sh leaves no half-made stamp" "$(ls "$RUN"/infynitae-config-ok.* 2>/dev/null | wc -l)" 0
+check "config.sh leaves no half-made stamp" "$(ls "$RUN"/infyae-config-ok.* 2>/dev/null | wc -l)" 0
 
-# Direct SIGRTMIN+2 fast path: when infynitae-edge-apps is already running, Super+W/L///A/V
-# write infynitae-edge-rs.panel and signal it directly without spawning a second edge process.
+# Direct SIGRTMIN+2 fast path: when infyae-edge-apps is already running, Super+W/L///A/V
+# write infyae-edge-rs.panel and signal it directly without spawning a second edge process.
 EDGE_SIGNALS="$TMP/edge.signals"
-cat > "$TMP/infynitae-edge-apps" <<EOF
+cat > "$TMP/infyae-edge-apps" <<EOF
 #!/usr/bin/python3
 import os, signal, sys, time
 run_dir = sys.argv[1]
@@ -156,26 +156,26 @@ out_path = sys.argv[2]
 sig = signal.SIGRTMIN + 2
 def on_sig(signum, frame):
     try:
-        with open(os.path.join(run_dir, "infynitae-edge-rs.panel")) as f:
+        with open(os.path.join(run_dir, "infyae-edge-rs.panel")) as f:
             panel = f.read().strip()
     except OSError:
         panel = ""
     with open(out_path, "a") as f:
         f.write(panel + "\n")
 signal.signal(sig, on_sig)
-with open(os.path.join(run_dir, "infynitae-edge-rs.pid"), "w") as f:
+with open(os.path.join(run_dir, "infyae-edge-rs.pid"), "w") as f:
     f.write(f"{os.getpid()}\n")
 while True:
     time.sleep(10)
 EOF
-chmod +x "$TMP/infynitae-edge-apps"
+chmod +x "$TMP/infyae-edge-apps"
 : > "$EDGE_SIGNALS"
 : > "$LOG"
-"$TMP/infynitae-edge-apps" "$RUN" "$EDGE_SIGNALS" &
+"$TMP/infyae-edge-apps" "$RUN" "$EDGE_SIGNALS" &
 EDGE_DAEMON_PID=$!
 echo "$EDGE_DAEMON_PID" >> "$TMP/portal.pids"
 i=0
-while [ ! -s "$RUN/infynitae-edge-rs.pid" ] && [ "$i" -lt 40 ]; do
+while [ ! -s "$RUN/infyae-edge-rs.pid" ] && [ "$i" -lt 40 ]; do
     sleep 0.05
     i=$((i + 1))
 done

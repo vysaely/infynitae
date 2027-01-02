@@ -278,7 +278,7 @@ git history).
 - **ADR:** ADR-03
 
 ### INV-RENDER-3
-- **Wording:** Output membership (`wl_surface.enter/leave`) is computed by Infynitae per surface from physical-pixel projection and applied via `Output::enter/leave`; leave is sent before an output global is destroyed; `Window::output_enter`/`Space` are not used
+- **Wording:** Output membership (`wl_surface.enter/leave`) is computed by Infyae per surface from physical-pixel projection and applied via `Output::enter/leave`; leave is sent before an output global is destroyed; `Window::output_enter`/`Space` are not used
 - **Owner:** core + adapter
 - **Class:** P+E
 - **Violation:** wrong enter/leave, wrong scale
@@ -628,7 +628,7 @@ git history).
 - **ADR:** ADR-04
 
 ### INV-SHELL-1
-- **Wording:** The shell channel accepts only semantic commands executed through the same validated single-writer paths as user input; no raw state, size or memory writes (a size the shell asks for is a configure request, as a Super+right drag makes, and a maximize is Super+Enter's: amended 2026-10-31 for session restore, owner); `ShellPort` lives only in `infynitae-ipc`
+- **Wording:** The shell channel accepts only semantic commands executed through the same validated single-writer paths as user input; no raw state, size or memory writes (a size the shell asks for is a configure request, as a Super+right drag makes, and a maximize is Super+Enter's: amended 2026-10-31 for session restore, owner); `ShellPort` lives only in `infyae-ipc`
 - **Owner:** core + ipc
 - **Class:** D
 - **Violation:** shell becomes arbitrary mutator
@@ -740,7 +740,7 @@ git history).
 - **ADR:** — (no ADR; decision recorded in C10 / D-C10)
 
 ### INV-IDLE-1
-- **Wording:** When product-idle (C14.2), Infynitae generates no wakeups of its own: no polling, no periodic timers, no busy loops; every armed timer has a pending obligation behind it
+- **Wording:** When product-idle (C14.2), Infyae generates no wakeups of its own: no polling, no periodic timers, no busy loops; every armed timer has a pending obligation behind it
 - **Owner:** core + bin + backend
 - **Class:** D
 - **Violation:** battery/latency regressions

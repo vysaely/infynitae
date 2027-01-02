@@ -1,5 +1,5 @@
-//! The Wayland window (`xdg_toplevel`, app id `infynitae-tasks`) on SCTK 0.20 and calloop:
-//! software drawing into shared memory, the theme reloaded when `~/.cache/infynitae/look`
+//! The Wayland window (`xdg_toplevel`, app id `infyae-tasks`) on SCTK 0.20 and calloop:
+//! software drawing into shared memory, the theme reloaded when `~/.cache/infyae/look`
 //! changes, and a one-second timer that reads the system. The timer stops while the compositor
 //! sends no frame callback, which is while the window is not on any screen.
 
@@ -16,10 +16,10 @@ use crate::settings;
 use crate::state::{Act, Effect, Hit, Press, State};
 use crate::system::{space, Lines, SystemReader};
 use crate::ui::{self, Facts, Hits, MIN_H, MIN_W};
-use infynitae_settings::config::{
+use infyae_settings::config::{
     change_command, checkout_dir, file_entries, open_file_command, parse_user_lines, ConfigData,
 };
-use infynitae_settings::pages::Page;
+use infyae_settings::pages::Page;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{channel, Event, Sender};
@@ -188,7 +188,7 @@ fn read_about() -> Result<About, String> {
 fn config_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let defaults = checkout_dir(&home).join("config/config");
-    Ok((home.join(".config/infynitae/config"), defaults, home))
+    Ok((home.join(".config/infyae/config"), defaults, home))
 }
 
 /// The config, the Settings rows this machine shows and the keys only the file has.
@@ -455,7 +455,7 @@ struct App {
     frame_pending: bool,
     /// the screens the window is on
     outputs: Vec<wl_output::WlOutput>,
-    /// it has left the last of them. Infynitae still answers frame callbacks then, once a second.
+    /// it has left the last of them. Infyae still answers frame callbacks then, once a second.
     off_screen: bool,
     /// the timer stopped because the window is hidden; being seen starts it again
     asleep: bool,
@@ -595,7 +595,7 @@ pub fn run(mode: WindowMode, page: Option<Page>) -> Result<(), String> {
                     )
                     .map_err(|e| format!("page socket failed: {e}"))?;
             }
-            Err(e) => eprintln!("infynitae-tasks: --page will not reach this window: {e}"),
+            Err(e) => eprintln!("infyae-tasks: --page will not reach this window: {e}"),
         }
     }
 
@@ -689,7 +689,7 @@ impl App {
         let state = &self.state;
         let facts = self.readers.facts();
         let hover = self.hover;
-        self.hits = infynitae_ui::surface::draw_shm_frame(
+        self.hits = infyae_ui::surface::draw_shm_frame(
             &mut self.pool,
             &wl_surf,
             self.viewport.as_ref(),
@@ -959,7 +959,7 @@ impl App {
             event
                 .keysym
                 .key_char()
-                .and_then(infynitae_ui::search::shortcut_latin)
+                .and_then(infyae_ui::search::shortcut_latin)
         } else {
             None
         };
@@ -998,7 +998,7 @@ impl App {
                 self.changed(Vec::new());
                 return;
             }
-            if self.state.tab == infynitae_settings::pages::Page::Processes {
+            if self.state.tab == infyae_settings::pages::Page::Processes {
                 self.changed(vec![Effect::CopyCommand]);
                 return;
             }

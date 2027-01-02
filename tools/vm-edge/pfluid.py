@@ -118,7 +118,7 @@ at(300, 300); wait(0.8); shot("z-after-hover-leave")
 check("leaving the panel closes it, list and all", closed())
 
 sh(f"rm -f {BIN}/nmcli {BIN}/powerprofilesctl; sed -i '/^PANEL_CONTROL=/d; /^PANEL_APPS=/d' {CFG}")
-sh("pkill -f '[i]nfynitae-edge-apps'; true"); restart_edge()
+sh("pkill -f '[i]nfyae-edge-apps'; true"); restart_edge()
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
 for n, ok in RES:
     if not ok: print("  failed:", n)

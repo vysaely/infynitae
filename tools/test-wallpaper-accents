@@ -1,5 +1,5 @@
 #!/bin/sh
-# End-to-end tests for theme_accents_from, infynitae-wallpaper --accents,
+# End-to-end tests for theme_accents_from, infyae-wallpaper --accents,
 # settings.sh wallpaper-colors accents/shuffle, and THEME_FROM_WALLPAPER=shuffle.
 set -eu
 
@@ -9,7 +9,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 H="$TMP/home"
 export HOME="$H"
-export CONFIG_FILE="$H/.config/infynitae/config"
+export CONFIG_FILE="$H/.config/infyae/config"
 export XDG_CONFIG_HOME="$H/.config"
 export XDG_DATA_HOME="$H/.local/share"
 export XDG_STATE_HOME="$H/.local/state"
@@ -17,7 +17,7 @@ export XDG_CACHE_HOME="$H/.cache"
 export XDG_RUNTIME_DIR="$TMP/run"
 unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY DISPLAY 2>/dev/null || true
 STUB_BIN="$TMP/stub-bin"
-mkdir -p "$STUB_BIN" "$H/.config/infynitae" "$H/.local/bin" "$H/.local/state/infynitae" "$XDG_RUNTIME_DIR"
+mkdir -p "$STUB_BIN" "$H/.config/infyae" "$H/.local/bin" "$H/.local/state/infyae" "$XDG_RUNTIME_DIR"
 for cmd in dbus-update-activation-environment systemctl gsettings makoctl; do
     printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/$cmd"
     chmod +x "$STUB_BIN/$cmd"
@@ -48,15 +48,15 @@ gcc -O2 -Wall -Wextra -Werror $CFLAGS_PIXBUF \
     "$ROOT/tools/test-wallpaper-accents.c" -o "$TMP/test-accents-c" $LIBS_PIXBUF -lm
 check "c unit tests" "$TMP/test-accents-c"
 
-# 2. Compile infynitae-wallpaper into the temporary HOME (with live/build-helpers flags)
+# 2. Compile infyae-wallpaper into the temporary HOME (with live/build-helpers flags)
 CFLAGS_ALL=$(pkg-config --cflags wayland-client cairo gdk-pixbuf-2.0)
 LIBS_ALL=$(pkg-config --libs wayland-client cairo gdk-pixbuf-2.0)
 W="$ROOT/live/wallpaper"
 gcc -O2 -Wall $CFLAGS_ALL \
-    "$W/infynitae-wallpaper.c" "$W/wlr-layer-shell-protocol.c" \
+    "$W/infyae-wallpaper.c" "$W/wlr-layer-shell-protocol.c" \
     "$W/xdg-shell-protocol.c" "$W/viewporter-protocol.c" \
-    -o "$H/.local/bin/infynitae-wallpaper" $LIBS_ALL -lm
-WPBIN="$H/.local/bin/infynitae-wallpaper"
+    -o "$H/.local/bin/infyae-wallpaper" $LIBS_ALL -lm
+WPBIN="$H/.local/bin/infyae-wallpaper"
 
 # 3. Generate deterministic test PNG wallpapers in $TMP
 cat > "$TMP/gen_wp.c" <<'EOF'
@@ -149,7 +149,7 @@ in_list() {
 
 cp "$ROOT/config/config" "$CONFIG_FILE"
 SH="$ROOT/live/settings.sh"
-LOG="$H/.local/state/infynitae/settings-changes"
+LOG="$H/.local/state/infyae/settings-changes"
 
 # 5. settings.sh wallpaper-colors accents (with arg and via WALLPAPER, read-only on config, malformed filtered)
 sh "$SH" set WALLPAPER "$TMP/wp3.png" >/dev/null

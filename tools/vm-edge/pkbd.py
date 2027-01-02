@@ -3,11 +3,11 @@ exec(open("/home/tester/papps.py").read().split("sh(f\"sed -i '/^PANEL_CONTROL=/
 # An open panel holds the keyboard only on demand (PR 149). Open the panel by hover, then by its
 # key's command; each time click inside it, click a terminal and type: all the text, its first key
 # too, must reach the terminal. Run with the edge's path as argument; NOIN=1 skips the click inside.
-EDGE = sys.argv[1] if len(sys.argv) > 1 else f"{BIN}/infynitae-edge-apps"
+EDGE = sys.argv[1] if len(sys.argv) > 1 else f"{BIN}/infyae-edge-apps"
 sh(f"sed -i '/^PANEL_CONTROL=/d' {CFG}")
 open(CFG, "a").write('PANEL_CONTROL="SUPER+A bottom right 380 hover settings/network settings/bluetooth settings/power"\n')
-sh("pkill -x infynitae-edge; pkill -f '[i]nfynitae-edge-apps'; pkill -f '/home/tester/[e]dge-'; true"); wait(0.8)
-run_bg(f"PATH={BIN}:$PATH INFYNITAE_EDGE_BOXES={BOX} {EDGE}"); wait(1.5)
+sh("pkill -x infyae-edge; pkill -f '[i]nfyae-edge-apps'; pkill -f '/home/tester/[e]dge-'; true"); wait(0.8)
+run_bg(f"PATH={BIN}:$PATH INFYAE_EDGE_BOXES={BOX} {EDGE}"); wait(1.5)
 close_all(); sh("rm -f /tmp/kbd-*")
 run_bg("alacritty"); until(lambda: has("alacritty")); wait(1.0)
 point_at("alacritty"); click(); wait(0.4)

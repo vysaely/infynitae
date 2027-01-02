@@ -2,7 +2,7 @@
 """
 pzoomfeel.py — measure pointer canvas-point drift and frames-to-settle for each ZOOM_FEEL.
 
-In an Infynitae VM session: cycles ZOOM_FEEL through instant, quick, smooth, floaty
+In an Infyae VM session: cycles ZOOM_FEEL through instant, quick, smooth, floaty
 (restoring the config file on exit), injects Super+Shift+Wheel in and out at a fixed
 pointer position, reads every camera update over shell.sock, and prints the largest
 canvas-point drift and frames to settle.
@@ -101,7 +101,7 @@ class UInputWheel:
 
 
 class ShellClient:
-    """Line-delimited JSON client for Infynitae shell.sock."""
+    """Line-delimited JSON client for Infyae shell.sock."""
 
     def __init__(self, sock_path: Path) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -214,12 +214,12 @@ def extract_camera_samples(events: List[Dict[str, object]], output_id: int) -> L
 
 def default_socket_path() -> Path:
     rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(rt) / "infynitae" / "shell.sock"
+    return Path(rt) / "infyae" / "shell.sock"
 
 
 def default_config_path() -> Path:
     cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return Path(cfg) / "infynitae" / "config"
+    return Path(cfg) / "infyae" / "config"
 
 
 def run_self_test() -> int:
@@ -337,7 +337,7 @@ def run_live(args: argparse.Namespace) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Measure ZOOM_FEEL drift and frames to settle.")
     ap.add_argument("--socket", default=str(default_socket_path()), help="Path to shell.sock")
-    ap.add_argument("--config", default=str(default_config_path()), help="Path to infynitae config")
+    ap.add_argument("--config", default=str(default_config_path()), help="Path to infyae config")
     ap.add_argument("--self-test", action="store_true", help="Run offline socket/drift self-test")
     args = ap.parse_args()
     return run_self_test() if args.self_test else run_live(args)

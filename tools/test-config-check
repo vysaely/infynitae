@@ -7,10 +7,10 @@ REPO=$(pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
-mkdir -p "$T/infynitae/live" "$T/infynitae/config" "$T/.config/infynitae" "$T/.local/state/infynitae"
-cp live/config.sh live/config-renames live/config-check "$T/infynitae/live/"
-cp config/config "$T/infynitae/config/"
-cfg="$T/.config/infynitae/config"
+mkdir -p "$T/infyae/live" "$T/infyae/config" "$T/.config/infyae" "$T/.local/state/infyae"
+cp live/config.sh live/config-renames live/config-check "$T/infyae/live/"
+cp config/config "$T/infyae/config/"
+cfg="$T/.config/infyae/config"
 
 fails=0
 check() {
@@ -37,7 +37,7 @@ SURFACE_COLOR="#111317"
 export APP_ENV="test"
 EOF
 
-got=$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1 || true)
+got=$(HOME=$T sh "$T/infyae/live/config-check" 2>&1 || true)
 check "families and known settings produce no unknown warnings" "$got" ""
 
 # Test 2: Misspelled setting is caught
@@ -46,7 +46,7 @@ OUTPUT_DP_1_SCALE="1.25"
 TYPO_SETTING="1"
 EOF
 
-got=$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1 || true)
+got=$(HOME=$T sh "$T/infyae/live/config-check" 2>&1 || true)
 check "config-check catches typo setting" "$got" "line 2: unknown setting TYPO_SETTING, ignored"
 
 # Test 3: Unclosed quote is caught
@@ -54,7 +54,7 @@ cat << 'EOF' > "$cfg"
 UNCLOSED="abc
 EOF
 
-got=$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1 || true)
+got=$(HOME=$T sh "$T/infyae/live/config-check" 2>&1 || true)
 check "config-check catches unclosed quote" "$got" "line 1: cannot be read (a quote left open?), skipped"
 
 # Test 4: OUTPUT_ORDER overrides OUTPUT_LAYOUT warning
@@ -63,7 +63,7 @@ OUTPUT_ORDER="DP-1,HDMI-A-1"
 OUTPUT_LAYOUT="right-to-left"
 EOF
 
-got=$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1 || true)
+got=$(HOME=$T sh "$T/infyae/live/config-check" 2>&1 || true)
 check "config-check warns when OUTPUT_ORDER overrides OUTPUT_LAYOUT" "$got" "line 2: OUTPUT_ORDER overrides OUTPUT_LAYOUT, ignored"
 
 # Test 5: OUTPUT_ORDER with default left-to-right produces no warning
@@ -72,7 +72,7 @@ OUTPUT_ORDER="DP-1,HDMI-A-1"
 OUTPUT_LAYOUT="left-to-right"
 EOF
 
-got=$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1 || true)
+got=$(HOME=$T sh "$T/infyae/live/config-check" 2>&1 || true)
 check "OUTPUT_ORDER with left-to-right layout produces no warning" "$got" ""
 
 # Test 6: CLUSTER_SORT "tidy" (removed 2026-11-28) is named and ignored, alone or beside "app"
@@ -82,7 +82,7 @@ CLUSTER_SORT="tidy app"
 CLUSTER_SORT='Tidy,app'
 EOF
 
-got=$(HOME=$T sh "$T/infynitae/live/config-check" 2>&1 || true)
+got=$(HOME=$T sh "$T/infyae/live/config-check" 2>&1 || true)
 check "config-check names a removed CLUSTER_SORT word" "$got" "line 2: CLUSTER_SORT: \"tidy\" was removed (windows are sorted only by hand), ignored
 line 3: CLUSTER_SORT: \"tidy\" was removed (windows are sorted only by hand), ignored"
 

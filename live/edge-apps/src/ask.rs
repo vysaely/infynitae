@@ -1,7 +1,7 @@
-//! The `ask` prompt (`infynitae-edge-apps ask [--title-stdin] [--text] [--secret] [--default TEXT] [TITLE]`):
+//! The `ask` prompt (`infyae-edge-apps ask [--title-stdin] [--text] [--secret] [--default TEXT] [TITLE]`):
 //! a centred card that scripts use to ask the user a choice or a line of text.
 //!
-//! Ported from `live/edge/infynitae-edge.c` (`ask_client`, `ask_load`, `draw_ask`, `ask_key`,
+//! Ported from `live/edge/infyae-edge.c` (`ask_client`, `ask_load`, `draw_ask`, `ask_key`,
 //! `ask_answer`) into the shared card style.
 
 use crate::card::Rect;
@@ -34,12 +34,12 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 use std::time::Duration;
 
-pub const ASK_FILE: &str = "infynitae-edge-rs.ask";
-/// The scripts that ask (launch.sh, infynitae-automount, infynitae-format-drive) also read
-/// `infynitae-edge-rs.features`, the name an edge installed before 2026-12-06 writes.
-pub const FEATURES_FILE: &str = "infynitae-edge.features";
-pub const ASK_PIPE_PREFIX: &str = "infynitae-edge-rs.ask.";
-pub const ASK_CANCEL_FILE: &str = "infynitae-edge-rs.ask-cancel";
+pub const ASK_FILE: &str = "infyae-edge-rs.ask";
+/// The scripts that ask (launch.sh, infyae-automount, infyae-format-drive) also read
+/// `infyae-edge-rs.features`, the name an edge installed before 2026-12-06 writes.
+pub const FEATURES_FILE: &str = "infyae-edge.features";
+pub const ASK_PIPE_PREFIX: &str = "infyae-edge-rs.ask.";
+pub const ASK_CANCEL_FILE: &str = "infyae-edge-rs.ask-cancel";
 
 pub const ASK_MAX: usize = 64;
 pub const VISIBLE_ROWS: usize = 10;
@@ -60,7 +60,7 @@ pub const BTN_SPACING: f64 = 8.0;
 pub const DEFAULT_RENDER_ASK: &str = "Format Type-C 119.5G (sdf) as|exFAT: every computer, phone and console|FAT32: every device, but no file over 4 GB|ext4: Linux only";
 
 /// Copies a single line from a script up to `\n` or `\r` and at most `max_bytes` bytes, turning
-/// ASCII control characters into spaces (matching `ask_copy` in `live/edge/infynitae-edge.c`).
+/// ASCII control characters into spaces (matching `ask_copy` in `live/edge/infyae-edge.c`).
 pub fn ask_copy(src: &str, max_bytes: usize) -> String {
     let mut out = String::new();
     for ch in src.chars() {
@@ -80,7 +80,7 @@ pub fn ask_copy(src: &str, max_bytes: usize) -> String {
     out
 }
 
-/// Parsed command-line arguments for `infynitae-edge-apps ask`.
+/// Parsed command-line arguments for `infyae-edge-apps ask`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskCliArgs {
     pub text: bool,
@@ -116,7 +116,7 @@ pub fn parse_cli_args<S: AsRef<str>>(args: &[S]) -> Result<AskCliArgs, String> {
     }
     if !title_stdin && title.is_none() {
         return Err(
-            "usage: infynitae-edge-apps ask [--title-stdin] [--text] [--secret] [--default TEXT] TITLE < choices"
+            "usage: infyae-edge-apps ask [--title-stdin] [--text] [--secret] [--default TEXT] TITLE < choices"
                 .to_string(),
         );
     }
@@ -220,7 +220,7 @@ fn read_all_stdin_from(reader: &mut dyn Read) -> std::io::Result<String> {
     Ok(raw)
 }
 
-/// Runs `infynitae-edge-apps ask ...`: sends the question to the running edge via a FIFO in
+/// Runs `infyae-edge-apps ask ...`: sends the question to the running edge via a FIFO in
 /// `$XDG_RUNTIME_DIR` and `SIGRTMIN+3`, prints the answer, and returns the exit code
 /// (`0` answered, `1` cancelled, `2` bad question, `3` no edge running).
 pub fn run_client<S: AsRef<str>>(args: &[S]) -> u8 {
@@ -239,7 +239,7 @@ pub fn run_client<S: AsRef<str>>(args: &[S]) -> u8 {
         let raw = match read_all_stdin_from(&mut std::io::stdin()) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("infynitae-edge-apps: ask: read stdin: {e}");
+                eprintln!("infyae-edge-apps: ask: read stdin: {e}");
                 return if cli.title_stdin { 1 } else { 2 };
             }
         };
@@ -473,7 +473,7 @@ pub fn run_client<S: AsRef<str>>(args: &[S]) -> u8 {
     rc
 }
 
-/// Parsed contents of `$XDG_RUNTIME_DIR/infynitae-edge-rs.ask`.
+/// Parsed contents of `$XDG_RUNTIME_DIR/infyae-edge-rs.ask`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AskRequest {
     pub reply: String,
@@ -590,7 +590,7 @@ pub fn parse_request(raw: &str) -> AskRequest {
 }
 
 /// Verifies that `reply` is a FIFO or socket owned by the current user under `expected_prefix` without `/..`
-/// (matching the checks in `ask_load` in `live/edge/infynitae-edge.c`).
+/// (matching the checks in `ask_load` in `live/edge/infyae-edge.c`).
 pub fn valid_reply_fifo_with_prefix(reply: &str, expected_prefix: &str, expected_uid: u32) -> bool {
     if expected_prefix.is_empty() || !reply.starts_with(expected_prefix) || reply.contains("/..") {
         return false;
@@ -725,9 +725,9 @@ impl AskState {
             true
         }
     }
-    /// Parses an `INFYNITAE_EDGE_RENDER_ASK` specification (`"Title|choice1|choice2"`,
+    /// Parses an `INFYAE_EDGE_RENDER_ASK` specification (`"Title|choice1|choice2"`,
     /// `"text:Title"`, or `"secret:Title"`), with optional initial text from
-    /// `INFYNITAE_EDGE_RENDER_SEARCH` and selected index from `INFYNITAE_EDGE_RENDER_SELECT`.
+    /// `INFYAE_EDGE_RENDER_SEARCH` and selected index from `INFYAE_EDGE_RENDER_SELECT`.
     pub fn from_render_spec(
         spec: &str,
         search_env: Option<&str>,
@@ -782,15 +782,15 @@ impl AskState {
         state
     }
 
-    /// Populates `self` from `INFYNITAE_EDGE_RENDER_ASK`, `INFYNITAE_EDGE_RENDER_SEARCH`, and
-    /// `INFYNITAE_EDGE_RENDER_SELECT`.
+    /// Populates `self` from `INFYAE_EDGE_RENDER_ASK`, `INFYAE_EDGE_RENDER_SEARCH`, and
+    /// `INFYAE_EDGE_RENDER_SELECT`.
     pub fn load_render_env(&mut self) {
-        let spec = std::env::var("INFYNITAE_EDGE_RENDER_ASK")
+        let spec = std::env::var("INFYAE_EDGE_RENDER_ASK")
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| DEFAULT_RENDER_ASK.to_string());
-        let search = std::env::var("INFYNITAE_EDGE_RENDER_SEARCH").ok();
-        let select = std::env::var("INFYNITAE_EDGE_RENDER_SELECT").ok();
+        let search = std::env::var("INFYAE_EDGE_RENDER_SEARCH").ok();
+        let select = std::env::var("INFYAE_EDGE_RENDER_SELECT").ok();
         *self = Self::from_render_spec(&spec, search.as_deref(), select.as_deref());
     }
 
@@ -976,7 +976,7 @@ pub fn handle_cancel_from_path(world: &mut World, cancel_path: &Path) -> bool {
 }
 
 /// Loads a waiting `.ask` request file into `world.ask`, validating its reply FIFO with
-/// `expected_prefix` and `expected_uid` (matching `ask_load` in `live/edge/infynitae-edge.c`).
+/// `expected_prefix` and `expected_uid` (matching `ask_load` in `live/edge/infyae-edge.c`).
 pub fn load_from_path_with_prefix(
     world: &mut World,
     req_path: &Path,
@@ -1016,7 +1016,7 @@ pub fn load_from_path_with_prefix(
     world.ask.push_request(req, fd)
 }
 
-/// Loads `$XDG_RUNTIME_DIR/infynitae-edge-rs.ask` into `world.ask`.
+/// Loads `$XDG_RUNTIME_DIR/infyae-edge-rs.ask` into `world.ask`.
 pub fn load_from_path(world: &mut World, req_path: &Path) -> bool {
     let prefix = crate::paths::runtime_path(ASK_PIPE_PREFIX)
         .to_string_lossy()
@@ -1350,7 +1350,7 @@ fn draw_inner(cr: &Context, th: &Theme, ask: &AskState, (gx, gy, gw, gh): Rect) 
         }
     }
 
-    if let Ok(boxes_path) = std::env::var("INFYNITAE_EDGE_BOXES") {
+    if let Ok(boxes_path) = std::env::var("INFYAE_EDGE_BOXES") {
         if !boxes_path.is_empty() {
             let _ = std::fs::write(boxes_path, format!("ask {gx:.0} {gy:.0} {gw:.0} {gh:.0}\n"));
         }
@@ -1438,7 +1438,7 @@ mod tests {
 
         // Missing title and no --title-stdin fails with usage
         let err = parse_cli_args(&["--secret"]).unwrap_err();
-        assert!(err.starts_with("usage: infynitae-edge-apps ask"));
+        assert!(err.starts_with("usage: infyae-edge-apps ask"));
         assert!(parse_cli_args::<&str>(&[]).is_err());
     }
 
@@ -1450,10 +1450,10 @@ mod tests {
         assert_eq!(cli.default, "abc");
         assert_eq!(cli.title, "Passphrase for USB");
 
-        let req_text = format_request("/run/user/1000/infynitae-edge-rs.ask.42", &cli, &[]);
+        let req_text = format_request("/run/user/1000/infyae-edge-rs.ask.42", &cli, &[]);
         assert_eq!(
             req_text,
-            "/run/user/1000/infynitae-edge-rs.ask.42\ntext\nsecret\nPassphrase for USB\nabc\n"
+            "/run/user/1000/infyae-edge-rs.ask.42\ntext\nsecret\nPassphrase for USB\nabc\n"
         );
 
         let cli_choice = parse_cli_args(&["Format the drive as\nextra line"]).unwrap();
@@ -1471,12 +1471,12 @@ mod tests {
             ]
         );
         let req_choice = format_request(
-            "/run/user/1000/infynitae-edge-rs.ask.99",
+            "/run/user/1000/infyae-edge-rs.ask.99",
             &cli_choice,
             &choices,
         );
         let parsed = parse_request(&req_choice);
-        assert_eq!(parsed.reply, "/run/user/1000/infynitae-edge-rs.ask.99");
+        assert_eq!(parsed.reply, "/run/user/1000/infyae-edge-rs.ask.99");
         assert!(!parsed.text);
         assert!(!parsed.secret);
         assert_eq!(parsed.title, "Format the drive as");
@@ -1497,7 +1497,7 @@ mod tests {
     #[test]
     fn load_from_path_validates_fifo_and_answers_over_pipe() {
         let dir =
-            std::env::temp_dir().join(format!("infynitae-edge-rs-ask-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-edge-rs-ask-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -1803,10 +1803,8 @@ mod tests {
 
     #[test]
     fn queued_ask_files_and_fifo_removal_advances_queue() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-rs-ask-qtest-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-edge-rs-ask-qtest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let prefix = dir.join(ASK_PIPE_PREFIX).to_string_lossy().into_owned();
@@ -1958,13 +1956,10 @@ mod tests {
     fn the_scripts_that_ask_read_the_features_file_the_edge_writes() {
         for (name, script) in [
             ("launch.sh", include_str!("../../launch.sh")),
+            ("infyae-automount", include_str!("../../infyae-automount")),
             (
-                "infynitae-automount",
-                include_str!("../../infynitae-automount"),
-            ),
-            (
-                "infynitae-format-drive",
-                include_str!("../../infynitae-format-drive"),
+                "infyae-format-drive",
+                include_str!("../../infyae-format-drive"),
             ),
         ] {
             assert!(

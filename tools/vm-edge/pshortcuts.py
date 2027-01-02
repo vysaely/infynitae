@@ -3,16 +3,16 @@ exec(open("/home/tester/vmlib.py").read())
 # Shortcut help overlay (live/edge-apps/src/shortcuts.rs, Super+/): opens with user BIND_ /
 # EXEC_ overrides, shrinks/filters while typing, closes on Escape / Super+/ / outside click, and
 # "Change shortcuts" opens Settings > Keys. Needs this branch's compositor and
-# infynitae-edge-apps in ~/.local/bin.
+# infyae-edge-apps in ~/.local/bin.
 BIN = "/home/tester/.local/bin"
-EDGE = f"{BIN}/infynitae-edge-apps"
-P = f"^{BIN}/infynitae-edge"
+EDGE = f"{BIN}/infyae-edge-apps"
+P = f"^{BIN}/infyae-edge"
 KEY_CFG = 'BIND_TERMINAL="SUPER+T"'
 EXEC_CFG = 'EXEC_SHORTCUTTEST="SUPER+B:true"'
 
 def apps_edge():
-    sh(f"pkill -x infynitae-edge; pkill -f '{P}-rs'; pkill -f '{P}-apps'; true"); wait(0.8)
-    run_bg(f"INFYNITAE_EDGE_BOXES={BOX} {EDGE}"); wait(2.0)
+    sh(f"pkill -x infyae-edge; pkill -f '{P}-rs'; pkill -f '{P}-apps'; true"); wait(0.8)
+    run_bg(f"INFYAE_EDGE_BOXES={BOX} {EDGE}"); wait(2.0)
 
 def dump_state():
     wait(0.4)
@@ -86,14 +86,14 @@ btn = d2.get(("shortcuts/change", 1))
 if btn:
     click_at(*mid(btn)); wait(1.5); shot("sh-3-keys")
 raw_keys, box_after, panel_name, hits_keys = dump_state()
-running = sh("pgrep -af 'infynitae-tasks --page keys' | head -1")
+running = sh("pgrep -af 'infyae-tasks --page keys' | head -1")
 check(
     "Change shortcuts closes the overlay and opens the System window on Shortcuts",
     box_after is None and panel_name is None and running != "",
     f"panel={panel_name} tasks={running!r}",
 )
 
-sh("pkill -f 'infynitae-tasks --page keys'; true")
+sh("pkill -f 'infyae-tasks --page keys'; true")
 sh(f"sed -i '/^BIND_TERMINAL=/d;/^EXEC_SHORTCUTTEST=/d' {CFG}; pkill -f '{P}-apps'; true"); restart_edge()
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
 for n_, ok in RES:

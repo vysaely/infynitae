@@ -5,11 +5,11 @@
 | **id** | KNOW-RES-011 |
 | **title** | DriftWM Camera, Viewport, Culling and Hit-Testing — Source Study at 352333a |
 | **subsystem** | Research/DriftWM, Core/Navigation, Core/Input, Core/Render |
-| **source_rev** | DriftWM 352333a8fa1b22171492d4b71a54102045c9a19d (Smithay git rev 4cf0b62028039661477d482ec4758b687d8f4392); Infynitae main c6d47c99c5ae20b84ab4ac7f2f3ad52a13f8d350 |
+| **source_rev** | DriftWM 352333a8fa1b22171492d4b71a54102045c9a19d (Smithay git rev 4cf0b62028039661477d482ec4758b687d8f4392); Infyae main c6d47c99c5ae20b84ab4ac7f2f3ad52a13f8d350 |
 | **date** | 2026-10-15 |
 | **evidence_class** | SOURCE-DERIVED |
 | **applicability** | INC-6 (scale), INC-8 (frame callbacks), INC-14 (grabs, interactive move), any camera-animation, zoom or spatial-index proposal |
-| **affected_branches** | main (c6d47c9) for every Infynitae statement |
+| **affected_branches** | main (c6d47c9) for every Infyae statement |
 | **related_invariants** | INV-CAMERA-1..5, INV-COORD-1..6, INV-RENDER-2, INV-FRAME-1, F-VIEW-1, F-LATTICE-1, F-PAN-1, F-HIT-1, F-MEMBER-1, F-PLACE-1 |
 | **adoption_status** | RESEARCH |
 | **next_action** | None required. Before quoting a DriftWM cost as a number, run the benchmark proposed under Unverified Hypotheses (needs owner approval) |
@@ -20,9 +20,9 @@ Executes the eight-question plan of KNOW-RES-009 (gap G-01). Owner approval: 202
 
 **GPL boundary.** DriftWM is GPL-3.0-or-later. This record states concepts and `path:line` references only; it contains no DriftWM code and no paraphrase of it. Line numbers are at `352333a` in the local clone `~/.gemini/antigravity/scratch/driftwm` (unmodified, clean tree).
 
-**Notation.** `W` mapped windows on the canvas (all outputs), `V` windows whose box meets an output's viewport, `O` outputs, `P` screen-pinned windows (DriftWM only), `S_V` surfaces of the visible windows, `R` membership rows (Infynitae).
+**Notation.** `W` mapped windows on the canvas (all outputs), `V` windows whose box meets an output's viewport, `O` outputs, `P` screen-pinned windows (DriftWM only), `S_V` surfaces of the visible windows, `R` membership rows (Infyae).
 
-**Evidence labels.** *Traced* = read in source along the named call path, not executed. *Inference* = a conclusion drawn from traced facts that the source does not state (all complexity tables are inference). *Not executed* = runtime behaviour predicted from source but never observed. *Unmeasured* = applies to every cost here: no magnitude was run or measured. *Product candidate* = a DriftWM feature Infynitae has not specified; a candidate for an owner decision, not an architecture requirement.
+**Evidence labels.** *Traced* = read in source along the named call path, not executed. *Inference* = a conclusion drawn from traced facts that the source does not state (all complexity tables are inference). *Not executed* = runtime behaviour predicted from source but never observed. *Unmeasured* = applies to every cost here: no magnitude was run or measured. *Product candidate* = a DriftWM feature Infyae has not specified; a candidate for an owner decision, not an architecture requirement.
 
 ## Verified Facts
 
@@ -90,8 +90,8 @@ The O(W²) terms come from `Vec` scans comparing window handles. That is cheap p
 ### DriftWM — a membership/culling mismatch at zoom < 1 (inference, not executed)
 `refresh_window_outputs` (`src/state/membership.rs:51–109`) tests each window against `Space::output_geometry`. That rect is the camera-origin rectangle of **output-logical size** (fact 3) and ignores zoom. The render cull and the frame-callback choice use the zoom-aware `visible_canvas_rect`. At zoom < 1, a window drawn in the part of the viewport beyond the zoom-1 rectangle would therefore be on screen and receive full-rate frame callbacks, yet get no `wl_surface.enter` for that output. I found no compensating path in `membership.rs` or `update_output_from_camera`. This was not observed at runtime.
 
-### Infynitae (main c6d47c9), for comparison
-1. **Camera.** One camera per output with a Q16 `i64` **centre** and an `f64` zoom (`crates/infynitae-core/src/navigation.rs`; `ViewParams`, `projection.rs:17`). Mutation needs an `Authorized` proof (`set_center`, `navigation.rs:171`; INV-CAMERA-1). The zoom domain is any finite positive value; persistent zoom ≠ 1 is gated by OB-24.
+### Infyae (main c6d47c9), for comparison
+1. **Camera.** One camera per output with a Q16 `i64` **centre** and an `f64` zoom (`crates/infyae-core/src/navigation.rs`; `ViewParams`, `projection.rs:17`). Mutation needs an `Authorized` proof (`set_center`, `navigation.rs:171`; INV-CAMERA-1). The zoom domain is any finite positive value; persistent zoom ≠ 1 is gated by OB-24.
 2. **Transform.**
    - `View::new` (`projection.rs`, F-VIEW-1, F-LATTICE-1) computes the view origin `v = Q16(centre − view/(2k))`, `k = zoom·scale`.
    - It snaps the camera to the physical grid through a 120 px lattice (`c`, `c_eff`).
@@ -99,7 +99,7 @@ The O(W²) terms come from `Vec` scans comparing window handles. That is cheap p
    - Unprojection is `q = c_eff + Q16(p/zoom)` (`unproject`, F-UNPROJECT-1).
    - Rounding sites are the enumerated R1–R8 (INV-COORD-2).
 3. **Pan.**
-   - `pointer_motion` with `Interaction::CameraPan` (`crates/infynitae-core/src/entry.rs:211–231`) sets the camera to `start − Q16(sum)`: the f64 sum of the **whole gesture**, quantised once (F-PAN-1, `navigation.rs:160–189`, INV-COORD-3).
+   - `pointer_motion` with `Interaction::CameraPan` (`crates/infyae-core/src/entry.rs:211–231`) sets the camera to `start − Q16(sum)`: the f64 sum of the **whole gesture**, quantised once (F-PAN-1, `navigation.rs:160–189`, INV-COORD-3).
    - It drops that output's cached frame and runs `visibility_pass_camera` (`lib.rs:504`).
    - No motion reaches a client during the pan (INV-INPUT-3). The pan ends with one true-position event (INV-CAMERA-4).
    - There is no momentum and no camera animation.
@@ -109,7 +109,7 @@ The O(W²) terms come from `Vec` scans comparing window handles. That is cheap p
    - `ProjectionFrame::select` (`render.rs:126–150`) scans only the frame's culled entries front to back (F-HIT-1).
    - Focus is re-derived at Core chokepoints, not by a per-iteration pull (KNOW-RES-009).
 6. **Membership.** `MembershipTable::compute` / `with_output` (`visibility.rs:60`, `:133`) derive enter/leave from the **same** `View` and the same `entries_culled` as the render list (F-MEMBER-1). Membership and rendering cannot disagree about which outputs show a surface, at any zoom.
-7. **Placement.** F-PLACE-1 (`crates/infynitae-core/src/protocol.rs:121`, `:854`):
+7. **Placement.** F-PLACE-1 (`crates/infyae-core/src/protocol.rs:121`, `:854`):
    - The provisional anchor at initial commit is the camera centre of the lowest-id output.
    - At the first windowed presentation, the window geometry is centred in the usable region, or origin-aligned if larger, with one R3 rounding: O(1).
    - It is defined for zoom 1 only.
@@ -117,7 +117,7 @@ The O(W²) terms come from `Vec` scans comparing window handles. That is cheap p
 8. **Per-window work on a camera move.** No element's canvas geometry changes (INV-CAMERA-2), and no configure is sent (INV-CAMERA-4). The visibility pass re-tests every mapped element's box against the one changed view: O(W) box tests, O(S_V) surface projections, and a sort and diff of the membership rows, O(R log R). Measured T0 on the culled model (`85a74cb`): pan 23.5 µs and render list 101 µs at 3,000 elements (CHECKPOINT).
 
 ### Complexity comparison (asymptotic only)
-| Question | DriftWM 352333a | Infynitae c6d47c9 |
+| Question | DriftWM 352333a | Infyae c6d47c9 |
 | :--- | :--- | :--- |
 | Camera value update | O(1) (+O(O) output remap, +O(P·W) pinned) | O(1) |
 | Work triggered by a pan update | none beyond the above; the next iteration/frame does the periodic work | O(W) box tests + O(S_V) + O(R log R) membership, on the panned output only |
@@ -129,29 +129,29 @@ The O(W²) terms come from `Vec` scans comparing window handles. That is cheap p
 **Overall panning is not constant-time in either compositor.** In both, the camera value changes in O(1), but the frame that follows costs at least O(W) to cull. DriftWM's documentation describes the camera model; nothing in its source makes the post-pan work independent of W.
 
 ## Unverified Hypotheses
-- **Magnitudes.** The source supports the asymptotic shapes above and nothing more. No DriftWM benchmark exists at `352333a` (no `benches/`, no criterion). Infynitae's T0 numbers come from a different scenario, so the two cannot be compared as measured costs.
+- **Magnitudes.** The source supports the asymptotic shapes above and nothing more. No DriftWM benchmark exists at `352333a` (no `benches/`, no criterion). Infyae's T0 numbers come from a different scenario, so the two cannot be compared as measured costs.
 - **Proposed minimal benchmark (not implemented; needs owner approval).**
   - **Setup:** one machine and one `rustc`, release profile, CPU governor recorded, headless only.
-  - **Infynitae:** time `pointer_motion` during `CameraPan` and `hit_test` over empty canvas, with W ∈ {10, 100, 1000, 3000} and the viewport covering about 10 windows.
+  - **Infyae:** time `pointer_motion` during `CameraPan` and `hit_test` over empty canvas, with W ∈ {10, 100, 1000, 3000} and the viewport covering about 10 windows.
   - **DriftWM:** time one `drift_pan_on` plus one `refresh_and_flush_clients` iteration, and one `focus_cascade` over empty canvas, with the same populations. Use its in-process test `Fixture` (`src/tests/fixture.rs:25`), which needs no GPU. `compose_frame` needs a GLES renderer and is excluded.
-  - **Where the timing code lives:** in a scratch copy of DriftWM outside the Infynitae repository, never committed there (GPL).
+  - **Where the timing code lives:** in a scratch copy of DriftWM outside the Infyae repository, never committed there (GPL).
   - **Purpose:** check the predicted W² against linear growth. The two absolute numbers must not be compared, because the work measured differs (DriftWM's iteration includes client flushing and protocol work).
 - **Zoom membership.** The zoom < 1 membership mismatch is an inference from source. A two-window wire probe at zoom 0.5 would confirm or refute it.
 
 ## Performance & Correctness Implications
-- **What Infynitae already does better** (the culled `ProjectionFrame`, binary-search `Stage`, chokepoint re-derivation, one shared `View` for render, membership and hit-test): it scales better asymptotically than DriftWM's per-iteration pull. No change is suggested.
-- **What DriftWM handles that Infynitae has not specified yet:**
+- **What Infyae already does better** (the culled `ProjectionFrame`, binary-search `Stage`, chokepoint re-derivation, one shared `View` for render, membership and hit-test): it scales better asymptotically than DriftWM's per-iteration pull. No change is suggested.
+- **What DriftWM handles that Infyae has not specified yet:**
   - camera animation (momentum, animated zoom), with input tracking the live camera and the pointer kept screen-fixed by warping its canvas location;
   - a dynamic minimum zoom derived from the windows' extent (viewport-fit itself is specified by INV-CAMERA-5 but not implemented on main `c6d47c9`; *correction 2026-10-15*: the first version of this record listed zoom-to-fit as unspecified);
   - placement relative to existing windows (`auto`).
 
   These are product candidates, not performance findings and not requirements. Any of them would need its own owner decision and, for camera animation, a per-step authorization (INV-CAMERA-1).
-- **Where Infynitae differs by design:** DriftWM accumulates the camera per event in `f64`, while Infynitae re-derives from the gesture origin and quantises once (INV-COORD-3). That rule exists to prevent drift that per-event accumulation allows; no change is suggested.
+- **Where Infyae differs by design:** DriftWM accumulates the camera per event in `f64`, while Infyae re-derives from the gesture origin and quantises once (INV-COORD-3). That rule exists to prevent drift that per-event accumulation allows; no change is suggested.
 
 ## Limitations & Counterexamples
 - Only the files and direct callees of the eight questions were read. Grabs other than the pan grab, touch and gesture paths, the background renderer and the udev backend were not traced.
 - The complexity statements cover the code paths named. A path not traced could add work, for example `window_cull_rect` (`src/state/window_animation_driver.rs:667`, read only at its signature).
-- DriftWM's Smithay is a git revision (`4cf0b62`), not the `=0.7.0` Infynitae pins. Smithay behaviour cited here (`output_geometry`) is from that revision.
+- DriftWM's Smithay is a git revision (`4cf0b62`), not the `=0.7.0` Infyae pins. Smithay behaviour cited here (`output_geometry`) is from that revision.
 
 ## Reproduction Instructions
 ```bash
@@ -162,11 +162,11 @@ grep -n 'position_of\|id_of\|for element in state.stage.windows' $D/src/render/m
 sed -n 249,276p $D/src/render/lifecycle.rs             # post_render window loop
 sed -n 1276,1295p $D/src/state/mod.rs                  # per-iteration membership + focus pull
 sed -n 384,400p ~/.cargo/git/checkouts/smithay-*/4cf0b62/src/desktop/space/mod.rs
-git show main:crates/infynitae-core/src/render.rs | sed -n 104,150p
-git show main:crates/infynitae-core/src/stage.rs | sed -n 196,216p
+git show main:crates/infyae-core/src/render.rs | sed -n 104,150p
+git show main:crates/infyae-core/src/stage.rs | sed -n 196,216p
 ```
 
 ## Links & Citations
 - Plan and earlier summary: [KNOW-RES-009](KNOW-RES-009-driftwm-camera-viewport-and-hit-testing.md); idea register: [KNOW-RES-010](KNOW-RES-010-driftwm-idea-disposition-register.md)
-- Infynitae culling history: [KNOW-ARCH-004](../architecture/KNOW-ARCH-004-spatial-membership-culling.md); focus pull: [KNOW-PITFALL-002](../pitfalls/KNOW-PITFALL-002-global-focus-pull-loops.md)
+- Infyae culling history: [KNOW-ARCH-004](../architecture/KNOW-ARCH-004-spatial-membership-culling.md); focus pull: [KNOW-PITFALL-002](../pitfalls/KNOW-PITFALL-002-global-focus-pull-loops.md)
 - Ledger: [CONTRADICTIONS_AND_SUPERSEDED.md](../CONTRADICTIONS_AND_SUPERSEDED.md) G-01, X-08

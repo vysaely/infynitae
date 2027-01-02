@@ -3,7 +3,7 @@ exec(open("/home/tester/g/feat.py").read().split("which = sys.argv[1:]")[0])
 # Replay in the Quick settings card of the edge from apps (live/edge-apps/src/cards/quick.rs), with
 # real input: its switch turns the buffer on, Save a clip writes a clip. (Network's list in place is
 # in papps.py and pfluid.py.) Its first part is the helpers pmic.py runs first.
-CFG = "/home/tester/.config/infynitae/config"
+CFG = "/home/tester/.config/infyae/config"
 BOX = "/tmp/edge-boxes"
 CLIPS = "/home/tester/Videos/Clips"
 def boxes():
@@ -18,12 +18,12 @@ def boxes():
 def at(x, y): move(-3000, -3000, 30); move(int(x), int(y), 30); wait(0.3)
 def click_at(x, y, b="left"): at(x, y); click(b); wait(0.8)
 def restart_edge():
-    sh("pkill -x infynitae-edge; true"); wait(1.0); run_bg(f"INFYNITAE_EDGE_BOXES={BOX} infynitae-edge"); wait(2.0)
+    sh("pkill -x infyae-edge; true"); wait(1.0); run_bg(f"INFYAE_EDGE_BOXES={BOX} infyae-edge"); wait(2.0)
 # a card's row k: PAD_Y 16 + title 22 + GAP 12, rows of 32
 def row(c, k): return c[0] + 40, c[1] + 16 + 22 + 12 + 32 * k + 16
 
 sh(f"sed -i '/^PANEL_CONTROL=/d; /^ENABLE_REPLAY_BUFFER=/d' {CFG}; echo 'ENABLE_REPLAY_BUFFER=\"false\"' >> {CFG}")
-sh("infynitae-reload recorder >/dev/null 2>&1; true"); wait(2.0)
+sh("infyae-reload recorder >/dev/null 2>&1; true"); wait(2.0)
 open(CFG, "a").write('PANEL_CONTROL="SUPER+A top right 380 settings/quick=replay"\n')
 # the box dump's hit lines (hit OWNER/KIND ID x y w h); Quick settings: row 10 + i, its switch 30 + i,
 # Save a clip 50 (quick.rs)
@@ -55,10 +55,10 @@ if ("settings/quick", 50) in h:
         wait(1.0)
         if set(glob.glob(CLIPS + "/*")) - before: break
 new = sorted(set(glob.glob(CLIPS + "/*")) - before)
-check("Save a clip writes a clip into Videos/Clips", bool(new), str(new) + " " + sh("tail -3 /tmp/infynitae-recorder.log 2>/dev/null"))
+check("Save a clip writes a clip into Videos/Clips", bool(new), str(new) + " " + sh("tail -3 /tmp/infyae-recorder.log 2>/dev/null"))
 chord("esc")
 check("Escape closes the panel", closed())
-sh(f"sed -i '/^PANEL_CONTROL=/d; /^ENABLE_REPLAY_BUFFER=/d' {CFG}; echo 'ENABLE_REPLAY_BUFFER=\"false\"' >> {CFG}; infynitae-reload recorder >/dev/null 2>&1; true")
+sh(f"sed -i '/^PANEL_CONTROL=/d; /^ENABLE_REPLAY_BUFFER=/d' {CFG}; echo 'ENABLE_REPLAY_BUFFER=\"false\"' >> {CFG}; infyae-reload recorder >/dev/null 2>&1; true")
 print("SUMMARY", sum(1 for _, ok in RES if ok), "of", len(RES), flush=True)
 for n, ok in RES:
     if not ok: print("  failed:", n)

@@ -1,5 +1,5 @@
 [package]
-name = "infynitae-source-rules"
+name = "infyae-source-rules"
 description = "Structural source rules for tools/verify-architecture (OB-19). Enforcement only."
 version.workspace = true
 edition.workspace = true

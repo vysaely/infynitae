@@ -1,8 +1,8 @@
-//! infynitae-winapp: Windows apps in one folder (docs/WINDOWS_APPS.md).
+//! infyae-winapp: Windows apps in one folder (docs/WINDOWS_APPS.md).
 //!
-//!   infynitae-winapp run [--cwd DIR] FILE [ARGS...]   FILE (.exe, .msi) in the Windows apps prefix
-//!   infynitae-winapp sync                             Start menu shortcuts to launcher entries, once
-//!   infynitae-winapp watch                            the same, again after each change
+//!   infyae-winapp run [--cwd DIR] FILE [ARGS...]   FILE (.exe, .msi) in the Windows apps prefix
+//!   infyae-winapp sync                             Start menu shortcuts to launcher entries, once
+//!   infyae-winapp watch                            the same, again after each change
 
 mod config;
 mod desktop;
@@ -16,15 +16,15 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: infynitae-winapp run [--cwd DIR] FILE [ARGS...] | sync | watch";
+const USAGE: &str = "usage: infyae-winapp run [--cwd DIR] FILE [ARGS...] | sync | watch";
 
 /// Says what went wrong where the person sees it (a notification, when notify-send is there) and
 /// in the log.
 fn tell(title: &str, body: &str) {
-    eprintln!("infynitae-winapp: {title}: {body}");
+    eprintln!("infyae-winapp: {title}: {body}");
     // notify-send missing or failing leaves the log line above as the only report
     let _ = std::process::Command::new("notify-send")
-        .args(["-a", "Infynitae", title, body])
+        .args(["-a", "Infyae", title, body])
         .status();
 }
 
@@ -38,11 +38,11 @@ fn data_home(home: &Path) -> PathBuf {
 /// The path launcher entries start: the installed copy, which an update replaces in place; else
 /// this program's own file.
 fn runner_path(home: &Path) -> PathBuf {
-    let installed = home.join(".local/bin/infynitae-winapp");
+    let installed = home.join(".local/bin/infyae-winapp");
     if installed.is_file() {
         return installed;
     }
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("infynitae-winapp"))
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("infyae-winapp"))
 }
 
 /// `skips`: also name each shortcut left out and why (`sync` and `run`; the watcher would repeat
@@ -52,21 +52,21 @@ fn sync(home: &Path, prefix: &Path, skips: bool) {
     match entries::sync(
         prefix,
         &data.join("applications"),
-        &data.join("infynitae/winapp-icons"),
+        &data.join("infyae/winapp-icons"),
         &runner_path(home),
     ) {
         Ok(r) => {
             for id in &r.written {
-                eprintln!("infynitae-winapp: entry {id}");
+                eprintln!("infyae-winapp: entry {id}");
             }
             for id in &r.removed {
-                eprintln!("infynitae-winapp: removed {id}");
+                eprintln!("infyae-winapp: removed {id}");
             }
             for (lnk, why) in r.skipped.iter().filter(|_| skips) {
-                eprintln!("infynitae-winapp: left out {}: {why}", lnk.display());
+                eprintln!("infyae-winapp: left out {}: {why}", lnk.display());
             }
         }
-        Err(e) => eprintln!("infynitae-winapp: cannot update the launcher entries: {e}"),
+        Err(e) => eprintln!("infyae-winapp: cannot update the launcher entries: {e}"),
     }
 }
 
@@ -126,7 +126,7 @@ fn run_file(home: &Path, args: Vec<OsString>) -> ExitCode {
         std::env::var_os("WINEDLLOVERRIDES").as_deref(),
     );
     eprintln!(
-        "infynitae-winapp: {} in {} with {}",
+        "infyae-winapp: {} in {} with {}",
         file.display(),
         settings.prefix.display(),
         proton
@@ -147,7 +147,7 @@ fn run_file(home: &Path, args: Vec<OsString>) -> ExitCode {
 
 fn main() -> ExitCode {
     let Some(home) = config::home() else {
-        eprintln!("infynitae-winapp: HOME is not set");
+        eprintln!("infyae-winapp: HOME is not set");
         return ExitCode::FAILURE;
     };
     let mut args = std::env::args_os().skip(1);
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
                 && config::find_umu(&home, std::env::var_os("PATH").as_deref()).is_none()
             {
                 eprintln!(
-                    "infynitae-winapp: no umu-run and no {}: not watching",
+                    "infyae-winapp: no umu-run and no {}: not watching",
                     prefix.display()
                 );
                 return ExitCode::SUCCESS;
@@ -173,10 +173,7 @@ fn main() -> ExitCode {
             match watch::run(&prefix, || sync(&home, &prefix, false)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!(
-                        "infynitae-winapp: watching {} failed: {e}",
-                        prefix.display()
-                    );
+                    eprintln!("infyae-winapp: watching {} failed: {e}", prefix.display());
                     ExitCode::FAILURE
                 }
             }

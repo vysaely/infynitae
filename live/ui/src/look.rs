@@ -1,4 +1,4 @@
-//! Theme tokens loaded from `~/.cache/infynitae/look` (all 21 `LOOK_*` keys written by
+//! Theme tokens loaded from `~/.cache/infyae/look` (all 21 `LOOK_*` keys written by
 //! `live/settings.sh` from `live/edge-apps/src/theme.rs`) plus an `inotify` watcher that reloads
 //! the theme live while a window is open.
 
@@ -112,7 +112,7 @@ const CHOSEN_ALPHA: f64 = 0.16;
 const BOX_ALPHA: f64 = 0.055;
 const ALERT_BG_ALPHA: f64 = 0.14;
 
-/// Complete theme token set read from `~/.cache/infynitae/look`.
+/// Complete theme token set read from `~/.cache/infyae/look`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub card: Rgba,
@@ -300,20 +300,20 @@ fn assign_color(dst: &mut Rgba, val: &str) {
 
 pub fn look_path() -> Option<PathBuf> {
     if let Some(xdg) = env::var_os("XDG_CACHE_HOME").filter(|s| !s.is_empty()) {
-        return Some(PathBuf::from(xdg).join("infynitae/look"));
+        return Some(PathBuf::from(xdg).join("infyae/look"));
     }
     env::var_os("HOME")
         .filter(|s| !s.is_empty())
-        .map(|h| PathBuf::from(h).join(".cache/infynitae/look"))
+        .map(|h| PathBuf::from(h).join(".cache/infyae/look"))
 }
 
 fn config_path() -> Option<PathBuf> {
     if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
-        return Some(PathBuf::from(xdg).join("infynitae/config"));
+        return Some(PathBuf::from(xdg).join("infyae/config"));
     }
     env::var_os("HOME")
         .filter(|s| !s.is_empty())
-        .map(|h| PathBuf::from(h).join(".config/infynitae/config"))
+        .map(|h| PathBuf::from(h).join(".config/infyae/config"))
 }
 
 fn load_terminal_font() -> Option<String> {
@@ -372,7 +372,7 @@ pub fn parse_hex_color(s: &str) -> Option<(Rgba, bool)> {
     }
 }
 
-/// Watches the parent directory of `~/.cache/infynitae/look` with Linux `inotify` so both
+/// Watches the parent directory of `~/.cache/infyae/look` with Linux `inotify` so both
 /// in-place writes and atomic `rename()` replacements reload the theme live.
 pub struct LookWatcher {
     fd: OwnedFd,
@@ -553,7 +553,7 @@ LOOK_FONT=""
 
     #[test]
     fn watcher_reloads_on_atomic_rename() {
-        let dir = env::temp_dir().join(format!("infynitae-files-look-test-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("infyae-files-look-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let look_file = dir.join("look");

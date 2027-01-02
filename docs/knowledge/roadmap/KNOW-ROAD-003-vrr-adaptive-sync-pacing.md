@@ -12,7 +12,7 @@
 | **affected_branches** | N/A (Phase G Milestone) |
 | **related_invariants** | INV-PRES-1 |
 | **adoption_status** | IMPLEMENTED |
-| **next_action** | None: VRR_ENABLED is read (crates/infynitae/src/main.rs) and applied per screen |
+| **next_action** | None: VRR_ENABLED is read (crates/infyae/src/main.rs) and applied per screen |
 
 ---
 

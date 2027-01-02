@@ -1,6 +1,6 @@
 //! Live mount watcher (`/proc/self/mountinfo` `POLLPRI`) and removable/user drive discovery &
-//! actions (Open, Unmount/Eject via `infynitae-automount eject` or `udisksctl`, and Format via
-//! `infynitae-format-drive`). Carries no Wayland or Cairo dependency.
+//! actions (Open, Unmount/Eject via `infyae-automount eject` or `udisksctl`, and Format via
+//! `infyae-format-drive`). Carries no Wayland or Cairo dependency.
 
 use crate::manager::launch::{find_executable, system_search_dirs, LaunchCmd};
 use crate::places::{
@@ -109,10 +109,10 @@ pub fn parse_mountinfo(text: &str) -> Vec<MountInfoEntry> {
 }
 
 /// Parses `/etc/fstab`, capturing `x-gvfs-show`, `x-gvfs-hide`, `x-gvfs-name=`, and the
-/// `# removable:` / `# fixed:` markers written inside `# infynitae drives: begin`..`end`.
+/// `# removable:` / `# fixed:` markers written inside `# infyae drives: begin`..`end`.
 pub fn parse_fstab_entries(fstab_text: &str) -> HashMap<String, FstabEntry> {
     let mut map = HashMap::new();
-    let mut in_infynitae_block = false;
+    let mut in_infyae_block = false;
     let mut pending_removable: Option<bool> = None;
 
     for raw in fstab_text.lines() {
@@ -120,18 +120,18 @@ pub fn parse_fstab_entries(fstab_text: &str) -> HashMap<String, FstabEntry> {
         if line.is_empty() {
             continue;
         }
-        if line == "# infynitae drives: begin" {
-            in_infynitae_block = true;
+        if line == "# infyae drives: begin" {
+            in_infyae_block = true;
             pending_removable = None;
             continue;
         }
-        if line == "# infynitae drives: end" {
-            in_infynitae_block = false;
+        if line == "# infyae drives: end" {
+            in_infyae_block = false;
             pending_removable = None;
             continue;
         }
         if line.starts_with('#') {
-            if in_infynitae_block {
+            if in_infyae_block {
                 if line.starts_with("# removable:") {
                     pending_removable = Some(true);
                 } else if line.starts_with("# fixed:") {
@@ -539,7 +539,7 @@ pub fn load_system_drives() -> Vec<DrivePlace> {
 /* ---- Drive eject / unmount & format command planning ---- */
 
 /// Builds the ordered command plan to unmount/eject a drive:
-/// 1. `infynitae-automount eject <dev|mount>` when installed
+/// 1. `infyae-automount eject <dev|mount>` when installed
 /// 2. `udisksctl unmount --no-user-interaction -b <dev>` (+ best-effort `power-off` if removable)
 /// 3. `umount <mount_point>` fallback when neither helper is available
 pub fn resolve_eject_plan(drive: &DrivePlace, search_dirs: &[PathBuf]) -> Option<EjectPlan> {
@@ -551,10 +551,9 @@ pub fn resolve_eject_plan(drive: &DrivePlace, search_dirs: &[PathBuf]) -> Option
     let mount_str = drive.mount_point.to_string_lossy().into_owned();
 
     if drive.removable {
-        if let (Some(automount), Some(dev)) = (
-            find_executable("infynitae-automount", search_dirs),
-            dev_target,
-        ) {
+        if let (Some(automount), Some(dev)) =
+            (find_executable("infyae-automount", search_dirs), dev_target)
+        {
             return Some(EjectPlan {
                 steps: vec![LaunchCmd {
                     program: automount,
@@ -601,12 +600,12 @@ pub fn resolve_eject_plan(drive: &DrivePlace, search_dirs: &[PathBuf]) -> Option
     })
 }
 
-/// Resolves `infynitae-format-drive <dev|mount>` for removable, non-root drives.
+/// Resolves `infyae-format-drive <dev|mount>` for removable, non-root drives.
 pub fn resolve_format_cmd(drive: &DrivePlace, search_dirs: &[PathBuf]) -> Option<LaunchCmd> {
     if !drive.removable || drive.mount_point == Path::new("/") {
         return None;
     }
-    let format_bin = find_executable("infynitae-format-drive", search_dirs)?;
+    let format_bin = find_executable("infyae-format-drive", search_dirs)?;
     let target = if !drive.device.is_empty() && drive.device.starts_with("/dev/") {
         drive.device.clone()
     } else {
@@ -627,7 +626,7 @@ pub fn spawn_eject_drive(
     let Some(plan) = resolve_eject_plan(&drive, &dirs) else {
         notify(DriveActionResult {
             message: format!(
-                "Cannot unmount {}: no unmount helper found (infynitae-automount, udisksctl, or umount)",
+                "Cannot unmount {}: no unmount helper found (infyae-automount, udisksctl, or umount)",
                 drive.name
             ),
             is_error: true,
@@ -791,14 +790,14 @@ pub fn spawn_mount_drive(
     });
 }
 
-/// Spawns `infynitae-format-drive` detached (it handles its own interactive confirmation prompt).
+/// Spawns `infyae-format-drive` detached (it handles its own interactive confirmation prompt).
 pub fn spawn_format_drive(drive: &DrivePlace) -> Result<(), String> {
     if !drive.removable || drive.mount_point == Path::new("/") {
         return Err("Only removable drives can be formatted".to_string());
     }
     let dirs = system_search_dirs();
     let Some(cmd) = resolve_format_cmd(drive, &dirs) else {
-        return Err("infynitae-format-drive is not installed".to_string());
+        return Err("infyae-format-drive is not installed".to_string());
     };
     let mut child = Command::new(&cmd.program)
         .args(&cmd.args)
@@ -975,12 +974,12 @@ mod tests {
     fn parses_mountinfo_user_media_mnt_fstab_and_skips_autofs() {
         let fstab = "\
 UUID=1 /        btrfs defaults,x-gvfs-show,x-gvfs-name=I 0 0
-# infynitae drives: begin
+# infyae drives: begin
 # removable: Kingston
 UUID=2 /mnt/V   exfat noauto,nofail,x-gvfs-show,x-gvfs-name=V 0 0
 # fixed: Archive
 UUID=3 /mnt/II  ext4  noauto,nofail,x-gvfs-show,x-gvfs-name=II 0 0
-# infynitae drives: end
+# infyae drives: end
 UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
 ";
         let mountinfo = "\
@@ -1082,11 +1081,11 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
             available_bytes: 500,
         };
 
-        // Case 1: infynitae-automount + infynitae-format-drive present.
+        // Case 1: infyae-automount + infyae-format-drive present.
         let bins1 = TestFixture::new("bins1");
-        let automount = bins1.add_exec("infynitae-automount");
+        let automount = bins1.add_exec("infyae-automount");
         let udisks = bins1.add_exec("udisksctl");
-        let fmt_bin = bins1.add_exec("infynitae-format-drive");
+        let fmt_bin = bins1.add_exec("infyae-format-drive");
         let dirs1 = vec![bins1.0.clone()];
 
         let plan1 = resolve_eject_plan(&usb, &dirs1).expect("automount plan");
@@ -1104,7 +1103,7 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
         assert!(resolve_format_cmd(&fixed_mnt, &dirs1).is_none());
         assert!(udisks.exists());
 
-        // Case 2: infynitae-automount absent -> falls back to udisksctl unmount + power-off.
+        // Case 2: infyae-automount absent -> falls back to udisksctl unmount + power-off.
         let bins2 = TestFixture::new("bins2");
         let udisks2 = bins2.add_exec("udisksctl");
         let dirs2 = vec![bins2.0.clone()];
@@ -1124,12 +1123,11 @@ UUID=4 /mnt/hidden ext4 defaults,x-gvfs-hide 0 0
 
         // Fixed non-root mount gets unmount only (no power-off).
         let plan_fixed = resolve_eject_plan(&fixed_mnt, &dirs2).expect("udisksctl fixed plan");
-        // Non-removable fixed mounts must NOT use infynitae-automount eject even when installed.
+        // Non-removable fixed mounts must NOT use infyae-automount eject even when installed.
         let plan_fixed_with_auto = resolve_eject_plan(&fixed_mnt, &dirs1);
         assert!(
-            plan_fixed_with_auto
-                .is_none_or(|p| !p.steps[0].program.ends_with("infynitae-automount")),
-            "non-removable mount should skip infynitae-automount eject"
+            plan_fixed_with_auto.is_none_or(|p| !p.steps[0].program.ends_with("infyae-automount")),
+            "non-removable mount should skip infyae-automount eject"
         );
         assert!(!plan_fixed.best_effort_tail);
         assert_eq!(plan_fixed.steps.len(), 1);

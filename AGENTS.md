@@ -1,4 +1,4 @@
-# Infynitae: notes for coding agents
+# Infyae: notes for coding agents
 
 The project's instructions are in [CLAUDE.md](CLAUDE.md): read it first, it applies to every agent.
 

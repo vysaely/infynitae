@@ -4,12 +4,12 @@
 # Session.Close, stream-to-output matching without window/output coordinate collisions, live
 # keymap reload sync, multi-group levels 0..3 lookup, and modifier ownership/teardown) and the
 # portal helper scripts (live/screenshare-chooser, live/remote/remote-desktop-ask) resolving
-# paths via ~/.config/infynitae/checkout without hardcoded ~/infynitae or fuzzel.
+# paths via ~/.config/infyae/checkout without hardcoded ~/infyae or fuzzel.
 # Runs on a private dbus-run-session with stand-in HOME, XDG_RUNTIME_DIR, and XDG_STATE_HOME,
 # so nothing touches the running desktop.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-portal-rd.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-portal-rd.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 P="$REPO_DIR/live/portal"
 MODS="gio-2.0 gio-unix-2.0 wayland-client xkbcommon libpipewire-0.3 gbm libdrm"
@@ -21,7 +21,7 @@ check() {
     if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi
 }
 
-# 1. Build infynitae-portal cleanly with -Wall -Werror (and -Wextra -Wno-unused-parameter on
+# 1. Build infyae-portal cleanly with -Wall -Werror (and -Wextra -Wno-unused-parameter on
 # remote-desktop.c and screencast.c).
 # shellcheck disable=SC2046
 if gcc -O2 -Wall -Wextra -Wno-unused-parameter -Werror -c $(pkg-config --cflags $MODS) \
@@ -29,16 +29,16 @@ if gcc -O2 -Wall -Wextra -Wno-unused-parameter -Werror -c $(pkg-config --cflags 
     && gcc -O2 -Wall -Wextra -Wno-unused-parameter -Werror -c $(pkg-config --cflags $MODS) \
         "$P/screencast.c" -o "$TMP/sc.o" \
     && gcc -O2 -Wall -Werror $(pkg-config --cflags $MODS) -o "$TMP/portal" \
-        "$P/infynitae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
+        "$P/infyae-portal.c" "$P/remote-desktop.c" "$P/settings.c" \
         "$P/screencast.c" "$P/screenshot.c" "$P/file-chooser.c" "$P/file-manager.c" \
         "$P/wlr-virtual-pointer-protocol.c" "$P/virtual-keyboard-protocol.c" \
         "$P/xdg-output-protocol.c" "$P/ext-image-copy-capture-v1-protocol.c" \
         "$P/ext-image-capture-source-v1-protocol.c" \
         "$P/ext-foreign-toplevel-list-v1-protocol.c" "$P/linux-dmabuf-v1-protocol.c" \
         $(pkg-config --libs $MODS); then
-    ok "infynitae-portal compiles cleanly (-Wall -Werror; remote-desktop.c/screencast.c -Wextra)"
+    ok "infyae-portal compiles cleanly (-Wall -Werror; remote-desktop.c/screencast.c -Wextra)"
 else
-    bad "infynitae-portal compile" "compiler failed"
+    bad "infyae-portal compile" "compiler failed"
     exit 1
 fi
 
@@ -990,7 +990,7 @@ else
 #include <string.h>
 #include <sys/stat.h>
 
-#define DEST "org.freedesktop.impl.portal.desktop.infynitae"
+#define DEST "org.freedesktop.impl.portal.desktop.infyae"
 #define OBJ  "/org/freedesktop/portal/desktop"
 #define RD   "org.freedesktop.impl.portal.RemoteDesktop"
 #define SESS "org.freedesktop.impl.portal.Session"
@@ -1208,7 +1208,7 @@ int main(int argc, char **argv) {
 
     /* A. CreateSession + SelectDevices + Start with always_allowed app: verifies learn_wayland_display(). */
     {
-        char *allow_dir = g_build_filename(state_dir, "infynitae", NULL);
+        char *allow_dir = g_build_filename(state_dir, "infyae", NULL);
         g_mkdir_with_parents(allow_dir, 0700);
         char *allow_file = g_build_filename(allow_dir, "remote-desktop-allowed", NULL);
         g_file_set_contents(allow_file, "org.test.Allowed\n", -1, NULL);
@@ -1449,8 +1449,8 @@ EOF
     if gcc -O1 -Wall -Werror $(pkg-config --cflags gio-2.0 gio-unix-2.0) \
             -o "$TMP/driver" "$TMP/driver.c" $(pkg-config --libs gio-2.0 gio-unix-2.0); then
         CK="$TMP/my checkout"
-        mkdir -p "$TMP/home/.config/infynitae" "$TMP/run" "$TMP/state" "$CK/live/remote"
-        printf '%s\n' "$CK" > "$TMP/home/.config/infynitae/checkout"
+        mkdir -p "$TMP/home/.config/infyae" "$TMP/run" "$TMP/state" "$CK/live/remote"
+        printf '%s\n' "$CK" > "$TMP/home/.config/infyae/checkout"
         cat > "$TMP/run_bus.sh" <<'BUS'
 set -u
 HOME="$1" XDG_RUNTIME_DIR="$2" XDG_STATE_HOME="$3"
@@ -1473,15 +1473,15 @@ BUS
     fi
 fi
 
-# 4. Helper script checks: custom checkout (no ~/infynitae), no fuzzel in PATH.
+# 4. Helper script checks: custom checkout (no ~/infyae), no fuzzel in PATH.
 H2="$TMP/helper_home"
-CK2="$TMP/custom src/infynitae"
-mkdir -p "$H2/.config/infynitae" "$H2/.local/bin" "$TMP/helper_state/infynitae" "$CK2/live"
-printf '%s\n' "$CK2" > "$H2/.config/infynitae/checkout"
+CK2="$TMP/custom src/infyae"
+mkdir -p "$H2/.config/infyae" "$H2/.local/bin" "$TMP/helper_state/infyae" "$CK2/live"
+printf '%s\n' "$CK2" > "$H2/.config/infyae/checkout"
 printf 'SCREENSHARE_ASK="true"\nMENU_PICKER=""\n' > "$CK2/live/config.sh"
 
-# Stand-in infynitae-edge ask: records title and choices, prints line $PICK or exits $EDGE_STATUS.
-cat > "$H2/.local/bin/infynitae-edge" <<'EOF'
+# Stand-in infyae-edge ask: records title and choices, prints line $PICK or exits $EDGE_STATUS.
+cat > "$H2/.local/bin/infyae-edge" <<'EOF'
 #!/bin/sh
 [ "$1" = ask ] || exit 9
 printf '%s\n' "$2" > "$ASK_TITLE_FILE"
@@ -1489,7 +1489,7 @@ cat > "$ASK_ITEMS_FILE"
 [ "${EDGE_STATUS:-0}" -ne 0 ] && exit "$EDGE_STATUS"
 sed -n "${PICK}p" "$ASK_ITEMS_FILE"
 EOF
-chmod +x "$H2/.local/bin/infynitae-edge"
+chmod +x "$H2/.local/bin/infyae-edge"
 
 # Clean PATH with NO fuzzel (use standard tools only, and fail if fuzzel is invoked anywhere).
 NOPICK="$TMP/nobin"
@@ -1507,18 +1507,18 @@ run_helper() {
         ASK_TITLE_FILE="$TMP/ask.title" ASK_ITEMS_FILE="$TMP/ask.items" \
         FUZZEL_MARK="$TMP/fuzzel.mark" \
         PICK="${PICK:-1}" EDGE_STATUS="${EDGE_STATUS:-0}" \
-        ${INFYNITAE_CHOOSER_MULTIPLE:+INFYNITAE_CHOOSER_MULTIPLE="$INFYNITAE_CHOOSER_MULTIPLE"} \
+        ${INFYAE_CHOOSER_MULTIPLE:+INFYAE_CHOOSER_MULTIPLE="$INFYAE_CHOOSER_MULTIPLE"} \
         sh "$@"
 }
 
-# 4a. screenshare-chooser reads config.sh from recorded checkout (not ~/infynitae) and uses edge ask.
+# 4a. screenshare-chooser reads config.sh from recorded checkout (not ~/infyae) and uses edge ask.
 rm -f "$TMP/fuzzel.mark" "$TMP/ask.title" "$TMP/ask.items"
 sources=$(printf 'Monitor: DP-1\nWindow: Chat (app)\n')
 got=$(printf '%s\n' "$sources" | PICK=2 run_helper "$REPO_DIR/live/screenshare-chooser")
-check "screenshare-chooser loads config.sh from recorded checkout (not ~/infynitae)" "$got" "Window: Chat (app)"
+check "screenshare-chooser loads config.sh from recorded checkout (not ~/infyae)" "$got" "Window: Chat (app)"
 check "screenshare-chooser did not invoke fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
 
-# 4a-multimon. screenshare-chooser single-select vs INFYNITAE_CHOOSER_MULTIPLE=1.
+# 4a-multimon. screenshare-chooser single-select vs INFYAE_CHOOSER_MULTIPLE=1.
 two_mon=$(printf 'Monitor: DP-1\nMonitor: HDMI-A-1\nWindow: Chat (app)\n')
 all_two=$(printf 'Monitor: DP-1\nMonitor: HDMI-A-1')
 
@@ -1528,24 +1528,24 @@ check "screenshare-chooser single-select ask omits All monitors (line 1 is Monit
 check "screenshare-chooser single-select ask offers 3 items" "$(wc -l < "$TMP/ask.items" | tr -d ' ')" "3"
 
 rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
-got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=0 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
-check "screenshare-chooser INFYNITAE_CHOOSER_MULTIPLE=0 keeps single-select" "$got" "Monitor: DP-1"
+got=$(printf '%s\n' "$two_mon" | INFYAE_CHOOSER_MULTIPLE=0 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+check "screenshare-chooser INFYAE_CHOOSER_MULTIPLE=0 keeps single-select" "$got" "Monitor: DP-1"
 
 rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
-got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+got=$(printf '%s\n' "$two_mon" | INFYAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
 check "screenshare-chooser multiple=1 ask line 1 (All monitors) outputs all Monitor lines" "$got" "$all_two"
 check "screenshare-chooser multiple=1 ask offers 4 items (All monitors + 2 monitors + 1 window)" "$(wc -l < "$TMP/ask.items" | tr -d ' ')" "4"
 check "screenshare-chooser multiple=1 ask item 1 is All monitors" "$(sed -n '1p' "$TMP/ask.items")" "All monitors"
 check "screenshare-chooser multiple=1 did not invoke fuzzel" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
 
-got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=3 run_helper "$REPO_DIR/live/screenshare-chooser")
+got=$(printf '%s\n' "$two_mon" | INFYAE_CHOOSER_MULTIPLE=1 PICK=3 run_helper "$REPO_DIR/live/screenshare-chooser")
 check "screenshare-chooser multiple=1 can still pick a single monitor" "$got" "Monitor: HDMI-A-1"
 
-got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=4 run_helper "$REPO_DIR/live/screenshare-chooser")
+got=$(printf '%s\n' "$two_mon" | INFYAE_CHOOSER_MULTIPLE=1 PICK=4 run_helper "$REPO_DIR/live/screenshare-chooser")
 check "screenshare-chooser multiple=1 can still pick a single window" "$got" "Window: Chat (app)"
 
 rm -f "$TMP/ask.items"
-got=$(printf '%s\n' "$sources" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
+got=$(printf '%s\n' "$sources" | INFYAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser")
 check "screenshare-chooser multiple=1 with only 1 monitor omits All monitors" "$got" "Monitor: DP-1"
 check "screenshare-chooser multiple=1 with only 1 monitor offers 2 items" "$(wc -l < "$TMP/ask.items" | tr -d ' ')" "2"
 
@@ -1555,29 +1555,29 @@ cat > "$TMP/custom-picker" <<'EOF'
 head -n 1
 EOF
 chmod +x "$TMP/custom-picker"
-got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 run_helper "$REPO_DIR/live/screenshare-chooser" ask "$TMP/custom-picker")
+got=$(printf '%s\n' "$two_mon" | INFYAE_CHOOSER_MULTIPLE=1 run_helper "$REPO_DIR/live/screenshare-chooser" ask "$TMP/custom-picker")
 check "screenshare-chooser multiple=1 with custom picker expands All monitors" "$got" "$all_two"
 
 # first mode (SCREENSHARE_ASK=app): single-select prints first monitor; multiple=1 prints all monitors.
 got=$(printf '%s\n' "$two_mon" | run_helper "$REPO_DIR/live/screenshare-chooser" first "")
 check "screenshare-chooser single-select first mode prints only first monitor" "$got" "Monitor: DP-1"
-got=$(printf '%s\n' "$two_mon" | INFYNITAE_CHOOSER_MULTIPLE=1 run_helper "$REPO_DIR/live/screenshare-chooser" first "")
+got=$(printf '%s\n' "$two_mon" | INFYAE_CHOOSER_MULTIPLE=1 run_helper "$REPO_DIR/live/screenshare-chooser" first "")
 check "screenshare-chooser multiple=1 first mode prints all monitors" "$got" "$all_two"
 
 # 12 sources + All monitors = 13 lines > 12-line edge ask cap -> uses picker instead of edge ask.
 rm -f "$TMP/fuzzel.mark" "$TMP/ask.items"
 twelve=$(printf 'Monitor: DP-1\nMonitor: HDMI-A-1\n'; for i in $(seq 1 10); do printf 'Window: w%d (app)\n' "$i"; done)
-got=$(printf '%s\n' "$twelve" | INFYNITAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser" || true)
+got=$(printf '%s\n' "$twelve" | INFYAE_CHOOSER_MULTIPLE=1 PICK=1 run_helper "$REPO_DIR/live/screenshare-chooser" || true)
 check "screenshare-chooser multiple=1 respects 12-line edge limit after adding All monitors" \
     "$([ -f "$TMP/fuzzel.mark" ] && [ ! -f "$TMP/ask.items" ] && echo fallback || echo edge)" "fallback"
 
 # screenshare.log records multi-monitor picks on one line and never records window titles.
 check "screenshare.log records multi-monitor pick on one line" \
-    "$(grep -c 'Monitor: DP-1, Monitor: HDMI-A-1' "$TMP/helper_state/infynitae/screenshare.log" 2>/dev/null || true)" "3"
+    "$(grep -c 'Monitor: DP-1, Monitor: HDMI-A-1' "$TMP/helper_state/infyae/screenshare.log" 2>/dev/null || true)" "3"
 check "screenshare.log does not leak window titles" \
-    "$(grep -c 'Chat (app)' "$TMP/helper_state/infynitae/screenshare.log" 2>/dev/null || true)" "0"
+    "$(grep -c 'Chat (app)' "$TMP/helper_state/infyae/screenshare.log" 2>/dev/null || true)" "0"
 
-# 4b. remote-desktop-ask uses infynitae-edge ask (not fuzzel) and loads config from recorded checkout.
+# 4b. remote-desktop-ask uses infyae-edge ask (not fuzzel) and loads config from recorded checkout.
 rm -f "$TMP/fuzzel.mark" "$TMP/ask.title" "$TMP/ask.items"
 got=$(PICK=1 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
 check "remote-desktop-ask: Deny prints nothing" "$got" ""
@@ -1600,10 +1600,10 @@ check "remote-desktop-ask: edge not running (exit 3) denies without fuzzel" "$go
 check "remote-desktop-ask: fuzzel not called when edge not running" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
 
 rm -f "$TMP/fuzzel.mark"
-mv "$H2/.local/bin/infynitae-edge" "$H2/.local/bin/infynitae-edge.off"
+mv "$H2/.local/bin/infyae-edge" "$H2/.local/bin/infyae-edge.off"
 got=$(run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- org.rustdesk.RustDesk || true)
-mv "$H2/.local/bin/infynitae-edge.off" "$H2/.local/bin/infynitae-edge"
-check "remote-desktop-ask: missing infynitae-edge denies without fuzzel" "$got" ""
+mv "$H2/.local/bin/infyae-edge.off" "$H2/.local/bin/infyae-edge"
+check "remote-desktop-ask: missing infyae-edge denies without fuzzel" "$got" ""
 check "remote-desktop-ask: fuzzel not called when edge missing" "$([ -f "$TMP/fuzzel.mark" ] && echo yes || echo no)" "no"
 
 rm -f "$TMP/ask.items"
@@ -1611,16 +1611,16 @@ got=$(PICK=2 run_helper "$REPO_DIR/live/remote/remote-desktop-ask" -- "" || true
 check "remote-desktop-ask: unsandboxed app offers 2 choices" "$([ -f "$TMP/ask.items" ] && wc -l < "$TMP/ask.items" | tr -d ' ' || echo missing)" "2"
 check "remote-desktop-ask: unsandboxed app picking second prints once" "$got" "once"
 
-# 4c. No hardcoded ~/infynitae in screencast.c or screenshare-chooser; no fuzzel in remote-desktop-ask.
-if grep -q 'g_get_home_dir().*"infynitae"' "$P/screencast.c"; then
-    bad "screencast.c path resolution" "hardcoded ~/infynitae still present"
+# 4c. No hardcoded ~/infyae in screencast.c or screenshare-chooser; no fuzzel in remote-desktop-ask.
+if grep -q 'g_get_home_dir().*"infyae"' "$P/screencast.c"; then
+    bad "screencast.c path resolution" "hardcoded ~/infyae still present"
 else
-    ok "screencast.c resolves checkout without hardcoded ~/infynitae"
+    ok "screencast.c resolves checkout without hardcoded ~/infyae"
 fi
-if grep -q 'HOME/infynitae/live/config.sh' "$REPO_DIR/live/screenshare-chooser"; then
-    bad "screenshare-chooser path resolution" "hardcoded \$HOME/infynitae/live/config.sh still present"
+if grep -q 'HOME/infyae/live/config.sh' "$REPO_DIR/live/screenshare-chooser"; then
+    bad "screenshare-chooser path resolution" "hardcoded \$HOME/infyae/live/config.sh still present"
 else
-    ok "screenshare-chooser does not hardcode \$HOME/infynitae/live/config.sh"
+    ok "screenshare-chooser does not hardcode \$HOME/infyae/live/config.sh"
 fi
 if grep -q 'fuzzel' "$REPO_DIR/live/remote/remote-desktop-ask"; then
     bad "remote-desktop-ask fuzzel removal" "fuzzel still referenced in live/remote/remote-desktop-ask"

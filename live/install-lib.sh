@@ -1,14 +1,14 @@
 # Shared by install.sh, update.sh and setup-drivers.sh (bash, sourced): installing packages
 # unattended and safely, and the optional parts a user chose to leave out.
 
-INFY_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae"
-# the optional parts left out at install (`SKIP="keyring fonts"`); infynitae-update keeps them out
+INFY_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/infyae"
+# the optional parts left out at install (`SKIP="keyring fonts"`); infyae-update keeps them out
 INSTALL_CHOICES="$INFY_STATE/install-choices"
-# the packages install.sh and infynitae-update installed, one per line: only these are removed
+# the packages install.sh and infyae-update installed, one per line: only these are removed
 # again with an extra; what the user had before stays
 INSTALLED_PKGS="$INFY_STATE/installed-packages"
 INFY_LIVE="$(cd "$(dirname "${BASH_SOURCE:-$0}")" 2>/dev/null && pwd -P)"
-[ -f "$INFY_LIVE/packages.txt" ] || INFY_LIVE="${INFYNITAE_DIR:-$HOME/infynitae}/live"
+[ -f "$INFY_LIVE/packages.txt" ] || INFY_LIVE="${INFYAE_DIR:-$HOME/infyae}/live"
 
 # pacman holds a lock while it runs: wait for another package manager (an update in a terminal,
 # pamac) instead of failing; a lock nothing holds is left by a crashed pacman, and removing it
@@ -97,7 +97,7 @@ has_tablet_mode_switch() {
 }
 # a battery (laptop or handheld)
 has_battery() {
-    ls -d "${INFYNITAE_POWER_SUPPLY:-/sys/class/power_supply}"/BAT* >/dev/null 2>&1
+    ls -d "${INFYAE_POWER_SUPPLY:-/sys/class/power_supply}"/BAT* >/dev/null 2>&1
 }
 # convertibles and handhelds (touchscreen + battery): a power-button tap suspends instead of powering off
 wants_power_key_suspend() {
@@ -136,7 +136,7 @@ is_chosen() {
     case " ${WITH:-} " in *" $1 "*) return 0 ;; esac
     return 1
 }
-# WITH as the --with-<group> options of install.sh and infynitae-update give it: "all" is every
+# WITH as the --with-<group> options of install.sh and infyae-update give it: "all" is every
 # extra, each once; a word that names no extra stops it
 expand_extras() {
     local group out=""
@@ -152,7 +152,7 @@ expand_extras() {
     done
     WITH=$(printf '%s\n' $out | awk 'NF && !seen[$0]++' | paste -sd ' ')
 }
-# REMOVE as the --without-<group> options of infynitae-update give it: "all" is every extra;
+# REMOVE as the --without-<group> options of infyae-update give it: "all" is every extra;
 # removes those groups from WITH (and turns FOREIGN_APPS off when foreign-apps is removed).
 expand_without_extras() {
     local group out="" kept=""
@@ -188,7 +188,7 @@ extra_group_pkgs() {
     esac
 }
 
-# Packages of the extras in REMOVE that Infynitae installed, not wanted by the system or any
+# Packages of the extras in REMOVE that Infyae installed, not wanted by the system or any
 # still-chosen extra, and not required by any installed package outside this removal set.
 removable_extra_pkgs() {
     local group p theirs="" keep_pkgs="" raw_cands="" cands="" next="" reqs r blocked changed=1
@@ -216,7 +216,7 @@ removable_extra_pkgs() {
             theirs="$theirs $p"
         fi
     done
-    [ -z "$theirs" ] || echo "==> Keeping$theirs: not installed by Infynitae, as far as its record goes (sudo pacman -Rs$theirs removes them)" >&2
+    [ -z "$theirs" ] || echo "==> Keeping$theirs: not installed by Infyae, as far as its record goes (sudo pacman -Rs$theirs removes them)" >&2
     cands="${cands# }"
     [ -n "$cands" ] || return 0
     # Drop any candidate required by an installed package outside the candidate set (fixed point).
@@ -293,24 +293,24 @@ prune_mimeapps_for() {
 # a PID from the recorder's PID files that still belongs to it
 recorder_pid() {
     case "$1" in '' | 0 | 1 | *[!0-9]*) return 1 ;; esac
-    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'infynitae-record|gpu-screen-recorder|ffmpeg'
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'infyae-record|gpu-screen-recorder|ffmpeg'
 }
 
 # Stop running services/helpers of the extras in REMOVE before removing their files and packages.
 stop_removed_extras() {
     local group rt sup rpid rec_pid cache_dir
-    rt="${XDG_RUNTIME_DIR:-/tmp/infynitae-runtime-$(id -u)}"
+    rt="${XDG_RUNTIME_DIR:-/tmp/infyae-runtime-$(id -u)}"
     cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
     for group in ${REMOVE:-}; do
         case "$group" in
             recorder)
                 # a PID file can outlive its program: a PID is used only while it is a recorder's
-                sup=$(cat "$rt/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
+                sup=$(cat "$rt/infyae-recorder-supervisor.pid" 2>/dev/null || true)
                 recorder_pid "$sup" && { kill -TERM "$sup" 2>/dev/null || true; }
-                rpid=$(cat "$rt/infynitae-replay.pid" 2>/dev/null || true)
+                rpid=$(cat "$rt/infyae-replay.pid" 2>/dev/null || true)
                 recorder_pid "$rpid" && { kill -TERM -"$rpid" "$rpid" 2>/dev/null || true; }
                 # a running recording gets the time to finish its file
-                rec_pid=$(cat "$rt/infynitae-recording.pid" 2>/dev/null || true)
+                rec_pid=$(cat "$rt/infyae-recording.pid" 2>/dev/null || true)
                 if recorder_pid "$rec_pid"; then
                     kill -INT -"$rec_pid" 2>/dev/null || true
                     for _ in $(seq 50); do
@@ -318,19 +318,19 @@ stop_removed_extras() {
                         sleep 0.1
                     done
                 fi
-                pkill -u "$(id -u)" -f 'infynitae-recorder supervisor' 2>/dev/null || true
-                pkill -u "$(id -u)" -f '^([^ ]*/)?infynitae-record-stream( |$)' 2>/dev/null || true
-                pkill -u "$(id -u)" -f "^ffmpeg .*${rt}/infynitae-replay/chunk" 2>/dev/null || true
-                pkill -u "$(id -u)" -f "^ffmpeg .*/dev/shm/infynitae-replay/chunk" 2>/dev/null || true
-                pkill -u "$(id -u)" -f "^ffmpeg .*${cache_dir}/infynitae-replay/chunk" 2>/dev/null || true
+                pkill -u "$(id -u)" -f 'infyae-recorder supervisor' 2>/dev/null || true
+                pkill -u "$(id -u)" -f '^([^ ]*/)?infyae-record-stream( |$)' 2>/dev/null || true
+                pkill -u "$(id -u)" -f "^ffmpeg .*${rt}/infyae-replay/chunk" 2>/dev/null || true
+                pkill -u "$(id -u)" -f "^ffmpeg .*/dev/shm/infyae-replay/chunk" 2>/dev/null || true
+                pkill -u "$(id -u)" -f "^ffmpeg .*${cache_dir}/infyae-replay/chunk" 2>/dev/null || true
                 sleep 0.5
-                pkill -KILL -u "$(id -u)" -f 'infynitae-recorder supervisor' 2>/dev/null || true
-                pkill -KILL -u "$(id -u)" -f '^([^ ]*/)?infynitae-record-stream( |$)' 2>/dev/null || true
-                rm -f "$rt/infynitae-recorder-supervisor.pid" "$rt/infynitae-replay.pid" \
-                    "$rt/infynitae-recording.pid" "$rt/infynitae-replay-engine" "$rt/infynitae-gsr-failed"
+                pkill -KILL -u "$(id -u)" -f 'infyae-recorder supervisor' 2>/dev/null || true
+                pkill -KILL -u "$(id -u)" -f '^([^ ]*/)?infyae-record-stream( |$)' 2>/dev/null || true
+                rm -f "$rt/infyae-recorder-supervisor.pid" "$rt/infyae-replay.pid" \
+                    "$rt/infyae-recording.pid" "$rt/infyae-replay-engine" "$rt/infyae-gsr-failed"
                 ;;
             foreign-apps)
-                pkill -u "$(id -u)" -f 'infynitae-winapp watch' 2>/dev/null || true
+                pkill -u "$(id -u)" -f 'infyae-winapp watch' 2>/dev/null || true
                 if command -v waydroid >/dev/null 2>&1; then
                     waydroid session stop >/dev/null 2>&1 || true
                 fi
@@ -350,22 +350,22 @@ remove_extra_files() {
     for group in ${REMOVE:-}; do
         case "$group" in
             recorder)
-                rm -f "$bin/infynitae-recorder" "$bin/infynitae-record-stream" "$bin/infynitae-record-stream.previous"
+                rm -f "$bin/infyae-recorder" "$bin/infyae-record-stream" "$bin/infyae-record-stream.previous"
                 ;;
             foreign-apps)
-                rm -f "$bin/infynitae-windows-run" "$bin/infynitae-android-run" \
-                    "$bin/infynitae-sandbox-socket" "$bin/infynitae-sandbox-socket.previous" \
-                    "$bin/infynitae-winapp" "$bin/infynitae-winapp.previous" \
-                    "$apps/infynitae-windows-run.desktop" "$apps/infynitae-android-run.desktop" \
-                    "$apps/infynitae-winapp.desktop" "$INFY_STATE/winapp-default"
-                prune_mimeapps_for infynitae-windows-run.desktop infynitae-android-run.desktop infynitae-winapp.desktop
+                rm -f "$bin/infyae-windows-run" "$bin/infyae-android-run" \
+                    "$bin/infyae-sandbox-socket" "$bin/infyae-sandbox-socket.previous" \
+                    "$bin/infyae-winapp" "$bin/infyae-winapp.previous" \
+                    "$apps/infyae-windows-run.desktop" "$apps/infyae-android-run.desktop" \
+                    "$apps/infyae-winapp.desktop" "$INFY_STATE/winapp-default"
+                prune_mimeapps_for infyae-windows-run.desktop infyae-android-run.desktop infyae-winapp.desktop
                 touched_apps=true
                 ;;
             files)
                 prune_mimeapps_for thunar.desktop xarchiver.desktop
                 ;;
             keyring)
-                rm -f "$bin/infynitae-keyring" "$bin/infynitae-keyring.previous"
+                rm -f "$bin/infyae-keyring" "$bin/infyae-keyring.previous"
                 ;;
             viewers)
                 prune_mimeapps_for io.github.celluloid_player.Celluloid.desktop org.xfce.ristretto.desktop org.xfce.mousepad.desktop
@@ -432,7 +432,7 @@ want_terminal() {
         && ! command -v alacritty >/dev/null 2>&1 && ! command -v foot >/dev/null 2>&1
 }
 
-# The packages Infynitae wants that are not installed, one per line: the required ones, the
+# The packages Infyae wants that are not installed, one per line: the required ones, the
 # optional parts not left out that fit this machine, the hardware parts. NetworkManager is not
 # among them: a machine on iwd or systemd-networkd keeps its own networking.
 wanted_pkgs() {
@@ -456,7 +456,7 @@ wanted_pkgs() {
         if grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null; then
             missing_pkgs umu-launcher
         else
-            warn "umu-launcher is in [multilib], which is off: Windows programs need it (infynitae-drivers --gaming turns it on)"
+            warn "umu-launcher is in [multilib], which is off: Windows programs need it (infyae-drivers --gaming turns it on)"
         fi
     fi
     if [ "${DISK_GUARD:-true}" = true ] && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ]; then
@@ -536,24 +536,24 @@ signed_by() {
 
 # ---- the install steps install.sh and update.sh share -------------------------------------------
 # One list each, so an installed copy never differs from a fresh one. A step that cannot be done
-# is said and skipped: the rest of Infynitae still installs.
+# is said and skipped: the rest of Infyae still installs.
 warn() { echo "==> $*" >&2; }
 
 # Compiled binaries installed into ~/.local/bin (each keeps one .previous generation).
-infynitae_binary_names() {
+infyae_binary_names() {
     printf '%s\n' \
-        infynitae xwayland-satellite \
-        infynitae-portal infynitae-bus-watch infynitae-polkit infynitae-lock \
-        infynitae-wallpaper infynitae-record-stream infynitae-xres-pid infynitae-xembed-tray \
-        infynitae-calc infynitae-ctl infynitae-edge-apps infynitae-shot infynitae-files infynitae-tasks \
-        infynitae-sandbox-socket infynitae-health infynitae-winapp infynitae-keyring
+        infyae xwayland-satellite \
+        infyae-portal infyae-bus-watch infyae-polkit infyae-lock \
+        infyae-wallpaper infyae-record-stream infyae-xres-pid infyae-xembed-tray \
+        infyae-calc infyae-ctl infyae-edge-apps infyae-shot infyae-files infyae-tasks \
+        infyae-sandbox-socket infyae-health infyae-winapp infyae-keyring
 }
 
 # Remove compiled binaries that were retired from the repo (plus their .previous backups).
 prune_retired_binaries() {
     local bin="${1:-$HOME/.local/bin}" b
-    if [ -x "$bin/infynitae-edge-apps" ]; then
-        for b in infynitae-island infynitae-edge-c infynitae-edge-rs; do
+    if [ -x "$bin/infyae-edge-apps" ]; then
+        for b in infyae-island infyae-edge-c infyae-edge-rs; do
             rm -f "$bin/$b" "$bin/$b.previous"
         done
     fi
@@ -572,36 +572,36 @@ install_scripts() {
         [ -z "$group" ] || is_chosen "$group" || continue
         put "$src/$from" "$bin/$to"
     done <<'LIST'
-live/dev.sh infynitae-dev
-live/settings.sh infynitae-settings
-live/setup-drivers.sh infynitae-drivers
-update.sh infynitae-update
-live/infynitae-reload infynitae-reload
-live/infynitae-restore infynitae-restore
-live/record/infynitae-recorder infynitae-recorder recorder
-live/infynitae-session infynitae-session
+live/dev.sh infyae-dev
+live/settings.sh infyae-settings
+live/setup-drivers.sh infyae-drivers
+update.sh infyae-update
+live/infyae-reload infyae-reload
+live/infyae-restore infyae-restore
+live/record/infyae-recorder infyae-recorder recorder
+live/infyae-session infyae-session
 live/xdg-open xdg-open
 live/xdg-terminal-exec xdg-terminal-exec
-live/infynitae-open-with infynitae-open-with
-live/battery-limit infynitae-battery-limit
-live/infynitae-xkill infynitae-xkill
-live/infynitae-sleep-lock infynitae-sleep-lock
-live/infynitae-automount infynitae-automount
-live/infynitae-format-drive infynitae-format-drive
-live/infynitae-disk-guard infynitae-disk-guard
-live/infynitae-update-check infynitae-update-check
-live/windows-run infynitae-windows-run foreign-apps
-live/android-run infynitae-android-run foreign-apps
-live/greeter/infynitae-login-screen infynitae-login-screen
-live/greeter/infynitae-greeter infynitae-greeter
-live/greeter/infynitae-greeter-screen infynitae-greeter-screen
+live/infyae-open-with infyae-open-with
+live/battery-limit infyae-battery-limit
+live/infyae-xkill infyae-xkill
+live/infyae-sleep-lock infyae-sleep-lock
+live/infyae-automount infyae-automount
+live/infyae-format-drive infyae-format-drive
+live/infyae-disk-guard infyae-disk-guard
+live/infyae-update-check infyae-update-check
+live/windows-run infyae-windows-run foreign-apps
+live/android-run infyae-android-run foreign-apps
+live/greeter/infyae-login-screen infyae-login-screen
+live/greeter/infyae-greeter infyae-greeter
+live/greeter/infyae-greeter-screen infyae-greeter-screen
 LIST
 }
 
-# Copy live/ scripts to ~/infynitae/live when updating from another checkout.
+# Copy live/ scripts to ~/infyae/live when updating from another checkout.
 sync_live_dir() {
-    # the scripts run from the checkout itself (recorded once, ~/.config/infynitae/checkout):
-    # nothing is copied into ~/infynitae any more
+    # the scripts run from the checkout itself (recorded once, ~/.config/infyae/checkout):
+    # nothing is copied into ~/infyae any more
     record_checkout "$1"
 }
 
@@ -620,11 +620,11 @@ rollback_binaries() {
                     return 1
                 }
             swapped=$((swapped + 1))
-            [ "$b" = "infynitae" ] && compositor_swapped=true
+            [ "$b" = "infyae" ] && compositor_swapped=true
             [ "$b" = "xwayland-satellite" ] && satellite_swapped=true
         fi
     done <<EOF
-$(infynitae_binary_names)
+$(infyae_binary_names)
 EOF
     if [ "$satellite_swapped" = true ]; then
         rm -f "$bin/.xwayland-satellite.stamp"
@@ -645,7 +645,7 @@ install_programs() {
     while IFS= read -r b; do
         [ -e "$bin/$b" ] && pre_sum[$b]=$(cksum < "$bin/$b")
     done <<EOF
-$(infynitae_binary_names)
+$(infyae_binary_names)
 EOF
     put_bin() {
         if [ -e "$2" ]; then
@@ -659,19 +659,19 @@ EOF
         *)  target_dir="$src/${CARGO_TARGET_DIR:-target}" ;;
     esac
     # the compositor only when its content changed: a running one then still runs the installed
-    # file, and COMPOSITOR_CHANGED tells infynitae-update whether a new start brings anything
-    if cmp -s "$target_dir/release/infynitae" "$bin/infynitae"; then
+    # file, and COMPOSITOR_CHANGED tells infyae-update whether a new start brings anything
+    if cmp -s "$target_dir/release/infyae" "$bin/infyae"; then
         COMPOSITOR_CHANGED=false
     else
         COMPOSITOR_CHANGED=true
-        put_bin "$target_dir/release/infynitae" "$bin/infynitae"
+        put_bin "$target_dir/release/infyae" "$bin/infyae"
     fi
     install_scripts "$src" "$bin"
     # xwayland-satellite with our patch; a failed build keeps the copy already installed
     sh "$src/live/build-satellite.sh" "$src" "$bin"
     # the C helpers (portal, bus watcher, polkit agent, lock screen, wallpaper, recorder stream, X11 window process)
     sh "$src/live/build-helpers.sh" "$src" "$bin" "${WITH:-}" \
-        || warn "Some helpers were not built (see above); Infynitae runs without them"
+        || warn "Some helpers were not built (see above); Infyae runs without them"
     prune_retired_binaries "$bin"
     while IFS= read -r b; do
         if [ -e "$bin/$b" ]; then
@@ -682,7 +682,7 @@ EOF
             fi
         fi
     done <<EOF
-$(infynitae_binary_names)
+$(infyae_binary_names)
 EOF
     # Keep all pre-existing .previous files at the exact state before this update when any binary
     # or script commit moved; leave existing .previous untouched on a no-op update.
@@ -695,7 +695,7 @@ EOF
                     || { rm -f "$bin/$b.previous.tmp"; warn "Could not sync $bin/$b.previous"; }
             fi
         done <<EOF
-$(infynitae_binary_names)
+$(infyae_binary_names)
 EOF
     fi
     install_tasks_entry "$src"
@@ -706,12 +706,12 @@ EOF
 # The task manager and settings entries, so the launcher lists both; none where not built.
 install_tasks_entry() {
     local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id
-    [ -x "$HOME/.local/bin/infynitae-tasks" ] || return 0
+    [ -x "$HOME/.local/bin/infyae-tasks" ] || return 0
     mkdir -p "$apps" "$icons"
-    [ -f "$1/live/tasks/infynitae-tasks.svg" ] && install -m 644 "$1/live/tasks/infynitae-tasks.svg" "$icons/infynitae-tasks.svg" || true
-    for id in infynitae-tasks.desktop infynitae-settings.desktop; do
+    [ -f "$1/live/tasks/infyae-tasks.svg" ] && install -m 644 "$1/live/tasks/infyae-tasks.svg" "$icons/infyae-tasks.svg" || true
+    for id in infyae-tasks.desktop infyae-settings.desktop; do
         [ -f "$1/live/tasks/$id" ] || continue
-        sed "s|^Exec=infynitae-tasks|Exec=$HOME/.local/bin/infynitae-tasks|" "$1/live/tasks/$id" > "$apps/$id.tmp" \
+        sed "s|^Exec=infyae-tasks|Exec=$HOME/.local/bin/infyae-tasks|" "$1/live/tasks/$id" > "$apps/$id.tmp" \
             && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
             || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
     done
@@ -719,34 +719,34 @@ install_tasks_entry() {
 
 # The file manager's entry, so the launcher and portals find it even when systemd's PATH omits ~/.local/bin.
 install_files_entry() {
-    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infynitae-files.desktop
-    [ -x "$HOME/.local/bin/infynitae-files" ] || return 0
+    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infyae-files.desktop
+    [ -x "$HOME/.local/bin/infyae-files" ] || return 0
     mkdir -p "$apps" "$icons"
-    [ -f "$1/live/applications/infynitae-files.svg" ] && install -m 644 "$1/live/applications/infynitae-files.svg" "$icons/infynitae-files.svg" || true
-    sed "s|^Exec=infynitae-files|Exec=$HOME/.local/bin/infynitae-files|" "$1/live/applications/$id" > "$apps/$id.tmp" \
+    [ -f "$1/live/applications/infyae-files.svg" ] && install -m 644 "$1/live/applications/infyae-files.svg" "$icons/infyae-files.svg" || true
+    sed "s|^Exec=infyae-files|Exec=$HOME/.local/bin/infyae-files|" "$1/live/applications/$id" > "$apps/$id.tmp" \
         && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
         || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
 }
 
 # The scratchpad calculator's entry, so the launcher lists it; none where its program was not built.
 install_calc_entry() {
-    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infynitae-calc.desktop
-    [ -x "$HOME/.local/bin/infynitae-calc" ] || return 0
+    local apps="$HOME/.local/share/applications" icons="$HOME/.local/share/icons/hicolor/scalable/apps" id=infyae-calc.desktop
+    [ -x "$HOME/.local/bin/infyae-calc" ] || return 0
     mkdir -p "$apps" "$icons"
-    [ -f "$1/live/applications/infynitae-calc.svg" ] && install -m 644 "$1/live/applications/infynitae-calc.svg" "$icons/infynitae-calc.svg" || true
-    sed "s|^Exec=infynitae-calc|Exec=$HOME/.local/bin/infynitae-calc|" "$1/live/applications/$id" > "$apps/$id.tmp" \
+    [ -f "$1/live/applications/infyae-calc.svg" ] && install -m 644 "$1/live/applications/infyae-calc.svg" "$icons/infyae-calc.svg" || true
+    sed "s|^Exec=infyae-calc|Exec=$HOME/.local/bin/infyae-calc|" "$1/live/applications/$id" > "$apps/$id.tmp" \
         && chmod 644 "$apps/$id.tmp" && mv -f "$apps/$id.tmp" "$apps/$id" \
         || { rm -f "$apps/$id.tmp"; warn "Could not install $apps/$id"; }
 }
 
-# The checkout at $1 is the one Infynitae runs from: the session scripts, the programs in
+# The checkout at $1 is the one Infyae runs from: the session scripts, the programs in
 # ~/.local/bin, the compositor, the edge and the portal read this record (an install from before
-# it has none, and they take ~/infynitae). Replaced by rename: a script reading it meanwhile gets
+# it has none, and they take ~/infyae). Replaced by rename: a script reading it meanwhile gets
 # the old or the new path, never half of one.
 record_checkout() {
-    mkdir -p "$HOME/.config/infynitae"
-    printf '%s\n' "$1" > "$HOME/.config/infynitae/checkout.new" \
-        && mv -f "$HOME/.config/infynitae/checkout.new" "$HOME/.config/infynitae/checkout"
+    mkdir -p "$HOME/.config/infyae"
+    printf '%s\n' "$1" > "$HOME/.config/infyae/checkout.new" \
+        && mv -f "$HOME/.config/infyae/checkout.new" "$HOME/.config/infyae/checkout"
 }
 
 # A file as root, only when it changed ($1 source, $2 destination, $3 mode).
@@ -772,8 +772,8 @@ install_speed_settings() {
         sudo modprobe ntsync || true
     fi
     # background memory compaction causes latency spikes and stutter under memory pressure
-    install_root_file "$src/live/99-infynitae-memory.conf" /etc/sysctl.d/99-infynitae-memory.conf 644
-    sudo sysctl -p /etc/sysctl.d/99-infynitae-memory.conf || true
+    install_root_file "$src/live/99-infyae-memory.conf" /etc/sysctl.d/99-infyae-memory.conf 644
+    sudo sysctl -p /etc/sysctl.d/99-infyae-memory.conf || true
 }
 
 # Btrfs root protection: dynamic/periodic chunk reclaim, weekly light data balance (never
@@ -785,7 +785,7 @@ install_btrfs_guard() {
     fstype=$(findmnt -no FSTYPE / 2>/dev/null || true)
     [ "$fstype" = btrfs ] || return 0
 
-    btrfs_sys="${INFYNITAE_DISK_GUARD_BTRFS:-/sys/fs/btrfs}"
+    btrfs_sys="${INFYAE_DISK_GUARD_BTRFS:-/sys/fs/btrfs}"
     for f in "$btrfs_sys"/*/allocation/data/dynamic_reclaim "$btrfs_sys"/*/allocation/data/periodic_reclaim; do
         [ -r "$f" ] || continue
         if [ "$(cat "$f" 2>/dev/null)" != 1 ]; then
@@ -808,10 +808,10 @@ install_btrfs_guard() {
             && ! systemctl is-enabled --quiet btrfs-scrub@-.timer 2>/dev/null; then
             echo "==> [Dry-run] would enable btrfs-scrub@-.timer"
         fi
-        cmp -s "$src/live/infynitae-disk-fix" /usr/local/lib/infynitae-disk-fix 2>/dev/null \
-            || echo "==> [Dry-run] would install /usr/local/lib/infynitae-disk-fix"
-        cmp -s "$src/live/50-infynitae-disk-fix.rules" /etc/polkit-1/rules.d/50-infynitae-disk-fix.rules 2>/dev/null \
-            || echo "==> [Dry-run] would install /etc/polkit-1/rules.d/50-infynitae-disk-fix.rules"
+        cmp -s "$src/live/infyae-disk-fix" /usr/local/lib/infyae-disk-fix 2>/dev/null \
+            || echo "==> [Dry-run] would install /usr/local/lib/infyae-disk-fix"
+        cmp -s "$src/live/50-infyae-disk-fix.rules" /etc/polkit-1/rules.d/50-infyae-disk-fix.rules 2>/dev/null \
+            || echo "==> [Dry-run] would install /etc/polkit-1/rules.d/50-infyae-disk-fix.rules"
     else
         if ! cmp -s "$src/live/disk-guard/btrfs-reclaim.conf" /etc/tmpfiles.d/btrfs-reclaim.conf 2>/dev/null; then
             install_root_file "$src/live/disk-guard/btrfs-reclaim.conf" /etc/tmpfiles.d/btrfs-reclaim.conf 644
@@ -840,9 +840,9 @@ install_btrfs_guard() {
             sudo systemctl enable --now btrfs-scrub@-.timer \
                 || warn "Could not enable btrfs-scrub@-.timer"
         fi
-        install_root_file "$src/live/infynitae-disk-fix" /usr/local/lib/infynitae-disk-fix 755
-        install_root_file "$src/live/50-infynitae-disk-fix.rules" \
-            /etc/polkit-1/rules.d/50-infynitae-disk-fix.rules 644
+        install_root_file "$src/live/infyae-disk-fix" /usr/local/lib/infyae-disk-fix 755
+        install_root_file "$src/live/50-infyae-disk-fix.rules" \
+            /etc/polkit-1/rules.d/50-infyae-disk-fix.rules 644
     fi
 
     command -v btrfs >/dev/null 2>&1 || return 0
@@ -902,26 +902,26 @@ install_disk_guard() {
 
     udir="$HOME/.config/systemd/user"
     if [ "$dry" = true ]; then
-        cmp -s "$src/live/disk-guard/infynitae-disk-guard.service" "$udir/infynitae-disk-guard.service" 2>/dev/null \
-            || echo "==> [Dry-run] would install $udir/infynitae-disk-guard.service"
-        cmp -s "$src/live/disk-guard/infynitae-disk-guard.timer" "$udir/infynitae-disk-guard.timer" 2>/dev/null \
-            || echo "==> [Dry-run] would install $udir/infynitae-disk-guard.timer"
-        systemctl --user is-enabled --quiet infynitae-disk-guard.timer 2>/dev/null \
-            || echo "==> [Dry-run] would enable user infynitae-disk-guard.timer"
+        cmp -s "$src/live/disk-guard/infyae-disk-guard.service" "$udir/infyae-disk-guard.service" 2>/dev/null \
+            || echo "==> [Dry-run] would install $udir/infyae-disk-guard.service"
+        cmp -s "$src/live/disk-guard/infyae-disk-guard.timer" "$udir/infyae-disk-guard.timer" 2>/dev/null \
+            || echo "==> [Dry-run] would install $udir/infyae-disk-guard.timer"
+        systemctl --user is-enabled --quiet infyae-disk-guard.timer 2>/dev/null \
+            || echo "==> [Dry-run] would enable user infyae-disk-guard.timer"
     else
         mkdir -p "$udir"
-        if ! cmp -s "$src/live/disk-guard/infynitae-disk-guard.service" "$udir/infynitae-disk-guard.service" 2>/dev/null; then
-            install -m 644 "$src/live/disk-guard/infynitae-disk-guard.service" "$udir/infynitae-disk-guard.service"
+        if ! cmp -s "$src/live/disk-guard/infyae-disk-guard.service" "$udir/infyae-disk-guard.service" 2>/dev/null; then
+            install -m 644 "$src/live/disk-guard/infyae-disk-guard.service" "$udir/infyae-disk-guard.service"
             reload_user=true
         fi
-        if ! cmp -s "$src/live/disk-guard/infynitae-disk-guard.timer" "$udir/infynitae-disk-guard.timer" 2>/dev/null; then
-            install -m 644 "$src/live/disk-guard/infynitae-disk-guard.timer" "$udir/infynitae-disk-guard.timer"
+        if ! cmp -s "$src/live/disk-guard/infyae-disk-guard.timer" "$udir/infyae-disk-guard.timer" 2>/dev/null; then
+            install -m 644 "$src/live/disk-guard/infyae-disk-guard.timer" "$udir/infyae-disk-guard.timer"
             reload_user=true
         fi
         [ "$reload_user" = true ] && { systemctl --user daemon-reload 2>/dev/null || true; }
-        if ! systemctl --user is-enabled --quiet infynitae-disk-guard.timer 2>/dev/null \
-            || ! systemctl --user is-active --quiet infynitae-disk-guard.timer 2>/dev/null; then
-            systemctl --user enable --now infynitae-disk-guard.timer 2>/dev/null || true
+        if ! systemctl --user is-enabled --quiet infyae-disk-guard.timer 2>/dev/null \
+            || ! systemctl --user is-active --quiet infyae-disk-guard.timer 2>/dev/null; then
+            systemctl --user enable --now infyae-disk-guard.timer 2>/dev/null || true
         fi
     fi
 
@@ -930,8 +930,8 @@ install_disk_guard() {
 
 install_update_check() {
     local src="$1" dry="${2:-}" svc tmr unit_dir reload_user unit_src base
-    svc="$src/live/update-check/infynitae-update-check.service"
-    tmr="$src/live/update-check/infynitae-update-check.timer"
+    svc="$src/live/update-check/infyae-update-check.service"
+    tmr="$src/live/update-check/infyae-update-check.timer"
     unit_dir="$HOME/.config/systemd/user"
     [ -f "$svc" ] && [ -f "$tmr" ] || return 0
     if [ "$dry" = "--dry-run" ]; then
@@ -947,16 +947,16 @@ install_update_check() {
         fi
     done
     [ "$reload_user" = true ] && { systemctl --user daemon-reload 2>/dev/null || true; }
-    if ! systemctl --user is-enabled --quiet infynitae-update-check.timer 2>/dev/null \
-        || ! systemctl --user is-active --quiet infynitae-update-check.timer 2>/dev/null; then
-        systemctl --user enable --now infynitae-update-check.timer 2>/dev/null || true
+    if ! systemctl --user is-enabled --quiet infyae-update-check.timer 2>/dev/null \
+        || ! systemctl --user is-active --quiet infyae-update-check.timer 2>/dev/null; then
+        systemctl --user enable --now infyae-update-check.timer 2>/dev/null || true
     fi
 }
 
 install_health_timer() {
     local src="$1" dry="${2:-}" svc tmr unit_dir reload_user unit_src base
-    svc="$src/live/health/infynitae-health.service"
-    tmr="$src/live/health/infynitae-health.timer"
+    svc="$src/live/health/infyae-health.service"
+    tmr="$src/live/health/infyae-health.timer"
     unit_dir="$HOME/.config/systemd/user"
     [ -f "$svc" ] && [ -f "$tmr" ] || return 0
     if [ "$dry" = "--dry-run" ]; then
@@ -972,60 +972,60 @@ install_health_timer() {
         fi
     done
     [ "$reload_user" = true ] && { systemctl --user daemon-reload 2>/dev/null || true; }
-    if ! systemctl --user is-enabled --quiet infynitae-health.timer 2>/dev/null \
-        || ! systemctl --user is-active --quiet infynitae-health.timer 2>/dev/null; then
-        systemctl --user enable --now infynitae-health.timer 2>/dev/null || true
+    if ! systemctl --user is-enabled --quiet infyae-health.timer 2>/dev/null \
+        || ! systemctl --user is-active --quiet infyae-health.timer 2>/dev/null; then
+        systemctl --user enable --now infyae-health.timer 2>/dev/null || true
     fi
 }
 
-# The login screen (infynitae-login-screen on) runs its own copies of the compositor and the lock
+# The login screen (infyae-login-screen on) runs its own copies of the compositor and the lock
 # screen: after an update they get the new ones, so the login screen never runs an older compositor
 # than the desktop. Nothing when the login screen is off.
 refresh_login_screen() {
-    grep -q infynitae-greeter /etc/greetd/config.toml 2>/dev/null || return 0
-    [ -d /var/lib/infynitae-greeter/.local/bin ] || return 0
-    for f in infynitae infynitae-lock infynitae-greeter infynitae-greeter-screen; do
+    grep -q infyae-greeter /etc/greetd/config.toml 2>/dev/null || return 0
+    [ -d /var/lib/infyae-greeter/.local/bin ] || return 0
+    for f in infyae infyae-lock infyae-greeter infyae-greeter-screen; do
         [ -x "$HOME/.local/bin/$f" ] || continue
-        cmp -s "$HOME/.local/bin/$f" "/var/lib/infynitae-greeter/.local/bin/$f" && continue
-        sudo install -o root -g root -m 755 "$HOME/.local/bin/$f" "/var/lib/infynitae-greeter/.local/bin/$f" \
+        cmp -s "$HOME/.local/bin/$f" "/var/lib/infyae-greeter/.local/bin/$f" && continue
+        sudo install -o root -g root -m 755 "$HOME/.local/bin/$f" "/var/lib/infyae-greeter/.local/bin/$f" \
             || warn "Could not update the login screen's $f"
     done
 }
 
-# What outside the home folder Infynitae needs, for this machine.
+# What outside the home folder Infyae needs, for this machine.
 install_system_files() {
     local src="$1" tmp
     # the lock screen's password check (PAM)
-    install_root_file "$src/live/lock/infynitae.pam" /etc/pam.d/infynitae 644
+    install_root_file "$src/live/lock/infyae.pam" /etc/pam.d/infyae 644
     # apps out of sight run at a lower priority (BACKGROUND_PRIORITY): a limit that lets them
     # come back to normal (nice 0) and never above it, from the next login
-    install_root_file "$src/live/90-infynitae-nice.conf" /etc/security/limits.d/90-infynitae-nice.conf 644
+    install_root_file "$src/live/90-infyae-nice.conf" /etc/security/limits.d/90-infyae-nice.conf 644
     # display managers start sessions without ~/.local/bin on PATH: a tiny launcher of the
     # user's own copy, and the session entry they list
-    install_root_file "$src/live/infynitae-session-shim" /usr/local/bin/infynitae-session 755
+    install_root_file "$src/live/infyae-session-shim" /usr/local/bin/infyae-session 755
     mkdir -p "$HOME/.local/share/wayland-sessions"
-    cat > "$HOME/.local/share/wayland-sessions/infynitae.desktop" <<'SESSION'
+    cat > "$HOME/.local/share/wayland-sessions/infyae.desktop" <<'SESSION'
 [Desktop Entry]
-Name=Infynitae
+Name=Infyae
 Comment=Infinite-canvas Wayland compositor
-Exec=infynitae-session
+Exec=infyae-session
 Type=Application
-DesktopNames=infynitae;wlroots
+DesktopNames=infyae;wlroots
 SESSION
-    install_root_file "$HOME/.local/share/wayland-sessions/infynitae.desktop" \
-        /usr/share/wayland-sessions/infynitae.desktop 644
+    install_root_file "$HOME/.local/share/wayland-sessions/infyae.desktop" \
+        /usr/share/wayland-sessions/infyae.desktop 644
     # an older install under a private umask made the folder root-only: display managers read it
     sudo chmod 755 /usr/share/wayland-sessions 2>/dev/null || true
     # the GlobalShortcuts portal (Discord, OBS push-to-talk); only replace when changed so its
-    # mtime does not trigger an unnecessary xdg-desktop-portal restart during infynitae-update
+    # mtime does not trigger an unnecessary xdg-desktop-portal restart during infyae-update
     mkdir -p "$HOME/.local/share/xdg-desktop-portal/portals"
-    _portal_dst="$HOME/.local/share/xdg-desktop-portal/portals/infynitae.portal"
+    _portal_dst="$HOME/.local/share/xdg-desktop-portal/portals/infyae.portal"
     _portal_tmp=$(mktemp "$_portal_dst.XXXXXX")
     cat > "$_portal_tmp" <<'PORTAL'
 [portal]
-DBusName=org.freedesktop.impl.portal.desktop.infynitae
+DBusName=org.freedesktop.impl.portal.desktop.infyae
 Interfaces=org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.Settings;
-UseIn=infynitae;wlroots;
+UseIn=infyae;wlroots;
 PORTAL
     if ! cmp -s "$_portal_tmp" "$_portal_dst" 2>/dev/null; then
         chmod 644 "$_portal_tmp" && mv -f "$_portal_tmp" "$_portal_dst"
@@ -1034,24 +1034,24 @@ PORTAL
     fi
     # "Format drive..." in file managers that read file-manager actions (PCManFM-Qt, PCManFM)
     mkdir -p "$HOME/.local/share/file-manager/actions"
-    install -m 644 "$src/live/file-manager/infynitae-format-drive.desktop" \
-        "$HOME/.local/share/file-manager/actions/infynitae-format-drive.desktop"
+    install -m 644 "$src/live/file-manager/infyae-format-drive.desktop" \
+        "$HOME/.local/share/file-manager/actions/infyae-format-drive.desktop"
     # the battery's charge limit (BATTERY_LIMIT), settable by this user where supported
     if ls /sys/class/power_supply/BAT*/charge_control_end_threshold >/dev/null 2>&1; then
         tmp="$(mktemp)"
         escaped_grp=$(id -gn | sed 's/[&/\]/\\&/g')
-        sed "s/@GROUP@/$escaped_grp/" "$src/live/99-infynitae-battery.rules" > "$tmp"
-        if ! cmp -s "$tmp" /etc/udev/rules.d/99-infynitae-battery.rules; then
-            install_root_file "$tmp" /etc/udev/rules.d/99-infynitae-battery.rules 644
+        sed "s/@GROUP@/$escaped_grp/" "$src/live/99-infyae-battery.rules" > "$tmp"
+        if ! cmp -s "$tmp" /etc/udev/rules.d/99-infyae-battery.rules; then
+            install_root_file "$tmp" /etc/udev/rules.d/99-infyae-battery.rules 644
             sudo udevadm trigger --subsystem-match=power_supply 2>/dev/null || true
         fi
         rm -f "$tmp"
     fi
     # a convertible's or handheld's power button works like a tablet's: a tap sleeps, holding it shuts down
     if wants_power_key_suspend; then
-        if ! cmp -s "$src/live/50-infynitae-power-key.conf" /etc/systemd/logind.conf.d/50-infynitae-power-key.conf; then
-            install_root_file "$src/live/50-infynitae-power-key.conf" \
-                /etc/systemd/logind.conf.d/50-infynitae-power-key.conf 644
+        if ! cmp -s "$src/live/50-infyae-power-key.conf" /etc/systemd/logind.conf.d/50-infyae-power-key.conf; then
+            install_root_file "$src/live/50-infyae-power-key.conf" \
+                /etc/systemd/logind.conf.d/50-infyae-power-key.conf 644
             # a reload re-reads the setting and leaves the sessions alone (a restart would end them)
             sudo systemctl reload systemd-logind 2>/dev/null || true
         fi
@@ -1067,34 +1067,34 @@ PORTAL
     # RustDesk, when installed: the session restarts its service once the compositor runs, so it
     # sees a Wayland session (live/session.sh); this rule allows that one restart, nothing else
     if systemctl cat rustdesk.service >/dev/null 2>&1; then
-        install_root_file "$src/live/remote/50-infynitae-rustdesk.rules" \
-            /etc/polkit-1/rules.d/50-infynitae-rustdesk.rules 644
+        install_root_file "$src/live/remote/50-infyae-rustdesk.rules" \
+            /etc/polkit-1/rules.d/50-infyae-rustdesk.rules 644
     fi
     # drives named by Roman numeral (DRIVE_NAMES, docs/DRIVES.md): the helper that writes their
     # block of /etc/fstab, and the rule that lets the person at the machine run it and mount
     # those lines without a password
-    install_root_file "$src/live/infynitae-drive-name" /usr/local/lib/infynitae-drive-name 755
-    install_root_file "$src/live/50-infynitae-drive-names.rules" \
-        /etc/polkit-1/rules.d/50-infynitae-drive-names.rules 644
+    install_root_file "$src/live/infyae-drive-name" /usr/local/lib/infyae-drive-name 755
+    install_root_file "$src/live/50-infyae-drive-names.rules" \
+        /etc/polkit-1/rules.d/50-infyae-drive-names.rules 644
     # Clean shutdown/reboot guard (prevents respawning a locked session during system shutdown)
     mkdir -p "$HOME/.config/systemd/user"
-    cat > "$HOME/.config/systemd/user/infynitae-shutdown-guard.service" <<'GUARD'
+    cat > "$HOME/.config/systemd/user/infyae-shutdown-guard.service" <<'GUARD'
 [Unit]
-Description=Stop Infynitae session and show status screen on shutdown or reboot
+Description=Stop Infyae session and show status screen on shutdown or reboot
 DefaultDependencies=no
 Before=shutdown.target exit.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'rm -f "%h/.local/state/infynitae/stop"'
-ExecStop=/bin/sh -c '[ -f "%h/.config/infynitae/config" ] && . "%h/.config/infynitae/config" 2>/dev/null || true; mkdir -p "%h/.local/state/infynitae"; "%h/.local/bin/infynitae" restore save 2>/dev/null || true; pkill -f "infynitae restore [w]atch" 2>/dev/null || true; : > "%h/.local/state/infynitae/stop"; case "${SHUTDOWN_SCREEN:-true}" in 0|false|no|off|FALSE|False) ;; *) msg="Shutting down…"; systemctl list-jobs 2>/dev/null | grep -q "reboot.target" && msg="Rebooting…"; if ! pgrep -x infynitae-lock >/dev/null 2>&1 && [ -x "%h/.local/bin/infynitae-lock" ]; then setsid -f "%h/.local/bin/infynitae-lock" --status "$msg" >/dev/null 2>&1 || true; fi ;; esac'
+ExecStart=/bin/sh -c 'rm -f "%h/.local/state/infyae/stop"'
+ExecStop=/bin/sh -c '[ -f "%h/.config/infyae/config" ] && . "%h/.config/infyae/config" 2>/dev/null || true; mkdir -p "%h/.local/state/infyae"; "%h/.local/bin/infyae" restore save 2>/dev/null || true; pkill -f "infyae restore [w]atch" 2>/dev/null || true; : > "%h/.local/state/infyae/stop"; case "${SHUTDOWN_SCREEN:-true}" in 0|false|no|off|FALSE|False) ;; *) msg="Shutting down…"; systemctl list-jobs 2>/dev/null | grep -q "reboot.target" && msg="Rebooting…"; if ! pgrep -x infyae-lock >/dev/null 2>&1 && [ -x "%h/.local/bin/infyae-lock" ]; then setsid -f "%h/.local/bin/infyae-lock" --status "$msg" >/dev/null 2>&1 || true; fi ;; esac'
 
 [Install]
 WantedBy=default.target
 GUARD
     systemctl --user daemon-reload 2>/dev/null || true
-    systemctl --user enable --now infynitae-shutdown-guard.service 2>/dev/null || true
+    systemctl --user enable --now infyae-shutdown-guard.service 2>/dev/null || true
     sh "$src/live/setup-autologin.sh" --autostart >/dev/null 2>&1 || true
     install_speed_settings "$src"
     install_disk_guard "$src"
@@ -1103,7 +1103,7 @@ GUARD
     install_health_timer "$src"
 }
 
-# The parts' own apps open their files: folders in infynitae-files (or Thunar when chosen without
+# The parts' own apps open their files: folders in infyae-files (or Thunar when chosen without
 # it), archives in Xarchiver, videos and music in Celluloid/mpv/VLC, pictures in Ristretto/Loupe/imv,
 # PDFs in Evince/Papers/Okular/Zathura, text in Mousepad/TextEditor, web links in any installed
 # browser, and mailto links in any installed mail client. Only for types with no default of yours in
@@ -1115,7 +1115,7 @@ install_default_apps() {
     [ -f "$list" ] || : > "$list"
     chosen=$(awk '/^\[/ { s = ($0 == "[Default Applications]") } s && /=/ { sub(/=.*/, ""); print }' "$list")
     for d in \
-        infynitae-files.desktop thunar.desktop \
+        infyae-files.desktop thunar.desktop \
         xarchiver.desktop \
         firefox.desktop org.mozilla.firefox.desktop chromium.desktop org.chromium.Chromium.desktop \
         brave-browser.desktop brave.desktop com.brave.Browser.desktop \
@@ -1163,7 +1163,7 @@ default_app() {
 # "type<TAB>app" for each type of the foreign-app handlers in $1/live/applications that another app opens now.
 foreign_other_defaults() {
     local f t cur
-    for f in "$1"/live/applications/infynitae-*-run.desktop; do
+    for f in "$1"/live/applications/infyae-*-run.desktop; do
         for t in $(sed -n 's/^MimeType=//p' "$f" | tr ';' ' '); do
             cur=$(default_app "$t")
             [ -n "$cur" ] && [ "$cur" != "${f##*/}" ] && printf '%s\t%s\n' "$t" "$cur"
@@ -1191,7 +1191,7 @@ install_foreign_apps() {
     fi
     others=$(foreign_other_defaults "$src")
     mkdir -p "$apps"
-    for f in "$src"/live/applications/infynitae-*-run.desktop; do
+    for f in "$src"/live/applications/infyae-*-run.desktop; do
         id="${f##*/}"
         install -m 644 "$f" "$apps/$id" || { warn "Could not install $apps/$id"; continue; }
         for t in $(sed -n 's/^MimeType=//p' "$f" | tr ';' ' '); do
@@ -1210,13 +1210,13 @@ install_foreign_apps() {
     fi
 }
 
-# Windows apps in one folder (infynitae-winapp, docs/WINDOWS_APPS.md), on a PC with umu-run (on
+# Windows apps in one folder (infyae-winapp, docs/WINDOWS_APPS.md), on a PC with umu-run (on
 # PATH, or Faugus Launcher's copy): its handler for .exe and .msi files, made their default the
 # first time (owner 2026-11-29: double-clicking one installs it there); a default chosen after that
 # is kept. GLib ignores an entry whose program is not on PATH, and the install runs before
 # ~/.local/bin is on it.
 install_winapp() {
-    local src="$1" apps="$HOME/.local/share/applications" id=infynitae-winapp.desktop t ok=true
+    local src="$1" apps="$HOME/.local/share/applications" id=infyae-winapp.desktop t ok=true
     local done_mark="$INFY_STATE/winapp-default"
     local PATH="$HOME/.local/bin:$PATH"
     is_chosen foreign-apps || return 0
@@ -1245,8 +1245,8 @@ install_winapp() {
 # defaults and comments (a value of yours is never changed), and the whole new file goes to
 # config.template.
 install_config() {
-    local src="$1" cfg="$HOME/.config/infynitae/config" new
-    mkdir -p "$HOME/.config/infynitae"
+    local src="$1" cfg="$HOME/.config/infyae/config" new
+    mkdir -p "$HOME/.config/infyae"
     if [ -f "$cfg" ]; then
         cp -f "$src/config/config" "$cfg.template"
         # renamed settings keep their values under the new name (else the new name would be added
@@ -1287,7 +1287,7 @@ install_config() {
             printf '\n# New settings (%s), at their defaults:\n%s\n' "$(date +%F)" "$new" >> "$cfg"
             echo "==> Added $(printf '%s\n' "$new" | grep -c '^[A-Z_]*=') new settings to your config (before: $cfg.bak-$(date +%F))"
         else
-            echo "==> Kept your config (new defaults: ~/.config/infynitae/config.template)"
+            echo "==> Kept your config (new defaults: ~/.config/infyae/config.template)"
         fi
         return 0
     fi
@@ -1301,7 +1301,7 @@ install_config() {
     is_skipped clipboard && { set_option CLIPBOARD_HISTORY false; set_option CLIPBOARD_PERSIST false; }
     is_skipped autorotate && set_option AUTO_ROTATE false
     [ "${REPLAY_BUFFER:-false}" = true ] && set_option ENABLE_REPLAY_BUFFER true
-    echo "==> Created ~/.config/infynitae/config"
+    echo "==> Created ~/.config/infyae/config"
 }
 
 # ---- the time zone ---------------------------------------------------------------------------
@@ -1346,4 +1346,78 @@ set_timezone() {
     sudo timedatectl set-timezone "$1" || return 1
     timedatectl show -p NTP --value 2>/dev/null | grep -qx yes || sudo timedatectl set-ntp true 2>/dev/null || true
     echo "==> Time zone: $1 ($(date '+%H:%M'))"
+}
+
+# One-time, idempotent migration from legacy `infynitae` paths to `infyae`.
+# Leaves compat symlinks behind so a still-running `infynitae` session keeps working until reboot,
+# disables stale `infynitae-*` user units, and installs thin `infynitae-*` command shims.
+migrate_from_infynitae() {
+    local cfg_root="${XDG_CONFIG_HOME:-$HOME/.config}"
+    local state_root="${XDG_STATE_HOME:-$HOME/.local/state}"
+    local cache_root="${XDG_CACHE_HOME:-$HOME/.cache}"
+    local bin_dir="${1:-$HOME/.local/bin}"
+    local migrated=false
+
+    _mig_dir() {
+        local old="$1" new="$2"
+        if [ -d "$old" ] && [ ! -L "$old" ]; then
+            if [ ! -e "$new" ]; then
+                mkdir -p "$(dirname "$new")"
+                mv "$old" "$new" && ln -s "$(basename "$new")" "$old"
+                migrated=true
+            elif [ -d "$new" ]; then
+                # Partial migration: merge missing files without clobbering newer infyae files.
+                cp -an "$old/." "$new/" 2>/dev/null || true
+                migrated=true
+            fi
+        fi
+    }
+
+    _mig_dir "$cfg_root/infynitae" "$cfg_root/infyae"
+    _mig_dir "$state_root/infynitae" "$state_root/infyae"
+    _mig_dir "$cache_root/infynitae" "$cache_root/infyae"
+    _mig_dir "$cache_root/infynitae-replay" "$cache_root/infyae-replay"
+
+    if [ -f "$cfg_root/dconf/infynitae" ] && [ ! -e "$cfg_root/dconf/infyae" ]; then
+        cp -p "$cfg_root/dconf/infynitae" "$cfg_root/dconf/infyae"
+        migrated=true
+    fi
+    if [ -f "$cfg_root/infyae/dconf-profile" ] && grep -q 'user-db:infynitae' "$cfg_root/infyae/dconf-profile" 2>/dev/null; then
+        sed -i 's/user-db:infynitae/user-db:infyae/g' "$cfg_root/infyae/dconf-profile"
+        migrated=true
+    fi
+    if [ -f "$cfg_root/mimeapps.list" ] && grep -qE 'infynitae-(files|tasks|settings|calc|winapp|windows-run|android-run)\.desktop' "$cfg_root/mimeapps.list" 2>/dev/null; then
+        sed -i 's/infynitae-\(files\|tasks\|settings\|calc\|winapp\|windows-run\|android-run\)\.desktop/infyae-\1.desktop/g' "$cfg_root/mimeapps.list"
+        migrated=true
+    fi
+
+    # Disable & remove stale infynitae-* user systemd units so they don't duplicate infyae-* units.
+    local unit_dir="$cfg_root/systemd/user"
+    local u
+    for u in infynitae-shutdown-guard.service infynitae-disk-guard.timer infynitae-disk-guard.service \
+        infynitae-update-check.timer infynitae-update-check.service infynitae-health.timer infynitae-health.service \
+        infynitae-keyring.service
+    do
+        if [ -e "$unit_dir/$u" ] || [ -L "$unit_dir/$u" ]; then
+            systemctl --user disable --now "$u" 2>/dev/null || true
+            rm -f "$unit_dir/$u"
+            migrated=true
+        fi
+    done
+
+    # Keep thin command shims for the most common CLI entrypoints so `infynitae-update` etc. still work.
+    if [ -d "$bin_dir" ]; then
+        local cmd
+        for cmd in update settings reload session; do
+            if [ -x "$bin_dir/infyae-$cmd" ]; then
+                printf '#!/bin/sh\nexec "%s/infyae-%s" "$@"\n' "$bin_dir" "$cmd" > "$bin_dir/infynitae-$cmd.tmp.$$" \
+                    && chmod 755 "$bin_dir/infynitae-$cmd.tmp.$$" \
+                    && mv -f "$bin_dir/infynitae-$cmd.tmp.$$" "$bin_dir/infynitae-$cmd"
+            fi
+        done
+    fi
+
+    if [ "$migrated" = true ]; then
+        echo "==> Migrated legacy Infynitae config/state to Infyae (compat symlinks kept until reboot)."
+    fi
 }

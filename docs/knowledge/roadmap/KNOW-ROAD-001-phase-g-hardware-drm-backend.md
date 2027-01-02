@@ -12,12 +12,12 @@
 | **affected_branches** | N/A (Upcoming Increment) |
 | **related_invariants** | INV-ARCH-3, INV-PRES-1 |
 | **adoption_status** | IMPLEMENTED |
-| **next_action** | None: the DRM backend exists (crates/infynitae-backend-drm) |
+| **next_action** | None: the DRM backend exists (crates/infyae-backend-drm) |
 
 ---
 
 ## Verified Facts
-1. Infynitae currently runs on headless virtual outputs and nested Winit. Bare-metal execution on physical display hardware requires a dedicated DRM/KMS backend (`infynitae-backend-udev`).
+1. Infyae currently runs on headless virtual outputs and nested Winit. Bare-metal execution on physical display hardware requires a dedicated DRM/KMS backend (`infyae-backend-udev`).
 2. The hardware backend must support:
    - Atomic modesetting (`drmModeAtomicCommit`).
    - Direct scanout on primary and overlay planes for fullscreen presentations (`INV-PRES-1`).
@@ -35,7 +35,7 @@
 - Requires `libseat` or `logind` session management for VT switching and device permission handling without root privileges.
 
 ## Reproduction Instructions
-Execute the Phase G test harness blueprint when implemented in `infynitae-backend-udev`.
+Execute the Phase G test harness blueprint when implemented in `infyae-backend-udev`.
 
 ## Links & Citations
 - Related Research: [KNOW-RES-004: DirectFlip, Independent Flip, and MPO](../research/KNOW-RES-004-msft-directflip-independent-flip-mpo.md)

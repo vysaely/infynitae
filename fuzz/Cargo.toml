@@ -1,5 +1,5 @@
 [package]
-name = "infynitae-fuzz"
+name = "infyae-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
@@ -11,10 +11,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-infynitae-core = { path = "../crates/infynitae-core" }
-infynitae-ipc = { path = "../crates/infynitae-ipc" }
-infynitae-wayland = { path = "../crates/infynitae-wayland" }
-infynitae-edge-apps = { path = "../live/edge-apps" }
+infyae-core = { path = "../crates/infyae-core" }
+infyae-ipc = { path = "../crates/infyae-ipc" }
+infyae-wayland = { path = "../crates/infyae-wayland" }
+infyae-edge-apps = { path = "../live/edge-apps" }
 
 # Its own workspace, so the patch in ../Cargo.toml does not reach it
 [patch.crates-io]

@@ -5,14 +5,14 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-test-recorder.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/infyae-test-recorder.XXXXXX")
 cleanup() {
-    if [ -f "$TMP/run/infynitae-recorder-supervisor.pid" ]; then
-        sup_pid=$(cat "$TMP/run/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
+    if [ -f "$TMP/run/infyae-recorder-supervisor.pid" ]; then
+        sup_pid=$(cat "$TMP/run/infyae-recorder-supervisor.pid" 2>/dev/null || true)
         [ -n "$sup_pid" ] && kill -9 "$sup_pid" 2>/dev/null || true
     fi
-    if [ -f "$TMP/run/infynitae-recording.pid" ]; then
-        rec_pgid=$(cat "$TMP/run/infynitae-recording.pid" 2>/dev/null || true)
+    if [ -f "$TMP/run/infyae-recording.pid" ]; then
+        rec_pgid=$(cat "$TMP/run/infyae-recording.pid" 2>/dev/null || true)
         case "$rec_pgid" in
             ''|0|1|*[!0-9]*) ;;
             *) kill -TERM -"$rec_pgid" 2>/dev/null || true ;;
@@ -65,10 +65,10 @@ run() {
     path="$TMP/bin:/usr/bin:/bin"
     [ "${NO_GSR:-0}" = 1 ] && path="/usr/bin:/bin"
     env -i HOME="$TMP/home" XDG_RUNTIME_DIR="$TMP/run" PATH="$path" \
-        INFYNITAE_RECORDER_FUNCTIONS=1 RECORD_CODEC="${RECORD_CODEC:-hevc}" \
+        INFYAE_RECORDER_FUNCTIONS=1 RECORD_CODEC="${RECORD_CODEC:-hevc}" \
         REPLAY_STORAGE="${REPLAY_STORAGE:-}" REPLAY_DISK_DIR="${REPLAY_DISK_DIR:-}" \
         STUB_CODECS="${STUB_CODECS:-}" STUB_SCREEN="${STUB_SCREEN:-yes}" \
-        sh -c ". '$REPO_DIR/live/record/infynitae-recorder'; $1" 2>/dev/null
+        sh -c ". '$REPO_DIR/live/record/infyae-recorder'; $1" 2>/dev/null
 }
 
 STUB_CODECS="h264 h264_software hevc av1"
@@ -101,23 +101,23 @@ mkdir -p "$TMP/hdd" && echo clip > "$TMP/hdd/Replay_1.mp4"
 run "move_saved_clip '$TMP/hdd/Replay_1.mp4' replay" >/dev/null
 check "a saved clip moves from REPLAY_DISK_DIR into CLIPS_DIR" \
     "$( [ -f "$TMP/home/Videos/Clips/Replay_1.mp4" ] && [ ! -e "$TMP/hdd/Replay_1.mp4" ] && echo moved)" "moved"
-: > "$TMP/run/infynitae-gsr-failed"
+: > "$TMP/run/infyae-gsr-failed"
 check "not usable: failed 3 times this session" "$(run 'gsr_usable && echo yes || echo no')" "no"
-rm "$TMP/run/infynitae-gsr-failed"
+rm "$TMP/run/infyae-gsr-failed"
 
 check "REPLAY_BACKEND defaults to auto" "$(run 'echo $REPLAY_BACKEND')" "auto"
 
 # the supervisor with an engine that is gpu-screen-recorder and dies at once: after 3 quick deaths
 # the compositor's capture takes over for the session (the review of 2026-11-20 found it never did)
 check "gpu-screen-recorder dying at once 3 times falls back to the compositor's capture" "$(run '
-    start_replay_engine() { echo gsr > "$RUNTIME_DIR/infynitae-replay-engine"; return 1; }
+    start_replay_engine() { echo gsr > "$RUNTIME_DIR/infyae-replay-engine"; return 1; }
     supervisor_loop >/dev/null 2>&1 &
     sleep 4
     kill -9 $! 2>/dev/null
-    [ -e "$RUNTIME_DIR/infynitae-gsr-failed" ] && echo yes || echo no')" "yes"
+    [ -e "$RUNTIME_DIR/infyae-gsr-failed" ] && echo yes || echo no')" "yes"
 
 # stubs for the compositor-capture replay backend and continuous recording (nothing is captured)
-cat > "$TMP/home/.local/bin/infynitae-record-stream" <<'STUB'
+cat > "$TMP/home/.local/bin/infyae-record-stream" <<'STUB'
 #!/bin/sh
 if [ "${1:-}" = "--info" ]; then
     echo "WIDTH=1920"
@@ -135,7 +135,7 @@ sleep 30 </dev/null >/dev/null 2>&1 &
 child=$!
 wait "$child" 2>/dev/null || true
 STUB
-chmod +x "$TMP/home/.local/bin/infynitae-record-stream"
+chmod +x "$TMP/home/.local/bin/infyae-record-stream"
 
 cat > "$TMP/bin/ffmpeg" <<'STUB'
 #!/bin/sh
@@ -190,10 +190,10 @@ chmod +x "$TMP/bin/notify-send"
 
 rec() {
     env -i HOME="$TMP/home" XDG_RUNTIME_DIR="$TMP/run" PATH="$TMP/bin:/usr/bin:/bin" \
-        WAYLAND_DISPLAY=wayland-test REPLAY_BACKEND=infynitae REPLAY_DIR="$TMP/replay" \
+        WAYLAND_DISPLAY=wayland-test REPLAY_BACKEND=infyae REPLAY_DIR="$TMP/replay" \
         RECORD_AUDIO=none STUB_DIR="$TMP/stub" STUB_IGNORE_INT="${STUB_IGNORE_INT:-0}" \
         STUB_SIGNAL_LOG="${STUB_SIGNAL_LOG:-}" \
-        sh "$REPO_DIR/live/record/infynitae-recorder" "$@" >/dev/null 2>&1
+        sh "$REPO_DIR/live/record/infyae-recorder" "$@" >/dev/null 2>&1
 }
 
 line_count() {
@@ -235,7 +235,7 @@ echo "original-chunk001" > "$TMP/replay/chunk001.mkv"
 
 STUB_SIGNAL_LOG="$TMP/stub/signals.log" rec record-start
 wait_for_pids 2 2 || true
-rec_pid_file=$(cat "$TMP/run/infynitae-recording.pid" 2>/dev/null || true)
+rec_pid_file=$(cat "$TMP/run/infyae-recording.pid" 2>/dev/null || true)
 rec_stream_pid=$(sed -n '2p' "$TMP/stub/stream.pids" 2>/dev/null || true)
 rec_ffmpeg_pid=$(sed -n '2p' "$TMP/stub/ffmpeg.pids" 2>/dev/null || true)
 
@@ -251,7 +251,7 @@ sleep 1.5
 
 replay_alive=$([ -n "$replay_stream_pid" ] && [ -n "$replay_ffmpeg_pid" ] && kill -0 "$replay_stream_pid" 2>/dev/null && kill -0 "$replay_ffmpeg_pid" 2>/dev/null && echo yes || echo no)
 chunks_kept=$([ -f "$TMP/replay/chunk001.mkv" ] && [ "$(cat "$TMP/replay/chunk000.mkv" 2>/dev/null || true)" = "original-chunk000" ] && echo yes || echo no)
-rec_stopped=$(! kill -0 "$rec_stream_pid" 2>/dev/null && ! kill -0 "$rec_ffmpeg_pid" 2>/dev/null && [ ! -e "$TMP/run/infynitae-recording.pid" ] && echo yes || echo no)
+rec_stopped=$(! kill -0 "$rec_stream_pid" 2>/dev/null && ! kill -0 "$rec_ffmpeg_pid" 2>/dev/null && [ ! -e "$TMP/run/infyae-recording.pid" ] && echo yes || echo no)
 sig_first=$(head -n 1 "$TMP/stub/signals.log" 2>/dev/null || true)
 
 check "stopping a recording leaves the replay stream running" "$replay_alive" "yes"
@@ -268,7 +268,7 @@ ign_ffmpeg_pid=$(sed -n "$((prev_f + 1))p" "$TMP/stub/ffmpeg.pids" 2>/dev/null |
 
 rec record-stop
 sleep 0.2
-ign_stopped=$([ -n "$ign_stream_pid" ] && [ -n "$ign_ffmpeg_pid" ] && ! kill -0 "$ign_stream_pid" 2>/dev/null && ! kill -0 "$ign_ffmpeg_pid" 2>/dev/null && [ ! -e "$TMP/run/infynitae-recording.pid" ] && echo yes || echo no)
+ign_stopped=$([ -n "$ign_stream_pid" ] && [ -n "$ign_ffmpeg_pid" ] && ! kill -0 "$ign_stream_pid" 2>/dev/null && ! kill -0 "$ign_ffmpeg_pid" 2>/dev/null && [ ! -e "$TMP/run/infyae-recording.pid" ] && echo yes || echo no)
 ign_sig=$(head -n 1 "$TMP/stub/signals_ign.log" 2>/dev/null || true)
 replay_still_alive=$([ -n "$replay_stream_pid" ] && [ -n "$replay_ffmpeg_pid" ] && kill -0 "$replay_stream_pid" 2>/dev/null && kill -0 "$replay_ffmpeg_pid" 2>/dev/null && echo yes || echo no)
 chunks_still_kept=$([ -f "$TMP/replay/chunk001.mkv" ] && [ "$(cat "$TMP/replay/chunk000.mkv" 2>/dev/null || true)" = "original-chunk000" ] && echo yes || echo no)
@@ -305,13 +305,13 @@ EOF
 chmod +x "$TMP/bin/ffmpeg"
 
 tracks_for() {
-    PATH="$TMP/bin:$PATH" INFYNITAE_RECORDER_FUNCTIONS=1 RECORD_AUDIO="$1" \
-        sh -c '. "$1"; gsr_audio_tracks' _ "$REPO_DIR/live/record/infynitae-recorder" | paste -sd ';' -
+    PATH="$TMP/bin:$PATH" INFYAE_RECORDER_FUNCTIONS=1 RECORD_AUDIO="$1" \
+        sh -c '. "$1"; gsr_audio_tracks' _ "$REPO_DIR/live/record/infyae-recorder" | paste -sd ';' -
 }
 
 ffmpeg_audio_for() {
-    PATH="$TMP/bin:$PATH" INFYNITAE_RECORDER_FUNCTIONS=1 RECORD_AUDIO="$1" \
-        sh -c '. "$1"; detect_audio_args' _ "$REPO_DIR/live/record/infynitae-recorder"
+    PATH="$TMP/bin:$PATH" INFYAE_RECORDER_FUNCTIONS=1 RECORD_AUDIO="$1" \
+        sh -c '. "$1"; detect_audio_args' _ "$REPO_DIR/live/record/infyae-recorder"
 }
 
 check "gsr_audio_tracks desktop -> default_output" "$(tracks_for desktop)" "default_output"
@@ -337,20 +337,20 @@ check "detect_audio_args tracks maps two unmixed audio streams on ffmpeg fallbac
 mkdir -p "$TMP/wlrun"
 python3 -c "import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TMP/wlrun/wayland-7"
 resolved=$(env -i HOME="$TMP/home" XDG_RUNTIME_DIR="$TMP/wlrun" WAYLAND_DISPLAY="wayland-stale" \
-    INFYNITAE_RECORDER_FUNCTIONS=1 sh -c '. "$1"; resolve_wayland_display; echo "$WAYLAND_DISPLAY"' _ "$REPO_DIR/live/record/infynitae-recorder")
+    INFYAE_RECORDER_FUNCTIONS=1 sh -c '. "$1"; resolve_wayland_display; echo "$WAYLAND_DISPLAY"' _ "$REPO_DIR/live/record/infyae-recorder")
 check "resolve_wayland_display replaces a stale socket name" "$resolved" "wayland-7"
 
 # Stopping the replay supervisor must stop its replay engine without killing an active continuous recording,
 # and starting a second supervisor must replace the first so only one supervisor runs.
 mv -f "$TMP/ffmpeg-recording-stub" "$TMP/bin/ffmpeg"
 # the supervisor itself ($sup_bg is the shell around it)
-kill -TERM "$(cat "$TMP/run/infynitae-recorder-supervisor.pid")" 2>/dev/null || true
+kill -TERM "$(cat "$TMP/run/infyae-recorder-supervisor.pid")" 2>/dev/null || true
 wait "$sup_bg" 2>/dev/null || true
-rm -f "$TMP/stub/stream.pids" "$TMP/stub/ffmpeg.pids" "$TMP/run/infynitae-recorder-supervisor.pid" "$TMP/run/infynitae-replay.pid"
+rm -f "$TMP/stub/stream.pids" "$TMP/stub/ffmpeg.pids" "$TMP/run/infyae-recorder-supervisor.pid" "$TMP/run/infyae-replay.pid"
 rec supervisor &
 sup1=$!
 wait_for_pids 1 1 || true
-sup1_file_pid=$(cat "$TMP/run/infynitae-recorder-supervisor.pid" 2>/dev/null || true)
+sup1_file_pid=$(cat "$TMP/run/infyae-recorder-supervisor.pid" 2>/dev/null || true)
 rec record-start
 wait_for_pids 2 2 || true
 active_rec_stream=$(sed -n '2p' "$TMP/stub/stream.pids" 2>/dev/null || true)

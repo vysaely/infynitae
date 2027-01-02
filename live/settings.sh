@@ -1,15 +1,15 @@
 #!/bin/sh
-# infynitae-settings: reads and changes ~/.config/infynitae/config and applies it
+# infyae-settings: reads and changes ~/.config/infyae/config and applies it
 # to the toolkits (GTK, Qt) and apps that keep their own files; no daemon runs for it.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 set -e
 umask 077
 
-CONFIG_FILE="${CONFIG_FILE:-$HOME/.config/infynitae/config}"
-SCRIPT_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "$INFYNITAE_DIR/live")
+CONFIG_FILE="${CONFIG_FILE:-$HOME/.config/infyae/config}"
+SCRIPT_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "$INFYAE_DIR/live")
 
 # Ensure config directory and file exist (a fresh install has none yet: `set KEY VAL` read it with
 # awk and sourced it, and stopped with an error before changing anything)
@@ -30,7 +30,7 @@ expand_path() {
 # Reads the config with config.sh's syntax guard and legacy renames when available, falling back
 # to sourcing the file directly if config.sh is missing.
 load_config() {
-    for _lc_sh in "${SCRIPT_DIR:-}/config.sh" "${SCRIPT_DIR:-}/live/config.sh" "${SCRIPT_DIR:-}/../live/config.sh" "$INFYNITAE_DIR/live/config.sh"; do
+    for _lc_sh in "${SCRIPT_DIR:-}/config.sh" "${SCRIPT_DIR:-}/live/config.sh" "${SCRIPT_DIR:-}/../live/config.sh" "$INFYAE_DIR/live/config.sh"; do
         if [ -f "$_lc_sh" ]; then
             _infy_renames="${_lc_sh%/*}/config-renames"
             . "$_lc_sh"
@@ -91,8 +91,8 @@ apply_defaults() {
     XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-}"
 }
 
-# The look shared by everything Infynitae draws (WINDOW_CORNERS, THEME_SCHEME, CARD_OPACITY), as the edge
-# resolves it (infynitae-edge-apps --print-theme): LOOK_CORNERS, LOOK_CARD, LOOK_CARD_AA, LOOK_EDGE,
+# The look shared by everything Infyae draws (WINDOW_CORNERS, THEME_SCHEME, CARD_OPACITY), as the edge
+# resolves it (infyae-edge-apps --print-theme): LOOK_CORNERS, LOOK_CARD, LOOK_CARD_AA, LOOK_EDGE,
 # LOOK_EDGE_AA, LOOK_TEXT, LOOK_ACCENT... Without the edge, today's values from the colours and
 # WINDOW_CORNERS. Its lines are checked, never run as code.
 look_load() {
@@ -121,7 +121,7 @@ look_load() {
     LOOK_TRACK="" LOOK_TRACK_AA=1f
     LOOK_FONT="${FONT_NAME:-sans-serif}"
 
-    look_edge="$HOME/.local/bin/infynitae-edge-apps"
+    look_edge="$HOME/.local/bin/infyae-edge-apps"
 
     look_printed_font="" look_got_small=false look_got_card_aa=false
     if [ -x "$look_edge" ] && look_out=$("$look_edge" --print-theme 2>/dev/null); then
@@ -250,7 +250,7 @@ EOF
 # The resolved look saved for the helpers that draw themselves (the lock screen): one file of
 # LOOK_*="value" lines, rewritten when it changes
 look_save() {
-    look_file="${XDG_CACHE_HOME:-$HOME/.cache}/infynitae/look"
+    look_file="${XDG_CACHE_HOME:-$HOME/.cache}/infyae/look"
     mkdir -p "${look_file%/*}"
     put_file "$look_file" << EOF
 LOOK_CARD="${LOOK_CARD}"
@@ -317,7 +317,7 @@ config_write() {
 }
 
 wallpaper_accents() {
-    wa_bin="$HOME/.local/bin/infynitae-wallpaper"
+    wa_bin="$HOME/.local/bin/infyae-wallpaper"
     [ -x "$wa_bin" ] && [ -n "${1:-}" ] || return 1
     wa_out=$("$wa_bin" --accents "$1" 2>/dev/null) || return 1
     printf '%s\n' "$wa_out" | LC_ALL=C awk '
@@ -342,8 +342,8 @@ pick_random_line() {
 }
 
 cmd_log() {
-    case "${1:-}" in *[!A-Za-z0-9_]*|"") echo "Usage: infynitae-settings log <KEY> <OLD>" >&2; exit 1 ;; esac
-    log_file="${XDG_STATE_HOME:-$HOME/.local/state}/infynitae/settings-changes"
+    case "${1:-}" in *[!A-Za-z0-9_]*|"") echo "Usage: infyae-settings log <KEY> <OLD>" >&2; exit 1 ;; esac
+    log_file="${XDG_STATE_HOME:-$HOME/.local/state}/infyae/settings-changes"
     mkdir -p "$(dirname "$log_file")"
     printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$(printf '%s' "${2:-}" | tr '\t\n' '  ')" >> "$log_file"
     tail -n 50 "$log_file" > "$log_file.new.$$" && mv -f "$log_file.new.$$" "$log_file"
@@ -376,11 +376,11 @@ archive_validate_and_unpack() {
             n++
             if (n > 3) { ok = 0; exit }
             f = $0
-            if (f != ".config/infynitae/config" && f != ".config/infynitae/panels.backup" && f != ".face") {
+            if (f != ".config/infyae/config" && f != ".config/infyae/panels.backup" && f != ".face") {
                 ok = 0; exit
             }
             if (seen[f]++) { ok = 0; exit }
-            if (f == ".config/infynitae/config") has_cfg = 1
+            if (f == ".config/infyae/config") has_cfg = 1
         }
         END {
             if (!ok || n == 0 || !has_cfg) print "BAD"
@@ -415,13 +415,13 @@ archive_validate_and_unpack() {
         echo "Not a valid settings archive." >&2
         return 1
     fi
-    for av_f in .config/infynitae/config .config/infynitae/panels.backup .face; do
+    for av_f in .config/infyae/config .config/infyae/panels.backup .face; do
         if [ -L "$av_stage/$av_f" ]; then
             echo "The archive holds a link in place of a file." >&2
             return 1
         fi
     done
-    if [ ! -f "$av_stage/.config/infynitae/config" ]; then
+    if [ ! -f "$av_stage/.config/infyae/config" ]; then
         echo "The archive has no config file." >&2
         return 1
     fi
@@ -469,7 +469,7 @@ archive_validate_and_unpack() {
                 print NR; exit
             }
         }
-    ' "$av_stage/.config/infynitae/config") || {
+    ' "$av_stage/.config/infyae/config") || {
         echo "Could not check the config in the archive." >&2
         return 1
     }
@@ -561,21 +561,21 @@ cmd_export() {
         exit 1
     fi
     if [ -z "$exp_out" ]; then
-        exp_dir="$HOME/Documents/Infynitae"
+        exp_dir="$HOME/Documents/Infyae"
         mkdir -p "$exp_dir"
         exp_out="$exp_dir/settings-$(date +%Y-%m-%d-%H%M).tar.gz"
     else
         mkdir -p "$(dirname "$exp_out")"
     fi
-    exp_stage=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-export.XXXXXX") || exit 1
+    exp_stage=$(mktemp -d "${TMPDIR:-/tmp}/infyae-export.XXXXXX") || exit 1
     exp_tmp=$(mktemp "$(dirname "$exp_out")/.settings-export.XXXXXX") || { rm -rf "$exp_stage"; exit 1; }
-    mkdir -p "$exp_stage/.config/infynitae"
-    cat "$CONFIG_FILE" > "$exp_stage/.config/infynitae/config"
-    set -- ".config/infynitae/config"
+    mkdir -p "$exp_stage/.config/infyae"
+    cat "$CONFIG_FILE" > "$exp_stage/.config/infyae/config"
+    set -- ".config/infyae/config"
     exp_cfg_dir=$(dirname "$CONFIG_FILE")
     if [ -f "$exp_cfg_dir/panels.backup" ]; then
-        cat "$exp_cfg_dir/panels.backup" > "$exp_stage/.config/infynitae/panels.backup"
-        set -- "$@" ".config/infynitae/panels.backup"
+        cat "$exp_cfg_dir/panels.backup" > "$exp_stage/.config/infyae/panels.backup"
+        set -- "$@" ".config/infyae/panels.backup"
     fi
     if [ -f "$HOME/.face" ]; then
         cat "$HOME/.face" > "$exp_stage/.face"
@@ -589,7 +589,7 @@ cmd_export() {
     mv -f "$exp_tmp" "$exp_out"
     rm -rf "$exp_stage"
     if command -v notify-send >/dev/null 2>&1; then
-        notify-send -a Infynitae "Settings saved" "Saved to $exp_out" >/dev/null 2>&1 || true
+        notify-send -a Infyae "Settings saved" "Saved to $exp_out" >/dev/null 2>&1 || true
     fi
     printf '%s\n' "$exp_out"
 }
@@ -597,25 +597,25 @@ cmd_export() {
 cmd_import_preview() {
     ip_arch="${1:-}"
     if [ -z "$ip_arch" ]; then
-        echo "Usage: infynitae-settings import-preview <ARCHIVE>" >&2
+        echo "Usage: infyae-settings import-preview <ARCHIVE>" >&2
         exit 1
     fi
-    ip_stage=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-preview.XXXXXX") || exit 1
+    ip_stage=$(mktemp -d "${TMPDIR:-/tmp}/infyae-preview.XXXXXX") || exit 1
     if ! archive_validate_and_unpack "$ip_arch" "$ip_stage"; then
         rm -rf "$ip_stage"
         exit 1
     fi
-    archive_diff_keys "$CONFIG_FILE" "$ip_stage/.config/infynitae/config" "$ip_stage"
+    archive_diff_keys "$CONFIG_FILE" "$ip_stage/.config/infyae/config" "$ip_stage"
     rm -rf "$ip_stage"
 }
 
 cmd_import() {
     im_arch="${1:-}"
     if [ -z "$im_arch" ]; then
-        echo "Usage: infynitae-settings import <ARCHIVE>" >&2
+        echo "Usage: infyae-settings import <ARCHIVE>" >&2
         exit 1
     fi
-    im_stage=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-import.XXXXXX") || exit 1
+    im_stage=$(mktemp -d "${TMPDIR:-/tmp}/infyae-import.XXXXXX") || exit 1
     if ! archive_validate_and_unpack "$im_arch" "$im_stage"; then
         rm -rf "$im_stage"
         exit 1
@@ -628,10 +628,10 @@ cmd_import() {
         : > "$im_cfg_dir/config.before-load"
     fi
     im_tmp=$(mktemp "${CONFIG_FILE}.tmp.XXXXXX") || { rm -rf "$im_stage"; exit 1; }
-    cat "$im_stage/.config/infynitae/config" > "$im_tmp" && mv -f "$im_tmp" "$CONFIG_FILE"
-    if [ -f "$im_stage/.config/infynitae/panels.backup" ]; then
+    cat "$im_stage/.config/infyae/config" > "$im_tmp" && mv -f "$im_tmp" "$CONFIG_FILE"
+    if [ -f "$im_stage/.config/infyae/panels.backup" ]; then
         im_tmp=$(mktemp "$im_cfg_dir/.panels.backup.tmp.XXXXXX") || { rm -rf "$im_stage"; exit 1; }
-        cat "$im_stage/.config/infynitae/panels.backup" > "$im_tmp" && mv -f "$im_tmp" "$im_cfg_dir/panels.backup"
+        cat "$im_stage/.config/infyae/panels.backup" > "$im_tmp" && mv -f "$im_tmp" "$im_cfg_dir/panels.backup"
     fi
     if [ -f "$im_stage/.face" ]; then
         if [ -f "$HOME/.face" ]; then
@@ -646,13 +646,13 @@ cmd_import() {
     apply_settings --force >/dev/null 2>&1 || true
 }
 
-# The theme colours from an image (infynitae-wallpaper --colors) into the config: the accent alone
+# The theme colours from an image (infyae-wallpaper --colors) into the config: the accent alone
 # ("accent"), a random candidate accent with backgrounds and borders ("shuffle"), or the first
 # candidate with backgrounds and borders ("all"). Returns 1 when the image cannot be read or the
 # helper is missing; the config is then unchanged.
 wallpaper_colors() {
     wc_image="$1" wc_what="${2:-all}"
-    wc_bin="$HOME/.local/bin/infynitae-wallpaper"
+    wc_bin="$HOME/.local/bin/infyae-wallpaper"
     [ -x "$wc_bin" ] && [ -n "$wc_image" ] || return 1
     wc_out=$("$wc_bin" --colors "$wc_image" 2>/dev/null) || return 1
     wc_pick=""
@@ -662,7 +662,7 @@ wallpaper_colors() {
     printf '%s\n' "$wc_out" | while IFS='=' read -r wc_key wc_val; do
         wc_val=$(printf '%s' "$wc_val" | tr -d '"')
         case "$wc_val" in \#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;; *) continue ;; esac
-        # an infynitae-wallpaper installed before ACCENT prints the accent as BORDER_ACTIVE
+        # an infyae-wallpaper installed before ACCENT prints the accent as BORDER_ACTIVE
         [ "$wc_key" != BORDER_ACTIVE ] || wc_key=ACCENT
         if [ "$wc_what" = accent ] && [ "$wc_key" != ACCENT ]; then continue; fi
         if [ "$wc_key" = ACCENT ] && [ -n "$wc_pick" ]; then wc_val="$wc_pick"; fi
@@ -673,7 +673,7 @@ wallpaper_colors() {
 
 # Folders in the theme's colour (FOLDER_COLOR="accent", the default; "theme": the icon theme's
 # own). For Papirus, whose folders are drawn in two blues: a small icon theme of the user's,
-# Infynitae-<icon theme>, with those folders redrawn in ACCENT (its side 82%, its sign 35%), every
+# Infyae-<icon theme>, with those folders redrawn in ACCENT (its side 82%, its sign 35%), every
 # other icon inherited; made again only when the icon theme or the colour changes. Its name is
 # printed; the icon theme as set when there is nothing to do.
 folder_icon_theme() {
@@ -686,7 +686,7 @@ folder_icon_theme() {
     hex=$(printf '%s' "${LOOK_ACCENT:-${ACCENT:-#7aa2f7}}" | tr -d '#' | tr 'A-F' 'a-f')
     case "$hex" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) src="" ;; esac
     [ -n "$src" ] || { echo "$ICON_THEME"; return 0; }
-    name="Infynitae-$ICON_THEME"
+    name="Infyae-$ICON_THEME"
     dst="$HOME/.local/share/icons/$name"
     want="$ICON_THEME #$hex 3"
     if [ -f "$dst/.made-for" ] && [ "$(cat "$dst/.made-for")" = "$want" ]; then
@@ -755,7 +755,7 @@ apply_settings() {
             case "$THEME_FROM_WALLPAPER" in accent|shuffle) twf_what="$THEME_FROM_WALLPAPER" ;; esac
             twf_wp=$(expand_path "${WALLPAPER:-}")
             if [ -f "$twf_wp" ]; then
-                twf_stamp="${XDG_CACHE_HOME:-$HOME/.cache}/infynitae/theme-from-wallpaper"
+                twf_stamp="${XDG_CACHE_HOME:-$HOME/.cache}/infyae/theme-from-wallpaper"
                 twf_now="$twf_what $(stat -c '%s %Y' "$twf_wp" 2>/dev/null) $twf_wp"
                 if [ "$(cat "$twf_stamp" 2>/dev/null)" != "$twf_now" ] && wallpaper_colors "$twf_wp" "$twf_what"; then
                     mkdir -p "$(dirname "$twf_stamp")"
@@ -768,15 +768,15 @@ apply_settings() {
     esac
 
     # Skip when neither config nor settings.sh changed since the last apply
-    stamp_file="${XDG_CACHE_HOME:-$HOME/.cache}/infynitae/settings-applied"
+    stamp_file="${XDG_CACHE_HOME:-$HOME/.cache}/infyae/settings-applied"
     cfg_stamp=$(cksum < "$CONFIG_FILE" 2>/dev/null || echo 0)
     self_file="$0"
     [ -L "$self_file" ] && self_file=$(readlink -f "$self_file" 2>/dev/null || echo "$0")
-    [ -f "$self_file" ] || self_file="${SCRIPT_DIR:-$INFYNITAE_DIR/live}/settings.sh"
+    [ -f "$self_file" ] || self_file="${SCRIPT_DIR:-$INFYAE_DIR/live}/settings.sh"
     self_stamp=$(cksum < "$self_file" 2>/dev/null || echo 0)
     stamp_now="$cfg_stamp $self_stamp"
 
-    # New Firefox profiles created after the last apply still need chrome/infynitae.css & user.js.
+    # New Firefox profiles created after the last apply still need chrome/infyae.css & user.js.
     ff_missing=false
     case "${THEME_SYNC:-true}" in
         0|false|no|off|FALSE|False) ;;
@@ -785,7 +785,7 @@ apply_settings() {
                 [ -f "$ff_root/profiles.ini" ] || continue
                 for ff_path in $(sed -n 's/^Path=//p' "$ff_root/profiles.ini"); do
                     case "$ff_path" in /*) ff_dir="$ff_path" ;; *) ff_dir="$ff_root/$ff_path" ;; esac
-                    if [ -d "$ff_dir" ] && [ ! -f "$ff_dir/chrome/infynitae.css" ]; then
+                    if [ -d "$ff_dir" ] && [ ! -f "$ff_dir/chrome/infyae.css" ]; then
                         ff_missing=true
                         break 2
                     fi
@@ -943,10 +943,10 @@ EOF
         case "${THEME_SYNC:-true}" in
             0|false|no|off|FALSE|False) continue ;;
         esac
-        [ ! -f "$gtk_css" ] || grep -q 'managed by infynitae' "$gtk_css" 2>/dev/null || continue
+        [ ! -f "$gtk_css" ] || grep -q 'managed by infyae' "$gtk_css" 2>/dev/null || continue
         {
             cat << EOF
-/* managed by infynitae — delete this line to keep custom GTK CSS */
+/* managed by infyae — delete this line to keep custom GTK CSS */
 @define-color theme_bg_color $LOOK_CARD;
 @define-color theme_fg_color $LOOK_TEXT;
 @define-color theme_base_color mix($LOOK_CARD, $app_canvas, 0.5);
@@ -1026,10 +1026,10 @@ EOF
 
     if command -v mako >/dev/null 2>&1 || [ -d "$HOME/.config/mako" ]; then
         mako_cfg="$HOME/.config/mako/config"
-        if [ ! -f "$mako_cfg" ] || grep -q 'managed by infynitae' "$mako_cfg" 2>/dev/null; then
+        if [ ! -f "$mako_cfg" ] || grep -q 'managed by infyae' "$mako_cfg" 2>/dev/null; then
             mkdir -p "$HOME/.config/mako"
             put_file "$mako_cfg" << EOF
-# managed by infynitae — notifications: one border, gone after 5 s, kept in the history
+# managed by infyae — notifications: one border, gone after 5 s, kept in the history
 font=${LOOK_FONT} 13px
 markup=1
 format=<b>%s</b>\n<span alpha="68%%" size="small">%b</span>
@@ -1064,10 +1064,10 @@ EOF
 
     if command -v fuzzel >/dev/null 2>&1 || [ -d "$HOME/.config/fuzzel" ]; then
         fuzzel_cfg="$HOME/.config/fuzzel/fuzzel.ini"
-        if [ ! -f "$fuzzel_cfg" ] || grep -q 'managed by infynitae' "$fuzzel_cfg" 2>/dev/null; then
+        if [ ! -f "$fuzzel_cfg" ] || grep -q 'managed by infyae' "$fuzzel_cfg" 2>/dev/null; then
             mkdir -p "$HOME/.config/fuzzel"
             put_file "$fuzzel_cfg" << EOF
-# managed by infynitae — delete this line to keep custom fuzzel settings
+# managed by infyae — delete this line to keep custom fuzzel settings
 [main]
 font=${LOOK_FONT}:pixelsize=13
 prompt="› "
@@ -1096,10 +1096,10 @@ EOF
 
     if command -v foot >/dev/null 2>&1 || [ -d "$HOME/.config/foot" ]; then
         foot_cfg="$HOME/.config/foot/foot.ini"
-        if [ ! -f "$foot_cfg" ] || grep -q 'managed by infynitae' "$foot_cfg" 2>/dev/null; then
+        if [ ! -f "$foot_cfg" ] || grep -q 'managed by infyae' "$foot_cfg" 2>/dev/null; then
             mkdir -p "$HOME/.config/foot"
             put_file "$foot_cfg" << EOF
-# managed by infynitae — delete this line to keep custom foot settings
+# managed by infyae — delete this line to keep custom foot settings
 [main]
 font=${TERMINAL_FONT}:size=${FONT_SIZE}
 pad=8x8
@@ -1129,10 +1129,10 @@ EOF
     fi
 
     if command -v kitty >/dev/null 2>&1 || [ -d "$HOME/.config/kitty" ]; then
-        kitty_theme="$HOME/.config/kitty/infynitae-theme.conf"
+        kitty_theme="$HOME/.config/kitty/infyae-theme.conf"
         mkdir -p "$HOME/.config/kitty"
         put_file "$kitty_theme" << EOF
-# managed by infynitae
+# managed by infyae
 font_family      $TERMINAL_FONT
 font_size        $FONT_SIZE
 background       #$lc_hex
@@ -1160,19 +1160,19 @@ color14 #$a14
 color15 #$a15
 EOF
         kitty_cfg="$HOME/.config/kitty/kitty.conf"
-        if [ ! -f "$kitty_cfg" ] || grep -q 'managed by infynitae' "$kitty_cfg" 2>/dev/null; then
+        if [ ! -f "$kitty_cfg" ] || grep -q 'managed by infyae' "$kitty_cfg" 2>/dev/null; then
             put_file "$kitty_cfg" << 'EOF'
-# managed by infynitae — delete this line to keep custom kitty settings
-include infynitae-theme.conf
+# managed by infyae — delete this line to keep custom kitty settings
+include infyae-theme.conf
 EOF
         fi
     fi
 
     if command -v alacritty >/dev/null 2>&1 || [ -d "$HOME/.config/alacritty" ]; then
-        alacritty_theme="$HOME/.config/alacritty/infynitae-theme.toml"
+        alacritty_theme="$HOME/.config/alacritty/infyae-theme.toml"
         mkdir -p "$HOME/.config/alacritty"
         put_file "$alacritty_theme" << EOF
-# managed by infynitae
+# managed by infyae
 [window]
 opacity = ${LOOK_SURFACE_OPACITY:-1.00}
 padding = { x = 8, y = 8 }
@@ -1215,18 +1215,18 @@ text = "#$lt_hex"
 background = "#$sel_hex"
 EOF
         alacritty_cfg="$HOME/.config/alacritty/alacritty.toml"
-        if [ ! -f "$alacritty_cfg" ] || grep -q 'managed by infynitae' "$alacritty_cfg" 2>/dev/null; then
+        if [ ! -f "$alacritty_cfg" ] || grep -q 'managed by infyae' "$alacritty_cfg" 2>/dev/null; then
             put_file "$alacritty_cfg" << 'EOF'
-# managed by infynitae — delete this line to keep custom alacritty settings
-general.import = ["~/.config/alacritty/infynitae-theme.toml"]
+# managed by infyae — delete this line to keep custom alacritty settings
+general.import = ["~/.config/alacritty/infyae-theme.toml"]
 EOF
         # your own alacritty.toml: the import goes first, unless the file has a [general] table or a
         # general.* key of its own (a second definition of the table makes TOML reject the whole file)
-        elif ! grep -q 'infynitae-theme\.toml' "$alacritty_cfg" 2>/dev/null \
+        elif ! grep -q 'infyae-theme\.toml' "$alacritty_cfg" 2>/dev/null \
             && ! grep -qE '^[[:space:]]*(\[general\]|general\.|import[[:space:]]*=)' "$alacritty_cfg"; then
             # Prepend import while preserving the user's existing alacritty.toml rules
             {
-                echo 'general.import = ["~/.config/alacritty/infynitae-theme.toml"]'
+                echo 'general.import = ["~/.config/alacritty/infyae-theme.toml"]'
                 cat "$alacritty_cfg"
             } > "$alacritty_cfg.tmp.$$" && mv -f "$alacritty_cfg.tmp.$$" "$alacritty_cfg"
         fi
@@ -1235,10 +1235,10 @@ EOF
     esac
 
     # 3c. Firefox in the system's colours (owner, 2026-11-06: its tab strip and toolbar kept
-    # Firefox's own greys). A style sheet in each profile (chrome/infynitae.css, imported by
+    # Firefox's own greys). A style sheet in each profile (chrome/infyae.css, imported by
     # userChrome.css) sets Firefox's colour variables from the palette; user.js turns on reading
     # it. Firefox reads both at its start. A userChrome.css of the user's own gets the import as its
-    # first line (kept otherwise); delete the "managed by infynitae" line of infynitae.css to stop.
+    # first line (kept otherwise); delete the "managed by infyae" line of infyae.css to stop.
     case "${THEME_SYNC:-true}" in
         0|false|no|off|FALSE|False) ;;
         *)
@@ -1248,10 +1248,10 @@ EOF
             case "$ff_path" in /*) ff_dir="$ff_path" ;; *) ff_dir="$ff_root/$ff_path" ;; esac
             [ -d "$ff_dir" ] || continue
             mkdir -p "$ff_dir/chrome"
-            ff_css="$ff_dir/chrome/infynitae.css"
-            if [ ! -f "$ff_css" ] || grep -q 'managed by infynitae' "$ff_css" 2>/dev/null; then
+            ff_css="$ff_dir/chrome/infyae.css"
+            if [ ! -f "$ff_css" ] || grep -q 'managed by infyae' "$ff_css" 2>/dev/null; then
                 put_file "$ff_css" << EOF
-/* managed by infynitae — delete this line to keep your own colours here */
+/* managed by infyae — delete this line to keep your own colours here */
 :root {
   --toolbox-bgcolor: color-mix(in srgb, $LOOK_CARD 88%, $app_canvas) !important;
   --toolbox-non-lwt-bgcolor: color-mix(in srgb, $LOOK_CARD 88%, $app_canvas) !important;
@@ -1281,25 +1281,25 @@ EOF
             fi
             ff_uc="$ff_dir/chrome/userChrome.css"
             if [ ! -f "$ff_uc" ]; then
-                printf '@import "infynitae.css"; /* managed by infynitae */\n' > "$ff_uc"
-            elif ! grep -q 'infynitae.css' "$ff_uc"; then
-                { printf '@import "infynitae.css"; /* managed by infynitae */\n'; cat "$ff_uc"; } > "$ff_uc.tmp.$$" \
+                printf '@import "infyae.css"; /* managed by infyae */\n' > "$ff_uc"
+            elif ! grep -q 'infyae.css' "$ff_uc"; then
+                { printf '@import "infyae.css"; /* managed by infyae */\n'; cat "$ff_uc"; } > "$ff_uc.tmp.$$" \
                     && mv -f "$ff_uc.tmp.$$" "$ff_uc"
             fi
             ff_js="$ff_dir/user.js"
             grep -q 'toolkit.legacyUserProfileCustomizations.stylesheets' "$ff_js" 2>/dev/null \
-                || printf 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true); // infynitae: chrome/infynitae.css\n' >> "$ff_js"
-            case "${FILE_PICKER:-infynitae}" in
+                || printf 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true); // infyae: chrome/infyae.css\n' >> "$ff_js"
+            case "${FILE_PICKER:-infyae}" in
                 gtk) ;;
                 *)
                     grep -q 'widget.use-xdg-desktop-portal.file-picker' "$ff_js" 2>/dev/null \
-                        || printf 'user_pref("widget.use-xdg-desktop-portal.file-picker", 1); // infynitae\n' >> "$ff_js"
+                        || printf 'user_pref("widget.use-xdg-desktop-portal.file-picker", 1); // infyae\n' >> "$ff_js"
                     ;;
             esac
             grep -q 'widget.use-xdg-desktop-portal.mime-handler' "$ff_js" 2>/dev/null \
-                || printf 'user_pref("widget.use-xdg-desktop-portal.mime-handler", 1); // infynitae\n' >> "$ff_js"
+                || printf 'user_pref("widget.use-xdg-desktop-portal.mime-handler", 1); // infyae\n' >> "$ff_js"
             grep -q 'widget.use-xdg-desktop-portal.settings' "$ff_js" 2>/dev/null \
-                || printf 'user_pref("widget.use-xdg-desktop-portal.settings", 1); // infynitae\n' >> "$ff_js"
+                || printf 'user_pref("widget.use-xdg-desktop-portal.settings", 1); // infyae\n' >> "$ff_js"
         done
     done
         ;;
@@ -1321,10 +1321,10 @@ $app_spec
 EOF
         if command -v "$app_bin" >/dev/null 2>&1 || [ -d "$HOME/.config/$cfg_dir" ]; then
             flags_file="$HOME/.config/$flags_name"
-            if [ ! -f "$flags_file" ] || grep -q 'managed by infynitae' "$flags_file" 2>/dev/null; then
+            if [ ! -f "$flags_file" ] || grep -q 'managed by infyae' "$flags_file" 2>/dev/null; then
                 mkdir -p "$HOME/.config"
                 put_file "$flags_file" << 'EOF'
-# managed by infynitae — delete this line to keep custom flags
+# managed by infyae — delete this line to keep custom flags
 --ozone-platform-hint=auto
 EOF
             fi
@@ -1334,10 +1334,10 @@ EOF
     # 4. Synchronize Qt/KDE platform settings (~/.config/kdeglobals) without clobbering existing KDE configs
     mkdir -p "$HOME/.config"
     kde_cfg="$HOME/.config/kdeglobals"
-    if [ ! -f "$kde_cfg" ] || grep -q 'managed by infynitae' "$kde_cfg" 2>/dev/null; then
+    if [ ! -f "$kde_cfg" ] || grep -q 'managed by infyae' "$kde_cfg" 2>/dev/null; then
         {
             cat << EOF
-# managed by infynitae — delete this line to keep custom KDE settings
+# managed by infyae — delete this line to keep custom KDE settings
 [General]
 TerminalApplication=$HOME/.local/bin/xdg-terminal-exec
 font=$LOOK_FONT,$FONT_SIZE,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
@@ -1394,7 +1394,7 @@ EOF
     # 4a. Qt apps in the system's colours (owner, 2026-11-06: "i want all the apps to take the theme
     # from the system"): a qt6ct / qt5ct palette from the resolved LOOK_* palette, the Fusion style,
     # ICON_THEME and the font. env.sh makes Qt load qt6ct when it is installed. Each qt*ct.conf is
-    # written while it is ours (infynitae_managed); qt6ct's own window saving it drops that key, and
+    # written while it is ours (infyae_managed); qt6ct's own window saving it drops that key, and
     # then it is the user's.
     case "${THEME_SYNC:-true}" in
         0|false|no|off|FALSE|False) ;;
@@ -1406,23 +1406,23 @@ EOF
         echo "$1, $q_btn, $q_light, $q_mid_light, $q_dark, $q_mid, $1, $q_bright, $1, $q_base, $q_win, $q_shadow, $2, $q_on_acc, $q_link, $q_visited, $q_alt, $q_win, $q_btn, $q_text, $q_dim, $2"
     }
     # Open and Save dialogs from the FileChooser portal unless FILE_PICKER="gtk" (env.sh)
-    case "${FILE_PICKER:-infynitae}" in gtk) qt_dialogs=default ;; *) qt_dialogs=xdgdesktopportal ;; esac
+    case "${FILE_PICKER:-infyae}" in gtk) qt_dialogs=default ;; *) qt_dialogs=xdgdesktopportal ;; esac
     for qt in qt6ct qt5ct; do
         mkdir -p "$HOME/.config/$qt/colors"
-        put_file "$HOME/.config/$qt/colors/infynitae.conf" << EOF
+        put_file "$HOME/.config/$qt/colors/infyae.conf" << EOF
 [ColorScheme]
 active_colors=$(qt_row "$q_text" "$q_acc")
 disabled_colors=$(qt_row "$q_off" "$q_acc_off")
 inactive_colors=$(qt_row "$q_text" "$q_acc")
 EOF
         qt_conf="$HOME/.config/$qt/$qt.conf"
-        if [ ! -f "$qt_conf" ] || grep -q '^infynitae_managed=true' "$qt_conf" 2>/dev/null; then
+        if [ ! -f "$qt_conf" ] || grep -q '^infyae_managed=true' "$qt_conf" 2>/dev/null; then
             put_file "$qt_conf" << EOF
 [Appearance]
-color_scheme_path=$HOME/.config/$qt/colors/infynitae.conf
+color_scheme_path=$HOME/.config/$qt/colors/infyae.conf
 custom_palette=true
 icon_theme=$ICON_THEME
-infynitae_managed=true
+infyae_managed=true
 standard_dialogs=$qt_dialogs
 style=Fusion
 
@@ -1443,7 +1443,7 @@ EOF
         ;;
     esac
 
-    # 4b. "Open Terminal Here" in file managers: xdg-terminal-exec (Infynitae's, in
+    # 4b. "Open Terminal Here" in file managers: xdg-terminal-exec (Infyae's, in
     # ~/.local/bin), which runs TERMINAL. Each pointer is set only where there is none of the
     # user's own. Thunar's stock action goes through exo-open, which needs xfce4-settings.
     term_exec="$HOME/.local/bin/xdg-terminal-exec"
@@ -1485,9 +1485,9 @@ EOF
 
     # 4d. XWayland / legacy X11 cursor & DPI (~/.Xresources)
     xres="$HOME/.Xresources"
-    if [ ! -f "$xres" ] || grep -q 'managed by infynitae' "$xres" 2>/dev/null; then
+    if [ ! -f "$xres" ] || grep -q 'managed by infyae' "$xres" 2>/dev/null; then
         put_file "$xres" << EOF
-! managed by infynitae — delete this line to keep custom Xresources
+! managed by infyae — delete this line to keep custom Xresources
 Xcursor.theme: $CURSOR_THEME
 Xcursor.size: $CURSOR_SIZE
 Xft.dpi: ${xft_dpi:-96}
@@ -1525,13 +1525,13 @@ EOF
             PAN_MODE 2>/dev/null || true
     fi
 
-    # 7. Record what was applied (a checksum of the config and of this script: a change within the same second, same size, still counts) (~/.cache/infynitae/settings-applied)
+    # 7. Record what was applied (a checksum of the config and of this script: a change within the same second, same size, still counts) (~/.cache/infyae/settings-applied)
     mkdir -p "$(dirname "$stamp_file")"
     cfg_stamp=$(cksum < "$CONFIG_FILE" 2>/dev/null || echo 0)
     printf '%s %s\n' "$cfg_stamp" "$self_stamp" > "$stamp_file"
 }
 
-# Keys whose changes reach GTK/Qt/apps/terminals/mako/fuzzel/Firefox or ~/.cache/infynitae/look.
+# Keys whose changes reach GTK/Qt/apps/terminals/mako/fuzzel/Firefox or ~/.cache/infyae/look.
 # Other keys (e.g. TOUCHPAD_TAP) do not rewrite app themes until the next login.
 key_needs_apply() {
     case "${1:-}" in
@@ -1585,7 +1585,7 @@ sync_file_manager_mime() {
     case "$_fm" in
         ""|auto)
             _fm=""
-            for _cand in infynitae-files yazi lf thunar nemo dolphin pcmanfm-qt; do
+            for _cand in infyae-files yazi lf thunar nemo dolphin pcmanfm-qt; do
                 if command -v "$_cand" >/dev/null 2>&1; then
                     _fm="$_cand"
                     break
@@ -1597,7 +1597,7 @@ sync_file_manager_mime() {
     _cmd="${_fm%% *}"
     _cmd="${_cmd##*/}"
     case "$_cmd" in
-        infynitae-files) _cands="infynitae-files.desktop" ;;
+        infyae-files) _cands="infyae-files.desktop" ;;
         thunar)          _cands="thunar.desktop" ;;
         nemo)            _cands="nemo.desktop" ;;
         dolphin)         _cands="org.kde.dolphin.desktop dolphin.desktop" ;;
@@ -1674,7 +1674,7 @@ sync_default_apps() {
         done
     }
 
-    _fm_d=$(find_desktop_id "infynitae-files.desktop thunar.desktop nemo.desktop org.kde.dolphin.desktop pcmanfm-qt.desktop" || true)
+    _fm_d=$(find_desktop_id "infyae-files.desktop thunar.desktop nemo.desktop org.kde.dolphin.desktop pcmanfm-qt.desktop" || true)
     _ensure_mime "$_fm_d" inode/directory
 
     _arc_d=$(find_desktop_id "xarchiver.desktop org.gnome.FileRoller.desktop org.kde.ark.desktop" || true)
@@ -1706,7 +1706,7 @@ cmd_set() {
     # an empty value is allowed when given (set KEY ""): it puts a key like WALLPAPER back to its
     # default; a missing one is a mistake
     if [ -z "$KEY" ] || [ $# -lt 2 ]; then
-        echo "Usage: infynitae-settings set <KEY> <VALUE> [OLD]" >&2
+        echo "Usage: infyae-settings set <KEY> <VALUE> [OLD]" >&2
         exit 1
     fi
 
@@ -1767,7 +1767,7 @@ cmd_set() {
 cmd_get() {
     KEY="$1"
     if [ -z "$KEY" ]; then
-        echo "Usage: infynitae-settings get <KEY>" >&2
+        echo "Usage: infyae-settings get <KEY>" >&2
         exit 1
     fi
 
@@ -1824,7 +1824,7 @@ cmd_list() {
             fi
             ;;
         *)
-            echo "Usage: infynitae-settings list <cursors|fonts>" >&2
+            echo "Usage: infyae-settings list <cursors|fonts>" >&2
             exit 1
             ;;
     esac
@@ -1853,26 +1853,26 @@ case "$1" in
         cmd_import "$@"
         ;;
     wallpaper-colors)
-        # infynitae-settings wallpaper-colors [accent|all|accents|shuffle] [IMAGE]: theme from the wallpaper
+        # infyae-settings wallpaper-colors [accent|all|accents|shuffle] [IMAGE]: theme from the wallpaper
         wc_what=all wc_img=""
         for a in "${2:-}" "${3:-}"; do
             case "$a" in "") ;; accent|all|accents|shuffle) wc_what="$a" ;; *) wc_img="$a" ;; esac
         done
         [ -n "$wc_img" ] || wc_img=$(expand_path "${WALLPAPER:-}")
         if [ ! -f "$wc_img" ]; then
-            echo "No image: set WALLPAPER, or name one (infynitae-settings wallpaper-colors IMAGE)" >&2
+            echo "No image: set WALLPAPER, or name one (infyae-settings wallpaper-colors IMAGE)" >&2
             exit 1
         fi
         if [ "$wc_what" = accents ]; then
             if ! wallpaper_accents "$wc_img"; then
-                echo "Could not read accents from $wc_img (is infynitae-wallpaper up to date?)" >&2
+                echo "Could not read accents from $wc_img (is infyae-wallpaper up to date?)" >&2
                 exit 1
             fi
             exit 0
         fi
         if [ "$wc_what" = shuffle ]; then
             if ! wc_all=$(wallpaper_accents "$wc_img"); then
-                echo "Could not read accents from $wc_img (is infynitae-wallpaper up to date?)" >&2
+                echo "Could not read accents from $wc_img (is infyae-wallpaper up to date?)" >&2
                 exit 1
             fi
             wc_all=$(printf '%s\n' "$wc_all" | awk '{print $1}')
@@ -1894,7 +1894,7 @@ case "$1" in
         else
             cp -f "$CONFIG_FILE" "$CONFIG_FILE.bak-colors"
             if ! wallpaper_colors "$wc_img" "$wc_what"; then
-                echo "Could not read colours from $wc_img (is infynitae-wallpaper up to date?)" >&2
+                echo "Could not read colours from $wc_img (is infyae-wallpaper up to date?)" >&2
                 exit 1
             fi
             load_config
@@ -1915,7 +1915,7 @@ case "$1" in
         ;;
     log)
         # log KEY OLD: a change from a Settings card, for its Undo ("-": the key had no line);
-        # the last 50 kept in ~/.local/state/infynitae/settings-changes
+        # the last 50 kept in ~/.local/state/infyae/settings-changes
         shift
         cmd_log "$@"
         ;;
@@ -1923,7 +1923,7 @@ case "$1" in
         # unset KEY: its line commented out, so the default applies again (Undo of a key that had
         # no line); applied like set
         shift
-        case "${1:-}" in *[!A-Za-z0-9_]*|"") echo "Usage: infynitae-settings unset <KEY>" >&2; exit 1 ;; esac
+        case "${1:-}" in *[!A-Za-z0-9_]*|"") echo "Usage: infyae-settings unset <KEY>" >&2; exit 1 ;; esac
         if grep -q "^$1=" "$CONFIG_FILE" 2>/dev/null; then
             tmp=$(mktemp "${CONFIG_FILE}.tmp.XXXXXX")
             sed "s/^$1=/# $1=/" "$CONFIG_FILE" > "$tmp" && mv -f "$tmp" "$CONFIG_FILE"
@@ -1946,38 +1946,38 @@ case "$1" in
         exec "${EDITOR:-nano}" "$CONFIG_FILE"
         ;;
     timezone)
-        # infynitae-settings timezone [Area/City]: the zone, or menus to pick it in a terminal
-        . "$INFYNITAE_DIR/live/install-lib.sh"
+        # infyae-settings timezone [Area/City]: the zone, or menus to pick it in a terminal
+        . "$INFYAE_DIR/live/install-lib.sh"
         if [ -n "${2:-}" ]; then
             set_timezone "$2"
         elif [ -t 0 ] && command -v whiptail >/dev/null 2>&1 && tz=$(pick_timezone); then
             set_timezone "$tz"
         else
             echo "Time zone: $(current_timezone) ($(date '+%H:%M'))"
-            echo "Set it:    infynitae-settings timezone Europe/Kyiv   (timedatectl list-timezones)"
+            echo "Set it:    infyae-settings timezone Europe/Kyiv   (timedatectl list-timezones)"
         fi
         ;;
     reload)
-        exec "$INFYNITAE_DIR/live/infynitae-reload" all
+        exec "$INFYAE_DIR/live/infyae-reload" all
         ;;
     restore|reset-zoom)
-        infynitae msg restore
+        infyae msg restore
         echo "==> Canvas reset to 100% (zoom 1.0)."
         ;;
     update)
         shift
-        if command -v infynitae-update >/dev/null 2>&1; then
-            exec infynitae-update "$@"
-        elif [ -x "$INFYNITAE_DIR/update.sh" ]; then
-            exec "$INFYNITAE_DIR/update.sh" "$@"
+        if command -v infyae-update >/dev/null 2>&1; then
+            exec infyae-update "$@"
+        elif [ -x "$INFYAE_DIR/update.sh" ]; then
+            exec "$INFYAE_DIR/update.sh" "$@"
         fi
         ;;
     *)
-        echo "infynitae-settings"
-        echo "Usage: infynitae-settings <command>"
+        echo "infyae-settings"
+        echo "Usage: infyae-settings <command>"
         echo ""
         echo "Commands:"
-        echo "  apply [--force]      Apply ~/.config/infynitae/config to apps"
+        echo "  apply [--force]      Apply ~/.config/infyae/config to apps"
         echo "  wallpaper-colors [accent|all|accents|shuffle] [IMAGE]"
         echo "                       Take, list, or shuffle theme colours from the wallpaper (or IMAGE)"
         echo "  update               Pull updates and rebuild the release binary"
@@ -1987,7 +1987,7 @@ case "$1" in
         echo "  get <KEY>            Print a setting's value"
         echo "  list cursors         List installed cursor themes"
         echo "  list fonts           List monospace and system fonts"
-        echo "  edit                 Open ~/.config/infynitae/config in your editor"
+        echo "  edit                 Open ~/.config/infyae/config in your editor"
         echo "  reload               Restart the helpers in place (edge, wallpaper, portal…)"
         ;;
 esac

@@ -12,7 +12,7 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] 
 
 # the edge's card: answers with line $PICK as the card shows it (ask_copy: control characters as
 # spaces, at most 159 bytes), or exits with $EDGE_STATUS
-cat > "$TMP/home/.local/bin/infynitae-edge" <<'EOF'
+cat > "$TMP/home/.local/bin/infyae-edge" <<'EOF'
 #!/bin/sh
 [ "$1" = ask ] || exit 9
 [ "${EDGE_STATUS:-0}" -ne 0 ] && { cat >/dev/null; exit "$EDGE_STATUS"; }
@@ -23,7 +23,7 @@ cat > "$TMP/bin/fuzzel" <<'EOF'
 #!/bin/sh
 echo fuzzel > "$MARK"; tail -n 1
 EOF
-chmod +x "$TMP/home/.local/bin/infynitae-edge" "$TMP/bin/fuzzel"
+chmod +x "$TMP/home/.local/bin/infyae-edge" "$TMP/bin/fuzzel"
 run() { HOME="$TMP/home" XDG_STATE_HOME="$TMP/state" MARK="$TMP/mark" PATH="$TMP/bin:/usr/bin:/bin" sh "$CH" "$@"; }
 
 long=$(printf 'Window: %0200d (firefox)' 0)
@@ -53,16 +53,16 @@ check "MENU_PICKER given: that picker" "$(cat "$TMP/mark" 2>/dev/null)" "fuzzel"
 got=$(printf '%s\n' "$sources" | PICK=4 run first "")
 check "first: a screen at once" "$got" "Monitor: DP-1"
 
-# infynitae-portal runs it with no arguments: the mode and the picker from the config
-mkdir -p "$TMP/home/infynitae/live"
-printf 'SCREENSHARE_ASK="%s"\nMENU_PICKER="%s"\n' app "" > "$TMP/home/infynitae/live/config.sh"
+# infyae-portal runs it with no arguments: the mode and the picker from the config
+mkdir -p "$TMP/home/infyae/live"
+printf 'SCREENSHARE_ASK="%s"\nMENU_PICKER="%s"\n' app "" > "$TMP/home/infyae/live/config.sh"
 got=$(printf '%s\n' "$sources" | PICK=4 run)
 check "no arguments, SCREENSHARE_ASK=app: a screen at once" "$got" "Monitor: DP-1"
-printf 'SCREENSHARE_ASK="%s"\nMENU_PICKER="%s"\n' true "" > "$TMP/home/infynitae/live/config.sh"
+printf 'SCREENSHARE_ASK="%s"\nMENU_PICKER="%s"\n' true "" > "$TMP/home/infyae/live/config.sh"
 got=$(printf '%s\n' "$sources" | PICK=4 run)
 check "no arguments, SCREENSHARE_ASK=true: the card" "$got" "Window: Discord (discord)"
 rm -f "$TMP/mark"
-printf 'SCREENSHARE_ASK="%s"\nMENU_PICKER="%s"\n' true "fuzzel --dmenu" > "$TMP/home/infynitae/live/config.sh"
+printf 'SCREENSHARE_ASK="%s"\nMENU_PICKER="%s"\n' true "fuzzel --dmenu" > "$TMP/home/infyae/live/config.sh"
 got=$(printf '%s\n' "$sources" | run)
 check "no arguments, MENU_PICKER: that picker" "$(cat "$TMP/mark" 2>/dev/null) $got" "fuzzel Window: Discord (discord)"
 

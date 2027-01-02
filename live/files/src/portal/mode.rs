@@ -553,7 +553,7 @@ impl PickerState {
             .map(|e| e.path.clone())
             .collect();
 
-        let q_alt = infynitae_ui::search::cyrillic_to_latin(&q);
+        let q_alt = infyae_ui::search::cyrillic_to_latin(&q);
         self.visible.clear();
         for (i, e) in self.raw_entries.iter().enumerate() {
             if !self.show_hidden && e.is_hidden {
@@ -1842,7 +1842,7 @@ impl PickerState {
                     return Vec::new();
                 }
                 let needle: String = c.to_lowercase().collect();
-                let alt = infynitae_ui::search::cyrillic_to_latin(&needle);
+                let alt = infyae_ui::search::cyrillic_to_latin(&needle);
                 let start = self.cursor.map_or(0, |cur| (cur + 1) % len);
                 for offset in 0..len {
                     let idx = (start + offset) % len;
@@ -2034,7 +2034,7 @@ mod tests {
         static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "infynitae-files-mode-test-{}-{id}",
+            "infyae-files-mode-test-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

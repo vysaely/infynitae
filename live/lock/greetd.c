@@ -228,7 +228,7 @@ GreetdResult greetd_login(const char *socket_path, const char *username, const c
             if (session_asked) { result = GREETD_OK; break; }
             /* signed in (no password was needed, or it was right): start the desktop */
             if (greetd_json_escape(session_cmd, esc, 6 * 256 + 512) != 0) { say(detail, detail_len, "The session command is too long"); break; }
-            snprintf(req, 6 * 256 + 1024, "{\"type\":\"start_session\",\"cmd\":[\"/bin/sh\",\"-c\",\"%s\"],\"env\":[\"INFYNITAE_SIGNED_IN=1\"]}", esc);
+            snprintf(req, 6 * 256 + 1024, "{\"type\":\"start_session\",\"cmd\":[\"/bin/sh\",\"-c\",\"%s\"],\"env\":[\"INFYAE_SIGNED_IN=1\"]}", esc);
             session_asked = true;
             if (send_msg(fd, req) != 0) { say(detail, detail_len, "greetd closed the connection"); break; }
             continue;

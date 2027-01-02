@@ -8,7 +8,7 @@ gnome-keyring. Source: `src/service.rs` (the calls), `src/store.rs` (the file), 
 
 ## The file
 
-One file, `~/.local/share/infynitae-keyring/login.keyring`, readable by the owner only (0600, folder 0700).
+One file, `~/.local/share/infyae-keyring/login.keyring`, readable by the owner only (0600, folder 0700).
 
 - A key is made from the password with Argon2id (64 MiB, 3 passes): about half a second per unlock, and as costly
   per guess for anyone trying passwords on a stolen copy.
@@ -25,9 +25,9 @@ One file, `~/.local/share/infynitae-keyring/login.keyring`, readable by the owne
 - Sessions: `plain`, or `dh-ietf1024-sha256-aes128-cbc-pkcs7` (what libsecret asks for). The second keeps secrets
   unreadable to a bus monitor. The specification fixes the algorithm. A session serves only the app that opened it,
   and ends when that app leaves the bus.
-- Unlock asks for the password with the edge's card (`infynitae-edge ask --secret`), three tries per prompt. The
+- Unlock asks for the password with the edge's card (`infyae-edge ask --secret`), three tries per prompt. The
   first unlock, when there is no file yet, asks for a new password twice and makes the file.
-- Lock (`infynitae-keyring lock`, or an app's Lock call) forgets the key and the contents; they are zeroed in memory.
+- Lock (`infyae-keyring lock`, or an app's Lock call) forgets the key and the contents; they are zeroed in memory.
 - Refused over the bus: deleting the whole keyring.
 - The process turns off core dumps and ptrace by other processes of the owner (`PR_SET_DUMPABLE`).
 
@@ -47,17 +47,17 @@ One file, `~/.local/share/infynitae-keyring/login.keyring`, readable by the owne
    hostile program of the same user, which can pose as another program (connect, then start the saver's program
    keeping the connection; or load code into it with LD_PRELOAD). A wall against that needs a sandbox identity
    (Flatpak) or another user id (review 2026-11-11, finding 2).
-2. Unlocked by the lock screen's password too, and locked with the screen (stage 2, done): infynitae-lock writes
-   `lock` to the control socket (`$XDG_RUNTIME_DIR/infynitae-keyring/control`, folder 0700, peers of another uid
+2. Unlocked by the lock screen's password too, and locked with the screen (stage 2, done): infyae-lock writes
+   `lock` to the control socket (`$XDG_RUNTIME_DIR/infyae-keyring/control`, folder 0700, peers of another uid
    refused) when the screen locks, and the lock screen's PAM file hands the password back on unlock with one line:
 
-       auth  optional  pam_exec.so expose_authtok quiet /usr/local/bin/infynitae-keyring pam-unlock
+       auth  optional  pam_exec.so expose_authtok quiet /usr/local/bin/infyae-keyring pam-unlock
 
    The keyring checks it by opening the file with it, so this works only when the keyring's password is the login
    password; a wrong one changes nothing and the keyring asks in its own prompt later. A prompt open at that moment
    closes as unlocked. Not yet: unlocking at the first login of the day (the tty `login` runs before the service);
    until then the first app to need a secret asks once.
-3. Switching from gnome-keyring: `infynitae-keyring init`, then `infynitae-keyring import` while gnome-keyring still
+3. Switching from gnome-keyring: `infyae-keyring init`, then `infyae-keyring import` while gnome-keyring still
    runs (it reads every item of its unlocked collections over an encrypted session, keeping labels and attributes;
    an item whose attributes are here already is left out), then stop gnome-keyring and start this one. The two
    cannot both serve the bus name; this one does not take it from a running gnome-keyring unless given `--replace`.
@@ -80,7 +80,7 @@ One file, `~/.local/share/infynitae-keyring/login.keyring`, readable by the owne
 - `cargo test`: the file (wrong password, every byte checked, nothing in clear, odd files), the transfer encryption
   (the RFC prime, both sides agree, weak keys refused), the service state (search while locked, sessions per app,
   a failed write changes nothing).
-- `tests/bus.sh` also covers stage 2: the control folder and socket permissions, the lock message infynitae-lock
+- `tests/bus.sh` also covers stage 2: the control folder and socket permissions, the lock message infyae-lock
   sends, pam-unlock with a right and a wrong password, and an open prompt closing when the lock screen unlocks.
   And per-app access: another program (Python through libsecret) is asked about secret-tool's item; dismiss, deny,
   allow once (ends with that run), always allow (kept across a restart), and refused overwrites and deletes.

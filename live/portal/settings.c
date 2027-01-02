@@ -1,6 +1,6 @@
 /* org.freedesktop.impl.portal.Settings (see settings.h). Owner, 2026-11-06: "i want all the apps to
  * take the theme from the system ... as minimal and lightweight as possible": no daemon of its
- * own, it lives in infynitae-portal, which already watches the config. */
+ * own, it lives in infyae-portal, which already watches the config. */
 #include "settings.h"
 
 #include <stdio.h>
@@ -91,8 +91,8 @@ static gboolean config_value(const char *text, const char *key, char *out, size_
 
 static gchar *resolve_look_path(void) {
     const char *cache = g_getenv("XDG_CACHE_HOME");
-    if (cache && *cache) return g_build_filename(cache, "infynitae", "look", NULL);
-    return g_build_filename(g_get_home_dir(), ".cache", "infynitae", "look", NULL);
+    if (cache && *cache) return g_build_filename(cache, "infyae", "look", NULL);
+    return g_build_filename(g_get_home_dir(), ".cache", "infyae", "look", NULL);
 }
 
 void portal_appearance_read(const char *config_path, PortalAppearance *out) {
@@ -122,9 +122,9 @@ void portal_appearance_read(const char *config_path, PortalAppearance *out) {
     }
 
     /* When reading the session's own config, prefer the resolved LOOK_ACCENT from
-     * ~/.cache/infynitae/look when a built scheme/wallpaper accent is active or the look cache is
+     * ~/.cache/infyae/look when a built scheme/wallpaper accent is active or the look cache is
      * at least as new as config (keeps standalone `--appearance FILE` fixtures isolated). */
-    gchar *user_cfg = g_build_filename(g_get_home_dir(), ".config", "infynitae", "config", NULL);
+    gchar *user_cfg = g_build_filename(g_get_home_dir(), ".config", "infyae", "config", NULL);
     gboolean is_user_cfg = config_path && strcmp(config_path, user_cfg) == 0;
     g_free(user_cfg);
     if (!is_user_cfg) return;
@@ -226,16 +226,16 @@ void portal_settings_init(GDBusConnection *connection, const char *path, const c
     GError *error = NULL;
     GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(settings_xml, &error);
     if (!info) {
-        fprintf(stderr, "[infynitae-portal] Settings: %s\n", error->message);
+        fprintf(stderr, "[infyae-portal] Settings: %s\n", error->message);
         g_error_free(error);
         return;
     }
     if (!g_dbus_connection_register_object(connection, path, info->interfaces[0], &settings_vtable, NULL, NULL,
                                            &error)) {
-        fprintf(stderr, "[infynitae-portal] Settings not registered: %s\n", error->message);
+        fprintf(stderr, "[infyae-portal] Settings not registered: %s\n", error->message);
         g_error_free(error);
     } else {
-        printf("[infynitae-portal] Registered %s on %s\n", SETTINGS_IFACE, path);
+        printf("[infyae-portal] Registered %s on %s\n", SETTINGS_IFACE, path);
         fflush(stdout);
     }
     g_dbus_node_info_unref(info);

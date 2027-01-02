@@ -1,4 +1,4 @@
-//! The edge's part of ~/.config/infynitae/config, read as the C edge (deleted 2026-11-24) read it,
+//! The edge's part of ~/.config/infyae/config, read as the C edge (deleted 2026-11-24) read it,
 //! so a config written for that edge gives the same panels.
 
 use std::path::PathBuf;
@@ -480,7 +480,7 @@ pub fn writable(value: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || " +:_@,.-".contains(c))
 }
 
-pub use infynitae_settings::config::{line_pair, value_text};
+pub use infyae_settings::config::{line_pair, value_text};
 
 /// What the edge reads from the config.
 #[derive(Clone, Debug)]
@@ -519,7 +519,7 @@ pub struct Config {
 
 pub fn config_path() -> Option<PathBuf> {
     // the C edge reads $HOME/.config, not XDG_CONFIG_HOME; the same here
-    crate::paths::home().map(|h| h.join(".config/infynitae/config"))
+    crate::paths::home().map(|h| h.join(".config/infyae/config"))
 }
 
 pub fn parse_hex(v: &str) -> Option<[u8; 3]> {

@@ -3,15 +3,15 @@ exec(open("/home/tester/papps.py").read().split("sh(f\"sed -i '/^PANEL_CONTROL=/
 # 03b: under a fullscreen window the closed edge goes below the windows instead of unmapping.
 # Toggle fullscreen 5 times; after each, the edge must still open by key, and the log counts
 # null-buffer attaches (old way) and layer changes (new way).
-# Run with a copy named infynitae-edge-apps under ~/fsx/<name>/ (control finds the edge by name;
+# Run with a copy named infyae-edge-apps under ~/fsx/<name>/ (control finds the edge by name;
 # a path under /home/tester/edge-* would match the pkill below and end this script).
 EDGE = sys.argv[1]
 sh(f"sed -i '/^PANEL_CONTROL=/d' {CFG}")
 open(CFG, "a").write('PANEL_CONTROL="SUPER+A bottom right 380 hover settings/network settings/bluetooth settings/power"\n')
-sh("pkill -x infynitae-edge; pkill -f '/home/tester/[e]dge-'; pkill -f '^/home/tester/fs[x]/'; true"); wait(0.8)
-run_bg(f"PATH={BIN}:$PATH WAYLAND_DEBUG=1 INFYNITAE_EDGE_BOXES={BOX} {EDGE} 2>/tmp/edge-fs.log"); wait(1.5)
+sh("pkill -x infyae-edge; pkill -f '/home/tester/[e]dge-'; pkill -f '^/home/tester/fs[x]/'; true"); wait(0.8)
+run_bg(f"PATH={BIN}:$PATH WAYLAND_DEBUG=1 INFYAE_EDGE_BOXES={BOX} {EDGE} 2>/tmp/edge-fs.log"); wait(1.5)
 close_all(); run_bg("alacritty"); until(lambda: has("alacritty")); wait(1.0)
-log = "/home/tester/.local/state/infynitae/session.log"; n0 = len(open(log).readlines())
+log = "/home/tester/.local/state/infyae/session.log"; n0 = len(open(log).readlines())
 point_at("alacritty"); click(); wait(0.3)
 ok = 0
 for i in range(5):

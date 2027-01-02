@@ -1,4 +1,4 @@
-//! `infynitae-calc`: tiny native Wayland scratchpad calculator with auto-saved note pages,
+//! `infyae-calc`: tiny native Wayland scratchpad calculator with auto-saved note pages,
 //! variables, rolling sums, k/m/b shorthand, percentages, and degree-mode trig/mortar helpers.
 
 mod engine;
@@ -10,12 +10,12 @@ mod window;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-infynitae-calc — scratchpad calculator with saved notes, variables, sums, and trig (DEG)
+infyae-calc — scratchpad calculator with saved notes, variables, sums, and trig (DEG)
 
 Usage:
-  infynitae-calc                 open the calculator window
-  infynitae-calc --eval EXPR     evaluate an expression and print the result
-  infynitae-calc -h, --help      show this help
+  infyae-calc                 open the calculator window
+  infyae-calc --eval EXPR     evaluate an expression and print the result
+  infyae-calc -h, --help      show this help
 
 Shortcuts:
   Click answer / Ctrl+C   copy result
@@ -32,14 +32,14 @@ fn main() -> ExitCode {
         None => match window::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("infynitae-calc: {e}");
+                eprintln!("infyae-calc: {e}");
                 ExitCode::FAILURE
             }
         },
         Some("--eval" | "-e") => {
             let expr = args[1..].join(" ");
             if expr.trim().is_empty() {
-                eprintln!("infynitae-calc: --eval needs an expression");
+                eprintln!("infyae-calc: --eval needs an expression");
                 return ExitCode::FAILURE;
             }
             match engine::eval_single(&expr) {
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("infynitae-calc: {e}");
+                    eprintln!("infyae-calc: {e}");
                     ExitCode::FAILURE
                 }
             }
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some(other) => {
-            eprintln!("infynitae-calc: unknown option {other}\n\n{HELP}");
+            eprintln!("infyae-calc: unknown option {other}\n\n{HELP}");
             ExitCode::FAILURE
         }
     }

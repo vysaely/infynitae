@@ -1,4 +1,4 @@
-//! INFYNITAE_EDGE_BOXES (docs/EDGE_APPS.md section 9): after each drawing, a file the VM scripts read
+//! INFYAE_EDGE_BOXES (docs/EDGE_APPS.md section 9): after each drawing, a file the VM scripts read
 //! to find what to click: `panel NAME x y w h locked SIDE`, `query TEXT` when typed, `module WORD x y w h`
 //! for a card read from today's module word (so today's scripts pass unchanged), `card OWNER/KIND x y w h`
 //! for every card, `hit OWNER/KIND ID x y w h` for each of its hits, and `label OWNER/KIND ID TEXT` /
@@ -12,14 +12,14 @@ fn clean_text(s: &str) -> String {
 }
 
 fn boxes_path() -> Option<std::ffi::OsString> {
-    std::env::var_os("INFYNITAE_EDGE_BOXES").filter(|p| !p.is_empty())
+    std::env::var_os("INFYAE_EDGE_BOXES").filter(|p| !p.is_empty())
 }
 
 fn write_boxes_to(path: &std::path::Path, body: &str) -> bool {
     match std::fs::write(path, body) {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("infynitae-edge-apps: boxes: write {}: {e}", path.display());
+            eprintln!("infyae-edge-apps: boxes: write {}: {e}", path.display());
             false
         }
     }
@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn write_boxes_to_writes_file_and_reports_missing_parent() {
         let dir =
-            std::env::temp_dir().join(format!("infynitae-edge-apps-boxes-{}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-edge-apps-boxes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

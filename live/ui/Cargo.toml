@@ -1,11 +1,11 @@
 # Shared theme tokens, Cairo/Pango drawing primitives, controls, and layout-aware search for
-# Infynitae's UI apps (edge-apps, files, tasks, shot-rs). Outside the compositor workspace.
+# Infyae's UI apps (edge-apps, files, tasks, shot-rs). Outside the compositor workspace.
 [package]
-name = "infynitae-ui"
+name = "infyae-ui"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Shared theme tokens, Cairo/Pango drawing primitives, controls, and layout-aware search for Infynitae UI apps"
+description = "Shared theme tokens, Cairo/Pango drawing primitives, controls, and layout-aware search for Infyae UI apps"
 
 [dependencies]
 cairo-rs = { workspace = true }

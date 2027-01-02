@@ -2,7 +2,7 @@
 # tools/test-config-defaults: verify default settings values match config/config documentation.
 set -u
 cd "$(dirname "$0")/.."
-# a throwaway home: the scripts read ~/.config/infynitae/config, and the tester's own settings must not decide
+# a throwaway home: the scripts read ~/.config/infyae/config, and the tester's own settings must not decide
 # and no session: live/env.sh hands its environment to systemd and D-Bus, which must never be the desktop's
 HOME=$(mktemp -d); export HOME
 XDG_RUNTIME_DIR=$(mktemp -d); export XDG_RUNTIME_DIR
@@ -53,7 +53,7 @@ check "XWAYLAND=true includes xwayland-satellite arg" "$got" "--xwayland-satelli
 got=$(sh -c 'unset SQUARE_CORNERS WINDOW_CORNERS CORNERS; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_CORNERS"')
 check "WINDOW_CORNERS unset gives LOOK_CORNERS=8" "$got" "8"
 got=$(sh -c 'SQUARE_CORNERS=true; unset WINDOW_CORNERS CORNERS; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_CORNERS"')
-check "SQUARE_CORNERS=true leaves Infynitae's corners at 8" "$got" "8"
+check "SQUARE_CORNERS=true leaves Infyae's corners at 8" "$got" "8"
 got=$(sh -c 'unset CORNERS; WINDOW_CORNERS=14; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_CORNERS"')
 check "WINDOW_CORNERS alone shapes the interface too" "$got" "14"
 got=$(sh -c 'unset WINDOW_CORNERS; CORNERS=12; . live/settings.sh >/dev/null 2>&1; look_load; echo "$LOOK_CORNERS"')
@@ -64,8 +64,8 @@ got=$(sh -c 'unset CORNERS; WINDOW_CORNERS=28; . live/settings.sh >/dev/null 2>&
 check "WINDOW_CORNERS stops at 24, as the compositor's" "$got" "24"
 
 # 5. RECORD_CODEC: default is hevc
-got=$(sed -n 's/^RECORD_CODEC="\${RECORD_CODEC:-\([^}]*\)}".*/\1/p' live/record/infynitae-recorder)
-check "RECORD_CODEC in infynitae-recorder defaults to hevc" "$got" "hevc"
+got=$(sed -n 's/^RECORD_CODEC="\${RECORD_CODEC:-\([^}]*\)}".*/\1/p' live/record/infyae-recorder)
+check "RECORD_CODEC in infyae-recorder defaults to hevc" "$got" "hevc"
 
 # 6. TOUCHPAD_TAP: default is true
 got=$(sh -c 'unset TOUCHPAD_TAP; . live/env.sh >/dev/null 2>&1; echo "$TOUCHPAD_TAP"')
@@ -91,7 +91,7 @@ check "ACCENT drives LOOK_ACCENT in settings.sh" "$got" "#1188ee"
 reload_check() {
     TMP_RL=$(mktemp -d)
     # the sleep lock is one of reload_bus_watch's two feeds (2026-11-25): its own lines
-    { sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_bus_watch() {/,/^}/p' live/infynitae-reload; } > "$TMP_RL/fn.sh"
+    { sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_bus_watch() {/,/^}/p' live/infyae-reload; } > "$TMP_RL/fn.sh"
     got=$(sh -c "BIN_DIR=$TMP_RL; LIVE=$TMP_RL; stop_helper() { :; }; first() { echo dummy; }; spawn() { :; }; . $TMP_RL/fn.sh; AUTOMOUNT=false; $1; reload_bus_watch" | grep '^sleep-lock' | tr '\n' ' ')
     rm -rf "$TMP_RL"
 }
@@ -105,7 +105,7 @@ check "session.sh reads only LOCK_WHEN_AWAY" "$(grep -c 'infy_on "${LOCK_WHEN_AW
 
 # 8b. SESSION_RESTORE left out is off in a reload, as in session.sh and config/config (audit B3)
 TMP_RS=$(mktemp -d)
-{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_restore() {/,/^}/p' live/infynitae-reload; } > "$TMP_RS/fn.sh"
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_restore() {/,/^}/p' live/infyae-reload; } > "$TMP_RS/fn.sh"
 got=$(sh -c "STATE_DIR=$TMP_RS; stop_matching() { :; }; stop_helper() { :; }; first() { echo dummy; }; spawn() { :; }; . $TMP_RS/fn.sh; unset SESSION_RESTORE; reload_restore" 2>/dev/null)
 rm -rf "$TMP_RS"
 check "reload: SESSION_RESTORE left out is off" "$got" "restore: stopped (SESSION_RESTORE is off)"
@@ -115,14 +115,14 @@ check "session.sh: SESSION_RESTORE left out is off" "$(grep -c 'infy_on "${SESSI
 TMP_YN=$(mktemp -d)
 mkdir -p "$TMP_YN/bin" "$TMP_YN/home/.local/bin"
 printf '#!/bin/sh\necho sent\n' > "$TMP_YN/bin/notify-send"
-printf '#!/bin/sh\n' > "$TMP_YN/home/.local/bin/infynitae-edge"
-ln -s infynitae-edge-apps "$TMP_YN/edge-link"
-chmod +x "$TMP_YN/bin/notify-send" "$TMP_YN/home/.local/bin/infynitae-edge"
-{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^notify_toast() {/,/^}/p' live/record/infynitae-recorder; } > "$TMP_YN/rec.sh"
+printf '#!/bin/sh\n' > "$TMP_YN/home/.local/bin/infyae-edge"
+ln -s infyae-edge-apps "$TMP_YN/edge-link"
+chmod +x "$TMP_YN/bin/notify-send" "$TMP_YN/home/.local/bin/infyae-edge"
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^notify_toast() {/,/^}/p' live/record/infyae-recorder; } > "$TMP_YN/rec.sh"
 got=$(PATH="$TMP_YN/bin:$PATH" sh -c ". $TMP_YN/rec.sh; RECORD_NOTIFY=yes; notify_toast t m")
 check "recorder: RECORD_NOTIFY=yes shows its notices" "$got" "sent"
-{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_notifications() {/,/^}/p' live/infynitae-reload; } > "$TMP_YN/rn.sh"
-mkdir -p "$TMP_YN/bindir" && mv "$TMP_YN/edge-link" "$TMP_YN/bindir/infynitae-edge"
+{ sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^reload_notifications() {/,/^}/p' live/infyae-reload; } > "$TMP_YN/rn.sh"
+mkdir -p "$TMP_YN/bindir" && mv "$TMP_YN/edge-link" "$TMP_YN/bindir/infyae-edge"
 got=$(sh -c "BIN_DIR=$TMP_YN/bindir; stop_helper() { :; }; pids_of() { return 1; }; command() { [ \"\$2\" = mako ]; }; spawn() { :; }; . $TMP_YN/rn.sh; ENABLE_EDGE=off; reload_notifications")
 check "reload: ENABLE_EDGE=off leaves notifications to a daemon" "$got" "notifications: restarted (mako)"
 { sed -n '/^infy_on() {/,/^}/p' live/config.sh; sed -n '/^edge_on() {/,/^}/p' live/launch.sh; } > "$TMP_YN/eo.sh"
@@ -131,22 +131,22 @@ check "launch.sh: ENABLE_EDGE=OFF is off" "$got" "off"
 rm -rf "$TMP_YN"
 
 # 8d. settings.sh get: a key written twice reads as its last line, as the shell loads it (audit B4)
-mkdir -p "$HOME/.config/infynitae"
-printf 'ACCENT="#111111"\nACCENT='"'"'#222222'"'"'\n' > "$HOME/.config/infynitae/config"
+mkdir -p "$HOME/.config/infyae"
+printf 'ACCENT="#111111"\nACCENT='"'"'#222222'"'"'\n' > "$HOME/.config/infyae/config"
 check "settings.sh get takes the last line" "$(sh live/settings.sh get ACCENT 2>/dev/null)" "#222222"
-rm -f "$HOME/.config/infynitae/config"
+rm -f "$HOME/.config/infyae/config"
 
 # 9. A reload starts the on-screen keyboard when OSK=on/always, or OSK=auto/unset on a touchscreen
 osk_check() {
     TMP_RL=$(mktemp -d)
-    sed -n '/^reload_osk() {/,/^}/p' live/infynitae-reload > "$TMP_RL/fn.sh"
+    sed -n '/^reload_osk() {/,/^}/p' live/infyae-reload > "$TMP_RL/fn.sh"
     if [ "${3:-}" = "touch" ]; then
         mkdir -p "$TMP_RL/sys/event0/device"
         printf '2\n' > "$TMP_RL/sys/event0/device/properties"
     else
         mkdir -p "$TMP_RL/sys"
     fi
-    got=$(INFYNITAE_INPUT_SYSFS="$TMP_RL/sys" sh -c "command() { echo squeekboard; }; pgrep() { $2; }; spawn() { echo \"spawn \$*\"; }; . $TMP_RL/fn.sh; $1; reload_osk" | tr '\n' ' ')
+    got=$(INFYAE_INPUT_SYSFS="$TMP_RL/sys" sh -c "command() { echo squeekboard; }; pgrep() { $2; }; spawn() { echo \"spawn \$*\"; }; . $TMP_RL/fn.sh; $1; reload_osk" | tr '\n' ' ')
     rm -rf "$TMP_RL"
 }
 osk_check 'unset OSK' false
@@ -176,18 +176,18 @@ got=$(sh -c 'ICON_THEME=Adwaita; . live/settings.sh >/dev/null 2>&1; echo "$ICON
 check "ICON_THEME=Adwaita stays Adwaita with Papirus installed" "$got" "Adwaita"
 rm -rf "$HOME/.local/share/icons"
 
-# 11. FILE_PICKER: default is infynitae (VM-verified 2026-11-29, pfilepicker.py 7/7)
+# 11. FILE_PICKER: default is infyae (VM-verified 2026-11-29, pfilepicker.py 7/7)
 got=$(sh -c 'unset FILE_PICKER; . live/env.sh >/dev/null 2>&1; echo "$FILE_PICKER"')
-check "FILE_PICKER in env.sh defaults to infynitae" "$got" "infynitae"
+check "FILE_PICKER in env.sh defaults to infyae" "$got" "infyae"
 check "env.sh systemctl calls stayed inside temp stub" \
     "$(grep -q -- '--user import-environment' "$STUB_BIN/systemctl.calls" 2>/dev/null && echo yes || echo no)" "yes"
 
-# 12. WINDOWS_APPS_PREFIX and WINDOWS_APPS_PROTON: infynitae-winapp reads the config itself, with
+# 12. WINDOWS_APPS_PREFIX and WINDOWS_APPS_PROTON: infyae-winapp reads the config itself, with
 # its own copies of the defaults
 for key in PREFIX PROTON; do
     want=$(sed -n "s/^WINDOWS_APPS_$key=\"\(.*\)\"$/\1/p" config/config)
     got=$(sed -n "s/^pub const DEFAULT_$key: &str = \"\(.*\)\";$/\1/p" live/winapp/src/config.rs)
-    check "WINDOWS_APPS_$key in infynitae-winapp is the config's default" "$got" "$want"
+    check "WINDOWS_APPS_$key in infyae-winapp is the config's default" "$got" "$want"
 done
 
 # The accent, inactive border and corner defaults are written into each program that draws before
@@ -199,24 +199,24 @@ corners=$(sed -n 's/^WINDOW_CORNERS="\([0-9]*\)"$/\1/p' config/config)
 bytes() { printf '%s' "$1" | sed 's/\(..\)\(..\)\(..\)/0x\1, 0x\2, 0x\3/'; }
 over255() { printf '%s\n' "$1" | sed 's/\(..\)\(..\)\(..\)/\1 \2 \3/' | while read -r r g b; do printf '%d.0 / 255.0, %d.0 / 255.0, %d.0 / 255.0' "0x$r" "0x$g" "0x$b"; done; }
 fractions() { for x in $(printf '%s' "$1" | sed 's/\(..\)\(..\)\(..\)/\1 \2 \3/'); do awk -v v="$((0x$x))" 'BEGIN { printf "%.3f\n", v / 255 }'; done | tr '\n' ' ' | sed 's/ $//'; }
-lock_rgb() { sed -n "s/.*app->$1\[0\] = \([0-9.]*\); app->$1\[1\] = \([0-9.]*\); app->$1\[2\] = \([0-9.]*\);.*/\1 \2 \3/p" live/lock/infynitae-lock.c; }
+lock_rgb() { sed -n "s/.*app->$1\[0\] = \([0-9.]*\); app->$1\[1\] = \([0-9.]*\); app->$1\[2\] = \([0-9.]*\);.*/\1 \2 \3/p" live/lock/infyae-lock.c; }
 check "ACCENT in config/config is a colour" "$(printf '%s' "$accent" | wc -c | tr -d ' ')" 6
 check "BORDER_INACTIVE in config/config is a colour" "$(printf '%s' "$inact" | wc -c | tr -d ' ')" 6
 check "settings.sh's accent fallbacks" "$(grep -o 'ACCENT:-#[0-9a-fA-F]*' live/settings.sh | sort -u)" "ACCENT:-#$accent"
 check "settings.sh's inactive border fallbacks" "$(grep -o 'BORDER_INACTIVE:-#[0-9a-fA-F]*' live/settings.sh | sort -u)" "BORDER_INACTIVE:-#$inact"
-check "the compositor's accent" "$(grep -c "Color32F::new($(over255 "$accent"), 1.0)" crates/infynitae-wayland/src/lib.rs)" 1
-check "the compositor's inactive border" "$(grep -c "Color32F::new($(over255 "$inact"), 1.0)" crates/infynitae-wayland/src/lib.rs)" 1
-check "the compositor's corners" "$(grep -c "window_corners: $corners.0,\|let mut window_corners = $corners.0f32;" crates/infynitae-wayland/src/lib.rs)" 2
+check "the compositor's accent" "$(grep -c "Color32F::new($(over255 "$accent"), 1.0)" crates/infyae-wayland/src/lib.rs)" 1
+check "the compositor's inactive border" "$(grep -c "Color32F::new($(over255 "$inact"), 1.0)" crates/infyae-wayland/src/lib.rs)" 1
+check "the compositor's corners" "$(grep -c "window_corners: $corners.0,\|let mut window_corners = $corners.0f32;" crates/infyae-wayland/src/lib.rs)" 2
 check "the edge's accent" "$(grep -c "accent: \[$(bytes "$accent")\], // config/config ACCENT" live/edge-apps/src/config.rs)" 1
 check "the edge's corners" "$(grep -c "^            corners: $corners.0,$" live/edge-apps/src/config.rs)" 1
 check "the file manager's accent" "$(grep -c "accent: Rgba::rgb8($(bytes "$accent")),$" live/ui/src/look.rs)" 1
 check "the file manager's corners" "$(grep -c "^            corners: $corners.0,$" live/ui/src/look.rs)" 1
 check "the lock's accent" "$(lock_rgb border_act_rgb)" "$(fractions "$accent")"
 check "the lock's inactive border" "$(lock_rgb border_inact_rgb)" "$(fractions "$inact")"
-check "the lock's corners" "$(grep -c "app->corners = $corners;" live/lock/infynitae-lock.c)" 1
-check "the polkit prompt's accent" "$(grep -c "char border_act\[32\] = \"#$accent\";" live/polkit/infynitae-polkit.c)" 1
-check "the polkit prompt's inactive border" "$(grep -c "char border_inact\[32\] = \"#$inact\";" live/polkit/infynitae-polkit.c)" 1
-check "the polkit prompt's corners" "$(grep -c "int radius = $corners;" live/polkit/infynitae-polkit.c)" 1
+check "the lock's corners" "$(grep -c "app->corners = $corners;" live/lock/infyae-lock.c)" 1
+check "the polkit prompt's accent" "$(grep -c "char border_act\[32\] = \"#$accent\";" live/polkit/infyae-polkit.c)" 1
+check "the polkit prompt's inactive border" "$(grep -c "char border_inact\[32\] = \"#$inact\";" live/polkit/infyae-polkit.c)" 1
+check "the polkit prompt's corners" "$(grep -c "int radius = $corners;" live/polkit/infyae-polkit.c)" 1
 check "the portal's accent" "$(grep -c "parse_hex(\"#$accent\", out->accent);" live/portal/settings.c)" 1
 
 [ "$fails" = 0 ] && echo "test-config-defaults: passed" || { echo "test-config-defaults: $fails failed"; exit 1; }

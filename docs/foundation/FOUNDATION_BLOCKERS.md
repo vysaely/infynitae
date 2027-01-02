@@ -273,128 +273,128 @@ Status vocabulary:
 <!-- living:WSM -->
 ### W-SM-1
 - **Quirk:** `Space` owns placement/z-order/activation
-- **Infynitae response:** not used (ADR-01)
+- **Infyae response:** not used (ADR-01)
 - **Evidence:** EB-2
 - **Obligations:** OB-26
 
 ### W-SM-2
 - **Quirk:** `Window::output_enter` / `Space::refresh` mis-compute CSD/popup membership
-- **Infynitae response:** own per-surface membership (F-MEMBER-1)
+- **Infyae response:** own per-surface membership (F-MEMBER-1)
 - **Evidence:** EB-2, EB-H1
 - **Obligations:** OB-26
 
 ### W-SM-3
 - **Quirk:** `CompositorState::new` advertises `wl_compositor` v5
-- **Infynitae response:** always `new_v6`
+- **Infyae response:** always `new_v6`
 - **Evidence:** EB-10
 - **Obligations:** OB-19
 
 ### W-SM-4
 - **Quirk:** seat `leave()` deactivates constraints unconditionally (4a: duplicate `unlocked` after an explicit deactivate; 4b: a never-activated oneshot lock is destroyed; 4c (E1R, E-F2-02): an already-inactive persistent lock or confinement gets a second `unlocked`/`unconfined` when focus leaves in a later batch or the surface is destroyed, and a never-activated persistent lock gets `unlocked`)
-- **Infynitae response:** 4a: explicit deactivate only when the delivered focus does not change; reconciliation deferred under client grabs (INV-INPUT-5). 4b and 4c: no public-API workaround (EE-2 E11); dependency patch P1 (`if constraint.is_active()` in `leave()`) or an upstream fix, decided under OB-11
+- **Infyae response:** 4a: explicit deactivate only when the delivered focus does not change; reconciliation deferred under client grabs (INV-INPUT-5). 4b and 4c: no public-API workaround (EE-2 E11); dependency patch P1 (`if constraint.is_active()` in `leave()`) or an upstream fix, decided under OB-11
 - **Evidence:** EB-16, ER-2, X-12 (TST-08), EE-2, EE-7
 - **Obligations:** OB-11, OB-31, OB-47
 
 ### W-SM-5
 - **Quirk:** `render_elements_from_surface_tree` takes an i32 root
-- **Infynitae response:** `from_surface` with f64 location (F-RENDER-1)
+- **Infyae response:** `from_surface` with f64 location (F-RENDER-1)
 - **Evidence:** EB-14
 - **Obligations:** OB-26
 
 ### W-SM-6
 - **Quirk:** `ensure_configured` is opt-in
-- **Infynitae response:** call on every role commit
+- **Infyae response:** call on every role commit
 - **Evidence:** EB-6
 - **Obligations:** OB-18
 
 ### W-SM-7
 - **Quirk:** `grab_popup` asserts the root
-- **Infynitae response:** check the precondition; refuse invalid grabs (INV-INPUT-10)
+- **Infyae response:** check the precondition; refuse invalid grabs (INV-INPUT-10)
 - **Evidence:** EB-6, ER-1
 - **Obligations:** OB-18
 
 ### W-SM-8
 - **Quirk:** `token_created` accepts every token
-- **Infynitae response:** provenance override (INV-INPUT-9)
+- **Infyae response:** provenance override (INV-INPUT-9)
 - **Evidence:** EB-19
 - **Obligations:** OB-27
 
 ### W-SM-9
 - **Quirk:** `Window::geometry` re-clamps to the current bbox
-- **Infynitae response:** accepted; revisit on T3 evidence
+- **Infyae response:** accepted; revisit on T3 evidence
 - **Evidence:** EB-6
 - **Obligations:** OB-17
 
 ### W-SM-10
 - **Quirk:** `RendererSurfaceState::surface_view` private
-- **Infynitae response:** use `view()`
+- **Infyae response:** use `view()`
 - **Evidence:** EB-18
 - **Obligations:** OB-26
 
 ### W-SM-11
 - **Quirk:** input regions tested with round-to-nearest (½ px shift)
-- **Infynitae response:** own hit-test (F-HIT-1)
+- **Infyae response:** own hit-test (F-HIT-1)
 - **Evidence:** EC-10
 - **Obligations:** OB-26
 
 ### W-SM-12
 - **Quirk:** below-subsurface wins `surface_under`
-- **Infynitae response:** own hit-test in render order
+- **Infyae response:** own hit-test in render order
 - **Evidence:** EC-11
 - **Obligations:** OB-26
 
 ### W-SM-13
 - **Quirk:** default maximize/fullscreen handlers send configure early
-- **Infynitae response:** overrides; answers per INV-PROTO-1 / INV-PRES-1
+- **Infyae response:** overrides; answers per INV-PROTO-1 / INV-PRES-1
 - **Evidence:** EC-13, ER-3
 - **Obligations:** OB-32
 
 ### W-SM-14
 - **Quirk:** a nested popup grab replacing the `PopupPointerGrab` tears down the keyboard grab
-- **Infynitae response:** keep the installed pointer grab for nested grabs
+- **Infyae response:** keep the installed pointer grab for nested grabs
 - **Evidence:** ER-1
 - **Obligations:** OB-30
 
 ### W-SM-15
 - **Quirk:** pointer-first popup-grab teardown refocuses the root transiently
-- **Infynitae response:** fixed preemption order (INV-INPUT-10)
+- **Infyae response:** fixed preemption order (INV-INPUT-10)
 - **Evidence:** ER-1
 - **Obligations:** OB-30
 
 ### W-SM-16
 - **Quirk:** `PointerHandle::unset_grab` restores focus with a `motion` at the stored location, delivered to the grabbed surface even while it holds an active lock (E1R)
-- **Infynitae response:** the zero-output transition uses `set_grab(…, Focus::Clear)` with a compositor grab that delivers nothing (INV-OUTPUT-1); INV-INPUT-10 step 3 is under test (OB-51)
+- **Infyae response:** the zero-output transition uses `set_grab(…, Focus::Clear)` with a compositor grab that delivers nothing (INV-OUTPUT-1); INV-INPUT-10 step 3 is under test (OB-51)
 - **Evidence:** EE-3 (N3)
 - **Obligations:** OB-50, OB-51
 
 ### W-SM-17
 - **Quirk:** `ToplevelSurface::send_configure` emits `xdg_toplevel.configure_bounds(0, 0)` with a toplevel's first configure to every client that bound `xdg_wm_base` ≥ 4; there is no API to omit it
-- **Infynitae response:** bounds are always set (INV-PROTO-1 as amended 2026-10-27), so the event carries the screen's usable area, never `(0, 0)`; Smithay sends it again only when it changed
+- **Infyae response:** bounds are always set (INV-PROTO-1 as amended 2026-10-27), so the event carries the screen's usable area, never `(0, 0)`; Smithay sends it again only when it changed
 - **Evidence:** vendored Smithay 0.7.0 source; client traces (KCalc, fs_client); T1 `configure_bounds_is_the_screens_room_and_follows_it`, `a_portrait_screen_gives_portrait_room`
 - **Obligations:** —
 
 ### W-SM-18
 - **Quirk:** a buffer committed on an xdg surface that has not acknowledged a configure is answered with `xdg_surface.error` **1** (`not_constructed`, "Surface has not been configured yet") by `ToplevelSurface::ensure_configured` / `PopupSurface::ensure_configured`; xdg-shell names **3** (`unconfigured_buffer`). Upstream defect of Smithay 0.7.0 (2025-06-24, the pinned version); fixed upstream by commit `641d2ad` ("wayland/shell/xdg: Track configured state through MultiCache last_acked", PR #1817, merged 2025-09-17), which removes `ensure_configured` and posts `UnconfiguredBuffer` from pre-commit hooks. No released Smithay contains the fix as of 2026-10-14
-- **Infynitae response:** Smithay patch P6 (`patches/0006-xdg-unconfigured-buffer-error.patch`) backports `641d2ad`: the pre-commit hooks post code 3, and the tests require it (`t1_popup_policy::assert_unconfigured_error`). P6 keeps `ensure_configured` as a check that posts nothing, because the adapter's two calls use it to skip the offending commit. At the next pin update: drop those calls, retire this record
+- **Infyae response:** Smithay patch P6 (`patches/0006-xdg-unconfigured-buffer-error.patch`) backports `641d2ad`: the pre-commit hooks post code 3, and the tests require it (`t1_popup_policy::assert_unconfigured_error`). P6 keeps `ensure_configured` as a check that posts nothing, because the adapter's two calls use it to skip the offending commit. At the next pin update: drop those calls, retire this record
 - **Evidence:** vendored `wayland/shell/xdg/mod.rs` (1652, 2045); upstream commit `641d2ad`; T1 `t1_popup_policy`, `t1_inc7_misbehaving`
 - **Obligations:** — (pin update, D-B12-PIN)
 
 ### W-SM-19
 - **Quirk:** when a client holding a popup grab disconnects, the keyboard grab ends at once but the pointer grab object stays installed until the next pointer event, when it finds its popup gone and ungrabs itself
-- **Infynitae response:** none today. Observable consequence: between the disconnect and the next pointer event the adapter's "pointer grabbed" reading (`is_pointer_grabbed`) is true; no event reaches the dead client or any other client, and nothing decides on that reading outside a pointer event. **INC-14 entry condition:** before interactive move/resize (or anything else) decides on the grab state without a pointer event, the adapter must end the pointer grab when the grabbing client's last popup is destroyed (`PointerHandle::unset_grab` in the popup-destruction path) and a T1 test must show no grab right after the disconnect
+- **Infyae response:** none today. Observable consequence: between the disconnect and the next pointer event the adapter's "pointer grabbed" reading (`is_pointer_grabbed`) is true; no event reaches the dead client or any other client, and nothing decides on that reading outside a pointer event. **INC-14 entry condition:** before interactive move/resize (or anything else) decides on the grab state without a pointer event, the adapter must end the pointer grab when the grabbing client's last popup is destroyed (`PointerHandle::unset_grab` in the popup-destruction path) and a T1 test must show no grab right after the disconnect
 - **Evidence:** T1 `t1_inc7_misbehaving` (no grab after one motion and one click); P10b
 - **Obligations:** INC-14 (above)
 
 ### W-SM-20
 - **Quirk:** `PopupManager::popups_for_surface` (and so `Window::render_elements`) lists, for each root popup in creation order, its children oldest first and then itself: an older sibling, or an older popup's subtree, comes before (in front of) a newer popup. xdg-shell: "A newly created xdg_popup will be stacked on top of all previously created xdg_popup surfaces associated with the same xdg_toplevel"
-- **Infynitae response:** (X-15 as amended by FOUNDATION_ARCHITECTURE §C12.F8, INV-RENDER-2) the adapter numbers each xdg popup at creation and orders a toplevel's popup trees newest first in the snapshot, so rendering and hit-testing follow the protocol; within one popup tree Smithay's order is kept. The render order equals Smithay's except where this quirk applies
+- **Infyae response:** (X-15 as amended by FOUNDATION_ARCHITECTURE §C12.F8, INV-RENDER-2) the adapter numbers each xdg popup at creation and orders a toplevel's popup trees newest first in the snapshot, so rendering and hit-testing follow the protocol; within one popup tree Smithay's order is kept. The render order equals Smithay's except where this quirk applies
 - **Evidence:** vendored `desktop/wayland/popup/manager.rs` (288, 347); T1 `a_newer_popup_is_stacked_above_every_older_one`, `ob1_nested_popup_chain_matches_what_is_presented`
 - **Obligations:** X-15 (C12.F8); OB-1
 
 
 ### W-SM-21
 - **Quirk:** Smithay 0.7.0's `PointerConstraint` keeps the constraint's lifetime private (`lifetime` field, `wayland/pointer_constraints.rs` 179; no accessor), so a compositor cannot read whether a lock or confinement is `oneshot` or `persistent`. Smithay itself ends a oneshot constraint on deactivation and destroys it, without telling the compositor through `PointerConstraintsHandler`
-- **Infynitae response:** (OB-54) Smithay patch P7 (`patches/0007-pointer-constraints-expose-lifetime.patch`, `POLISH_PLAN.md` 6.2) adds `PointerConstraint::lifetime`; the adapter reports the requested lifetime to Core (`PointerConstraintsHandler::new_constraint`), and Core drops a oneshot constraint when it ends, so it is never activated again. The earlier workaround (every constraint reported as persistent, a batch-end drop of constraints Smithay destroyed) is removed
+- **Infyae response:** (OB-54) Smithay patch P7 (`patches/0007-pointer-constraints-expose-lifetime.patch`, `POLISH_PLAN.md` 6.2) adds `PointerConstraint::lifetime`; the adapter reports the requested lifetime to Core (`PointerConstraintsHandler::new_constraint`), and Core drops a oneshot constraint when it ends, so it is never activated again. The earlier workaround (every constraint reported as persistent, a batch-end drop of constraints Smithay destroyed) is removed
 - **Evidence:** vendored `wayland/pointer_constraints.rs` (180); T1 `an_ended_oneshot_lock_is_never_activated_again`, `smithay_exposes_constraint_lifetime` (`t1_constraint_lifetime`) with its seeded control
 - **Obligations:** OB-54
 <!-- /living -->

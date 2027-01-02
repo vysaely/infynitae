@@ -1,11 +1,11 @@
 #!/bin/sh
-# xdg-terminal-exec: your terminal (TERMINAL in the Infynitae config), in the current folder or
+# xdg-terminal-exec: your terminal (TERMINAL in the Infyae config), in the current folder or
 # --dir=PATH; with a command, that command in it. File managers' "Open Terminal Here" and GLib
 # (apps that run in a terminal) call this name. Other --option=value flags are ignored.
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 while :; do
     case "$1" in
         --dir=*) cd "${1#--dir=}" || exit 1; shift ;;
@@ -14,4 +14,4 @@ while :; do
         *) break ;;
     esac
 done
-exec sh "$INFYNITAE_DIR/live/launch.sh" terminal "$@"
+exec sh "$INFYAE_DIR/live/launch.sh" terminal "$@"

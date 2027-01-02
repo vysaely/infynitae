@@ -6,24 +6,24 @@ Findings that were reported or proposed and later found wrong, out of date or mi
 
 ## 1. Contradicted Findings (Factually Disproven)
 
-### C-01: Claim that Infynitae Unconditionally Evicts Presenters on Pre-Map Grants (Finding A-3)
-- **Original Claim:** AGY's audit (`driftwm_agy_audit.md` §3.3) asserted that under sealed `INV-PRES-1`, an unmapped newcomer requesting fullscreen immediately evicts the active presenter before drawing, requiring Infynitae to adopt DriftWM's queueing.
-- **Contradiction:** Infynitae's active candidate branch `experimental/inc7-exit-readiness-2026-10-14` had **already resolved and verified this in commit `07acfeb`**. In `07acfeb`, Core records the grant but defers output takeover until the newcomer commits its first buffer. Unmapped newcomers that die or unmap without drawing end nothing.
+### C-01: Claim that Infyae Unconditionally Evicts Presenters on Pre-Map Grants (Finding A-3)
+- **Original Claim:** AGY's audit (`driftwm_agy_audit.md` §3.3) asserted that under sealed `INV-PRES-1`, an unmapped newcomer requesting fullscreen immediately evicts the active presenter before drawing, requiring Infyae to adopt DriftWM's queueing.
+- **Contradiction:** Infyae's active candidate branch `experimental/inc7-exit-readiness-2026-10-14` had **already resolved and verified this in commit `07acfeb`**. In `07acfeb`, Core records the grant but defers output takeover until the newcomer commits its first buffer. Unmapped newcomers that die or unmap without drawing end nothing.
 - **Authoritative Record:** [KNOW-DEC-001: Pre-Map Fullscreen Ownership](decisions/KNOW-DEC-001-a3-premap-fullscreen-ownership.md)
 
 ### C-02: Claim of Identical Focus Policy Loophole Behind Fullscreen (Finding A-8)
-- **Original Claim:** AGY asserted that both DriftWM and Infynitae share an open policy loophole permitting keyboard focus to rest on occluded windows behind fullscreen presentations.
-- **Contradiction:** DriftWM indeed retains this loophole (`src/state/keyboard_focus.rs:106`). However, Infynitae **already resolved and optimized this in commits `0fe8f06` and `489180e`**. `hidden_by_presentation()` actively rejects focus moves to hidden windows, with an $\mathcal{O}(1)$ early-exit check when not presenting.
+- **Original Claim:** AGY asserted that both DriftWM and Infyae share an open policy loophole permitting keyboard focus to rest on occluded windows behind fullscreen presentations.
+- **Contradiction:** DriftWM indeed retains this loophole (`src/state/keyboard_focus.rs:106`). However, Infyae **already resolved and optimized this in commits `0fe8f06` and `489180e`**. `hidden_by_presentation()` actively rejects focus moves to hidden windows, with an $\mathcal{O}(1)$ early-exit check when not presenting.
 - **Authoritative Record:** [KNOW-DEC-002: Fullscreen Focus Eligibility](decisions/KNOW-DEC-002-a8-fullscreen-focus-eligibility.md)
 
 ### C-03: Recommendation to Query Host Monotonic Wall-Clock Time in Adapter (Finding A-5)
-- **Original Claim:** AGY recommended querying `smithay::utils::Clock::<Monotonic>::new().now()` in `infynitae-wayland` for synthesized pointer events.
-- **Contradiction:** Querying wall-clock time in the adapter creates a race condition with buffered `evdev` kernel events, causing **backward timestamp jumps** on the wire when queued events are dispatched. Infynitae rejected this and implemented `InputClock` in Core commit `e40eb70`, tracking the latest accepted hardware timestamp.
+- **Original Claim:** AGY recommended querying `smithay::utils::Clock::<Monotonic>::new().now()` in `infyae-wayland` for synthesized pointer events.
+- **Contradiction:** Querying wall-clock time in the adapter creates a race condition with buffered `evdev` kernel events, causing **backward timestamp jumps** on the wire when queued events are dispatched. Infyae rejected this and implemented `InputClock` in Core commit `e40eb70`, tracking the latest accepted hardware timestamp.
 - **Authoritative Record:** [KNOW-ARCH-002: Monotonic Input Clock](architecture/KNOW-ARCH-002-monotonic-input-clock.md), [KNOW-PITFALL-004: Mixed Timestamp Clock Domains](pitfalls/KNOW-PITFALL-004-mixed-timestamp-clock-domains.md)
 
 ### C-04: Conflation of Initial Configure Bursts with Placement Acknowledgement (Finding P9b)
 - **Original Claim:** AGY described Finding P9b as a mechanism to suppress multi-configure bursts on initial window creation to prevent SDL2/SCTK desyncs.
-- **Contradiction:** In Infynitae governance and codebase, **P9b is lifecycle-based default placement after fullscreen exit upon acknowledging non-fullscreen state**, implemented in commit `df72202`. Initial configure burst suppression was an unrelated DriftWM startup optimization.
+- **Contradiction:** In Infyae governance and codebase, **P9b is lifecycle-based default placement after fullscreen exit upon acknowledging non-fullscreen state**, implemented in commit `df72202`. Initial configure burst suppression was an unrelated DriftWM startup optimization.
 - **Authoritative Record:** [KNOW-DEC-003: Default Placement After Fullscreen Acknowledgement](decisions/KNOW-DEC-003-p9b-default-placement-acknowledgement.md)
 
 ### C-05: Uncritical Acceptance of DriftWM Focus Pull Benchmark ($5.5\,\mu\text{s}$)
@@ -33,7 +33,7 @@ Findings that were reported or proposed and later found wrong, out of date or mi
 
 ### C-06: Misattribution of Smithay Pointer Handle Mutex Deadlock
 - **Original Claim:** AGY claimed Smithay has a general pointer grab teardown deadlock requiring `insert_idle` ungrab.
-- **Contradiction:** The deadlock in DriftWM was self-inflicted: DriftWM implemented panning as a custom Smithay `PointerGrab` (`PanGrab`) and called `pointer.unset_grab()` from inside its own button callback while `PointerInner`'s mutex was locked. Infynitae does not use a Smithay `PointerGrab` for panning and ungrabs via `&mut Inner<'_>` directly.
+- **Contradiction:** The deadlock in DriftWM was self-inflicted: DriftWM implemented panning as a custom Smithay `PointerGrab` (`PanGrab`) and called `pointer.unset_grab()` from inside its own button callback while `PointerInner`'s mutex was locked. Infyae does not use a Smithay `PointerGrab` for panning and ungrabs via `&mut Inner<'_>` directly.
 - **Authoritative Record:** [KNOW-RES-003: DriftWM Popups and Lock Reentrancy](research/KNOW-RES-003-driftwm-popups-and-locks.md)
 
 ---
@@ -55,7 +55,7 @@ Findings that were reported or proposed and later found wrong, out of date or mi
 ## 3. Corrections Recorded by the INC-7 Exit Preparation (2026-10-14)
 
 ### X-01: "Focus on occluded windows is resolved" (C-02, KNOW-DEC-002, KNOW-ARCH-003) — partially corrected
-- **Original Claim:** C-02 and the first versions of KNOW-DEC-002 / KNOW-ARCH-003 stated that Infynitae had resolved the loophole of keyboard focus resting on occluded windows, eliminating keystroke hijacking by invisible windows.
+- **Original Claim:** C-02 and the first versions of KNOW-DEC-002 / KNOW-ARCH-003 stated that Infyae had resolved the loophole of keyboard focus resting on occluded windows, eliminating keystroke hijacking by invisible windows.
 - **Correction:** A-8 refuses *moving* focus to a window hidden by a presentation. A window focused *before* it became hidden keeps the focus and keeps receiving keys (INC-7 exit review probes R1, R2): after a pre-map grant's element takes the output, and after the output that showed the focused window is removed. The owner kept this retention on 2026-10-14 (consistent with INV-INPUT-8 "visibility … never change it"); it is recorded as residual R-01.
 - **Authoritative Record:** [KNOW-DEC-002](decisions/KNOW-DEC-002-a8-fullscreen-focus-eligibility.md) (rewritten), [KNOW-ARCH-003](architecture/KNOW-ARCH-003-presentation-visibility-gating.md) (corrected).
 
@@ -96,8 +96,8 @@ Earlier entries above are kept as written. Records were corrected by dated, stru
 - **Original:** affected branches "main, …"; facts about scoped scale passes, the OB-42 ratchet and "< 31 µs pan at 3,000 windows".
 - **Correction:** main has the visibility pass, bounding-box cull and binary-search lookup (`85a74cb`; still linear; pan 23.5 µs at 3,000 elements, T0 model). Scale-pass scoping, the ratchet (`f1ef262`) and `t0_hot_path_allocations` are INC-6 only, not ratified.
 
-### X-08: Focus pull vs push — scaling claims unmeasured; Infynitae's model misdescribed
-- **Original:** INDEPENDENT_REVIEW §6, DISPUTED_FINDINGS §5, KNOW-PITFALL-002, KNOW-EXP-001: pull is O(N·E) with "severe tail-latency spikes" at 8 kHz and N = 3,000; "Model B outperforms Model A by over 18×"; Infynitae is "O(1) steady-state", recomputing focus "only on boundary crossing"; DriftWM's numbers were "+80 % in error".
+### X-08: Focus pull vs push — scaling claims unmeasured; Infyae's model misdescribed
+- **Original:** INDEPENDENT_REVIEW §6, DISPUTED_FINDINGS §5, KNOW-PITFALL-002, KNOW-EXP-001: pull is O(N·E) with "severe tail-latency spikes" at 8 kHz and N = 3,000; "Model B outperforms Model A by over 18×"; Infyae is "O(1) steady-state", recomputing focus "only on boundary crossing"; DriftWM's numbers were "+80 % in error".
 - **Correction:** only one 20-window run was measured (raw output archived). No harness or result for the 18× claim exists. On main, each motion is hit-tested by a linear scan of the output's culled `ProjectionFrame`, and Core emits true-position events at its own chokepoints (KNOW-RES-009). A single run on different hardware does not show DriftWM's documented numbers were wrong. The rejection of per-iteration pull stands on design grounds (Core is the chokepoint DriftWM lacks), not on a measured comparison. KNOW-PITFALL-002 evidence class: CONTRADICTED → DISPUTED.
 
 ### X-09: Wall-clock adapter timestamps — race reasoned, toolkit crashes unsourced
@@ -108,15 +108,15 @@ Earlier entries above are kept as written. Records were corrected by dated, stru
 - **Original:** KNOW-RES-004..007 "Verified Facts" (e.g. "exact architectural parity", "without kernel transitions", "50–100 ms", "DWM suspends its composition thread entirely", "kernel ≥ 6.8 / Mesa ≥ 24.1"); the source's Class 4 "Windows anti-patterns".
 - **Correction:** no session fetched Microsoft documentation; the source cites page titles only. Each claim is now classed MS-DOC / INTERP / APPLY / WIN-ONLY in KNOW-RES-008. Class 4 items other than Blt-model presentation are DriftWM/AGY findings, not Windows mechanisms. "INC-8 must incorporate a gated heartbeat" is a candidate, not a requirement (INV-FRAME-1 governs).
 
-### X-11: Microsoft research — statements about Infynitae
-- **Original:** "INV-CAMERA-4 → no spurious damage on fullscreen outputs"; "Infynitae tracks damage deterministically per surface tree node"; KNOW-ARCH-001 "guarantees zero spurious damage propagation".
+### X-11: Microsoft research — statements about Infyae
+- **Original:** "INV-CAMERA-4 → no spurious damage on fullscreen outputs"; "Infyae tracks damage deterministically per surface tree node"; KNOW-ARCH-001 "guarantees zero spurious damage propagation".
 - **Correction:** INV-CAMERA-4 concerns configures and pointer events from a pan. Core has no damage model; damage is Smithay's, in the adapter and backends. No damage property is sealed or tested.
 
 ### X-12: KNOW-ARCH-001 — fullscreen projection is a zoom-1 view, not a fit to output bounds
 - **Original:** "the presenting element is projected directly to output bounds at scale 1.0".
 - **Correction:** F-PRESENT-1 is a zoom-1 view: a smaller surface is centred, a larger one origin-aligned and cropped.
 
-### X-13: KNOW-PITFALL-006 — heartbeat cost on Infynitae
+### X-13: KNOW-PITFALL-006 — heartbeat cost on Infyae
 - **Original:** each off-screen commit "triggers damage re-evaluation, stage accounting, and scale passes"; ~3,000 commits per second.
 - **Correction:** the rate is arithmetic, not measured; main has no scale policy (INC-6 unratified) and scoped visibility work. The direction (gate any heartbeat) stands; R-10 assigns frame callbacks for hidden windows to INC-8.
 
@@ -129,7 +129,7 @@ Earlier entries above are kept as written. Records were corrected by dated, stru
 
 ### X-16: KNOW-PITFALL-003 — severity overstated
 - **Original:** an invalid-serial grab lets a client "monopolize seat pointer and keyboard input"; "mathematically obvious".
-- **Correction:** the grab ends when the user clicks outside the client's surfaces; the effect is focus stealing until dismissed. No adversarial script exists. Infynitae's rejection (W-SM-7) is unchanged.
+- **Correction:** the grab ends when the user clicks outside the client's surfaces; the effect is focus stealing until dismissed. No adversarial script exists. Infyae's rejection (W-SM-7) is unchanged.
 
 ### G-01: Coverage gap — DriftWM camera and viewport
 - **Finding:** no recovered study covers DriftWM's camera, viewport, coordinate types or "constant-time camera movement" beyond one audit table row and DriftWM's own documentation. KNOW-RES-009 records what is known and the gap. ~~Not searched: the old Arch partition.~~
@@ -138,4 +138,4 @@ Earlier entries above are kept as written. Records were corrected by dated, stru
   - "Constant-time camera movement" holds for the camera value only, in both compositors. In DriftWM the frame and iteration work after a pan is O(W) or more, because of linear `Stage` lookups inside per-window loops (render cull, frame-callback choice, membership). KNOW-RES-009's "what is not constant-time" statement is confirmed for DriftWM as well.
   - KNOW-RES-009 said DriftWM hit-testing "walks Stage entries linearly". That is confirmed and refined: the walk covers all stage entries, not a viewport-culled list, and runs every event-loop iteration and every rendered frame.
   - New, from source (not executed): at zoom < 1, DriftWM's `wl_surface.enter`/`leave` rect ignores zoom while its render cull does not. A divergence, not adopted anywhere.
-  - X-08 (focus pull cost in Infynitae) remains unmeasured; KNOW-RES-011 gives DriftWM's side asymptotically only.
+  - X-08 (focus pull cost in Infyae) remains unmeasured; KNOW-RES-011 gives DriftWM's side asymptotically only.

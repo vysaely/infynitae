@@ -1,14 +1,14 @@
 #!/bin/sh
-# Infynitae non-blocking URL and file opener wrapper
+# Infyae non-blocking URL and file opener wrapper
 # Ensures CLI tools, OAuth handlers, and scripts do not hang on synchronous browser launch
 
-# the checkout these scripts run from: the one install.sh recorded, else ~/infynitae
-INFYNITAE_DIR=; { IFS= read -r INFYNITAE_DIR < "$HOME/.config/infynitae/checkout"; } 2>/dev/null || :
-INFYNITAE_DIR="${INFYNITAE_DIR:-$HOME/infynitae}"
+# the checkout these scripts run from: the one install.sh recorded, else ~/infyae
+INFYAE_DIR=; { IFS= read -r INFYAE_DIR < "$HOME/.config/infyae/checkout"; } 2>/dev/null || :
+INFYAE_DIR="${INFYAE_DIR:-$HOME/infyae}"
 if command -v gio >/dev/null 2>&1; then
     gio open "$@" </dev/null >/dev/null 2>&1 && exit 0
-    # no app for its type: say so, or let you pick (infynitae-open-with)
-    for o in "$HOME/.local/bin/infynitae-open-with" "$INFYNITAE_DIR/live/infynitae-open-with"; do
+    # no app for its type: say so, or let you pick (infyae-open-with)
+    for o in "$HOME/.local/bin/infyae-open-with" "$INFYAE_DIR/live/infyae-open-with"; do
         [ -x "$o" ] && exec "$o" "$1"
     done
     exit 1
@@ -17,7 +17,7 @@ elif [ -x /usr/bin/xdg-open ]; then
 else
     echo "No suitable opener found (gio or /usr/bin/xdg-open)" >&2
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1; then
-        notify-send -a Infynitae "Cannot open file or link" "Install glib2 (gio) or xdg-utils." 2>/dev/null || true
+        notify-send -a Infyae "Cannot open file or link" "Install glib2 (gio) or xdg-utils." 2>/dev/null || true
     fi
     exit 1
 fi

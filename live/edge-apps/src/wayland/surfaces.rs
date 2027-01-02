@@ -23,7 +23,7 @@ pub(super) fn zero_by_release(bytes: &mut [u8]) {
     let mid = &mut bytes[first..end];
     if unsafe { libc::madvise(mid.as_mut_ptr().cast(), mid.len(), libc::MADV_REMOVE) } != 0 {
         eprintln!(
-            "infynitae-edge-apps: madvise(MADV_REMOVE): {}",
+            "infyae-edge-apps: madvise(MADV_REMOVE): {}",
             std::io::Error::last_os_error()
         );
         mid.fill(0);
@@ -509,8 +509,8 @@ pub(super) enum SurfaceKind {
 }
 
 /// The namespace the compositor keeps out of every capture, as it does private windows
-/// (`PRIVATE_NAMESPACE` in crates/infynitae-wayland/src/layers.rs).
-pub(super) const PRIVATE_NAMESPACE: &str = "infynitae-private";
+/// (`PRIVATE_NAMESPACE` in crates/infyae-wayland/src/layers.rs).
+pub(super) const PRIVATE_NAMESPACE: &str = "infyae-private";
 
 /// The notification pop-ups' surface (in place of mako): a strip down the right of the first
 /// screen on the Top layer, taking the pointer only on the cards, and unmapped (no buffer) while
@@ -607,7 +607,7 @@ impl PopupLayer {
                     &app.qh,
                     surface,
                     Layer::Bottom,
-                    Some("infynitae-widgets"),
+                    Some("infyae-widgets"),
                     Some(&output),
                 );
                 l.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
@@ -617,7 +617,7 @@ impl PopupLayer {
                 let namespace = if kind == SurfaceKind::PrivatePopups {
                     PRIVATE_NAMESPACE
                 } else {
-                    "infynitae-notifications"
+                    "infyae-notifications"
                 };
                 let l = app.layer_shell.create_layer_surface(
                     &app.qh,
@@ -651,7 +651,7 @@ impl PopupLayer {
                     &app.qh,
                     surface,
                     Layer::Top,
-                    Some("infynitae-osd"),
+                    Some("infyae-osd"),
                     Some(&output),
                 );
                 l.set_anchor(Anchor::BOTTOM);
@@ -762,7 +762,7 @@ impl PopupLayer {
         // the pool is not kept while nothing shows; freeing it gives idle RAM back
         match SlotPool::new(4096, &self.shm) {
             Ok(pool) => self.pool = pool,
-            Err(e) => eprintln!("infynitae-edge-apps: notification pool: {e}"),
+            Err(e) => eprintln!("infyae-edge-apps: notification pool: {e}"),
         }
         true
     }
@@ -1163,7 +1163,7 @@ mod tests {
         );
         let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
         let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
         let full = 1280 * 800 * 4;
 
@@ -1228,7 +1228,7 @@ mod tests {
         let t0 = Instant::now();
         let clock = std::rc::Rc::new(std::cell::Cell::new(t0));
         app.clock = Some(std::rc::Rc::clone(&clock));
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
 
         let note = crate::notify::Note {
@@ -1314,7 +1314,7 @@ mod tests {
         let t0 = Instant::now();
         let clock = std::rc::Rc::new(std::cell::Cell::new(t0));
         app.clock = Some(std::rc::Rc::clone(&clock));
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
         eq.roundtrip(&mut app).unwrap();
 
@@ -1394,7 +1394,7 @@ mod tests {
         }
         let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
         let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
         eq.roundtrip(&mut app).unwrap();
         let sid = surface_wl_id(&app.outputs[0]);
@@ -1479,7 +1479,7 @@ mod tests {
         let t0 = Instant::now();
         let clock = std::rc::Rc::new(std::cell::Cell::new(t0));
         app.clock = Some(std::rc::Rc::clone(&clock));
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
         eq.roundtrip(&mut app).unwrap();
 
@@ -1595,7 +1595,7 @@ mod tests {
         let sh = Shell::new(crate::config::Config::from_text(""), Vec::new());
         let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
         let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
         assert!(app.osd_layer.is_none());
 
@@ -1605,7 +1605,7 @@ mod tests {
                 .unwrap()
                 .layer_kind
                 .values()
-                .filter(|(_, name)| name == "infynitae-osd")
+                .filter(|(_, name)| name == "infyae-osd")
                 .cloned()
                 .collect::<Vec<_>>()
         };
@@ -1642,7 +1642,7 @@ mod tests {
             eq.roundtrip(&mut app).unwrap();
         }
 
-        assert_eq!(osd_layers(), vec![(2, "infynitae-osd".to_string())]);
+        assert_eq!(osd_layers(), vec![(2, "infyae-osd".to_string())]);
         let sid = app
             .osd_layer
             .as_ref()
@@ -1769,16 +1769,14 @@ mod tests {
             .unwrap();
     }
 
-    /// PRIVACY_APPS="signal": Signal's pop-up is drawn on the strip named "infynitae-private"
+    /// PRIVACY_APPS="signal": Signal's pop-up is drawn on the strip named "infyae-private"
     /// (which the compositor keeps out of captures), Mail's on the usual strip, each only where
     /// its card is. Mail added to the config moves its pop-up over while it shows; an app found by
     /// its desktop entry alone goes there too.
     #[test]
     fn headless_a_private_apps_pop_up_is_on_the_private_strip_and_follows_the_config() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-private-popups-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-edge-private-popups-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cfg_path = dir.join("config");
@@ -1827,7 +1825,7 @@ mod tests {
             .map(|(_, n)| n.clone())
             .collect();
         assert!(names.contains(&PRIVATE_NAMESPACE.to_string()), "{names:?}");
-        assert!(names.contains(&"infynitae-notifications".to_string()));
+        assert!(names.contains(&"infyae-notifications".to_string()));
         // newest at the top: Mail, then Signal
         let w = strip(&mut app, SurfaceKind::Popups).width as f64;
         let cards: Vec<(i32, i32, i32, i32)> = crate::notify::layout(&app.shell.notify, w)
@@ -1919,7 +1917,7 @@ mod tests {
         let sh = Shell::new(cfg, Vec::new());
         let (fetch_tx, _fetch_rx) = channel::channel::<Fetched>();
         let (mut app, mut eq) = init_app(&conn, sh, fetch_tx).unwrap();
-        app.config_path = Some(std::env::temp_dir().join("infynitae-edge-test-no-config"));
+        app.config_path = Some(std::env::temp_dir().join("infyae-edge-test-no-config"));
         eq.roundtrip(&mut app).unwrap();
         // in the history only: a game kept the pop-ups back
         let quiet = crate::notify::Quiet::Game;

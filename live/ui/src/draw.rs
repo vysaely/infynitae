@@ -1,4 +1,4 @@
-//! Shared Cairo/Pango drawing primitives for Infynitae UI apps (`edge-apps`, `files`, `tasks`,
+//! Shared Cairo/Pango drawing primitives for Infyae UI apps (`edge-apps`, `files`, `tasks`,
 //! `shot-rs`). Every text draw clears Cairo's current path so subsequent `arc()`/`line_to()`
 //! calls never connect back to text coordinates.
 

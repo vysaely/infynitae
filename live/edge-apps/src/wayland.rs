@@ -1,4 +1,4 @@
-//! The Wayland client of `infynitae-edge-apps` (`docs/EDGE_APPS.md` section 5): one layer
+//! The Wayland client of `infyae-edge-apps` (`docs/EDGE_APPS.md` section 5): one layer
 //! surface per output on the Top layer, two shm buffers each, drawn on frame callbacks, nothing
 //! drawn while closed, toplevel list from the compositor, signals and request files, worker
 //! threads for sources, detached actions, and the `org.freedesktop.Notifications` strip.
@@ -78,11 +78,11 @@ use workers::{
 };
 
 // the same files as today's edge: only one edge runs at a time, and every caller finds it so
-const PID_FILE: &str = "infynitae-edge-rs.pid";
-const PANEL_FILE: &str = "infynitae-edge-rs.panel";
+const PID_FILE: &str = "infyae-edge-rs.pid";
+const PANEL_FILE: &str = "infyae-edge-rs.panel";
 const CONFIG_STAT_INTERVAL: Duration = Duration::from_millis(250);
 
-/// The running edge's pid (this one's or today's: any `infynitae-edge-*`).
+/// The running edge's pid (this one's or today's: any `infyae-edge-*`).
 pub fn running_pid() -> Option<i32> {
     let text = std::fs::read_to_string(runtime_path(PID_FILE)).ok()?;
     let pid: i32 = text.trim().parse().ok()?;
@@ -91,7 +91,7 @@ pub fn running_pid() -> Option<i32> {
     }
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let comm = comm.trim();
-    (comm.starts_with("infynitae-edge-") || comm == "infynitae-edge").then_some(pid)
+    (comm.starts_with("infyae-edge-") || comm == "infyae-edge").then_some(pid)
 }
 
 /// Asks the running edge to open or close panel `name`.
@@ -200,7 +200,7 @@ struct App {
     notify_conn: Option<zbus::Connection>,
     /// serves the tray watcher while the edge runs (`tray_watcher.rs`)
     tray_conn: Option<zbus::Connection>,
-    /// the compositor's shell IPC socket (`$XDG_RUNTIME_DIR/infynitae/shell.sock`)
+    /// the compositor's shell IPC socket (`$XDG_RUNTIME_DIR/infyae/shell.sock`)
     shell_sock: Option<std::os::unix::net::UnixStream>,
     shell_buf: Vec<u8>,
     exit: bool,
@@ -411,7 +411,7 @@ impl App {
             &self.qh,
             surface,
             Layer::Top,
-            Some("infynitae-edge"),
+            Some("infyae-edge"),
             Some(&output),
         );
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
@@ -769,7 +769,7 @@ impl App {
                     if let Some(app) = self.shell.apps.iter().find(|x| x.id == id) {
                         let cmd = if app.terminal {
                             format!(
-                                "\"${{INFYNITAE_DIR:-$HOME/infynitae}}/live/launch.sh\" terminal sh -c {}",
+                                "\"${{INFYAE_DIR:-$HOME/infyae}}/live/launch.sh\" terminal sh -c {}",
                                 crate::cards::settings::sq(&app.exec)
                             )
                         } else {
@@ -810,7 +810,7 @@ impl App {
                     if !sent {
                         self.shell_sock = None;
                         if let Ok(mut s) = std::os::unix::net::UnixStream::connect(runtime_path(
-                            "infynitae/shell.sock",
+                            "infyae/shell.sock",
                         )) {
                             sent = s.write_all(line.as_bytes()).is_ok();
                         }
@@ -872,7 +872,7 @@ impl App {
                         .is_some_and(|s| s.write_all(line.as_bytes()).is_ok());
                     if !sent {
                         if let Ok(mut s) = std::os::unix::net::UnixStream::connect(runtime_path(
-                            "infynitae/shell.sock",
+                            "infyae/shell.sock",
                         )) {
                             let _ = s.write_all(line.as_bytes());
                         }
@@ -992,11 +992,11 @@ fn spawn_detached(cmd: &str) {
         Ok(mut c) => {
             std::thread::spawn(move || {
                 if let Err(e) = c.wait() {
-                    eprintln!("infynitae-edge-apps: wait detached {label}: {e}");
+                    eprintln!("infyae-edge-apps: wait detached {label}: {e}");
                 }
             });
         }
-        Err(e) => eprintln!("infynitae-edge-apps: spawn {cmd}: {e}"),
+        Err(e) => eprintln!("infyae-edge-apps: spawn {cmd}: {e}"),
     }
 }
 
@@ -1004,7 +1004,7 @@ fn write_runtime_file(path: &std::path::Path, text: &str) -> bool {
     match std::fs::write(path, text) {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("infynitae-edge-apps: write {}: {e}", path.display());
+            eprintln!("infyae-edge-apps: write {}: {e}", path.display());
             false
         }
     }
@@ -1171,7 +1171,7 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
                 app.notify_conn = Some(conn);
                 app.shell.notify.serving = true;
             }
-            Err(e) => eprintln!("infynitae-edge-apps: notifications: not serving: {e}"),
+            Err(e) => eprintln!("infyae-edge-apps: notifications: not serving: {e}"),
         }
     }
     // the tray's watcher, which the Background card reads (or another one's, see the module);
@@ -1182,7 +1182,7 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
     };
     match tray_res {
         Ok(conn) => app.tray_conn = Some(conn),
-        Err(e) => eprintln!("infynitae-edge-apps: tray: no watcher: {e}"),
+        Err(e) => eprintln!("infyae-edge-apps: tray: no watcher: {e}"),
     }
     // catch any config change or creation between startup and the first event-loop wait
     app.shell.reload_if_changed();
@@ -1290,8 +1290,7 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
     WaylandSource::new(conn, event_queue)
         .insert(handle.clone())
         .map_err(|e| e.to_string())?;
-    if let Ok(mut sock) =
-        std::os::unix::net::UnixStream::connect(runtime_path("infynitae/shell.sock"))
+    if let Ok(mut sock) = std::os::unix::net::UnixStream::connect(runtime_path("infyae/shell.sock"))
     {
         use std::io::Write;
         if sock
@@ -1362,7 +1361,7 @@ fn run_loop(initial_panel: Option<&str>) -> Result<(), String> {
         }
     }
 
-    // callers read this to know the running edge can ask (live/infynitae-format-drive)
+    // callers read this to know the running edge can ask (live/infyae-format-drive)
     let features_file = runtime_path(crate::ask::FEATURES_FILE);
     write_runtime_file(&features_file, "ask\n");
     // a question sent before the edge started
@@ -1548,10 +1547,8 @@ mod tests {
 
     #[test]
     fn write_runtime_file_writes_and_reports_missing_parent() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-apps-runtime-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-edge-apps-runtime-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2573,10 +2570,8 @@ mod tests {
 
     #[test]
     fn config_stat_throttled_to_250ms_and_never_on_frame_or_configure() {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-wayland-config-stat-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-wayland-config-stat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cfg_path = dir.join("config");

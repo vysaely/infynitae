@@ -1,19 +1,19 @@
-# Infynitae's screenshot helper (`infynitae-shot`): its own crate and lockfile, outside the
+# Infyae's screenshot helper (`infyae-shot`): its own crate and lockfile, outside the
 # compositor workspace, like live/edge-apps.
 [package]
-name = "infynitae-shot"
+name = "infyae-shot"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Infynitae's screenshot and region selector"
+description = "Infyae's screenshot and region selector"
 
 [[bin]]
-name = "infynitae-shot"
+name = "infyae-shot"
 path = "src/main.rs"
 
 [dependencies]
 cairo-rs = { version = "0.22", features = ["png"] }
-infynitae-ui = { path = "../ui" }
+infyae-ui = { path = "../ui" }
 libc = "0.2"
 pango = "0.22"
 pangocairo = "0.22"

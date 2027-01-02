@@ -1,0 +1,9 @@
+[Unit]
+Description=Infyae check for waiting system and Infyae updates
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/infyae-update-check
+Nice=19
+IOSchedulingClass=idle

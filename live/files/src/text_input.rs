@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn tab_completion_completes_unique_and_shared_prefixes() {
         let base =
-            std::env::temp_dir().join(format!("infynitae-files-tab-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("infyae-files-tab-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("Documents")).unwrap();
         fs::create_dir_all(base.join("Downloads")).unwrap();

@@ -23,7 +23,7 @@
 4. **Permissive Serial Bug:** DriftWM deliberately ignores invalid grab serials (`src/tests/popups.rs:107`), violating XDG Shell protocol security.
 
 ## Unverified Hypotheses
-- Hypothesized that Infynitae requires `insert_idle` ungrab; refuted by independent review (Infynitae does not use a Smithay `PointerGrab` for panning and ungrabs via `Inner` handle).
+- Hypothesized that Infyae requires `insert_idle` ungrab; refuted by independent review (Infyae does not use a Smithay `PointerGrab` for panning and ungrabs via `Inner` handle).
 
 ## Performance & Correctness Implications
 - Adopting Clippy's `significant_drop_in_scrutinee = "warn"` provides zero-cost compile-time deadlock prevention.

@@ -1,11 +1,11 @@
 #!/bin/sh
-# tools/test-journal: live/journal.h, which the password prompt (infynitae-polkit) and the lock
-# screen (infynitae-lock) write the desktop journal with: one line of six tab-separated fields in
+# tools/test-journal: live/journal.h, which the password prompt (infyae-polkit) and the lock
+# screen (infyae-lock) write the desktop journal with: one line of six tab-separated fields in
 # the compositor's format, the program by its executable, escapes, a file only the user reads, and
 # ~/.local/state when XDG_STATE_HOME is unset. Run from the repository root.
 set -eu
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "/tmp/infynitae-test-journal.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-journal.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 cat > "$TMP/write.c" <<'C'
 #include "journal.h"
@@ -17,7 +17,7 @@ int main(void) {
 C
 cc -O1 -Wall -Wextra -Werror -I "$REPO_DIR/live" -o "$TMP/writer" "$TMP/write.c"
 XDG_STATE_HOME="$TMP/state" HOME="$TMP/unused" "$TMP/writer"
-F="$TMP/state/infynitae/journal/journal.tsv"
+F="$TMP/state/infyae/journal/journal.tsv"
 fail() { echo "FAIL $1"; cat "$F"; exit 1; }
 [ "$(wc -l < "$F")" -eq 2 ] || fail "two events, two lines"
 awk -F '\t' 'NF != 6 { exit 1 }' "$F" || fail "six fields per line"
@@ -30,5 +30,5 @@ printf '%s\n' "$line1" | cut -f 4 | grep -Eq '^[0-9]+$' || fail "its pid"
 [ "$(sed -n 2p "$F" | cut -f 2-6)" = "unlock-failed			PAM service login: Authentication failure	denied" ] || fail "an unknown pid leaves program and pid empty"
 [ "$(stat -c %a "$F")" = 600 ] || fail "only the user reads it"
 env -u XDG_STATE_HOME HOME="$TMP/home" "$TMP/writer"
-[ "$(wc -l < "$TMP/home/.local/state/infynitae/journal/journal.tsv")" -eq 2 ] || fail "~/.local/state without XDG_STATE_HOME"
+[ "$(wc -l < "$TMP/home/.local/state/infyae/journal/journal.tsv")" -eq 2 ] || fail "~/.local/state without XDG_STATE_HOME"
 echo "ok   live/journal.h writes the compositor's journal format"

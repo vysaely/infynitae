@@ -1,4 +1,4 @@
-//! Shared crisp Cairo controls used across Infynitae UI apps (`edge-apps`, `tasks`).
+//! Shared crisp Cairo controls used across Infyae UI apps (`edge-apps`, `tasks`).
 
 use crate::draw;
 use crate::look::Rgba;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VM verification for Infynitae's RemoteDesktop + ScreenCast portal flow.
+"""VM verification for Infyae's RemoteDesktop + ScreenCast portal flow.
 
 Written for VM execution; not yet run in a live VM (verified offline with
 py_compile, --self-test, and tools/test-premote-desktop on a private mocked
@@ -7,7 +7,7 @@ session bus inside safe-run).
 
 Exercises org.freedesktop.portal.RemoteDesktop and org.freedesktop.portal.ScreenCast
 through xdg-desktop-portal in the test VM with REMOTE_DESKTOP="true" and
-infynitae-reload portal:
+infyae-reload portal:
   1. RemoteDesktop.AvailableDeviceTypes includes keyboard + pointer (& 3 == 3).
   2. CreateSession -> SelectDevices -> ScreenCast.SelectSources -> Start ->
      OpenPipeWireRemote + GStreamer frame capture.
@@ -15,14 +15,14 @@ infynitae-reload portal:
      NotifyPointerMotionAbsolute, NotifyPointerButton, NotifyPointerAxis,
      NotifyPointerAxisDiscrete, NotifyKeyboardKeycode, NotifyKeyboardKeysym)
      against a probe terminal window.
-  4. infynitae msg journal records virtual-pointer, virtual-keyboard, and
-     capture-start for infynitae-portal.
-  5. Lock-screen input blocking (infynitae msg lock blocks remote pointer and
+  4. infyae msg journal records virtual-pointer, virtual-keyboard, and
+     capture-start for infyae-portal.
+  5. Lock-screen input blocking (infyae msg lock blocks remote pointer and
      keyboard events; unlocks in finally via /dev/uinput or --unlock-cmd).
   6. Session.Close in finally and no xdg-desktop-portal-wlr process.
 
 Consent note: live/remote/remote-desktop-ask reads MENU_PICKER from
-~/.config/infynitae/config (it has no REMOTE_DESKTOP_ASK setting yet). By
+~/.config/infyae/config (it has no REMOTE_DESKTOP_ASK setting yet). By
 default this script points MENU_PICKER at a temporary auto-approve picker and
 sets SCREENSHARE_ASK="false", then restores the original config in finally
 (pass --no-auto-approve if the harness already approves prompts).
@@ -33,7 +33,7 @@ Usage in the test VM:
   python3 tools/vm-edge/premote-desktop.py --self-test
 
 VM dependencies: python-gobject (Gio, GLib, Gst), gst-plugin-pipewire,
-alacritty or xterm, and infynitae on PATH or in ~/.local/bin.
+alacritty or xterm, and infyae on PATH or in ~/.local/bin.
 """
 
 from __future__ import annotations
@@ -212,7 +212,7 @@ def window_center_in_stream(
     stream_size: Tuple[int, int],
     stream_pos: Optional[Tuple[int, int]] = None,
 ) -> Optional[Tuple[float, float]]:
-    """Maps a window's canvas center from infynitae msg snapshot to stream-local logical px."""
+    """Maps a window's canvas center from infyae msg snapshot to stream-local logical px."""
     elem = find_snapshot_element(snapshot, title_substr)
     if elem is None:
         return None
@@ -250,8 +250,8 @@ def window_center_in_stream(
     return (min(max(1.0, sx), max_x), min(max(1.0, sy), max_y))
 
 
-def parse_journal_events(tsv_text: str, program_substr: str = "infynitae-portal") -> Set[str]:
-    """Extracts allowed event names for program_substr from infynitae msg journal TSV output."""
+def parse_journal_events(tsv_text: str, program_substr: str = "infyae-portal") -> Set[str]:
+    """Extracts allowed event names for program_substr from infyae msg journal TSV output."""
     events: Set[str] = set()
     for line in tsv_text.splitlines():
         fields = line.split("\t")
@@ -535,7 +535,7 @@ class UInputKeyboard:
 
 
 class ConfigGuard:
-    """Temporarily updates ~/.config/infynitae/config and restores original bytes on exit."""
+    """Temporarily updates ~/.config/infyae/config and restores original bytes on exit."""
 
     def __init__(
         self,
@@ -698,7 +698,7 @@ class HostEnv:
     utc_now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
 
 
-def find_infynitae_bin(name: str) -> str:
+def find_infyae_bin(name: str) -> str:
     local_bin = Path.home() / ".local" / "bin" / name
     if local_bin.is_file() and os.access(local_bin, os.X_OK):
         return str(local_bin)
@@ -829,7 +829,7 @@ def run_suite(
         checks.check(
             "RemoteDesktop.AvailableDeviceTypes includes keyboard and pointer",
             False,
-            f"{exc} (is REMOTE_DESKTOP=\"true\" set and infynitae-reload portal run?)",
+            f"{exc} (is REMOTE_DESKTOP=\"true\" set and infyae-reload portal run?)",
         )
         checks.print_summary()
         return checks.exit_code()
@@ -1019,18 +1019,18 @@ def run_suite(
         except Exception as exc:
             checks.check("NotifyKeyboardKeysym press and release", False, str(exc))
 
-        # 4. Verify infynitae msg journal saw virtual pointer, virtual keyboard, and capture.
+        # 4. Verify infyae msg journal saw virtual pointer, virtual keyboard, and capture.
         try:
             journal_text = host.journal(start_ts)
-            seen = parse_journal_events(journal_text, "infynitae-portal")
+            seen = parse_journal_events(journal_text, "infyae-portal")
             missing = [ev for ev in REQUIRED_JOURNAL_EVENTS if ev not in seen]
             checks.check(
-                "infynitae msg journal recorded portal virtual input and capture",
+                "infyae msg journal recorded portal virtual input and capture",
                 not missing,
                 f"seen={sorted(seen)} missing={missing}",
             )
         except Exception as exc:
-            checks.check("infynitae msg journal recorded portal virtual input and capture", False, str(exc))
+            checks.check("infyae msg journal recorded portal virtual input and capture", False, str(exc))
 
         # 5. Lock-screen input blocking (always unlocks in finally).
         if not args.skip_lock:
@@ -1051,7 +1051,7 @@ def run_suite(
                             locked_active = True
                             break
                         host.sleep(0.2)
-                    checks.check("infynitae msg lock locked the session", locked_active)
+                    checks.check("infyae msg lock locked the session", locked_active)
                     if locked_active:
                         client.notify_pointer_motion(session, 25.0, 25.0)
                         client.notify_pointer_motion_absolute(session, node_id, target_xy[0], target_xy[1])
@@ -1138,9 +1138,9 @@ def run_live(args: argparse.Namespace) -> int:
                 rt = "/run/user/1000"
             drop_to_session_user(rt)
 
-        infynitae_bin = find_infynitae_bin("infynitae")
-        reload_bin = find_infynitae_bin("infynitae-reload")
-        cfg_path = Path(args.config) if args.config else Path.home() / ".config" / "infynitae" / "config"
+        infyae_bin = find_infyae_bin("infyae")
+        reload_bin = find_infyae_bin("infyae-reload")
+        cfg_path = Path(args.config) if args.config else Path.home() / ".config" / "infyae" / "config"
 
         def reload_portal() -> None:
             subprocess.run([reload_bin, "portal"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1149,7 +1149,7 @@ def run_live(args: argparse.Namespace) -> int:
         def snapshot() -> Dict[str, Any]:
             try:
                 proc = subprocess.run(
-                    [infynitae_bin, "msg", "snapshot"],
+                    [infyae_bin, "msg", "snapshot"],
                     capture_output=True,
                     text=True,
                     timeout=5,
@@ -1164,7 +1164,7 @@ def run_live(args: argparse.Namespace) -> int:
 
         def journal(since_iso: str) -> str:
             proc = subprocess.run(
-                [infynitae_bin, "msg", "journal", "--since", since_iso, "--app", "infynitae-portal"],
+                [infyae_bin, "msg", "journal", "--since", since_iso, "--app", "infyae-portal"],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -1174,7 +1174,7 @@ def run_live(args: argparse.Namespace) -> int:
 
         def lock_session() -> bool:
             proc = subprocess.run(
-                [infynitae_bin, "msg", "lock"],
+                [infyae_bin, "msg", "lock"],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -1394,9 +1394,9 @@ def run_self_test() -> int:
 
     def fake_journal(_since: str) -> str:
         return (
-            "2026-12-01T12:00:00Z\tvirtual-pointer\t/home/tester/.local/bin/infynitae-portal\t10\tvirtual pointer created\tallowed\n"
-            "2026-12-01T12:00:00Z\tvirtual-keyboard\t/home/tester/.local/bin/infynitae-portal\t10\tvirtual keyboard created\tallowed\n"
-            "2026-12-01T12:00:00Z\tcapture-start\t/home/tester/.local/bin/infynitae-portal\t10\toutput DP-1\tallowed\n"
+            "2026-12-01T12:00:00Z\tvirtual-pointer\t/home/tester/.local/bin/infyae-portal\t10\tvirtual pointer created\tallowed\n"
+            "2026-12-01T12:00:00Z\tvirtual-keyboard\t/home/tester/.local/bin/infyae-portal\t10\tvirtual keyboard created\tallowed\n"
+            "2026-12-01T12:00:00Z\tcapture-start\t/home/tester/.local/bin/infyae-portal\t10\toutput DP-1\tallowed\n"
         )
 
     def fake_lock() -> bool:
@@ -1453,11 +1453,11 @@ def run_self_test() -> int:
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
-        description="Verify Infynitae RemoteDesktop + ScreenCast portal flow in the test VM."
+        description="Verify Infyae RemoteDesktop + ScreenCast portal flow in the test VM."
     )
     ap.add_argument("--self-test", action="store_true", help="Run offline mock-bus self-test and exit")
     ap.add_argument("--skip-video", action="store_true", help="Skip OpenPipeWireRemote and GStreamer frame checks")
-    ap.add_argument("--skip-lock", action="store_true", help="Skip infynitae msg lock input-blocking check")
+    ap.add_argument("--skip-lock", action="store_true", help="Skip infyae msg lock input-blocking check")
     ap.add_argument(
         "--no-auto-approve",
         action="store_true",
@@ -1466,9 +1466,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument(
         "--setup-portal",
         action="store_true",
-        help="Temporarily set REMOTE_DESKTOP=\"true\" and run infynitae-reload portal (restored in finally)",
+        help="Temporarily set REMOTE_DESKTOP=\"true\" and run infyae-reload portal (restored in finally)",
     )
-    ap.add_argument("--config", default="", help="Path to Infynitae config (default ~/.config/infynitae/config)")
+    ap.add_argument("--config", default="", help="Path to Infyae config (default ~/.config/infyae/config)")
     ap.add_argument("--timeout", type=int, default=20, help="D-Bus request timeout in seconds (default 20)")
     ap.add_argument("--video-seconds", type=float, default=5.0, help="PipeWire capture duration in seconds (default 5.0)")
     ap.add_argument("--min-frames", type=int, default=10, help="Minimum PipeWire frames required (default 10)")

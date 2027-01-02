@@ -1,4 +1,4 @@
-//! Drawing helpers for `edge-apps`, delegating shared Cairo/Pango primitives to `infynitae-ui`.
+//! Drawing helpers for `edge-apps`, delegating shared Cairo/Pango primitives to `infyae-ui`.
 
 use crate::theme::{Rgba, Theme};
 use cairo::Context;
@@ -6,13 +6,13 @@ use cairo::Context;
 pub const PAD_X: f64 = 18.0;
 pub const PAD_Y: f64 = 16.0;
 
-pub use infynitae_ui::draw::{
+pub use infyae_ui::draw::{
     measure, round_rect, search_icon, set, text, text_center, text_max, text_right, with_font,
     wrapped_layout, Text, SIZE_BODY, SIZE_NOTE, SIZE_SMALL, SIZE_TITLE,
 };
 
 pub fn with_measure_context<R>(f: impl FnOnce(&Context) -> R) -> R {
-    infynitae_ui::draw::with_measure_context(f).expect("1x1 Cairo measure surface")
+    infyae_ui::draw::with_measure_context(f).expect("1x1 Cairo measure surface")
 }
 
 /// A module's card: its fill and its 1 px edge.

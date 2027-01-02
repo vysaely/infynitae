@@ -1,5 +1,5 @@
 /* The lock screen's pictures, prepared by the wallpaper helper (it already decodes images, the
- * lock screen does not and should not): in $XDG_CACHE_HOME/infynitae (else ~/.cache/infynitae),
+ * lock screen does not and should not): in $XDG_CACHE_HOME/infyae (else ~/.cache/infyae),
  *   lock-background.png  the wallpaper, at most 640 px wide, blurred (the lock screen scales it to
  *                        cover the screen and darkens it); absent when there is no image wallpaper
  *   avatar.png           the user's picture, 192 x 192, centre-cropped, from AccountsService
@@ -7,8 +7,8 @@
  *                        when there is none (the lock screen draws initials)
  * Each is written to a temporary file and renamed, so the lock screen never reads half a file.
  * owner, 2026-11-06: "the lock screen is mid, like the wallpaper on it and the user pfp" */
-#ifndef INFYNITAE_LOCK_CACHE_H
-#define INFYNITAE_LOCK_CACHE_H
+#ifndef INFYAE_LOCK_CACHE_H
+#define INFYAE_LOCK_CACHE_H
 
 #include <errno.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -26,8 +26,8 @@ static int lock_cache_dir(char *out, size_t size) {
     const char *xdg = getenv("XDG_CACHE_HOME");
     const char *home = getenv("HOME");
     int n;
-    if (xdg && xdg[0] == '/') n = snprintf(out, size, "%s/infynitae", xdg);
-    else if (home && home[0]) n = snprintf(out, size, "%s/.cache/infynitae", home);
+    if (xdg && xdg[0] == '/') n = snprintf(out, size, "%s/infyae", xdg);
+    else if (home && home[0]) n = snprintf(out, size, "%s/.cache/infyae", home);
     else return -1;
     if (n < 0 || (size_t)n >= size) return -1;
     char parent[4096];

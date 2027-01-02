@@ -8,7 +8,7 @@ set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT="$REPO_DIR/tools/vm-edge/premote-desktop.py"
-TMP=$(mktemp -d "/tmp/infynitae-test-premote-desktop.XXXXXX")
+TMP=$(mktemp -d "/tmp/infyae-test-premote-desktop.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # Cut off any inherited display or session bus even if invoked outside safe-run.
@@ -423,14 +423,14 @@ class UnitTests(unittest.TestCase):
 
     def test_parse_journal_events(self) -> None:
         tsv = (
-            "2026-12-01T12:00:00Z\tvirtual-pointer\t/home/tester/.local/bin/infynitae-portal\t10\tcreated\tallowed\n"
-            "2026-12-01T12:00:00Z\tvirtual-keyboard\t/home/tester/.local/bin/infynitae-portal\t10\tcreated\tallowed\n"
-            "2026-12-01T12:00:01Z\tcapture-start\t/home/tester/.local/bin/infynitae-portal\t10\toutput DP-1\tallowed\n"
+            "2026-12-01T12:00:00Z\tvirtual-pointer\t/home/tester/.local/bin/infyae-portal\t10\tcreated\tallowed\n"
+            "2026-12-01T12:00:00Z\tvirtual-keyboard\t/home/tester/.local/bin/infyae-portal\t10\tcreated\tallowed\n"
+            "2026-12-01T12:00:01Z\tcapture-start\t/home/tester/.local/bin/infyae-portal\t10\toutput DP-1\tallowed\n"
             "2026-12-01T12:00:01Z\tcapture-start\t/usr/bin/grim\t11\toutput DP-1\tallowed\n"
-            "2026-12-01T12:00:02Z\tother-event\t/home/tester/.local/bin/infynitae-portal\t10\tdetail\tdenied\n"
+            "2026-12-01T12:00:02Z\tother-event\t/home/tester/.local/bin/infyae-portal\t10\tdetail\tdenied\n"
             "malformed line\n"
         )
-        seen = mod.parse_journal_events(tsv, "infynitae-portal")
+        seen = mod.parse_journal_events(tsv, "infyae-portal")
         self.assertEqual(seen, {"virtual-pointer", "virtual-keyboard", "capture-start"})
 
     def test_patch_config_text(self) -> None:
@@ -450,7 +450,7 @@ class UnitTests(unittest.TestCase):
     def test_config_guard_restores_and_auto_approves_real_scripts(self) -> None:
         with tempfile.TemporaryDirectory(prefix="premote-cfg-test-") as td:
             home = Path(td) / "home"
-            cfg_dir = home / ".config" / "infynitae"
+            cfg_dir = home / ".config" / "infyae"
             cfg_dir.mkdir(parents=True)
             (cfg_dir / "checkout").write_text(f"{REPO_DIR}\n", encoding="utf-8")
             cfg_path = cfg_dir / "config"
@@ -619,7 +619,7 @@ class MockSessionBusTests(unittest.TestCase):
 
             def journal(_since: str) -> str:
                 return "".join(
-                    f"2026-12-01T12:00:00Z\t{ev}\t/home/tester/.local/bin/infynitae-portal\t10\tdetail\tallowed\n"
+                    f"2026-12-01T12:00:00Z\t{ev}\t/home/tester/.local/bin/infyae-portal\t10\tdetail\tallowed\n"
                     for ev in journal_events
                 )
 
@@ -782,7 +782,7 @@ class MockSessionBusTests(unittest.TestCase):
         )
         self.assertIsNone(exc)
         self.assertEqual(rc, 1)
-        self.assertIn("FAIL infynitae msg journal recorded portal virtual input and capture", output)
+        self.assertIn("FAIL infyae msg journal recorded portal virtual input and capture", output)
         self.assertIn("virtual-keyboard", output)
         self.assertEqual(calls[-1]["method"], "Close")
 

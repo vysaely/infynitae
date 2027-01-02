@@ -1,5 +1,5 @@
-//! Wayland `xdg_toplevel` client for standalone file manager mode (`infynitae-files [path]`),
-//! sharing SCTK 0.20 + `calloop`, live `~/.cache/infynitae/look` reload via `inotify`, live
+//! Wayland `xdg_toplevel` client for standalone file manager mode (`infyae-files [path]`),
+//! sharing SCTK 0.20 + `calloop`, live `~/.cache/infyae/look` reload via `inotify`, live
 //! directory `inotify` refresh, background copy/move jobs, and Wayland file/text clipboard.
 
 use crate::added;
@@ -347,7 +347,7 @@ pub fn run_manager_window(
 
     let window = xdg_shell.create_window(surface, WindowDecorations::None, &qh);
     window.set_title("Files");
-    window.set_app_id("infynitae-files");
+    window.set_app_id("infyae-files");
     window.set_min_size(Some((MIN_MGR_W, MIN_MGR_H)));
     window.commit();
 
@@ -438,7 +438,7 @@ pub fn run_manager_window(
         })
         .map_err(|e| format!("worker channel source failed: {e}"))?;
 
-    // Watch ~/.cache/infynitae/look so theme changes apply live without reopening the window.
+    // Watch ~/.cache/infyae/look so theme changes apply live without reopening the window.
     if let Some(watcher) = look_path().and_then(LookWatcher::watch) {
         let _ = loop_handle.insert_source(
             Generic::new(watcher, Interest::READ, Mode::Level),
@@ -473,7 +473,7 @@ pub fn run_manager_window(
             }
             Err(BindError::AlreadyRunning) => {}
             Err(BindError::Io(e)) => {
-                eprintln!("infynitae-files: IPC socket disabled: {e}");
+                eprintln!("infyae-files: IPC socket disabled: {e}");
             }
         }
     }
@@ -1084,7 +1084,7 @@ impl ManagerApp {
         let hover_pos = self.hover_pos;
         let dnd_rect = self.dnd_target.as_ref().map(|t| t.rect);
         let tooltip = self.tooltip.visible();
-        let Ok(hits) = infynitae_ui::surface::draw_shm_frame(
+        let Ok(hits) = infyae_ui::surface::draw_shm_frame(
             &mut self.pool,
             &wl_surf,
             self.viewport.as_ref(),
@@ -1584,7 +1584,7 @@ impl ManagerApp {
             && event
                 .keysym
                 .key_char()
-                .and_then(infynitae_ui::search::shortcut_latin)
+                .and_then(infyae_ui::search::shortcut_latin)
                 == Some('v')
         {
             if matches!(
@@ -1640,7 +1640,7 @@ fn map_manager_key_event(event: &KeyEvent, mods: KeyMods) -> Option<ManagerKey> 
                 return Some(ManagerKey::Char(ch));
             }
         }
-        if let Some(ch) = ks.key_char().and_then(infynitae_ui::search::shortcut_latin) {
+        if let Some(ch) = ks.key_char().and_then(infyae_ui::search::shortcut_latin) {
             return Some(ManagerKey::Char(ch));
         }
     }

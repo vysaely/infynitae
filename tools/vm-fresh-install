@@ -19,7 +19,7 @@
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-DEFAULT_BASE="$HOME/.cache/infynitae-vm/Arch-Linux-x86_64-cloudimg.qcow2"
+DEFAULT_BASE="$HOME/.cache/infyae-vm/Arch-Linux-x86_64-cloudimg.qcow2"
 
 BASE="$DEFAULT_BASE"
 INSTALLED=""
@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-OUT=${OUT:-/tmp/infynitae-vm-fresh-$(date +%Y%m%d-%H%M%S)}
+OUT=${OUT:-/tmp/infyae-vm-fresh-$(date +%Y%m%d-%H%M%S)}
 case "$OUT$BASE$INSTALLED$SAVE_INSTALLED" in
     *" "*) echo "vm-fresh-install: paths may not contain spaces" >&2; exit 2 ;;
 esac
@@ -85,7 +85,7 @@ if [ "$DRY" = 1 ]; then
         echo "mode: existing installed image (sync-repo=$SYNC_REPO)"
     else
         echo "qemu-img create -f qcow2 -b $BACKING -F qcow2 $OUT/work/disk.qcow2 40G"
-        echo "install: ~/infynitae/install.sh --defaults"
+        echo "install: ~/infyae/install.sh --defaults"
     fi
     qemu_cmd "$OUT/work/disk.qcow2" "<ssh_port>" "<seed_port>" "$OUT/work/mon.sock" "$OUT/serial.log"
     echo "checks: sudo -E python3 /home/tester/vm-fresh-install-checks.py${ONLY:+ --only $ONLY}"
@@ -99,7 +99,7 @@ for bin in qemu-img qemu-system-x86_64 ssh scp ssh-keygen python3; do
     command -v "$bin" >/dev/null 2>&1 || { echo "vm-fresh-install: missing $bin" >&2; exit 1; }
 done
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/infynitae-fresh-work.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/infyae-fresh-work.XXXXXX")
 mkdir -p "$OUT"
 TABLE="$OUT/results.tsv"
 printf 'group\tcheck\tresult\tevidence\n' > "$TABLE"
@@ -144,7 +144,7 @@ PUBKEY=$(cat "$WORK/key.pub")
 
 mkdir -p "$WORK/seed"
 cat > "$WORK/seed/meta-data" <<EOF
-instance-id: infynitae-fresh-$(date +%s)
+instance-id: infyae-fresh-$(date +%s)
 local-hostname: infyfresh
 EOF
 cat > "$WORK/seed/user-data" <<EOF
@@ -234,7 +234,7 @@ stop_vm() {
 
 sync_repo_into_vm() {
     # Package HEAD as a git bundle plus any uncommitted worktree files so the VM sees the exact
-    # checkout and keeps a real local origin remote for infynitae-update-check.
+    # checkout and keeps a real local origin remote for infyae-update-check.
     git -C "$REPO_DIR" bundle create "$WORK/repo.bundle" HEAD >/dev/null 2>&1
     git -C "$REPO_DIR" diff HEAD > "$WORK/worktree.diff"
     vm_copy "$WORK/repo.bundle" "/tmp/repo.bundle"
@@ -245,21 +245,21 @@ sync_repo_into_vm() {
             sudo pacman -Sy --needed --noconfirm archlinux-keyring >/dev/null
             sudo pacman -S --needed --noconfirm git >/dev/null
         fi
-        rm -rf ~/infynitae-origin.git
-        git clone --bare -q /tmp/repo.bundle ~/infynitae-origin.git
-        git -C ~/infynitae-origin.git update-ref refs/heads/main HEAD
-        git -C ~/infynitae-origin.git symbolic-ref HEAD refs/heads/main
-        if [ -d ~/infynitae/.git ]; then
-            git -C ~/infynitae remote set-url origin ~/infynitae-origin.git
-            git -C ~/infynitae fetch -q origin main
-            git -C ~/infynitae checkout -B main origin/main -q
-            git -C ~/infynitae clean -fd -q -e target
+        rm -rf ~/infyae-origin.git
+        git clone --bare -q /tmp/repo.bundle ~/infyae-origin.git
+        git -C ~/infyae-origin.git update-ref refs/heads/main HEAD
+        git -C ~/infyae-origin.git symbolic-ref HEAD refs/heads/main
+        if [ -d ~/infyae/.git ]; then
+            git -C ~/infyae remote set-url origin ~/infyae-origin.git
+            git -C ~/infyae fetch -q origin main
+            git -C ~/infyae checkout -B main origin/main -q
+            git -C ~/infyae clean -fd -q -e target
         else
-            rm -rf ~/infynitae
-            git clone -q -b main ~/infynitae-origin.git ~/infynitae
+            rm -rf ~/infyae
+            git clone -q -b main ~/infyae-origin.git ~/infyae
         fi
         if [ -s /tmp/worktree.diff ]; then
-            git -C ~/infynitae apply /tmp/worktree.diff
+            git -C ~/infyae apply /tmp/worktree.diff
         fi
         rm -f /tmp/repo.bundle /tmp/worktree.diff
     '
@@ -293,7 +293,7 @@ if [ -z "$INSTALLED" ]; then
         exit 1
     fi
     t0=$(date +%s)
-    if vm 'nice -n 10 ~/infynitae/install.sh --defaults' > "$OUT/install.log" 2>&1; then
+    if vm 'nice -n 10 ~/infyae/install.sh --defaults' > "$OUT/install.log" 2>&1; then
         row "install" "install.sh --defaults exits 0" PASS "finished in $(($(date +%s) - t0))s"
     else
         row "install" "install.sh --defaults exits 0" FAIL "$(tail -n 3 "$OUT/install.log" | tr '\n' ' ')"
@@ -314,7 +314,7 @@ if [ -z "$INSTALLED" ]; then
     fi
 elif [ "$SYNC_REPO" = 1 ]; then
     sync_repo_into_vm > "$OUT/sync.log" 2>&1
-    if vm 'cd ~/infynitae && source live/install-lib.sh && load_install_choices && cargo build --release -p infynitae -j 4 && install_programs ~/infynitae && install_system_files ~/infynitae && install_config ~/infynitae && install_default_apps' > "$OUT/rebuild.log" 2>&1; then
+    if vm 'cd ~/infyae && source live/install-lib.sh && load_install_choices && cargo build --release -p infyae -j 4 && install_programs ~/infyae && install_system_files ~/infyae && install_config ~/infyae && install_default_apps' > "$OUT/rebuild.log" 2>&1; then
         row "install" "rebuild worktree into overlay" PASS "rebuilt cleanly"
     else
         row "install" "rebuild worktree into overlay" FAIL "$(tail -n 3 "$OUT/rebuild.log" | tr '\n' ' ')"
@@ -325,12 +325,12 @@ elif [ "$SYNC_REPO" = 1 ]; then
     sleep 6
 fi
 
-# 3. Wait for fresh boot straight into the Infynitae lock screen (no manual step)
-if took=$(wait_for 300 'pgrep -x infynitae-lock'); then
-    row "boot" "boots directly to Infynitae lock screen" PASS "lock screen up in ${took}s"
+# 3. Wait for fresh boot straight into the Infyae lock screen (no manual step)
+if took=$(wait_for 300 'pgrep -x infyae-lock'); then
+    row "boot" "boots directly to Infyae lock screen" PASS "lock screen up in ${took}s"
 else
-    row "boot" "boots directly to Infynitae lock screen" FAIL "no infynitae-lock (session.log: $(vm 'tail -n 5 ~/.local/state/infynitae/session.log' 2>/dev/null || true))"
-    vm 'cat ~/.local/state/infynitae/session.log' > "$OUT/session-fail.log" 2>&1 || true
+    row "boot" "boots directly to Infyae lock screen" FAIL "no infyae-lock (session.log: $(vm 'tail -n 5 ~/.local/state/infyae/session.log' 2>/dev/null || true))"
+    vm 'cat ~/.local/state/infyae/session.log' > "$OUT/session-fail.log" 2>&1 || true
     stop_vm
     exit 1
 fi
@@ -415,11 +415,11 @@ fi
 
 # 6. Host-driven ACPI sleep and resume test (verifies lock before sleep + wake locked + unlock)
 if [ "$RUN_SLEEP" = 1 ]; then
-    INHIB=$(vm 'systemd-inhibit --list --no-pager 2>/dev/null | grep -i "infynitae" || true')
+    INHIB=$(vm 'systemd-inhibit --list --no-pager 2>/dev/null | grep -i "infyae" || true')
     if printf '%s' "$INHIB" | grep -qi 'sleep'; then
         row "sleep" "sleep inhibitor held before suspend" PASS "$(printf '%s' "$INHIB" | head -n 1)"
     else
-        row "sleep" "sleep inhibitor held before suspend" FAIL "no Infynitae sleep inhibitor in systemd-inhibit --list"
+        row "sleep" "sleep inhibitor held before suspend" FAIL "no Infyae sleep inhibitor in systemd-inhibit --list"
     fi
     vm 'nohup sh -c "sleep 1; sudo systemctl suspend" >/dev/null 2>&1 &' >/dev/null 2>&1 || true
     SUSPENDED=0
@@ -452,12 +452,12 @@ fi
 
 # 7. Login screen (greetd) test: enable, reboot, wrong password rejected, right password logs in unlocked + keyring unlocked, disable
 if [ "$RUN_GREETER" = 1 ]; then
-    if vm 'sudo /home/tester/.local/bin/infynitae-login-screen on' > "$OUT/greeter-on.log" 2>&1; then
-        row "greeter" "infynitae-login-screen on succeeds" PASS "$(tail -n 1 "$OUT/greeter-on.log")"
+    if vm 'sudo /home/tester/.local/bin/infyae-login-screen on' > "$OUT/greeter-on.log" 2>&1; then
+        row "greeter" "infyae-login-screen on succeeds" PASS "$(tail -n 1 "$OUT/greeter-on.log")"
         vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
         sleep 6
-        if took=$(wait_for 180 'pgrep -u greeter -x infynitae-lock'); then
-            row "greeter" "boots to Infynitae greetd login screen" PASS "greeter lock up in ${took}s"
+        if took=$(wait_for 180 'pgrep -u greeter -x infyae-lock'); then
+            row "greeter" "boots to Infyae greetd login screen" PASS "greeter lock up in ${took}s"
             sleep 2
             GREETER_OUT=$(timeout 120 ssh $SSH_OPTS -p "$SSH_PORT" tester@127.0.0.1 \
                 "sudo -E python3 /home/tester/vm-fresh-install-checks.py --verify-greeter" 2>&1 || true)
@@ -467,19 +467,19 @@ if [ "$RUN_GREETER" = 1 ]; then
 $GREETER_OUT
 EOF
         else
-            row "greeter" "boots to Infynitae greetd login screen" FAIL "no greeter infynitae-lock (greetd: $(vm 'systemctl status greetd --no-pager -n 10 2>&1' | tr '\n' ' '))"
+            row "greeter" "boots to Infyae greetd login screen" FAIL "no greeter infyae-lock (greetd: $(vm 'systemctl status greetd --no-pager -n 10 2>&1' | tr '\n' ' '))"
         fi
-        vm 'sudo /home/tester/.local/bin/infynitae-login-screen off' > "$OUT/greeter-off.log" 2>&1 || true
+        vm 'sudo /home/tester/.local/bin/infyae-login-screen off' > "$OUT/greeter-off.log" 2>&1 || true
     else
-        row "greeter" "infynitae-login-screen on succeeds" FAIL "$(tail -n 3 "$OUT/greeter-on.log" | tr '\n' ' ')"
+        row "greeter" "infyae-login-screen on succeeds" FAIL "$(tail -n 3 "$OUT/greeter-on.log" | tr '\n' ' ')"
     fi
 fi
 
 # Collect guest logs before powering off
-vm 'cat ~/.local/state/infynitae/session.log' > "$OUT/session.log" 2>&1 || true
-vm 'cat ~/.local/state/infynitae/portal.log' > "$OUT/portal.log" 2>&1 || true
-vm 'cat ~/.local/state/infynitae/screenshare.log' > "$OUT/screenshare.log" 2>&1 || true
-vm 'cat ~/.local/state/infynitae/helpers.log' > "$OUT/helpers.log" 2>&1 || true
+vm 'cat ~/.local/state/infyae/session.log' > "$OUT/session.log" 2>&1 || true
+vm 'cat ~/.local/state/infyae/portal.log' > "$OUT/portal.log" 2>&1 || true
+vm 'cat ~/.local/state/infyae/screenshare.log' > "$OUT/screenshare.log" 2>&1 || true
+vm 'cat ~/.local/state/infyae/helpers.log' > "$OUT/helpers.log" 2>&1 || true
 stop_vm
 
 echo ""

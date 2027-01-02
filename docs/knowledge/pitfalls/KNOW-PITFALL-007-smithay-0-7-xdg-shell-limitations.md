@@ -34,10 +34,10 @@
 
 ## Reproduction Instructions
 ```bash
-cargo test -p infynitae-backend-headless --test t1_popup_policy
-cargo test -p infynitae-backend-headless --test t1_inc7_misbehaving
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial a_newer_popup_is_stacked_above_every_older_one
-cargo test -p infynitae-backend-headless --test t1_parity ob1_nested_popup_chain_matches_what_is_presented
+cargo test -p infyae-backend-headless --test t1_popup_policy
+cargo test -p infyae-backend-headless --test t1_inc7_misbehaving
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial a_newer_popup_is_stacked_above_every_older_one
+cargo test -p infyae-backend-headless --test t1_parity ob1_nested_popup_chain_matches_what_is_presented
 ```
 
 ## Links & Citations

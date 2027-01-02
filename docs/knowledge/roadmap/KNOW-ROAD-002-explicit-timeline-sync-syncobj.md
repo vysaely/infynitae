@@ -12,7 +12,7 @@
 | **affected_branches** | N/A (Phase G Milestone) |
 | **related_invariants** | INV-ARCH-3 |
 | **adoption_status** | PROPOSED |
-| **next_action** | Implement linux-drm-syncobj-v1 protocol handler in infynitae-wayland |
+| **next_action** | Implement linux-drm-syncobj-v1 protocol handler in infyae-wayland |
 
 ---
 

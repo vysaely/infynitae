@@ -192,7 +192,7 @@ struct App {
     editor_on_control: bool,
     finish: Option<Finish>,
     editor_failed: Option<String>,
-    /// INFYNITAE_SHOT_BOXES: a file the VM tests read, rewritten after each editor frame
+    /// INFYAE_SHOT_BOXES: a file the VM tests read, rewritten after each editor frame
     boxes: Option<PathBuf>,
 }
 
@@ -547,7 +547,7 @@ impl App {
                 );
             }
             if let Err(e) = std::fs::write(path, dump) {
-                eprintln!("infynitae-shot: cannot write {}: {e}", path.display());
+                eprintln!("infyae-shot: cannot write {}: {e}", path.display());
             }
         }
         Ok(())
@@ -799,7 +799,7 @@ fn run_editor(
         (Ok(img), _) => Ok(Outcome::Copy(encode_png_bytes(&img)?)),
         (Err(e), _) => {
             // what was picked is not lost to a drawing error
-            eprintln!("infynitae-shot: markup failed ({e}); the capture is kept without marks");
+            eprintln!("infyae-shot: markup failed ({e}); the capture is kept without marks");
             Ok(Outcome::Plain(encode_png_bytes(&editor.into_base())?))
         }
     }
@@ -875,7 +875,7 @@ pub fn run_wayland(mode: Mode, live: bool, look: Look) -> Result<Outcome, String
 
     let conn = Connection::connect_to_env()
         .map_err(|e| format!("failed to connect to Wayland display: {e}"))?;
-    let boxes = env::var_os("INFYNITAE_SHOT_BOXES")
+    let boxes = env::var_os("INFYAE_SHOT_BOXES")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
     run_wayland_with_conn(&conn, mode, live, look, snapshot, boxes)
@@ -1050,7 +1050,7 @@ fn run_wayland_with_conn(
                         &qh,
                         wl_surface,
                         Layer::Overlay,
-                        Some("infynitae-shot-probe"),
+                        Some("infyae-shot-probe"),
                         Some(&app.outputs[idx].wl_output),
                     );
                     layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
@@ -1121,7 +1121,7 @@ fn run_wayland_with_conn(
         .ok_or_else(|| "compositor does not expose zwlr_layer_shell_v1".to_string())?;
 
     for idx in 0..app.outputs.len() {
-        create_overlay(&mut app, &qh, &layer_shell, idx, "infynitae-shot")?;
+        create_overlay(&mut app, &qh, &layer_shell, idx, "infyae-shot")?;
     }
     wait_configured(&mut app, &mut queue)?;
 
@@ -1221,16 +1221,16 @@ fn run_wayland_with_conn(
 }
 
 fn fetch_snapshot() -> Snapshot {
-    let bin = env::var_os("INFYNITAE_BIN")
+    let bin = env::var_os("INFYAE_BIN")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
             env::current_exe()
                 .ok()
-                .and_then(|p| p.parent().map(|dir| dir.join("infynitae")))
+                .and_then(|p| p.parent().map(|dir| dir.join("infyae")))
                 .filter(|p| p.is_file())
         })
-        .unwrap_or_else(|| PathBuf::from("infynitae"));
+        .unwrap_or_else(|| PathBuf::from("infyae"));
 
     let Ok(out) = Command::new(bin).args(["msg", "snapshot"]).output() else {
         return Snapshot::default();
@@ -1685,7 +1685,7 @@ impl KeyboardHandler for App {
             event
                 .keysym
                 .key_char()
-                .and_then(infynitae_ui::search::shortcut_latin)
+                .and_then(infyae_ui::search::shortcut_latin)
         } else {
             None
         };

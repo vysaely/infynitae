@@ -114,7 +114,7 @@ pub enum Hit {
 }
 
 impl Hit {
-    /// The control's name in the INFYNITAE_SHOT_BOXES dump.
+    /// The control's name in the INFYAE_SHOT_BOXES dump.
     pub fn name(self) -> String {
         match self {
             Hit::Tool(t) => t.label().to_lowercase(),
@@ -509,7 +509,7 @@ impl Editor {
                     let latin = sym
                         .key_char()
                         .or_else(|| text.and_then(|t| t.chars().next()))
-                        .and_then(infynitae_ui::search::shortcut_latin);
+                        .and_then(infyae_ui::search::shortcut_latin);
                     let Some(ch) = latin else {
                         return Ok(Step::Nothing);
                     };

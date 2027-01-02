@@ -1,4 +1,4 @@
-# Infynitae
+# Infyae
 
 An infinite-canvas Wayland compositor and desktop for Arch Linux, written in Rust.
 Windows sit on one endless canvas; each monitor is a camera you pan and zoom over it.
@@ -11,15 +11,15 @@ history, and settings panel out of the box. Everything is optional and configure
 ## Install
 
 ```bash
-git clone https://github.com/vysaely/infynitae.git ~/infynitae
-~/infynitae/install.sh
+git clone https://github.com/vysaely/infyae.git ~/infyae
+~/infyae/install.sh
 ```
 
 The installer detects your hardware (including NVIDIA/AMD drivers), lets you pick optional extras in
 a menu, and sets up the session. Reboot when it finishes:
 
-- **No display manager:** boots to the Infynitae lock screen (optional greetd login: `sudo infynitae-login-screen on`).
-- **Existing display manager (GDM, SDDM, …):** pick **Infynitae** at login.
+- **No display manager:** boots to the Infyae lock screen (optional greetd login: `sudo infyae-login-screen on`).
+- **Existing display manager (GDM, SDDM, …):** pick **Infyae** at login.
 
 <details>
 <summary>Non-interactive install &amp; flags (<code>./install.sh --help</code>)</summary>
@@ -42,11 +42,11 @@ Run with `--defaults` (or pipe `install.sh` via `curl`) to skip menus:
 ## Update & Rollback
 
 ```bash
-infynitae-update
+infyae-update
 ```
 
 Updates never overwrite your config and keep your chosen install options. Previous binaries are
-saved as `<name>.previous` — run `infynitae-update --rollback` to revert without `sudo`.
+saved as `<name>.previous` — run `infyae-update --rollback` to revert without `sudo`.
 
 ## Shortcuts
 
@@ -96,7 +96,7 @@ Press `Super + /` anytime to open the built-in shortcut overlay.
 
 ## Configuration
 
-All settings live in **`~/.config/infynitae/config`** (auto-reloaded on save), or open Settings
+All settings live in **`~/.config/infyae/config`** (auto-reloaded on save), or open Settings
 with `Super + I`.
 
 ```bash
@@ -108,10 +108,10 @@ EXEC_BROWSER="SUPER+B:firefox"  # custom shortcut
 
 ## Logs & Crash Recovery
 
-- Session log: `~/.local/state/infynitae/session.log`
-- Crash reports: `~/.local/state/infynitae/crashes/`
+- Session log: `~/.local/state/infyae/session.log`
+- Crash reports: `~/.local/state/infyae/crashes/`
 - On a crash, the session restarts locked automatically; if a new update crashes twice at startup,
-  it falls back to `infynitae.previous`. Run `infynitae-session stop` to exit.
+  it falls back to `infyae.previous`. Run `infyae-session stop` to exit.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 # Edge (`live/edge-apps`)
 
-The Edge is Infynitae's panel, launcher, control menu, notification strip, OSD, and desktop-widget host (`live/edge-apps`, single Rust crate using Cairo/Pango and `wlr-layer-shell`).
+The Edge is Infyae's panel, launcher, control menu, notification strip, OSD, and desktop-widget host (`live/edge-apps`, single Rust crate using Cairo/Pango and `wlr-layer-shell`).
 
 ## Architecture
 
@@ -13,10 +13,10 @@ The Edge is Infynitae's panel, launcher, control menu, notification strip, OSD, 
 
 ## IPC & commands
 
-- `infynitae-edge <panel>` (or `infynitae-edge panel <panel>`) — toggle a named panel (`apps`, `windows`, `control`, `settings`, etc.)
-- `infynitae-edge ask ...` — prompt card for scripts/portals
-- `infynitae-edge stop` — stop the running edge daemon
-- `infynitae-edge --print-panels` / `--print-theme` — inspect configured panels or resolved theme colours
+- `infyae-edge <panel>` (or `infyae-edge panel <panel>`) — toggle a named panel (`apps`, `windows`, `control`, `settings`, etc.)
+- `infyae-edge ask ...` — prompt card for scripts/portals
+- `infyae-edge stop` — stop the running edge daemon
+- `infyae-edge --print-panels` / `--print-theme` — inspect configured panels or resolved theme colours
 
 ## Testing
 

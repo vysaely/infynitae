@@ -38,7 +38,7 @@
 ## Reproduction Instructions
 Execute the P9b placement acknowledgement tests:
 ```bash
-cargo test -p infynitae-backend-headless --test t1_inc7_adversarial placement_after_fullscreen_waits_for_the_acknowledgement
+cargo test -p infyae-backend-headless --test t1_inc7_adversarial placement_after_fullscreen_waits_for_the_acknowledgement
 ```
 
 ## Links & Citations

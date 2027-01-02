@@ -24,7 +24,7 @@ The order derives from:
 - **NESTED:** a client inside the live session; explicit per-run authorization.
 - **EXCLUSIVE_HARDWARE:** DRM/KMS/VT ownership; separate explicit authorization; never casually during the user's working session.
 
-Crates: `infynitae-core`, `infynitae-wayland`, `infynitae-ipc`, `infynitae-backend-headless`, `infynitae-backend-winit`, `infynitae-backend-drm`, `infynitae` (bin).
+Crates: `infyae-core`, `infyae-wayland`, `infyae-ipc`, `infyae-backend-headless`, `infyae-backend-winit`, `infyae-backend-drm`, `infyae` (bin).
 
 ## Dependency graph
 
@@ -233,7 +233,7 @@ No PRODUCT increment may create a state where **persistent zoom ≠ 1 and camera
 - **Category:** PRODUCT
 - **Execution class:** HEADLESS
 - **Objective:** one-shot `FitViewport` and restore (F-FIT-1 and OBJ-30 as amended by C12.F15 and C12.F16: a bounded history of 256 entries per output, emptied at unbinding); zoomed pan (F-PAN-1) under G-OB24 (met, C12.F14.5); the output's kept lattice reference (F-LATTICE-1 as amended by C12.F14); the canonical-rect render wrapper and the damage-tracker invalidation (INV-RENDER-1, F-RENDER-1 as amended by C12.F15).
-- **Crates/modules:** core `navigation::{fit, restore}`, core projection (kept reference); `infynitae-wayland` `convert` (canonical-rect wrapper, crop) and `outputs` (tracker rebuild on a k change); shell and input bindings for fit.
+- **Crates/modules:** core `navigation::{fit, restore}`, core projection (kept reference); `infyae-wayland` `convert` (canonical-rect wrapper, crop) and `outputs` (tracker rebuild on a k change); shell and input bindings for fit.
 - **Authoritative state introduced:** OBJ-30 (navigation history, fixed capacity 256 per bound camera, C12.F16); `R_O` (OBJ-12, C12.F14).
 - **Seam touched:** the adapter's Smithay render handoff (C12.F15), inside `convert`.
 - **Invariants exercised:** INV-CAMERA-5, INV-COORD-3, INV-SCALE-1, INV-RENDER-1 at k ∉ n/120, INV-HIT-1, INV-ALLOC-1.
@@ -261,8 +261,8 @@ No PRODUCT increment may create a state where **persistent zoom ≠ 1 and camera
 ### INC-11 — Shell IPC
 - **Category:** PRODUCT
 - **Execution class:** HEADLESS
-- **Objective:** `infynitae-ipc` with `ShellPort`; semantic commands (Navigate, FitViewport, Focus, MoveElement); generation-stamped Snapshot/Subscribe; shell streams as epochs; attention lifecycle.
-- **Crates/modules:** `infynitae-ipc`; core shell entry.
+- **Objective:** `infyae-ipc` with `ShellPort`; semantic commands (Navigate, FitViewport, Focus, MoveElement); generation-stamped Snapshot/Subscribe; shell streams as epochs; attention lifecycle.
+- **Crates/modules:** `infyae-ipc`; core shell entry.
 - **Authoritative state introduced:** OBJ-31, OBJ-04.
 - **Seam touched:** Unix socket (`SO_PEERCRED`).
 - **Invariants exercised:** INV-SHELL-1, INV-SHELL-2, INV-CAMERA-1, INV-SCALE-3, INV-STAGE-3.
@@ -295,7 +295,7 @@ No PRODUCT increment may create a state where **persistent zoom ≠ 1 and camera
 - **Category:** PRODUCT
 - **Execution class:** **NESTED** (explicit per-run authorization)
 - **Objective:** real GPU rendering: damage trackers built with Scale(k_O) (F-RENDER-1); renderer filters (PROV-6); `D_max` from the real renderer; host frame timing.
-- **Crates/modules:** `infynitae-backend-winit`.
+- **Crates/modules:** `infyae-backend-winit`.
 - **Authoritative state introduced:** none new (OBJ-29 on a real GPU).
 - **Seam touched:** EGL/GLES, winit.
 - **Invariants exercised:** INV-RENDER-1, INV-SCALE-2, INV-FAIL-1 (renderer recreation).

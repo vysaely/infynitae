@@ -7,7 +7,7 @@
 #   tools/vm-matrix/run --dry-run [...]  print the qemu lines and what each shape changes, run nothing
 #   tools/vm-matrix/run --list           the shapes
 #
-# The VM is the test VM in VM_DIR (default ~/.cache/infynitae-vm/run: disk.qcow2, key, user tester).
+# The VM is the test VM in VM_DIR (default ~/.cache/infyae-vm/run: disk.qcow2, key, user tester).
 # Each shape boots a throwaway copy-on-write layer over disk.qcow2 (qemu-img), so the shapes do not
 # change the VM's disk or each other. Software rendering (virtio-vga, no 3D): the host GPU stays free.
 # SSH on 127.0.0.1:2222 and the screen on VNC 127.0.0.1:5901 (VM_DIR/watch.sh), as vm.sh uses, so
@@ -17,7 +17,7 @@
 set -u
 
 REPO_DIR=$(cd "$(dirname "$0")/../.." && pwd)
-VM_DIR=${VM_DIR:-$HOME/.cache/infynitae-vm/run}
+VM_DIR=${VM_DIR:-$HOME/.cache/infyae-vm/run}
 OUT=${OUT:-$VM_DIR/matrix/$(date +%Y%m%d-%H%M%S)}
 PORT=2222
 SHAPES="scale-1 scale-1.25 scale-1.5 scale-2 two-screens odd-1366x768 laptop no-xwayland"
@@ -30,7 +30,7 @@ VM_EDGE_DEFAULT="plock.py ptwo.py poverview.py pshot.py ptime.py"
 usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 # shape NAME: sets RES (the first screen), HEADS, SCALES (per screen, comma-separated), CONFIG
-# (lines appended to the guest's ~/.config/infynitae/config), SMOKE (smoke.py's arguments) and EXTRA
+# (lines appended to the guest's ~/.config/infyae/config), SMOKE (smoke.py's arguments) and EXTRA
 # (everyday tests for this shape only)
 shape() {
     RES=1920x1080 HEADS=1 CONFIG="" EXTRA="" SMOKE=""
@@ -177,7 +177,7 @@ run_shape() {
     row "$s" "boots (ssh after ${took} s)" PASS
     # this shape's settings, the second screen's unit and the repo's test scripts, then a reboot so
     # the session starts with them
-    printf '\n# vm-matrix shape %s\n%s\n' "$s" "$CONFIG" | vm 'mkdir -p ~/.config/infynitae ~/g && cat >> ~/.config/infynitae/config'
+    printf '\n# vm-matrix shape %s\n%s\n' "$s" "$CONFIG" | vm 'mkdir -p ~/.config/infyae ~/g && cat >> ~/.config/infyae/config'
     if [ "$HEADS" -gt 1 ]; then
         printf '%s\n' "$SECOND_SCREEN_SCRIPT" | vm 'sudo tee /etc/vm-matrix-second-screen.sh >/dev/null'
         printf '%s\n' "$SECOND_SCREEN_UNIT" | vm 'sudo tee /etc/systemd/system/vm-matrix-second-screen.service >/dev/null && sudo systemctl enable -q vm-matrix-second-screen.service'
@@ -191,10 +191,10 @@ run_shape() {
         [ $(($(date +%s) - t0)) -ge 60 ] && break
         sleep 2
     done
-    if took=$(wait_for 300 'pgrep -x infynitae-lock'); then
+    if took=$(wait_for 300 'pgrep -x infyae-lock'); then
         row "$s" "session at its lock screen (${took} s after reboot)" PASS
         sleep 3
-        vm 'tail -n 400 ~/.local/state/infynitae/session.log' > "$D/session-start.log" 2>&1
+        vm 'tail -n 400 ~/.local/state/infyae/session.log' > "$D/session-start.log" 2>&1
         timeout 900 ssh $O -p "$PORT" tester@127.0.0.1 "sudo -E python3 /home/tester/vm-matrix-smoke.py $SMOKE" > "$D/smoke.txt" 2>&1
         while IFS="$(printf '\t')" read -r res name _ shot; do
             case "$res" in PASS | FAIL | SKIP) row "$s" "$name" "$res" "$(host_shot "$s" "$shot")" ;; esac
@@ -222,10 +222,10 @@ run_shape() {
             grep -qE '^(PASS|FAIL|TIMING) ' "$D/vm-edge-$t.txt" || row "$s" "vm-edge $t: no result line" FAIL "$D/vm-edge-$t.txt"
         done
         scp -q $O -P "$PORT" 'tester@127.0.0.1:results/*.png' "$D/shots/" 2>/dev/null
-        vm 'tac ~/.local/state/infynitae/session.log | sed "/Starting console compositor/q" | tac' > "$D/session.log" 2>&1
+        vm 'tac ~/.local/state/infyae/session.log | sed "/Starting console compositor/q" | tac' > "$D/session.log" 2>&1
     else
         row "$s" "session at its lock screen" FAIL "$D/serial.log"
-        vm 'tail -n 60 ~/.local/state/infynitae/session.log' > "$D/session.log" 2>&1
+        vm 'tail -n 60 ~/.local/state/infyae/session.log' > "$D/session.log" 2>&1
     fi
     vm 'sudo systemctl poweroff' 2>/dev/null
     t0=$(date +%s)

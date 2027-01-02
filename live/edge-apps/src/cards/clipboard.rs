@@ -1,4 +1,4 @@
-//! Clipboard history (`clipboard/history`): the compositor's own history (`infynitae msg
+//! Clipboard history (`clipboard/history`): the compositor's own history (`infyae msg
 //! clipboard`, 2026-11-25), else `cliphist list` with an older compositor. Click copies,
 //! right/middle-click deletes, the pin at a row's end pins it (the compositor's history only), and
 //! the panel's typed query filters the list.
@@ -16,8 +16,8 @@ use crate::provider::{CardKind, Claim, Listed, Provider, Size};
 use crate::theme::Rgba;
 use crate::ui;
 #[cfg(test)]
-use infynitae_edge_apps::clipboard_entry::MAX_ITEMS;
-use infynitae_edge_apps::clipboard_entry::{
+use infyae_edge_apps::clipboard_entry::MAX_ITEMS;
+use infyae_edge_apps::clipboard_entry::{
     copy_command, delete_command, kind_of, parse_cliphist_with_home, sq, ClipItem, ClipKind,
 };
 
@@ -26,7 +26,7 @@ const LARGE_ROWS: usize = 16;
 const ROW_H: f64 = ui::LIST_ROW_H;
 /// The compositor's history; with a compositor from before it, a `cliphist` line and cliphist's.
 const CMD: &str =
-    "infynitae msg clipboard 2>/dev/null || { echo cliphist; cliphist list 2>/dev/null | head -n 24; }";
+    "infyae msg clipboard 2>/dev/null || { echo cliphist; cliphist list 2>/dev/null | head -n 24; }";
 /// The first line of `CMD`'s output when cliphist answered.
 const CLIPHIST_MARK: &str = "cliphist";
 /// The pin's hit at the end of row `i` (rows are `i + 1`).
@@ -112,8 +112,7 @@ impl Source for ClipboardSource {
 impl ClipboardSource {
     /// The history as the card shows it (also the launcher's search, `cards/search.rs`).
     pub(crate) fn read(&mut self) -> ClipboardData {
-        if let (None, Some(render_file)) =
-            (&self.path, std::env::var_os("INFYNITAE_EDGE_RENDER_DATA"))
+        if let (None, Some(render_file)) = (&self.path, std::env::var_os("INFYAE_EDGE_RENDER_DATA"))
         {
             let has_key = std::fs::read_to_string(&render_file)
                 .ok()
@@ -199,7 +198,7 @@ impl HistoryCard {
 
     /// The items the query lets through, as indices into `items`.
     fn shown(&self, d: &ClipboardData) -> Vec<usize> {
-        let alt = infynitae_ui::search::cyrillic_to_latin(&self.query);
+        let alt = infyae_ui::search::cyrillic_to_latin(&self.query);
         (0..d.items.len())
             .filter(|&i| {
                 if self.query.is_empty() {
@@ -685,10 +684,10 @@ mod tests {
         let sample = "\
 108\tgit push origin main
 107\t[[ binary data 24 KiB png 1920x1080 ]]
-pin:106\t/home/alice/projects/infynitae/live/launch.sh\t2m
+pin:106\t/home/alice/projects/infyae/live/launch.sh\t2m
 105\t[[ binary data 972 B jpeg 640x480 ]]\t5m
 104\t   \t  
-103\thttps://github.com/vysaely/infynitae\t12m
+103\thttps://github.com/vysaely/infyae\t12m
 *102\t/home/alice2/keep-full-name
 pinned:101\tmulti\rline\x07 bell\t1h
 ";
@@ -699,9 +698,9 @@ pinned:101\tmulti\rline\x07 bell\t1h
         assert!(items[0].pinned);
         assert_eq!(
             items[0].raw_line,
-            "106\t/home/alice/projects/infynitae/live/launch.sh"
+            "106\t/home/alice/projects/infyae/live/launch.sh"
         );
-        assert_eq!(items[0].preview, "~/projects/infynitae/live/launch.sh");
+        assert_eq!(items[0].preview, "~/projects/infyae/live/launch.sh");
         assert_eq!(items[0].time, "2m");
         assert_eq!(kind_of(&items[0]), ClipKind::Text);
 
@@ -727,7 +726,7 @@ pinned:101\tmulti\rline\x07 bell\t1h
         assert_eq!(items[6].preview, "(Clipboard item)");
         assert_eq!(items[6].time, "");
 
-        assert_eq!(items[7].preview, "https://github.com/vysaely/infynitae");
+        assert_eq!(items[7].preview, "https://github.com/vysaely/infyae");
         assert_eq!(items[7].time, "12m");
         assert_eq!(kind_of(&items[7]), ClipKind::Link);
     }
@@ -825,9 +824,9 @@ pinned:101\tmulti\rline\x07 bell\t1h
 
     #[test]
     fn the_source_runs_its_command_on_its_own_path() {
-        // with the path override, `CMD` finds this `infynitae`, never the desktop's
+        // with the path override, `CMD` finds this `infyae`, never the desktop's
         let dir = temp_dir("own-path");
-        let bin = dir.join("infynitae");
+        let bin = dir.join("infyae");
         std::fs::write(&bin, "#!/bin/sh\nprintf '7\\tfrom the stand-in\\n'\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut src = ClipboardSource {

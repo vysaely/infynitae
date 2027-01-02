@@ -122,7 +122,7 @@ impl Locator {
                         Ok(c) => c,
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
                         Err(e) => {
-                            eprintln!("infynitae-edge-apps: plocate: {e}");
+                            eprintln!("infyae-edge-apps: plocate: {e}");
                             return;
                         }
                     };
@@ -157,7 +157,7 @@ impl Locator {
                 });
             });
         if let Err(e) = spawned {
-            eprintln!("infynitae-edge-apps: spawn plocate worker: {e}");
+            eprintln!("infyae-edge-apps: spawn plocate worker: {e}");
             self.run = None;
         }
     }
@@ -172,10 +172,8 @@ pub(crate) mod tests {
 
     /// A `plocate` shell script in a folder of its own.
     pub(crate) fn stub(tag: &str, body: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "infynitae-edge-locate-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("infyae-edge-locate-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("plocate");
@@ -273,8 +271,7 @@ pub(crate) mod tests {
     #[test]
     fn an_empty_query_or_a_missing_plocate_gives_no_answer() {
         let (tx, rx) = mpsc::channel::<Located>();
-        let mut l =
-            Locator::with_debounce("/nonexistent/infynitae-edge-test/plocate", Duration::ZERO);
+        let mut l = Locator::with_debounce("/nonexistent/infyae-edge-test/plocate", Duration::ZERO);
         let tx1 = tx.clone();
         l.start("notes", move |found| tx1.send(found).unwrap());
         l.start("   ", move |found| tx.send(found).unwrap());

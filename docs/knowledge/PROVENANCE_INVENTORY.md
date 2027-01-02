@@ -9,7 +9,7 @@ This document records the exact provenance, source revisions, laboratory logs, t
 ### 1.1 DriftWM Compositor Baseline
 - **Repository:** `https://github.com/malbiruk/driftwm`
 - **Author:** Klim Kostiuk
-- **License:** **GPL-3.0-or-later** (Strict restriction: zero source code copying permitted into Infynitae Native)
+- **License:** **GPL-3.0-or-later** (Strict restriction: zero source code copying permitted into Infyae Native)
 - **Exact Upstream Commit Audited:** `352333a8fa1b22171492d4b71a54102045c9a19d` (HEAD of `main`, version `0.19.0` + commits)
 - **Upstream Smithay Snapshot:** Git revision `4cf0b62028039661477d482ec4758b687d8f4392` (upstream `Smithay/smithay.git` master)
 - **Rust Toolchain:** Edition 2024, `rust-version = "1.88"`
@@ -28,7 +28,7 @@ This document records the exact provenance, source revisions, laboratory logs, t
 
 ---
 
-## 2. Infynitae Native Commit Provenance
+## 2. Infyae Native Commit Provenance
 
 | Commit | Branch / Worktree | Description | Provenance Role |
 | :--- | :--- | :--- | :--- |
@@ -59,7 +59,7 @@ This document records the exact provenance, source revisions, laboratory logs, t
 ## 4. Reconciliation Additions (2026-10-14, main `f323c2d`)
 
 ### 4.1 Archived originals
-The six reports in §3 live in AGY's scratch directory, outside version control. Byte-identical copies, hashed, are in `~/Infynitae-KNOWLEDGE-SOURCES-2026-10-14/` (`SHA256SUMS`, `README.md`). They are kept out of the repository on purpose: `driftwm_agy_audit.md` quotes DriftWM (GPL-3.0-or-later) source excerpts, and the reports carry claims later corrected (CONTRADICTIONS_AND_SUPERSEDED).
+The six reports in §3 live in AGY's scratch directory, outside version control. Byte-identical copies, hashed, are in `~/Infyae-KNOWLEDGE-SOURCES-2026-10-14/` (`SHA256SUMS`, `README.md`). They are kept out of the repository on purpose: `driftwm_agy_audit.md` quotes DriftWM (GPL-3.0-or-later) source excerpts, and the reports carry claims later corrected (CONTRADICTIONS_AND_SUPERSEDED).
 
 | Report | SHA-256 | Author / trajectory |
 | :--- | :--- | :--- |
@@ -87,7 +87,7 @@ Trajectory `822720a8` also wrote the first version of this knowledge system (`81
 | `39ad614` | INC-7 ratification (OB-1, OB-18, OB-32 closed) |
 | `f323c2d` | CHECKPOINT: residuals are tracked follow-up work; = origin/main |
 
-Packages: `~/Infynitae-INC7-EXIT-PREPARATION-2026-10-14/` (exit decision, residual register R-01…R-15, ratification and publication audit), `~/Infynitae-INC7-EXIT-REVIEW-2026-10-14/` (final governance review, residual risk register).
+Packages: `~/Infyae-INC7-EXIT-PREPARATION-2026-10-14/` (exit decision, residual register R-01…R-15, ratification and publication audit), `~/Infyae-INC7-EXIT-REVIEW-2026-10-14/` (final governance review, residual risk register).
 
 ### 4.5 Not inspected
 - Microsoft Learn pages themselves (KNOW-RES-008).

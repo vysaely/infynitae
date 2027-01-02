@@ -1,7 +1,7 @@
-//! Persistent auto-saved notebook pages for `infynitae-calc`.
+//! Persistent auto-saved notebook pages for `infyae-calc`.
 //!
-//! Stored as plain UTF-8 files under `$XDG_STATE_HOME/infynitae/calc` (or
-//! `$HOME/.local/state/infynitae/calc`):
+//! Stored as plain UTF-8 files under `$XDG_STATE_HOME/infyae/calc` (or
+//! `$HOME/.local/state/infyae/calc`):
 //! - `index`: `<id>\t<title>` one per line, in display order, plus `active\t<id>` on the first line.
 //! - `<id>.txt`: the raw UTF-8 scratchpad text of each page.
 //!
@@ -37,13 +37,13 @@ impl Default for Notebook {
     }
 }
 
-/// Default state directory: `$XDG_STATE_HOME/infynitae/calc` or `$HOME/.local/state/infynitae/calc`.
+/// Default state directory: `$XDG_STATE_HOME/infyae/calc` or `$HOME/.local/state/infyae/calc`.
 pub fn default_dir() -> Option<PathBuf> {
     if let Some(xdg) = env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(xdg).join("infynitae/calc"));
+        return Some(PathBuf::from(xdg).join("infyae/calc"));
     }
     let home = env::var_os("HOME").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(home).join(".local/state/infynitae/calc"))
+    Some(PathBuf::from(home).join(".local/state/infyae/calc"))
 }
 
 pub fn load(dir: &Path) -> Notebook {
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn roundtrip_saves_pages_active_index_and_prunes_deleted() {
-        let dir = env::temp_dir().join(format!("infynitae-calc-store-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("infyae-calc-store-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
 
         let mut nb = Notebook {

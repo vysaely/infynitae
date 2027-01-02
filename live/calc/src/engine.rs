@@ -1,4 +1,4 @@
-//! Line-by-line scratchpad math engine for `infynitae-calc`.
+//! Line-by-line scratchpad math engine for `infyae-calc`.
 //!
 //! Designed for everyday summing, splitting loot/money, and Arma mortar calculations:
 //! - Variables (`loot = 250k`, `each = loot / 4`) and labeled colon entries (`Ammo: 45k`).

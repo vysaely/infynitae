@@ -1,5 +1,5 @@
 # The optional parts of the system: "group package…", in by default. install.sh --no-<group>
-# leaves one out, --minimal all of them; infynitae-update keeps them out. The extras, out by
+# leaves one out, --minimal all of them; infyae-update keeps them out. The extras, out by
 # default: packages-extra.txt. Everything here is also optional at run time: the session starts
 # each one only when it is installed.
 notifications libnotify

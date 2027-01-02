@@ -1,6 +1,6 @@
 # Components
 
-Every piece of the desktop around the compositor: what Infynitae uses by default, what you can
+Every piece of the desktop around the compositor: what Infyae uses by default, what you can
 install instead, how to switch, and whether it is worth building our own. **Ours** means it is in
 this repository already.
 
@@ -24,22 +24,22 @@ this repository already.
 | Control menu (Wi-Fi, Bluetooth, volume, sound output, power) | `live/control-menu` (ours) on fuzzel | nm-applet, iwgtk, blueman, pwvucontrol, a bar's widgets | `BIND_CONTROL` and `EXEC_` (another command on Super+A) | Ours already; the edge's control panel (Super+A) is the graphical one |
 | Bar / panel | the edge (ours: `live/edge-apps`) | waybar, ironbar, eww, quickshell | `ENABLE_EDGE="false"`, then start yours in `autostart.sh`; `LAUNCHER` gives it Super+W, `BIND_CONTROL="none"` with an `EXEC_` line Super+A | Ours |
 | Clipboard history | the compositor (cliphist + wl-clip-persist with one from before 2026-11-25) | clipman, copyq | `CLIPBOARD_HISTORY`, `CLIPBOARD_PERSIST`, `MENU_PICKER` | Ours (in the compositor) |
-| Screenshots | `infynitae-shot` (ours, `live/shot-rs`), else `grim` + `slurp` | grimblast, flameshot, satty (annotate) | `SCREENSHOT_CMD` (whole screen) | Ours (`live/shot-rs`) |
-| Recording, replay buffer | `infynitae-recorder` (ours) + ffmpeg | wf-recorder, gpu-screen-recorder, OBS | `ENABLE_REPLAY_BUFFER` | Ours |
-| Wallpaper | `infynitae-wallpaper` (ours) | swaybg, swww, mpvpaper | `WALLPAPER` | Ours |
-| Lock screen | `infynitae-lock` (ours) | swaylock, gtklock, hyprlock | `SCREEN_LOCKER` | Ours |
-| Admin password prompts | `infynitae-polkit` (ours) | polkit-gnome, lxqt-policykit, hyprpolkitagent | `POLKIT_AGENT` | Ours |
+| Screenshots | `infyae-shot` (ours, `live/shot-rs`), else `grim` + `slurp` | grimblast, flameshot, satty (annotate) | `SCREENSHOT_CMD` (whole screen) | Ours (`live/shot-rs`) |
+| Recording, replay buffer | `infyae-recorder` (ours) + ffmpeg | wf-recorder, gpu-screen-recorder, OBS | `ENABLE_REPLAY_BUFFER` | Ours |
+| Wallpaper | `infyae-wallpaper` (ours) | swaybg, swww, mpvpaper | `WALLPAPER` | Ours |
+| Lock screen | `infyae-lock` (ours) | swaylock, gtklock, hyprlock | `SCREEN_LOCKER` | Ours |
+| Admin password prompts | `infyae-polkit` (ours) | polkit-gnome, lxqt-policykit, hyprpolkitagent | `POLKIT_AGENT` | Ours |
 | Keyring (saved passwords) | gnome-keyring | KeePassXC (Secret Service), kwallet | whichever is installed answers D-Bus | No: security code, leave it to the experts |
-| USB automount | infynitae-automount (ours: a shell script on udisks2, run by infynitae-bus-watch) | udiskie | `AUTOMOUNT` | No |
-| Formatting a drive | infynitae-format-drive (ours: udisks2; asks like the panels; "Format drive..." in PCManFM-Qt's menu) | GNOME Disks | none | No |
-| Questions from scripts | `infynitae-edge ask` (ours: a list or a field drawn like the panels; prints the answer) | fuzzel, zenity | none | No |
-| Session restore | `infynitae-restore` (ours) | none comparable | `SESSION_RESTORE` | Ours |
-| Settings sync (GTK, Qt, cursor) | `infynitae-settings` (ours) | nwg-look, qt6ct | edit the config | Ours |
-| Global shortcuts for apps | `infynitae-portal` (ours) | none for this compositor | always on | Ours |
-| Screen sharing (a screen or one window), app screenshots | `infynitae-portal` (ours, since 2026-11-25; xdg-desktop-portal-wlr before) | xdg-desktop-portal-wlr | `SCREENSHARE_ASK` (true: pick a screen or a window) | Ours |
-| Login | the Infynitae login screen once switched on (`sudo infynitae-login-screen on`: greetd runs the lock screen's greeter mode, username and password), else tty login | SDDM, GDM, greetd + tuigreet | `infynitae-login-screen on/off` | Ours (the lock screen's look; greetd does the root part) |
+| USB automount | infyae-automount (ours: a shell script on udisks2, run by infyae-bus-watch) | udiskie | `AUTOMOUNT` | No |
+| Formatting a drive | infyae-format-drive (ours: udisks2; asks like the panels; "Format drive..." in PCManFM-Qt's menu) | GNOME Disks | none | No |
+| Questions from scripts | `infyae-edge ask` (ours: a list or a field drawn like the panels; prints the answer) | fuzzel, zenity | none | No |
+| Session restore | `infyae-restore` (ours) | none comparable | `SESSION_RESTORE` | Ours |
+| Settings sync (GTK, Qt, cursor) | `infyae-settings` (ours) | nwg-look, qt6ct | edit the config | Ours |
+| Global shortcuts for apps | `infyae-portal` (ours) | none for this compositor | always on | Ours |
+| Screen sharing (a screen or one window), app screenshots | `infyae-portal` (ours, since 2026-11-25; xdg-desktop-portal-wlr before) | xdg-desktop-portal-wlr | `SCREENSHARE_ASK` (true: pick a screen or a window) | Ours |
+| Login | the Infyae login screen once switched on (`sudo infyae-login-screen on`: greetd runs the lock screen's greeter mode, username and password), else tty login | SDDM, GDM, greetd + tuigreet | `infyae-login-screen on/off` | Ours (the lock screen's look; greetd does the root part) |
 | X11 apps | xwayland-satellite | (none needed) | `XWAYLAND` | No |
-| X11 / Wine tray icons | `infynitae-xembed-tray` (ours: bridges XEmbed into StatusNotifierItem) | xembedsniproxy | started automatically when `DISPLAY` is set | Ours (`live/xembed-tray`) |
+| X11 / Wine tray icons | `infyae-xembed-tray` (ours: bridges XEmbed into StatusNotifierItem) | xembedsniproxy | started automatically when `DISPLAY` is set | Ours (`live/xembed-tray`) |
 
 Already supported: display settings (wdisplays, nwg-displays, kanshi, wlr-randr:
 `wlr-output-management`; mode, scale, position and rotation, not yet turning a screen off), night light (wlsunset, gammastep: `wlr-gamma-control`),

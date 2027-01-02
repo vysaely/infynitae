@@ -1,13 +1,13 @@
 # Files tools/verify-theme-colours does not scan for colour literals: path:reason, one per line.
 # Theme modules: they hold the fallback defaults and the colours derived from the theme.
 live/edge-apps/src/theme.rs:theme module of the edge from apps
-live/ui/src/look.rs:shared theme module of UI apps (reads ~/.cache/infynitae/look)
+live/ui/src/look.rs:shared theme module of UI apps (reads ~/.cache/infyae/look)
 # Readers of the theme's settings, with their defaults for a config that gives none.
 live/edge-apps/src/config.rs:parses SURFACE_COLOR, TEXT_COLOR, ACCENT; holds their defaults
-live/polkit/infynitae-polkit.c:build_css reads the config and look file; its defaults are config/config's
+live/polkit/infyae-polkit.c:build_css reads the config and look file; its defaults are config/config's
 live/portal/settings.c:reads ACCENT for apps; its default is config/config's #7aa2f7
-crates/infynitae-wayland/src/lib.rs:ACCENT and BORDER_INACTIVE until the config is read (config/config's #7aa2f7, #333b54)
+crates/infyae-wayland/src/lib.rs:ACCENT and BORDER_INACTIVE until the config is read (config/config's #7aa2f7, #333b54)
 # Colours that are not the theme's.
-crates/infynitae-wayland/src/convert.rs:CANVAS_COLOR's default (#0b0f14) for a host window, black behind the lock, the red capture dot, the black and white fallback pointer
-crates/infynitae-backend-drm/src/render.rs:black behind a fullscreen window, for direct scanout of a window that is not opaque
-live/wallpaper/infynitae-wallpaper.c:black under the image, seen beside it in the fit and center modes
+crates/infyae-wayland/src/convert.rs:CANVAS_COLOR's default (#0b0f14) for a host window, black behind the lock, the red capture dot, the black and white fallback pointer
+crates/infyae-backend-drm/src/render.rs:black behind a fullscreen window, for direct scanout of a window that is not opaque
+live/wallpaper/infyae-wallpaper.c:black under the image, seen beside it in the fit and center modes

@@ -20,7 +20,7 @@ pub enum Claim {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum Listed {
-    /// Infynitae's own part with no desktop entry: Settings, Sound, Calendar
+    /// Infyae's own part with no desktop entry: Settings, Sound, Calendar
     Always,
     /// only while no installed app is claimed by it
     WithoutApp,

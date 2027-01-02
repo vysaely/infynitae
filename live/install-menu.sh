@@ -1,5 +1,5 @@
 # The installer's menus (bash, sourced by install.sh after install-lib.sh): what was found, the
-# parts to install, how Infynitae starts, then a summary to confirm. Shown when install.sh runs in
+# parts to install, how Infyae starts, then a summary to confirm. Shown when install.sh runs in
 # a terminal with no options; the options (--minimal, --gaming …) make the same choices without
 # them. whiptail (libnewt) draws them, on the text console too.
 
@@ -30,7 +30,7 @@ machine_summary() {
 part_label() {
     case "$1" in
         notifications) echo "Notifications helper (libnotify; Edge serves natively)" ;;
-        keyring) echo "Password store for apps (infynitae-keyring)" ;;
+        keyring) echo "Password store for apps (infyae-keyring)" ;;
         automount) echo "USB drives mount when plugged in" ;;
         clipboard) echo "Clipboard history, Super+V" ;;
         fonts) echo "Fonts for other languages and emoji" ;;
@@ -78,15 +78,15 @@ install_menu() {
     local items=() group chosen status startup others android_line=""
     menu_size
 
-    whiptail --title "Infynitae" --yes-button "Next" --no-button "Cancel" --yesno \
-"Infynitae, an infinite-canvas desktop, for this machine:
+    whiptail --title "Infyae" --yes-button "Next" --no-button "Cancel" --yesno \
+"Infyae, an infinite-canvas desktop, for this machine:
 
 $(machine_summary)
 
 Next: what to install. Nothing is changed before the last screen." "$MENU_H" "$MENU_W" \
         || { echo "==> Cancelled: nothing was changed."; exit 0; }
 
-    # Minimal by default: native Infynitae parts ticked; optional 3rd-party/hardware parts unticked
+    # Minimal by default: native Infyae parts ticked; optional 3rd-party/hardware parts unticked
     for group in $(optional_groups); do
         group_applies "$group" || continue
         case "$group" in
@@ -149,7 +149,7 @@ Next: what to install. Nothing is changed before the last screen." "$MENU_H" "$M
                 --defaultno --yesno \
 "Some .exe, .msi or .apk files open with $others now.
 
-Change: they open in Infynitae's sandbox instead.
+Change: they open in Infyae's sandbox instead.
 Keep: they still open with $others; \"Open with\" offers the sandbox." "$MENU_H" "$MENU_W" \
                 && FOREIGN_DEFAULTS=true
         fi
@@ -165,18 +165,18 @@ recorder"
 
     # how it starts: a display manager lists it; without one, tty1 logs in by itself
     if systemctl is-enabled --quiet display-manager.service 2>/dev/null; then
-        startup="Your display manager lists Infynitae at its login."
+        startup="Your display manager lists Infyae at its login."
     else
-        startup=$(whiptail --title "Starting Infynitae" --ok-button "Next" --cancel-button "Cancel" \
+        startup=$(whiptail --title "Starting Infyae" --ok-button "Next" --cancel-button "Cancel" \
             --menu "After a reboot:" "$MENU_H" "$MENU_W" 2 \
-            lock "Start at the Infynitae lock screen (recommended)" \
-            console "Log in on the text console, then Infynitae starts" 3>&1 1>&2 2>&3) \
+            lock "Start at the Infyae lock screen (recommended)" \
+            console "Log in on the text console, then Infyae starts" 3>&1 1>&2 2>&3) \
             || { echo "==> Cancelled: nothing was changed."; exit 0; }
         if [ "$startup" = console ]; then
             AUTOLOGIN=false
-            startup="Log in on the text console; Infynitae starts."
+            startup="Log in on the text console; Infyae starts."
         else
-            startup="It starts at the Infynitae lock screen."
+            startup="It starts at the Infyae lock screen."
         fi
     fi
 
@@ -192,7 +192,7 @@ Time:     $TIMEZONE"
 Left out: ${SKIP:-nothing}
 Startup:  $startup$tz_line$android_line
 
-The system is updated first, then Infynitae is built from source (a few minutes, longer on a slow machine). It then runs by itself; the log is in ~/.local/state/infynitae/install.log." \
+The system is updated first, then Infyae is built from source (a few minutes, longer on a slow machine). It then runs by itself; the log is in ~/.local/state/infyae/install.log." \
         "$MENU_H" "$MENU_W" \
         || { echo "==> Cancelled: nothing was changed."; exit 0; }
 }
