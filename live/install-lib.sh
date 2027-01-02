@@ -1355,6 +1355,7 @@ migrate_from_infynitae() {
     local cfg_root="${XDG_CONFIG_HOME:-$HOME/.config}"
     local state_root="${XDG_STATE_HOME:-$HOME/.local/state}"
     local cache_root="${XDG_CACHE_HOME:-$HOME/.cache}"
+    local data_root="${XDG_DATA_HOME:-$HOME/.local/share}"
     local bin_dir="${1:-$HOME/.local/bin}"
     local migrated=false
 
@@ -1377,6 +1378,23 @@ migrate_from_infynitae() {
     _mig_dir "$state_root/infynitae" "$state_root/infyae"
     _mig_dir "$cache_root/infynitae" "$cache_root/infyae"
     _mig_dir "$cache_root/infynitae-replay" "$cache_root/infyae-replay"
+    _mig_dir "$data_root/infynitae-keyring" "$data_root/infyae-keyring"
+    _mig_dir "$data_root/infynitae" "$data_root/infyae"
+
+    # Recover if a partial/aborted run left a 0-byte infyae/config while infynitae/config has data.
+    if [ ! -s "$cfg_root/infyae/config" ] && [ -s "$cfg_root/infynitae/config" ] && [ ! -L "$cfg_root/infynitae" ]; then
+        mkdir -p "$cfg_root/infyae"
+        cp -p "$cfg_root/infynitae/config" "$cfg_root/infyae/config"
+        migrated=true
+    fi
+    # Rewrite legacy infynitae setting values (non-comment lines only) inside infyae/config.
+    if [ -s "$cfg_root/infyae/config" ] && grep -qE '^[[:space:]]*(FILE_PICKER|FILE_MANAGER|TASK_MANAGER|REPLAY_BACKEND|REPLAY_DIR)=.*infynitae' "$cfg_root/infyae/config" 2>/dev/null; then
+        sed -i -E \
+            -e '/^[[:space:]]*(FILE_PICKER|FILE_MANAGER|TASK_MANAGER|REPLAY_BACKEND)=/s/infynitae/infyae/g' \
+            -e '/^[[:space:]]*REPLAY_DIR=/s|/dev/shm/infynitae-replay|/dev/shm/infyae-replay|g' \
+            "$cfg_root/infyae/config"
+        migrated=true
+    fi
 
     if [ -f "$cfg_root/dconf/infynitae" ] && [ ! -e "$cfg_root/dconf/infyae" ]; then
         cp -p "$cfg_root/dconf/infynitae" "$cfg_root/dconf/infyae"
@@ -1390,6 +1408,60 @@ migrate_from_infynitae() {
         sed -i 's/infynitae-\(files\|tasks\|settings\|calc\|winapp\|windows-run\|android-run\)\.desktop/infyae-\1.desktop/g' "$cfg_root/mimeapps.list"
         migrated=true
     fi
+
+    # Remove stale portal routing files that would otherwise hijack RemoteDesktop/ScreenCast.
+    local pf
+    for pf in "$data_root/xdg-desktop-portal/portals/infynitae.portal" \
+              "$cfg_root/xdg-desktop-portal/infynitae-portals.conf" \
+              "$data_root/wayland-sessions/infynitae.desktop" \
+              "$data_root/file-manager/actions/infynitae-format-drive.desktop"; do
+        if [ -e "$pf" ] || [ -L "$pf" ]; then
+            rm -f "$pf"
+            migrated=true
+        fi
+    done
+
+    # Remove duplicate built-in .desktop files and migrate user-added / winapp .desktop entries.
+    local df new_df
+    for df in infynitae-calc.desktop infynitae-files.desktop infynitae-settings.desktop \
+              infynitae-tasks.desktop infynitae-winapp.desktop infynitae-windows-run.desktop \
+              infynitae-android-run.desktop; do
+        if [ -e "$data_root/applications/$df" ]; then
+            rm -f "$data_root/applications/$df"
+            migrated=true
+        fi
+    done
+    for df in "$data_root"/applications/infynitae-added-*.desktop "$data_root"/applications/infynitae-winapp-*.desktop; do
+        [ -f "$df" ] || continue
+        new_df="$(dirname "$df")/$(basename "$df" | sed 's/^infynitae-/infyae-/')"
+        if [ ! -e "$new_df" ]; then
+            sed 's/infynitae/infyae/g; s/Infynitae/Infyae/g' "$df" > "$new_df"
+        fi
+        rm -f "$df"
+        migrated=true
+    done
+
+    # Update managed theme markers in kitty, alacritty, qt5ct, qt6ct, and Firefox profiles.
+    local tf
+    for tf in "$cfg_root/kitty/kitty.conf" "$cfg_root/alacritty/alacritty.toml" \
+              "$cfg_root/qt5ct/qt5ct.conf" "$cfg_root/qt6ct/qt6ct.conf"; do
+        if [ -f "$tf" ] && grep -q 'infynitae' "$tf" 2>/dev/null; then
+            sed -i 's/infynitae/infyae/g' "$tf"
+            migrated=true
+        fi
+    done
+    rm -f "$cfg_root/kitty/infynitae-theme.conf" \
+          "$cfg_root/alacritty/infynitae-theme.toml" \
+          "$cfg_root/qt5ct/colors/infynitae.conf" \
+          "$cfg_root/qt6ct/colors/infynitae.conf"
+    for tf in "$HOME"/.mozilla/firefox/*/chrome/userChrome.css; do
+        [ -f "$tf" ] || continue
+        if grep -q 'infynitae\.css' "$tf" 2>/dev/null; then
+            sed -i 's/infynitae\.css/infyae.css/g; s/Infynitae/Infyae/g' "$tf"
+            rm -f "$(dirname "$tf")/infynitae.css"
+            migrated=true
+        fi
+    done
 
     # Disable & remove stale infynitae-* user systemd units so they don't duplicate infyae-* units.
     local unit_dir="$cfg_root/systemd/user"
