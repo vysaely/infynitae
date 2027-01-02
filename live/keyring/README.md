@@ -14,7 +14,7 @@ Stage 1 is built and tested, not yet used on the desktop (docs/DESIGN.md: what i
   `tests/import.sh`).
 
 Reviewed (docs/REVIEW-2026-11-11.md, all findings fixed). Switching from gnome-keyring: `tools/switch.sh` (asks for
-your login password; copies every password over; gnome-keyring's file is left as it was), then one line in
-/etc/pam.d/infyae that the script prints; `tools/switch-back.sh` undoes it. Both were run in the test VM.
+your login password; copies every password over; gnome-keyring's file is left as it was); `tools/switch-back.sh`
+undoes it. Both were run in the test VM.
 
-    cargo build --release && tests/bus.sh && tests/import.sh
+    (cd .. && cargo build --release -p infyae-keyring) && tests/bus.sh && tests/import.sh

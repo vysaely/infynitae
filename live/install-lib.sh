@@ -997,6 +997,10 @@ install_system_files() {
     local src="$1" tmp
     # the lock screen's password check (PAM)
     install_root_file "$src/live/lock/infyae.pam" /etc/pam.d/infyae 644
+    # PAM cannot expand $HOME, so mirror the user's infyae-keyring to /usr/local/bin when built
+    if [ -x "$HOME/.local/bin/infyae-keyring" ]; then
+        install_root_file "$HOME/.local/bin/infyae-keyring" /usr/local/bin/infyae-keyring 755
+    fi
     # apps out of sight run at a lower priority (BACKGROUND_PRIORITY): a limit that lets them
     # come back to normal (nice 0) and never above it, from the next login
     install_root_file "$src/live/90-infyae-nice.conf" /etc/security/limits.d/90-infyae-nice.conf 644
@@ -1441,12 +1445,24 @@ migrate_from_infynitae() {
         migrated=true
     done
 
-    # Update managed theme markers in kitty, alacritty, qt5ct, qt6ct, and Firefox profiles.
+    # Update managed theme markers in kitty, alacritty, qt5ct, qt6ct, GTK, mako, fuzzel, Xresources, and Firefox.
     local tf
     for tf in "$cfg_root/kitty/kitty.conf" "$cfg_root/alacritty/alacritty.toml" \
               "$cfg_root/qt5ct/qt5ct.conf" "$cfg_root/qt6ct/qt6ct.conf"; do
         if [ -f "$tf" ] && grep -q 'infynitae' "$tf" 2>/dev/null; then
             sed -i 's/infynitae/infyae/g' "$tf"
+            migrated=true
+        fi
+    done
+    for tf in "$cfg_root/gtk-3.0/gtk.css" "$cfg_root/gtk-4.0/gtk.css" \
+              "$cfg_root/mako/config" "$cfg_root/fuzzel/fuzzel.ini" "$HOME/.Xresources" \
+              "$cfg_root/foot/foot.ini" "$cfg_root/kdeglobals" \
+              "$cfg_root/xdg-desktop-portal-wlr/config" \
+              "$cfg_root/chromium-flags.conf" "$cfg_root/brave-flags.conf" \
+              "$cfg_root/chrome-flags.conf" "$cfg_root/vivaldi-stable.conf" \
+              "$cfg_root/code-flags.conf" "$cfg_root/electron-flags.conf"; do
+        if [ -f "$tf" ] && head -n1 "$tf" 2>/dev/null | grep -q 'managed by infynitae'; then
+            sed -i '1s/managed by infynitae/managed by infyae/' "$tf"
             migrated=true
         fi
     done
@@ -1463,8 +1479,33 @@ migrate_from_infynitae() {
         fi
     done
 
-    # Disable & remove stale infynitae-* user systemd units so they don't duplicate infyae-* units.
+    # Migrate D-Bus Secret Service activation and user unit from infynitae-keyring to infyae-keyring.
+    local secrets_svc="$data_root/dbus-1/services/org.freedesktop.secrets.service"
     local unit_dir="$cfg_root/systemd/user"
+    local units_changed=false
+    if [ -f "$secrets_svc" ] && grep -q 'infynitae-keyring\.service' "$secrets_svc" 2>/dev/null; then
+        sed -i 's/infynitae-keyring\.service/infyae-keyring.service/g' "$secrets_svc"
+        if [ ! -e "$unit_dir/infyae-keyring.service" ]; then
+            mkdir -p "$unit_dir"
+            local kr_exec="%h/.local/bin/infyae-keyring"
+            [ -x /usr/local/bin/infyae-keyring ] && kr_exec="/usr/local/bin/infyae-keyring"
+            cat > "$unit_dir/infyae-keyring.service" <<UNIT
+[Unit]
+Description=Infyae keyring (Secret Service)
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.secrets
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$kr_exec serve
+Restart=on-failure
+UNIT
+            units_changed=true
+        fi
+        migrated=true
+    fi
+
+    # Disable & remove stale infynitae-* user systemd units so they don't duplicate infyae-* units.
     local u
     for u in infynitae-shutdown-guard.service infynitae-disk-guard.timer infynitae-disk-guard.service \
         infynitae-update-check.timer infynitae-update-check.service infynitae-health.timer infynitae-health.service \
@@ -1473,9 +1514,13 @@ migrate_from_infynitae() {
         if [ -e "$unit_dir/$u" ] || [ -L "$unit_dir/$u" ]; then
             systemctl --user disable --now "$u" 2>/dev/null || true
             rm -f "$unit_dir/$u"
+            units_changed=true
             migrated=true
         fi
     done
+    if [ "$units_changed" = true ]; then
+        systemctl --user daemon-reload 2>/dev/null || true
+    fi
 
     # Keep thin command shims for the most common CLI entrypoints so `infynitae-update` etc. still work.
     if [ -d "$bin_dir" ]; then

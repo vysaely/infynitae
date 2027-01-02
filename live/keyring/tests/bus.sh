@@ -2,11 +2,11 @@
 # The keyring against real clients (secret-tool and libsecret through Python) on a private session bus, so the
 # desktop's own keyring is never touched. A script stands in for the password card: it gives the answers queued in
 # $T/answers one per prompt and logs each title; with none left it fails, as a dismissed card does.
-#   tests/bus.sh [path to infyae-keyring]   (default: target/release, or $CARGO_TARGET_DIR/release)
+#   tests/bus.sh [path to infyae-keyring]   (default: live/target/release, or $CARGO_TARGET_DIR/release)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${1:-${CARGO_TARGET_DIR:-$here/../target}/release/infyae-keyring}
-[ -x "$bin" ] || { echo "no binary at $bin (cargo build --release)"; exit 2; }
+bin=${1:-${CARGO_TARGET_DIR:-$here/../../target}/release/infyae-keyring}
+[ -x "$bin" ] || { echo "no binary at $bin (cargo build --release -p infyae-keyring in live/)"; exit 2; }
 if [ -z "${IKR_INNER:-}" ]; then
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
   # a runtime folder of its own: the control socket goes there, never in the desktop's /run/user

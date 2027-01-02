@@ -4,8 +4,8 @@
 #   tests/import.sh [path to infyae-keyring]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${1:-${CARGO_TARGET_DIR:-$here/../target}/release/infyae-keyring}
-[ -x "$bin" ] || { echo "no binary at $bin (cargo build --release)"; exit 2; }
+bin=${1:-${CARGO_TARGET_DIR:-$here/../../target}/release/infyae-keyring}
+[ -x "$bin" ] || { echo "no binary at $bin (cargo build --release -p infyae-keyring in live/)"; exit 2; }
 if [ -z "${IKR_INNER:-}" ]; then
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
   mkdir -p "$T/home" "$T/run"; chmod 700 "$T/run"
