@@ -135,6 +135,8 @@ impl WaylandState {
             g.ungrab(PopupUngrabStrategy::All);
         }
         self.keyboard_unset_grab();
+        self.pointer_unset_grab(SERIAL_COUNTER.next_serial(), 0);
+        self.release_x11_keys();
         // a finger or stylus held on a window is given up: nothing reaches a window while locked
         let fx = self.core.clear_touches();
         self.apply(&fx);
@@ -550,8 +552,14 @@ impl SessionLockHandler for WaylandState {
             outcome: if took_over { "taken over" } else { "locked" },
         });
         if took_over {
-            // taking over from a lock client that died: the session never stopped being locked
-            confirmation.lock();
+            // taking over from a lock client that died: if the dead holder never had a locked
+            // frame presented yet (l.pending was still set), transfer the pending confirmation
+            // to the new holder; otherwise confirm immediately.
+            if l.pending.is_some() {
+                l.pending = Some(confirmation);
+            } else {
+                confirmation.lock();
+            }
             return;
         }
         l.locked = true;

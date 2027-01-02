@@ -1344,7 +1344,7 @@ impl WaylandState {
         }
     }
 
-    pub(crate) fn cancel_tablet(&mut self) {
+    pub fn cancel_tablet(&mut self) {
         use smithay::wayland::tablet_manager::TabletSeatTrait;
         if let Some((ref tool, _)) = self.tablet.focused_tool.take()
             && let Some(handle) = self.seat.tablet_seat().get_tool(tool)
