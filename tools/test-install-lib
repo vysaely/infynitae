@@ -1271,21 +1271,39 @@ check "wanted_pkgs includes xdg-desktop-portal-gtk when gtk-portal is enabled" \
 check "wanted_pkgs includes fuzzel when fuzzel is enabled" \
     "$(printf '%s\n' "$full_pkgs" | grep -cx 'fuzzel' || true)" "1"
 
-# Legacy infynitae -> infyae migration: moves config/state/cache, leaves compat symlinks, updates
-# dconf-profile and mimeapps.list, and installs infynitae-update compat shim.
+# Legacy infynitae -> infyae migration: moves config/state/cache/keyring, recovers 0-byte config,
+# removes stale portal/desktop files, updates managed themes, and installs infynitae-update shim.
 mig_home="$TMP/mig_home"
-mkdir -p "$mig_home/.config/infynitae" "$mig_home/.local/state/infynitae" "$mig_home/.cache/infynitae" "$mig_home/.local/bin"
-printf 'FOCUS_FOLLOWS_MOUSE="strict"\n' > "$mig_home/.config/infynitae/config"
+mkdir -p "$mig_home/.config/infynitae" "$mig_home/.config/infyae" "$mig_home/.local/state/infynitae" \
+    "$mig_home/.cache/infynitae" "$mig_home/.local/share/infynitae-keyring" \
+    "$mig_home/.local/share/xdg-desktop-portal/portals" "$mig_home/.config/xdg-desktop-portal" \
+    "$mig_home/.local/share/applications" "$mig_home/.config/kitty" "$mig_home/.local/bin"
+: > "$mig_home/.config/infyae/config"
+printf 'FOCUS_FOLLOWS_MOUSE="strict"\nFILE_MANAGER="infynitae-files"\nREPLAY_DIR="/dev/shm/infynitae-replay"\n' > "$mig_home/.config/infynitae/config"
 printf 'user-db:infynitae\n' > "$mig_home/.config/infynitae/dconf-profile"
 printf 'inode/directory=infynitae-files.desktop\n' > "$mig_home/.config/mimeapps.list"
+printf 'secret' > "$mig_home/.local/share/infynitae-keyring/login.keyring"
+printf '[portal]\n' > "$mig_home/.local/share/xdg-desktop-portal/portals/infynitae.portal"
+printf '[preferred]\n' > "$mig_home/.config/xdg-desktop-portal/infynitae-portals.conf"
+printf '[Desktop Entry]\n' > "$mig_home/.local/share/applications/infynitae-files.desktop"
+printf 'include infynitae-theme.conf\n' > "$mig_home/.config/kitty/kitty.conf"
 printf '#!/bin/sh\necho ok\n' > "$mig_home/.local/bin/infyae-update"
 chmod +x "$mig_home/.local/bin/infyae-update"
-HOME="$mig_home" XDG_CONFIG_HOME="$mig_home/.config" XDG_STATE_HOME="$mig_home/.local/state" XDG_CACHE_HOME="$mig_home/.cache" \
+HOME="$mig_home" XDG_CONFIG_HOME="$mig_home/.config" XDG_STATE_HOME="$mig_home/.local/state" \
+    XDG_CACHE_HOME="$mig_home/.cache" XDG_DATA_HOME="$mig_home/.local/share" \
     bash -c '. "'"$REPO_DIR"'/live/install-lib.sh"; migrate_from_infynitae "'"$mig_home/.local/bin"'"' >/dev/null 2>&1 || true
-check "migrate_from_infynitae moves config to infyae" \
+check "migrate_from_infynitae recovers 0-byte config from infynitae" \
     "$(grep -c 'FOCUS_FOLLOWS_MOUSE' "$mig_home/.config/infyae/config" 2>/dev/null || true)" "1"
-check "migrate_from_infynitae keeps compat symlink for running session" \
-    "$([ -L "$mig_home/.config/infynitae" ] && readlink "$mig_home/.config/infynitae" || echo missing)" "infyae"
+check "migrate_from_infynitae rewrites legacy config values" \
+    "$(grep -c 'FILE_MANAGER="infyae-files"' "$mig_home/.config/infyae/config" 2>/dev/null || true)" "1"
+check "migrate_from_infynitae migrates keyring" \
+    "$(cat "$mig_home/.local/share/infyae-keyring/login.keyring" 2>/dev/null)" "secret"
+check "migrate_from_infynitae removes stale portal files" \
+    "$([ ! -e "$mig_home/.local/share/xdg-desktop-portal/portals/infynitae.portal" ] && [ ! -e "$mig_home/.config/xdg-desktop-portal/infynitae-portals.conf" ] && echo clean || echo left)" "clean"
+check "migrate_from_infynitae removes duplicate desktop entries" \
+    "$([ ! -e "$mig_home/.local/share/applications/infynitae-files.desktop" ] && echo clean || echo left)" "clean"
+check "migrate_from_infynitae updates kitty theme include" \
+    "$(cat "$mig_home/.config/kitty/kitty.conf" 2>/dev/null)" "include infyae-theme.conf"
 check "migrate_from_infynitae rewrites dconf-profile" \
     "$(cat "$mig_home/.config/infyae/dconf-profile" 2>/dev/null)" "user-db:infyae"
 check "migrate_from_infynitae rewrites mimeapps.list" \
