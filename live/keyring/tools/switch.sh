@@ -13,9 +13,9 @@ say() { printf '\n== %s\n' "$*"; }
 
 say "1. The program in $BIN (the lock screen's PAM line runs it from there)"
 if [ ! -x "$BIN" ]; then
-    here=$(cd "$(dirname "$0")/.." && pwd)
+    live_dir=$(cd "$(dirname "$0")/../.." && pwd)
     echo "not installed yet. Build and install it (asks for your sudo password):"
-    echo "  cd $here && cargo build --release && sudo install -m 755 target/release/infyae-keyring $BIN"
+    echo "  cd $live_dir && cargo build --release -p infyae-keyring && sudo install -m 755 target/release/infyae-keyring $BIN"
     echo "then run this again."
     exit 1
 fi
@@ -97,13 +97,12 @@ sleep 1
 systemctl --user is-active infyae-keyring.service
 "$BIN" status
 
-say "7. Left for you (needs sudo): the lock screen's password opens the keyring"
+say "7. Lock screen unlock (PAM)"
 cat <<TXT
-In /etc/pam.d/infyae replace the line
-    -auth       optional    pam_gnome_keyring.so
-with
-    auth        optional    pam_exec.so expose_authtok quiet $BIN pam-unlock
-(for example: sudoedit /etc/pam.d/infyae). Until then the keyring asks for its password once per session.
+/etc/pam.d/infyae already includes:
+    -auth       optional    pam_exec.so expose_authtok quiet $BIN pam-unlock
+If you also want to drop the gnome-keyring PAM line, remove '-auth optional pam_gnome_keyring.so'
+from /etc/pam.d/infyae (for example: sudoedit /etc/pam.d/infyae).
 
 Check: open an app that keeps a password (a browser, Discord) and see that it is still signed in.
 Undo: tools/switch-back.sh
