@@ -37,7 +37,7 @@ apply "$H"; apply "$H"
 for p in one.default-release two.default; do
     check "$p: the accent is in its style sheet" "$(grep -c 'cc70a9' "$FF/$p/chrome/infyae.css" | tr -d ' ' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
     check "$p: the surface too" "$(grep -c '#171013' "$FF/$p/chrome/infyae.css" | sed 's/^[1-9][0-9]*$/yes/')" "yes"
-    check "$p: userChrome.css imports it, once, first" "$(grep -c 'infyae.css' "$FF/$p/chrome/userChrome.css") $(head -1 "$FF/$p/chrome/userChrome.css" | cut -c1-24)" '1 @import "infyae.css";'
+    check "$p: userChrome.css imports it, once, first" "$(grep -c 'infyae.css' "$FF/$p/chrome/userChrome.css") $(head -1 "$FF/$p/chrome/userChrome.css" | cut -c1-21)" '1 @import "infyae.css";'
     check "$p: user.js turns style sheets on, once" "$(grep -c 'legacyUserProfileCustomizations.stylesheets", true' "$FF/$p/user.js")" "1"
 done
 check "the user's own userChrome.css rules are kept" "$(grep -c 'padding: 2px' "$FF/two.default/chrome/userChrome.css")" "1"

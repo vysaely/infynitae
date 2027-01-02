@@ -657,7 +657,7 @@ mod tests {
     fn read_pipe_bounded_reads_and_caps_payload() {
         let (r, w) = nonblocking_pipe().unwrap();
         write_all_bounded(w, b"hello infyae clipboard", IO_TIMEOUT);
-        let got = read_pipe_bounded(r, 15, IO_TIMEOUT).unwrap();
+        let got = read_pipe_bounded(r, 12, IO_TIMEOUT).unwrap();
         assert_eq!(got, b"hello infyae");
     }
 }
